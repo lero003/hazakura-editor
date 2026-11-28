@@ -327,6 +327,7 @@ struct WorkspaceMarkdownPane: View {
 
     private var preview: some View {
         let current = state.currentSnapshot(in: session)
+        let revision = session.markdownPreviewRevision
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("プレビュー")
@@ -346,6 +347,11 @@ struct WorkspaceMarkdownPane: View {
             }))
             .disabled(!session.canOfferTabBarActions)
             .help("入力が確定し、編集が落ち着いてからプレビューを更新する")
+            Button("読書表示で開く…") {
+                if let revision { session.requestMarkdownPreview(fromPane: revision) }
+            }
+            .disabled(revision == nil || !session.canOfferTabBarActions)
+            .help("選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う")
             Button("原本の版を比較…") { session.requestOriginalComparison(in: .pane) }
                 .disabled(!session.canOfferOriginalComparison)
                 .help("原本を選び直し、このペインに行差分を表示する")

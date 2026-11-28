@@ -115,6 +115,50 @@ struct WorkspacePreviewPaneTests {
         #expect(session.showsSidePane(.preview))
     }
 
+    @Test func paneOpensTheExistingReaderWithTheCommittedRevisionAndReadingPosition() throws {
+        let session = WorkspaceSession(source: "初稿")
+        let document = try #require(session.tabs.selectedID)
+        let source = "# か\u{3099}\r\n\r\n本文"
+        session.applyCommittedSource(source, to: document)
+        let revision = try #require(session.markdownPreviewRevision)
+        let drafts = session.tabs.recoveryDrafts
+
+        // A position recorded through the menu must also be used by the pane.
+        session.requestMarkdownPreview()
+        let fromMenu = try #require(session.markdownPreview)
+        session.rememberMarkdownReadingPosition(1, previewID: fromMenu.id)
+        session.dismissMarkdownPreview(fromMenu.id)
+
+        session.requestMarkdownPreview(fromPane: revision)
+        let fromPane = try #require(session.markdownPreview)
+        #expect(fromPane.id != fromMenu.id)
+        #expect(fromPane.documentID == document && fromPane.revision == revision.revision)
+        #expect(fromPane.source.utf8.elementsEqual(source.utf8))
+        #expect(fromPane.readingBlockIndex == 1)
+        session.requestMarkdownPreview(fromPane: revision)
+        #expect(session.markdownPreview?.id == fromPane.id)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        session.dismissMarkdownPreview(fromPane.id)
+        #expect(session.tabs.selectedID == document && session.canEditSource)
+    }
+
+    enum PaneReaderChange: CaseIterable { case revision, tab, paneHidden, focused, composing }
+
+    @Test(arguments: PaneReaderChange.allCases)
+    func paneReaderRejectsAnOutdatedAction(_ change: PaneReaderChange) throws {
+        let session = WorkspaceSession(source: "初稿")
+        let expected = try #require(session.markdownPreviewRevision)
+        switch change {
+        case .revision: session.applyCommittedSource("次の版", to: expected.documentID)
+        case .tab: session.newTab()
+        case .paneHidden: session.toggleSidePane(.preview)
+        case .focused: session.toggleZenMode()
+        case .composing: session.tabs.setComposing(true, in: expected.documentID)
+        }
+        session.requestMarkdownPreview(fromPane: expected)
+        #expect(session.markdownPreview == nil)
+    }
+
     @Test func paneCoalescesRepeatedRefreshAndReleasesAnOutdatedSnapshot() throws {
         let session = WorkspaceSession(source: "# 初版")
         let id = try #require(session.tabs.selectedID)
@@ -252,6 +296,8 @@ struct WorkspacePreviewPaneTests {
         session.toggleSidePane(.preview)
         #expect(session.showsSidePane(.preview))
         #expect(session.resizeSidePane(.preview, to: 220, workspaceWidth: 900) == false)
+        let revision = try #require(session.markdownPreviewRevision)
+        session.requestMarkdownPreview(fromPane: revision)
         #expect(editor.hasMarkedText())
         #expect(session.markdownPreview == nil)
         editor.unmarkText()

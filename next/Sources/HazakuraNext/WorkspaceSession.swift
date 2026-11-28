@@ -506,6 +506,13 @@ final class WorkspaceSession {
         return selected.id == snapshot.documentID && selected.document.revision == snapshot.revision
     }
 
+    /// The pane's action is tied to the document and revision that offered it.
+    func requestMarkdownPreview(fromPane revision: MarkdownPreviewRevision) {
+        guard !isZenMode, showsSidePane(.preview), paneComparisonReport == nil,
+              markdownPreviewRevision == revision else { return }
+        requestMarkdownPreview()
+    }
+
     func requestMarkdownPreview() {
         guard let snapshot = captureMarkdownPreview() else { return }
         sourceReveal = nil
