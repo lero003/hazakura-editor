@@ -90,6 +90,51 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
+    package enum CreateError: Error, Equatable {
+        case invalidName, alreadyExists, accessDenied
+    }
+
+    /// Introduce only an empty Markdown file at the verified workspace root. The caller
+    /// must supply and hold a fresh explicit picker grant; the catalog holds none.
+    @concurrent
+    package func createEmptyMarkdown(named name: String, in selectedRoot: URL) async throws {
+        try createEmptyMarkdown(named: name, in: selectedRoot, beforeCommit: {})
+    }
+
+    func createEmptyMarkdown(named name: String, in selectedRoot: URL, beforeCommit: () throws -> Void) throws {
+        try Task.checkCancellation()
+        let bytes = name.utf8
+        guard bytes.prefix(Int(NAME_MAX) + 1).count <= NAME_MAX, bytes.first != UInt8(ascii: "."),
+              !bytes.contains(UInt8(ascii: "/")), !bytes.contains(UInt8(ascii: ":")),
+              name.lowercased().hasSuffix(".md"), Self.isSafeDisplayName(name) else { throw CreateError.invalidName }
+        guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
+        try Self.withFolderPath(selectedRoot) { path, _ in
+            try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, _, info in
+                guard ObservedVersion(info) == rootVersion, Self.realVolume(of: fd) == rootVolume else {
+                    throw ScanError.selectionChanged
+                }
+                do {
+                    _ = try SelectedTextCopyWriter.trustedParentInfo(fd)
+                } catch {
+                    throw CreateError.accessDenied
+                }
+                try beforeCommit()
+                try Task.checkCancellation()
+                guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
+                      Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
+                try Task.checkCancellation()
+                // Zero bytes are published all at once by exclusive creation. There is no
+                // staged content or cleanup, and a late cancellation must not imply failure.
+                let created = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
+                guard created >= 0 else {
+                    if errno == EEXIST { throw CreateError.alreadyExists }
+                    throw CreateError.accessDenied
+                }
+                _ = Darwin.close(created)
+            }
+        }
+    }
+
     /// Requires the folder URL from a fresh explicit picker selection. The caller owns that
     /// selection's permission; neither the catalog nor the returned snapshot carries it forward.
     @concurrent

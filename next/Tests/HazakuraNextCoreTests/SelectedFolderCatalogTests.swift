@@ -27,6 +27,117 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func createsOneEmptyMarkdownInTheReselectedWorkspaceRoot() async throws {
+        try await withFixture { root in
+            let existing = root.appending(path: "原稿.md")
+            let bytes = Data([0xEF, 0xBB, 0xBF, 0x0D, 0x0A])
+            try bytes.write(to: existing)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let name = "第1章 #100%.md"
+            try await catalog.createEmptyMarkdown(named: name, in: root)
+            let refreshed = try await catalog.refresh(from: root)
+            let entry = try #require(refreshed.entries.first { $0.name == name })
+            let opened = try await refreshed.readEntry(entry.id, from: root)
+            #expect(opened.originalBytes.isEmpty)
+            #expect(try Data(contentsOf: existing) == bytes)
+            #expect(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)) == ["原稿.md", name])
+        }
+    }
+
+    @Test(arguments: ["../逃げ.md", "sub/leaf.md", "/絶対.md", ".隠し.md", "区切り:名.md", "bad\u{00}leaf.md", "改\n行.md", "逆\u{202E}順.md", "原稿.txt", String(repeating: "a", count: 256) + ".md"])
+    func createEmptyMarkdownRejectsInvalidLeaves(_ name: String) async throws {
+        try await withFixture { root in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            await #expect(throws: SelectedFolderCatalog.CreateError.invalidName) {
+                try await catalog.createEmptyMarkdown(named: name, in: root)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        }
+    }
+
+    @Test func createEmptyMarkdownDoesNotReplaceAnExistingEntryOfAnyKind() async throws {
+        try await withFixture { root in
+            let file = root.appending(path: "既存.md")
+            let link = root.appending(path: "参照.md")
+            let folder = root.appending(path: "フォルダ.md")
+            let bytes = Data("上書きしない".utf8)
+            try bytes.write(to: file)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            for name in ["既存.md", "参照.md", "フォルダ.md"] {
+                await #expect(throws: SelectedFolderCatalog.CreateError.alreadyExists) {
+                    try await catalog.createEmptyMarkdown(named: name, in: root)
+                }
+            }
+            #expect(try Data(contentsOf: file) == bytes)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == file.path)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        }
+    }
+
+    @Test func createEmptyMarkdownRefusesAReplacementAfterOpeningTheSelectedFolder() async throws {
+        try await withFixture { fixture in
+            let root = fixture.appending(path: "原稿", directoryHint: .isDirectory)
+            let moved = fixture.appending(path: "移動済み", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.createEmptyMarkdown(named: "新規.md", in: root, beforeCommit: {
+                    try FileManager.default.moveItem(at: root, to: moved)
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+                })
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+        }
+    }
+
+    @Test func createEmptyMarkdownRequiresTheSameRootNotALinkOrAnExpandedChild() async throws {
+        try await withFixture { fixture in
+            let root = fixture.appending(path: "原稿", directoryHint: .isDirectory)
+            let child = root.appending(path: "章", directoryHint: .isDirectory)
+            let link = fixture.appending(path: "参照", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let row = try #require(catalog.subfolders.first)
+            let expanded = try await catalog.readSubfolder(row.id, from: root)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await catalog.createEmptyMarkdown(named: "新規.md", in: link)
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await expanded.createEmptyMarkdown(named: "新規.md", in: child)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["章"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: child.path).isEmpty)
+        }
+    }
+
+    @Test func createEmptyMarkdownRefusesAGroupWritableRoot() async throws {
+        try await withFixture { root in
+            try FileManager.default.setAttributes([.posixPermissions: 0o770], ofItemAtPath: root.path)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            await #expect(throws: SelectedFolderCatalog.CreateError.accessDenied) {
+                try await catalog.createEmptyMarkdown(named: "新規.md", in: root)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        }
+    }
+
+    @Test func createEmptyMarkdownChecksCancellationAtTheCommitBoundary() async throws {
+        try await withFixture { root in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let task = Task {
+                try catalog.createEmptyMarkdown(named: "新規.md", in: root, beforeCommit: {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                })
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        }
+    }
+
     @Test func refreshAcceptsDirectoryChangesButNotAReplacementAtTheSamePath() async throws {
         try await withFixture { fixture in
             let root = fixture.appending(path: "原稿", directoryHint: .isDirectory)

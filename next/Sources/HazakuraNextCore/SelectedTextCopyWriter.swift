@@ -178,7 +178,8 @@ public enum SelectedTextCopyWriter {
         return fd
     }
 
-    private static func trustedParentInfo(_ fd: Int32) throws -> stat {
+    // Workspace creation also uses this policy before introducing a new file into a folder.
+    static func trustedParentInfo(_ fd: Int32) throws -> stat {
         var info = stat()
         var volume = statfs()
         guard fstat(fd, &info) == 0, fstatfs(fd, &volume) == 0 else { throw WriteError.accessDenied }
