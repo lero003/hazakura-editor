@@ -309,14 +309,20 @@ struct ScratchWorkspaceView: View {
     private func pickFolderCatalog(_ id: UUID) async throws -> SelectedFolderCatalog? {
         guard let presentation = session.folderCatalogPresentation(for: id) else { return nil }
         let panel: NSOpenPanel
-        if case let .sidebarChild(parent, child) = presentation {
+        switch presentation {
+        case let .sidebarChild(parent, child):
             // A listed directory can be a Finder package. Its identity is still
             // checked by readSubfolder after the user explicitly reselects it.
             panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
             panel.title = "親フォルダを選び直す"
             panel.message = "「\(child.name)」の一覧を表示するには、子ではなく親の「\(parent.catalog.folderName)」を選び直してください。"
             panel.prompt = "子フォルダの一覧を表示"
-        } else {
+        case let .sidebarRootRefresh(root):
+            panel = Self.makeFolderPanel()
+            panel.title = "更新するフォルダを選び直す"
+            panel.message = "同じ「\(root.catalog.folderName)」を選ぶと、直下の一覧を更新します。原稿の本文は開きません。"
+            panel.prompt = "一覧を更新"
+        case .sheet, .sidebar:
             panel = Self.makeFolderPanel()
             panel.title = "一覧を確認するフォルダを選ぶ"
             panel.message = "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。"
@@ -328,6 +334,7 @@ struct ScratchWorkspaceView: View {
             switch presentation {
             case .sheet: try await SelectedFolderCatalog.read(from: url)
             case .sidebar: try await SelectedFolderCatalog.read(from: url, includingSubfolders: true)
+            case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
             }
         }

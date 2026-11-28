@@ -27,6 +27,48 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func refreshAcceptsDirectoryChangesButNotAReplacementAtTheSamePath() async throws {
+        try await withFixture { fixture in
+            let root = fixture.appending(path: "原稿", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            let before = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            try Data([0, 255]).write(to: root.appending(path: "新しい候補.md"))
+            let updated = try await before.refresh(from: root)
+            #expect(updated.names == ["新しい候補.md"])
+            #expect(before.names.isEmpty)
+
+            let moved = fixture.appending(path: "元の原稿", directoryHint: .isDirectory)
+            try FileManager.default.moveItem(at: root, to: moved)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await updated.refresh(from: root)
+            }
+        }
+    }
+
+    @Test func refreshCountsExcludedItemsTowardTheSameLimit() async throws {
+        try await withFixture { root in
+            let before = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            for index in 0...SelectedFolderCatalog.entryLimit {
+                try Data().write(to: root.appending(path: ".excluded-\(index)"))
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
+                try await before.refresh(from: root)
+            }
+        }
+    }
+
+    @Test func refreshRechecksTheNewVersionAfterEnumerating() async throws {
+        try await withFixture { root in
+            let before = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            #expect(throws: SelectedFolderCatalog.ScanError.changedWhileScanning) {
+                try before.refresh(from: root, beforePathRevalidation: {
+                    try Data().write(to: root.appending(path: "読み込み中の追加.md"))
+                })
+            }
+        }
+    }
+
     @Test func expandsOneListedSubfolderOnlyAfterParentReselection() async throws {
         try await withFixture { root in
             let parent = root.appending(path: "親", directoryHint: .isDirectory)

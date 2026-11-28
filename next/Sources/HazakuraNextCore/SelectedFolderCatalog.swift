@@ -38,18 +38,48 @@ public struct SelectedFolderCatalog: Sendable {
     // Per-scan test seam. The directory descriptor remains pinned through both revalidation checks.
     static func read(from url: URL, includingSubfolders: Bool = false,
                      beforePathRevalidation: () throws -> Void) throws -> Self {
+        try scanSelection(from: url, includingSubfolders: includingSubfolders, replacing: nil,
+                          beforePathRevalidation: beforePathRevalidation)
+    }
+
+    /// Refresh a workspace root from a fresh selection, allowing its contents to change but not its identity.
+    @concurrent
+    public func refresh(from url: URL) async throws -> Self {
+        try refresh(from: url, beforePathRevalidation: {})
+    }
+
+    func refresh(from url: URL, beforePathRevalidation: () throws -> Void) throws -> Self {
+        try Self.scanSelection(from: url, includingSubfolders: true, replacing: self,
+                               beforePathRevalidation: beforePathRevalidation)
+    }
+
+    private static func scanSelection(from url: URL, includingSubfolders: Bool, replacing previous: Self?,
+                                      beforePathRevalidation: () throws -> Void) throws -> Self {
         try Task.checkCancellation()
         return try withFolderPath(url) { pathname, leaf in
             let folderName = leaf.flatMap { String(validating: $0, as: UTF8.self) }
                 .flatMap { isSafeDisplayName($0) ? $0 : nil } ?? "選択したフォルダ"
-            return try withOpenedFolder(at: pathname, invalid: .invalidLocation) { fd, stream, before in
+            return try withOpenedFolder(at: pathname, invalid: previous == nil ? .invalidLocation : .selectionChanged) {
+                fd, stream, before in
                 let version = ObservedVersion(before)
+                if let previous {
+                    guard version.identifiesSameObject(as: previous.rootVersion),
+                          let volume = previous.rootVolume, realVolume(of: fd) == volume else {
+                        throw ScanError.selectionChanged
+                    }
+                }
                 let catalog = try scan(folderName: folderName, in: fd, stream: stream, version: version,
                                        includingSubfolders: includingSubfolders)
 
                 try Task.checkCancellation()
                 try beforePathRevalidation()
                 try Task.checkCancellation()
+                if let previous {
+                    guard let volume = previous.rootVolume, catalog.rootVolume == volume,
+                          realVolume(at: pathname, relativeTo: AT_FDCWD) == volume else {
+                        throw ScanError.changedWhileScanning
+                    }
+                }
                 let unchanged = folderMatches(version, at: pathname, pinned: fd)
                 try Task.checkCancellation()
                 guard unchanged else { throw ScanError.changedWhileScanning }
@@ -391,6 +421,10 @@ public struct SelectedFolderCatalog: Sendable {
         private let links: nlink_t
         private let owner: uid_t
         private let group: gid_t
+
+        func identifiesSameObject(as other: Self) -> Bool {
+            version.identifiesSameObject(as: other.version)
+        }
 
         init(_ info: stat) {
             version = SelectedTextFile.Version(info)

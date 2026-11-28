@@ -75,6 +75,7 @@ final class WorkspaceSession {
     enum FolderCatalogPresentation {
         case sheet, sidebar
         case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
+        case sidebarRootRefresh(FolderCatalogReport)
     }
 
     private struct FolderCatalogRequest {
@@ -777,8 +778,18 @@ final class WorkspaceSession {
 
     func requestFolderCatalog(in presentation: FolderCatalogPresentation = .sheet) {
         guard canRequestFolderCatalog else { return }
-        if case .sidebarChild = presentation { return } // Child selection must originate in the current report.
-        enqueueFolderCatalog(presentation)
+        switch presentation {
+        case .sheet, .sidebar: enqueueFolderCatalog(presentation)
+        case .sidebarChild, .sidebarRootRefresh: break // These actions must originate in the current report.
+        }
+    }
+
+    @discardableResult
+    func requestSidebarRootRefresh(reportID: UUID) -> Bool {
+        guard canRequestFolderCatalog, !canReturnToSidebarParent,
+              let report = sidebarFolderCatalog, report.id == reportID else { return false }
+        enqueueFolderCatalog(.sidebarRootRefresh(report))
+        return true
     }
 
     @discardableResult
@@ -798,7 +809,13 @@ final class WorkspaceSession {
 
     func folderCatalogPresentation(for id: UUID) -> FolderCatalogPresentation? {
         guard let request = pendingFolderCatalog, request.id == id else { return nil }
-        if case let .sidebarChild(parent, _) = request.presentation, sidebarFolderCatalog?.id != parent.id { return nil }
+        switch request.presentation {
+        case let .sidebarChild(parent, _):
+            guard sidebarFolderCatalog?.id == parent.id else { return nil }
+        case let .sidebarRootRefresh(root):
+            guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
+        case .sheet, .sidebar: break
+        }
         return request.presentation
     }
 
@@ -916,7 +933,7 @@ final class WorkspaceSession {
             let report = FolderCatalogReport(id: id, catalog: snapshot)
             switch request.presentation {
             case .sheet: folderCatalogReport = report
-            case .sidebar: sidebarFolderTrail = [report]
+            case .sidebar, .sidebarRootRefresh: sidebarFolderTrail = [report]
             case .sidebarChild: sidebarFolderTrail.append(report)
             }
         } catch is CancellationError {

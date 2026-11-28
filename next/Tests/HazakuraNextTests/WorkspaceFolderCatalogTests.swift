@@ -77,6 +77,35 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func sidebarRootRefreshReplacesOnlyTheCurrentReportAfterSuccess() async throws {
+        try await withFixture { root, _ in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "初稿")
+            let draft = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の原稿", to: draft)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestFolderCatalog(in: .sidebar)
+            let initial = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(initial) { catalog }
+            let entry = try #require(catalog.entries.first)
+
+            try #require(session.requestSidebarRootRefresh(reportID: initial))
+            let cancelled = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(cancelled) { nil }
+            #expect(session.sidebarFolderCatalog?.id == initial)
+
+            try Data([0]).write(to: root.appending(path: "追加.md"))
+            try #require(session.requestSidebarRootRefresh(reportID: initial))
+            let replacement = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(replacement) { try await catalog.refresh(from: root) }
+            #expect(session.sidebarFolderCatalog?.id == replacement)
+            #expect(session.sidebarFolderCatalog?.catalog.names.contains("追加.md") == true)
+            #expect(!session.prepareSidebarFolderEntry(reportID: initial, entryID: entry.id))
+            #expect(!session.canReturnToSidebarParent && !session.isBusy)
+            #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
+        }
+    }
+
     @Test func sidebarExpandsOneChildAndCanReturnWithoutChangingTheDraft() async throws {
         try await withFixture { parent, _ in
             let child = parent.appending(path: "章.rtfd", directoryHint: .isDirectory)

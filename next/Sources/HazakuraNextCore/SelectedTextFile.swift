@@ -56,6 +56,11 @@ public struct SelectedTextFile: Sendable {
             size = info.st_size
         }
 
+        /// Excludes content and metadata changes while also checking for reuse of an inode.
+        func identifiesSameObject(as other: Self) -> Bool {
+            identity == other.identity && generation == other.generation && birthTime == other.birthTime
+        }
+
         private struct Timestamp: Equatable, Sendable {
             let seconds: time_t
             let nanoseconds: Int
