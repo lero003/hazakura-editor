@@ -76,6 +76,7 @@ final class WorkspaceSession {
         case sheet, sidebar
         case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
         case sidebarRootRefresh(FolderCatalogReport)
+        case sidebarChildRefresh(parent: FolderCatalogReport, child: FolderCatalogReport)
     }
 
     private struct FolderCatalogRequest {
@@ -780,15 +781,18 @@ final class WorkspaceSession {
         guard canRequestFolderCatalog else { return }
         switch presentation {
         case .sheet, .sidebar: enqueueFolderCatalog(presentation)
-        case .sidebarChild, .sidebarRootRefresh: break // These actions must originate in the current report.
+        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh: break // Must originate in the current report.
         }
     }
 
     @discardableResult
-    func requestSidebarRootRefresh(reportID: UUID) -> Bool {
-        guard canRequestFolderCatalog, !canReturnToSidebarParent,
-              let report = sidebarFolderCatalog, report.id == reportID else { return false }
-        enqueueFolderCatalog(.sidebarRootRefresh(report))
+    func requestSidebarRefresh(reportID: UUID) -> Bool {
+        guard canRequestFolderCatalog, let report = sidebarFolderCatalog, report.id == reportID else { return false }
+        if let parent = sidebarFolderTrail.dropLast().last {
+            enqueueFolderCatalog(.sidebarChildRefresh(parent: parent, child: report))
+        } else {
+            enqueueFolderCatalog(.sidebarRootRefresh(report))
+        }
         return true
     }
 
@@ -814,6 +818,9 @@ final class WorkspaceSession {
             guard sidebarFolderCatalog?.id == parent.id else { return nil }
         case let .sidebarRootRefresh(root):
             guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
+        case let .sidebarChildRefresh(parent, child):
+            guard sidebarFolderCatalog?.id == child.id,
+                  sidebarFolderTrail.dropLast().last?.id == parent.id else { return nil }
         case .sheet, .sidebar: break
         }
         return request.presentation
@@ -935,6 +942,12 @@ final class WorkspaceSession {
             case .sheet: folderCatalogReport = report
             case .sidebar, .sidebarRootRefresh: sidebarFolderTrail = [report]
             case .sidebarChild: sidebarFolderTrail.append(report)
+            case let .sidebarChildRefresh(parent, child):
+                guard let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: snapshot) else {
+                    throw SelectedFolderCatalog.ScanError.selectionChanged
+                }
+                let updatedParentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent)
+                sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [updatedParentReport, report])
             }
         } catch is CancellationError {
             // Cancellation has no result or failure notice.

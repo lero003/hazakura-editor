@@ -69,6 +69,66 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func refreshesTheListedChildFromItsParentAndUpdatesTheRowForReopening() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let previous = try await root.readSubfolder(row.id, from: parent)
+            try Data([0, 255]).write(to: child.appending(path: "追加.md"))
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.readSubfolder(row.id, from: parent)
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.refreshSubfolder(previous, from: child)
+            }
+            let directlySelected = try await SelectedFolderCatalog.read(from: child, includingSubfolders: true)
+            #expect(root.updatingSubfolder(previous, with: directlySelected) == nil)
+            let updated = try await root.refreshSubfolder(previous, from: parent)
+            #expect(updated.names == ["追加.md"])
+            let updatedParent = try #require(root.updatingSubfolder(previous, with: updated))
+            let reopened = try await updatedParent.readSubfolder(row.id, from: parent)
+            #expect(reopened.names == updated.names)
+        }
+    }
+
+    @Test func childRefreshDoesNotKeepAFinderHiddenFolderInTheParentList() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let previous = try await root.readSubfolder(row.id, from: parent)
+            let hidden = child.withUnsafeFileSystemRepresentation { path in
+                path.map { chflags($0, UInt32(UF_HIDDEN)) == 0 } ?? false
+            }
+            try #require(hidden)
+            let rescanned = try await root.refresh(from: parent)
+            #expect(rescanned.subfolders.isEmpty)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.refreshSubfolder(previous, from: parent)
+            }
+        }
+    }
+
+    @Test func childRefreshRejectsAnObjectMovedAwayFromItsListedLeaf() async throws {
+        try await withFixture { fixture in
+            let parent = fixture.appending(path: "親", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let previous = try await root.readSubfolder(row.id, from: parent)
+            let moved = fixture.appending(path: "移動済み", directoryHint: .isDirectory)
+            try FileManager.default.moveItem(at: child, to: moved)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.refreshSubfolder(previous, from: parent)
+            }
+        }
+    }
+
     @Test func expandsOneListedSubfolderOnlyAfterParentReselection() async throws {
         try await withFixture { root in
             let parent = root.appending(path: "親", directoryHint: .isDirectory)

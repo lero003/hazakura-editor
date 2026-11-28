@@ -317,6 +317,11 @@ struct ScratchWorkspaceView: View {
             panel.title = "親フォルダを選び直す"
             panel.message = "「\(child.name)」の一覧を表示するには、子ではなく親の「\(parent.catalog.folderName)」を選び直してください。"
             panel.prompt = "子フォルダの一覧を表示"
+        case let .sidebarChildRefresh(parent, child):
+            panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
+            panel.title = "親フォルダを選び直す"
+            panel.message = "「\(child.catalog.folderName)」の一覧を更新するには、親の「\(parent.catalog.folderName)」を選び直してください。本文は開きません。"
+            panel.prompt = "一覧を更新"
         case let .sidebarRootRefresh(root):
             panel = Self.makeFolderPanel()
             panel.title = "更新するフォルダを選び直す"
@@ -335,6 +340,7 @@ struct ScratchWorkspaceView: View {
             case .sheet: try await SelectedFolderCatalog.read(from: url)
             case .sidebar: try await SelectedFolderCatalog.read(from: url, includingSubfolders: true)
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
+            case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
             }
         }

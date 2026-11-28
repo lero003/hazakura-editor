@@ -24,6 +24,8 @@ public struct SelectedFolderCatalog: Sendable {
 
     private let rootVersion: ObservedVersion
     private let rootVolume: RealVolume?
+    // Present only when a pinned parent and its listed leaf were both checked.
+    private let listedLeafID: Data?
 
     public enum ScanError: Error, Equatable {
         case invalidLocation, accessDenied, tooManyEntries, changedWhileScanning
@@ -144,7 +146,38 @@ public struct SelectedFolderCatalog: Sendable {
     func readSubfolder(_ id: Data, from parent: URL, beforePathRevalidation: () throws -> Void) throws -> Self {
         try Task.checkCancellation()
         guard let child = subfolders.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
-        return try Self.withFolderPath(parent) { path, _ in
+        return try scanSubfolder(child, from: parent, allowsNewVersion: false, beforePathRevalidation: beforePathRevalidation)
+    }
+
+    /// Renew the current child through the original listed leaf, never by a path to the child.
+    @concurrent
+    package func refreshSubfolder(_ previous: Self, from parent: URL) async throws -> Self {
+        try Task.checkCancellation()
+        guard let index = subfolderIndex(identifying: previous),
+              subfolders[index].version == previous.rootVersion else { throw ScanError.selectionChanged }
+        return try scanSubfolder(subfolders[index], from: parent, allowsNewVersion: true, beforePathRevalidation: {})
+    }
+
+    /// Advance only the known child row so returning to this parent permits reopening the updated child.
+    package func updatingSubfolder(_ previous: Self, with refreshed: Self) -> Self? {
+        guard let index = subfolderIndex(identifying: previous), subfolders[index].version == previous.rootVersion,
+              refreshed.listedLeafID == previous.listedLeafID, refreshed.rootVolume == previous.rootVolume,
+              refreshed.rootVersion.identifiesSameObject(as: previous.rootVersion) else { return nil }
+        var updated = subfolders
+        let row = updated[index]
+        updated[index] = Subfolder(id: row.id, name: row.name, version: refreshed.rootVersion)
+        return Self(folderName: folderName, entries: entries, subfolders: updated,
+                    rootVersion: rootVersion, rootVolume: rootVolume, listedLeafID: listedLeafID)
+    }
+
+    private func subfolderIndex(identifying child: Self) -> Int? {
+        guard let leafID = child.listedLeafID, let rootVolume, child.rootVolume == rootVolume else { return nil }
+        return subfolders.firstIndex { $0.id == leafID && $0.version.identifiesSameObject(as: child.rootVersion) }
+    }
+
+    private func scanSubfolder(_ child: Subfolder, from parent: URL, allowsNewVersion: Bool,
+                               beforePathRevalidation: () throws -> Void) throws -> Self {
+        try Self.withFolderPath(parent) { path, _ in
             var namedParent = stat()
             guard fstatat(AT_FDCWD, path, &namedParent, AT_SYMLINK_NOFOLLOW_ANY) == 0,
                   ObservedVersion(namedParent) == rootVersion else { throw ScanError.selectionChanged }
@@ -159,25 +192,29 @@ public struct SelectedFolderCatalog: Sendable {
                     guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
                     var named = stat()
                     guard fstatat(parentFD, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
-                          ObservedVersion(named) == child.version,
+                          named.st_flags & UInt32(UF_HIDDEN) == 0,
                           Self.realVolume(at: name, relativeTo: parentFD) == volume else {
                         throw ScanError.selectionChanged
                     }
+                    let namedVersion = ObservedVersion(named)
+                    let isExpectedChild = allowsNewVersion ? child.version.identifiesSameObject(as: namedVersion)
+                                                           : child.version == namedVersion
+                    guard isExpectedChild else { throw ScanError.selectionChanged }
                     return try Self.withOpenedFolder(at: name, relativeTo: parentFD, invalid: .selectionChanged) {
                         childFD, childStream, opened in
-                        guard ObservedVersion(opened) == child.version, Self.realVolume(of: childFD) == volume else {
+                        guard ObservedVersion(opened) == namedVersion, Self.realVolume(of: childFD) == volume else {
                             throw ScanError.selectionChanged
                         }
                         let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
-                                                   version: child.version, includingSubfolders: true)
+                                                   version: namedVersion, includingSubfolders: true, listedLeafID: child.id)
                         try Task.checkCancellation()
                         try beforePathRevalidation()
                         try Task.checkCancellation()
                         guard try Self.hasExactLeaf(child.id, in: parentStream),
-                              Self.folderMatches(child.version, at: name, relativeTo: parentFD, pinned: childFD),
-                              Self.folderMatches(rootVersion, at: path, pinned: parentFD),
                               Self.realVolume(at: name, relativeTo: parentFD) == volume,
-                              Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume else {
+                              Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
+                              Self.folderMatches(namedVersion, at: name, relativeTo: parentFD, pinned: childFD),
+                              Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
                             throw ScanError.selectionChanged
                         }
                         try Task.checkCancellation()
@@ -279,7 +316,7 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     private static func scan(folderName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
-                             version: ObservedVersion, includingSubfolders: Bool) throws -> Self {
+                             version: ObservedVersion, includingSubfolders: Bool, listedLeafID: Data? = nil) throws -> Self {
         var entries: [Entry] = []
         var subfolders: [Subfolder] = []
         let volume = includingSubfolders ? realVolume(of: fd) : nil
@@ -310,7 +347,7 @@ public struct SelectedFolderCatalog: Sendable {
         entries.sort { $0.id.lexicographicallyPrecedes($1.id) }
         subfolders.sort { $0.id.lexicographicallyPrecedes($1.id) }
         return Self(folderName: folderName, entries: entries, subfolders: subfolders,
-                    rootVersion: version, rootVolume: volume)
+                    rootVersion: version, rootVolume: volume, listedLeafID: listedLeafID)
     }
 
     private static func hasExactLeaf(_ id: Data, in stream: UnsafeMutablePointer<DIR>) throws -> Bool {

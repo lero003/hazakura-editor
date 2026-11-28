@@ -89,19 +89,64 @@ struct WorkspaceFolderCatalogTests {
             await session.readFolderCatalog(initial) { catalog }
             let entry = try #require(catalog.entries.first)
 
-            try #require(session.requestSidebarRootRefresh(reportID: initial))
+            try #require(session.requestSidebarRefresh(reportID: initial))
             let cancelled = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(cancelled) { nil }
             #expect(session.sidebarFolderCatalog?.id == initial)
 
             try Data([0]).write(to: root.appending(path: "追加.md"))
-            try #require(session.requestSidebarRootRefresh(reportID: initial))
+            try #require(session.requestSidebarRefresh(reportID: initial))
             let replacement = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(replacement) { try await catalog.refresh(from: root) }
             #expect(session.sidebarFolderCatalog?.id == replacement)
             #expect(session.sidebarFolderCatalog?.catalog.names.contains("追加.md") == true)
             #expect(!session.prepareSidebarFolderEntry(reportID: initial, entryID: entry.id))
             #expect(!session.canReturnToSidebarParent && !session.isBusy)
+            #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
+        }
+    }
+
+    @Test func sidebarChildRefreshKeepsTheTrailAndInvalidatesTheOldActions() async throws {
+        try await withFixture { parent, _ in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let catalog = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(catalog.subfolders.first)
+            let session = WorkspaceSession(source: "原稿")
+            let draft = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存", to: draft)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestFolderCatalog(in: .sidebar)
+            let parentID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(parentID) { catalog }
+            try #require(session.requestSidebarSubfolder(reportID: parentID, childID: row.id))
+            let childID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(childID) { try await catalog.readSubfolder(row.id, from: parent) }
+            let old = try #require(session.sidebarFolderCatalog)
+            try Data().write(to: child.appending(path: "追加.md"))
+
+            #expect(!session.requestSidebarRefresh(reportID: parentID))
+            try #require(session.requestSidebarRefresh(reportID: childID))
+            let cancelledID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(cancelledID) {
+                session.cancelFolderCatalog(cancelledID)
+                return try await catalog.refreshSubfolder(old.catalog, from: parent)
+            }
+            #expect(session.sidebarFolderCatalog?.id == childID)
+
+            try #require(session.requestSidebarRefresh(reportID: childID))
+            let updatedID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(updatedID) { try await catalog.refreshSubfolder(old.catalog, from: parent) }
+            #expect(session.sidebarFolderCatalog?.id == updatedID)
+            #expect(session.sidebarFolderCatalog?.catalog.names == ["追加.md"])
+            #expect(!session.requestSidebarRefresh(reportID: childID))
+            session.returnToSidebarParent(from: updatedID)
+            let updatedParent = try #require(session.sidebarFolderCatalog)
+            #expect(updatedParent.id != parentID)
+            try #require(session.requestSidebarSubfolder(reportID: updatedParent.id, childID: row.id))
+            let reopenID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reopenID) { try await updatedParent.catalog.readSubfolder(row.id, from: parent) }
+            #expect(session.sidebarFolderCatalog?.catalog.names == ["追加.md"])
             #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
         }
     }

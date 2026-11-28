@@ -158,15 +158,15 @@ struct WorkspaceOpenDocumentsPane: View {
                     if let report = session.sidebarFolderCatalog {
                         Divider().padding(.vertical, 4)
                         folderHeader(report)
-                        if !session.canReturnToSidebarParent {
-                            Button {
-                                session.requestSidebarRootRefresh(reportID: report.id)
-                            } label: {
-                                Label("一覧を更新…", systemImage: "arrow.clockwise")
-                            }
-                            .buttonStyle(.plain)
-                            .help("同じフォルダを選び直し、直下の一覧だけを更新する")
+                        Button {
+                            session.requestSidebarRefresh(reportID: report.id)
+                        } label: {
+                            Label("一覧を更新…", systemImage: "arrow.clockwise")
                         }
+                        .buttonStyle(.plain)
+                        .help(session.canReturnToSidebarParent
+                              ? "親フォルダを選び直し、表示中の一覧だけを更新する"
+                              : "同じフォルダを選び直し、直下の一覧だけを更新する")
                         if session.canReturnToSidebarParent {
                             Button {
                                 session.returnToSidebarParent(from: report.id)
