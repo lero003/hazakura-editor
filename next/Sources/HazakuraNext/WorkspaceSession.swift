@@ -177,6 +177,7 @@ final class WorkspaceSession {
     private(set) var isLMode = false
     private(set) var isZenMode = false
     private var hiddenSidePanes: Set<SidePane> = []
+    private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int)] = [:]
     private var sourceReveal: SourceReveal?
@@ -336,7 +337,17 @@ final class WorkspaceSession {
 
     func workspacePaneLayout(width: CGFloat) -> WorkspacePaneLayout {
         WorkspacePaneLayout(width: width, isFocused: isZenMode,
-                            showsDocuments: showsSidePane(.documents), showsPreview: showsSidePane(.preview))
+                            showsDocuments: showsSidePane(.documents), showsPreview: showsSidePane(.preview),
+                            preferredWidths: preferredSidePaneWidths)
+    }
+
+    @discardableResult
+    func resizeSidePane(_ pane: SidePane, to proposed: CGFloat, workspaceWidth: CGFloat) -> Bool {
+        guard canToggleSidePane else { return false }
+        let layout = workspacePaneLayout(width: workspaceWidth)
+        guard let width = layout.resizedWidth(for: pane, proposed: proposed) else { return false }
+        if width != layout.width(for: pane) { preferredSidePaneWidths[pane] = width }
+        return true
     }
 
     enum Appearance: Int, CaseIterable {

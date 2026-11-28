@@ -107,12 +107,14 @@ struct ScratchWorkspaceView: View {
                     HStack(spacing: 0) {
                         if let width = layout.sidebarWidth {
                             WorkspaceOpenDocumentsPane(session: session).frame(width: width)
-                            Divider()
+                            WorkspacePaneDivider(pane: .documents, width: width, workspaceWidth: geometry.size.width,
+                                                 session: session)
                         }
                         // Keep the editor in this slot at every width and in every display mode.
-                        editors.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        editors.frame(width: layout.editorWidth).frame(maxHeight: .infinity)
                         if let width = layout.previewWidth {
-                            Divider()
+                            WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
+                                                 session: session)
                             WorkspaceMarkdownPane(session: session).frame(width: width)
                         }
                     }

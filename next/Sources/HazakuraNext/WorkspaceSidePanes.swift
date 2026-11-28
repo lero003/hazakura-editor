@@ -2,14 +2,131 @@ import HazakuraNextCore
 import SwiftUI
 
 struct WorkspacePaneLayout {
+    static let dividerWidth: CGFloat = 8
+    private static let minimumEditorWidth: CGFloat = 360
+    private static let documentsBounds: ClosedRange<CGFloat> = 144...320
+    private static let previewBounds: ClosedRange<CGFloat> = 220...520
+
     let sidebarWidth: CGFloat?
     let previewWidth: CGFloat?
+    let editorWidth: CGFloat
+    private let documentsMaximum: CGFloat
+    private let previewMaximum: CGFloat
 
-    init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true) {
-        // Keep room for the editor before showing supplemental panes. At the minimum
-        // window width the tab strip and the existing preview sheet are still available.
-        sidebarWidth = !isFocused && showsDocuments && width >= 640 ? min(220, width * 0.23) : nil
-        previewWidth = !isFocused && showsPreview && width >= 800 ? min(360, width * 0.32) : nil
+    init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true,
+         preferredWidths: [WorkspaceSession.SidePane: CGFloat] = [:]) {
+        let width = width.isFinite ? max(0, width) : 0
+        // Hide supplemental panes before reaching their minimum widths. Treat a
+        // temporarily narrow window as a layout constraint, not a preference change.
+        let showsDocuments = !isFocused && showsDocuments && width >= 640
+        let showsPreview = !isFocused && showsPreview && width >= 800
+        let documents = showsDocuments
+            ? Self.clamp(preferredWidths[.documents] ?? min(220, width * 0.23), to: Self.documentsBounds) : 0
+        let preview = showsPreview
+            ? Self.clamp(preferredWidths[.preview] ?? min(360, width * 0.32), to: Self.previewBounds) : 0
+        let documentsMin = showsDocuments ? Self.documentsBounds.lowerBound : 0
+        let previewMin = showsPreview ? Self.previewBounds.lowerBound : 0
+        let dividers = (showsDocuments ? Self.dividerWidth : 0) + (showsPreview ? Self.dividerWidth : 0)
+        let extra = max(0, width - dividers - Self.minimumEditorWidth - documentsMin - previewMin)
+        let documentsCapacity = showsDocuments ? Self.documentsBounds.upperBound - documentsMin : 0
+        let previewCapacity = showsPreview ? Self.previewBounds.upperBound - previewMin : 0
+        // Split the flexible space so dragging one divider cannot move the other
+        // pane's width. Redistribute any share above the other pane's hard cap.
+        documentsMaximum = documentsMin + min(documentsCapacity, max(extra / 2, extra - previewCapacity))
+        previewMaximum = previewMin + min(previewCapacity, max(extra / 2, extra - documentsCapacity))
+        let actualDocuments = min(documents, documentsMaximum)
+        let actualPreview = min(preview, previewMaximum)
+        sidebarWidth = showsDocuments ? actualDocuments : nil
+        previewWidth = showsPreview ? actualPreview : nil
+        editorWidth = width - dividers - actualDocuments - actualPreview
+    }
+
+    func width(for pane: WorkspaceSession.SidePane) -> CGFloat? {
+        pane == .documents ? sidebarWidth : previewWidth
+    }
+
+    /// Adjust just one visible pane, using the room left by the current layout.
+    func resizedWidth(for pane: WorkspaceSession.SidePane, proposed: CGFloat) -> CGFloat? {
+        guard proposed.isFinite, width(for: pane) != nil else { return nil }
+        let bounds = pane == .documents ? Self.documentsBounds : Self.previewBounds
+        let maximum = pane == .documents ? documentsMaximum : previewMaximum
+        return Self.clamp(proposed, to: bounds.lowerBound...maximum)
+    }
+
+    private static func clamp(_ width: CGFloat, to bounds: ClosedRange<CGFloat>) -> CGFloat {
+        min(bounds.upperBound, max(bounds.lowerBound, width))
+    }
+}
+
+struct WorkspacePaneDivider: View {
+    let pane: WorkspaceSession.SidePane
+    let width: CGFloat
+    let workspaceWidth: CGFloat
+    let session: WorkspaceSession
+    @FocusState private var isFocused: Bool
+    @GestureState private var isDragging = false
+    @State private var dragOrigin: DragOrigin?
+
+    private enum DragOrigin {
+        case active(width: CGFloat, workspaceWidth: CGFloat)
+        case refused
+    }
+
+    private var direction: CGFloat { pane == .documents ? 1 : -1 }
+    private var label: String { pane == .documents ? "原稿一覧の幅" : "プレビューの幅" }
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .overlay {
+                Rectangle()
+                    .fill(isFocused ? Color.accentColor : Color(nsColor: .separatorColor))
+                    .frame(width: isFocused ? 3 : 1)
+            }
+            .frame(width: WorkspacePaneLayout.dividerWidth)
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .updating($isDragging) { _, active, _ in active = true }
+                    .onChanged { resizeByDragging($0.translation.width) }
+                    .onEnded { _ in dragOrigin = nil }
+            )
+            .onChange(of: isDragging) { if !isDragging { dragOrigin = nil } }
+            .focusable(interactions: .edit)
+            .focused($isFocused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                let movement: CGFloat = press.key == .leftArrow ? -16 : 16
+                adjustWidth(by: direction * movement)
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue("\(Int(width.rounded())) ポイント")
+            .accessibilityAdjustableAction { adjustment in
+                switch adjustment {
+                case .increment: adjustWidth(by: 16)
+                case .decrement: adjustWidth(by: -16)
+                @unknown default: break
+                }
+            }
+            .help("ドラッグまたは左右キーで\(label)を調整")
+            .disabled(!session.canOfferTabBarActions)
+    }
+
+    private func adjustWidth(by delta: CGFloat) {
+        guard let current = session.workspacePaneLayout(width: workspaceWidth).width(for: pane) else { return }
+        session.resizeSidePane(pane, to: current + delta, workspaceWidth: workspaceWidth)
+    }
+
+    private func resizeByDragging(_ offset: CGFloat) {
+        if dragOrigin == nil { dragOrigin = .active(width: width, workspaceWidth: workspaceWidth) }
+        guard case let .active(start, viewport) = dragOrigin else { return }
+        guard viewport == workspaceWidth,
+              session.resizeSidePane(pane, to: start + direction * offset, workspaceWidth: viewport) else {
+            dragOrigin = .refused
+            return
+        }
     }
 }
 
