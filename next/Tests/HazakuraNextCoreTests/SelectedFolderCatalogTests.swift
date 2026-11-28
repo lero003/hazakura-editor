@@ -27,6 +27,87 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func expandsOneListedSubfolderOnlyAfterParentReselection() async throws {
+        try await withFixture { root in
+            let parent = root.appending(path: "親", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章 #1", directoryHint: .isDirectory)
+            let nested = child.appending(path: "節", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+            try Data("本文".utf8).write(to: child.appending(path: "原稿.md"))
+            try Data().write(to: nested.appending(path: "孫.md"))
+            try FileManager.default.createDirectory(at: parent.appending(path: ".hidden"), withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: parent.appending(path: "外部"), withDestinationURL: root)
+
+            let ordinary = try await SelectedFolderCatalog.read(from: parent)
+            #expect(ordinary.subfolders.isEmpty)
+            let catalog = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            #expect(catalog.names.isEmpty)
+            #expect(catalog.subfolders.map(\.name) == ["章 #1"])
+            let row = try #require(catalog.subfolders.first)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await catalog.readSubfolder(row.id, from: root)
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                try await catalog.readSubfolder(Data("外部".utf8), from: parent)
+            }
+            let expanded = try await catalog.readSubfolder(row.id, from: parent)
+            #expect(expanded.folderName == row.name)
+            #expect(expanded.names == ["原稿.md"])
+            #expect(expanded.subfolders.map(\.name) == ["節"])
+            let file = try #require(expanded.entries.first)
+            let opened = try await expanded.readEntry(file.id, from: child)
+            #expect(opened.source == "本文")
+        }
+    }
+
+    @Test func listingSuppressesDatalessMaterializationAndRestoresTheThreadPolicyOnFailure() async throws {
+        try await withFixture { folder in
+            let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+            let scope = IOPOL_SCOPE_THREAD
+            let initial = getiopolicy_np(type, scope)
+            try #require(initial >= 0)
+            try #require(setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT) == 0)
+            defer { _ = setiopolicy_np(type, scope, initial) }
+
+            #expect(throws: SelectedFolderCatalog.ScanError.changedWhileScanning) {
+                try SelectedFolderCatalog.read(from: folder, beforePathRevalidation: {
+                    #expect(getiopolicy_np(type, scope) == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                    throw SelectedFolderCatalog.ScanError.changedWhileScanning
+                })
+            }
+            #expect(getiopolicy_np(type, scope) == IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT)
+        }
+    }
+
+    @Test func childBudgetCountsHiddenItemsEvenThoughTheParentIsSmall() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            for index in 0...SelectedFolderCatalog.entryLimit {
+                try Data().write(to: child.appending(path: ".excluded-\(index)"))
+            }
+            let catalog = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(catalog.subfolders.first)
+            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
+                try await catalog.readSubfolder(row.id, from: parent)
+            }
+        }
+    }
+
+    @Test func refusesAChildChangedDuringExpansion() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let catalog = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(catalog.subfolders.first)
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.readSubfolder(row.id, from: parent, beforePathRevalidation: {
+                    try Data().write(to: child.appending(path: "追加.md"))
+                })
+            }
+        }
+    }
+
     @Test func doesNotRequireReadableOrTextualBodies() async throws {
         try await withFixture { folder in
             let unreadable = folder.appending(path: "unreadable.md")

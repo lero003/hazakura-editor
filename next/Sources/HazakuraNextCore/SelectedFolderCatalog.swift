@@ -10,12 +10,20 @@ public struct SelectedFolderCatalog: Sendable {
         fileprivate let version: ObservedVersion
     }
 
+    public struct Subfolder: Identifiable, Sendable {
+        public let id: Data
+        public let name: String
+        fileprivate let version: ObservedVersion
+    }
+
     public let folderName: String
     public let entries: [Entry]
+    public let subfolders: [Subfolder]
     public var names: [String] { entries.map(\.name) }
     public static let entryLimit = 512
 
     private let rootVersion: ObservedVersion
+    private let rootVolume: RealVolume?
 
     public enum ScanError: Error, Equatable {
         case invalidLocation, accessDenied, tooManyEntries, changedWhileScanning
@@ -23,21 +31,21 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     @concurrent
-    public static func read(from url: URL) async throws -> Self {
-        try read(from: url, beforePathRevalidation: {})
+    public static func read(from url: URL, includingSubfolders: Bool = false) async throws -> Self {
+        try read(from: url, includingSubfolders: includingSubfolders, beforePathRevalidation: {})
     }
 
     // Per-scan test seam. The directory descriptor remains pinned through both revalidation checks.
-    static func read(from url: URL, beforePathRevalidation: () throws -> Void) throws -> Self {
+    static func read(from url: URL, includingSubfolders: Bool = false,
+                     beforePathRevalidation: () throws -> Void) throws -> Self {
         try Task.checkCancellation()
         return try withFolderPath(url) { pathname, leaf in
             let folderName = leaf.flatMap { String(validating: $0, as: UTF8.self) }
                 .flatMap { isSafeDisplayName($0) ? $0 : nil } ?? "選択したフォルダ"
             return try withOpenedFolder(at: pathname, invalid: .invalidLocation) { fd, stream, before in
                 let version = ObservedVersion(before)
-                var entries = try readEntries(from: stream, in: fd)
-                // Stable byte order; do not collapse canonically equivalent names.
-                entries.sort { $0.id.lexicographicallyPrecedes($1.id) }
+                let catalog = try scan(folderName: folderName, in: fd, stream: stream, version: version,
+                                       includingSubfolders: includingSubfolders)
 
                 try Task.checkCancellation()
                 try beforePathRevalidation()
@@ -45,7 +53,7 @@ public struct SelectedFolderCatalog: Sendable {
                 let unchanged = folderMatches(version, at: pathname, pinned: fd)
                 try Task.checkCancellation()
                 guard unchanged else { throw ScanError.changedWhileScanning }
-                return Self(folderName: folderName, entries: entries, rootVersion: version)
+                return catalog
             }
         }
     }
@@ -90,6 +98,60 @@ public struct SelectedFolderCatalog: Sendable {
                             && fstat(child, &pinnedChild) == 0 && ObservedVersion(pinnedChild) == entry.version
                         try Task.checkCancellation()
                         guard unchanged else { throw ScanError.selectionChanged }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Expand a single listed child from the freshly reselected parent. Neither the parent
+    /// selection nor a path to the child is retained in the returned metadata.
+    @concurrent
+    public func readSubfolder(_ id: Data, from parent: URL) async throws -> Self {
+        try readSubfolder(id, from: parent, beforePathRevalidation: {})
+    }
+
+    func readSubfolder(_ id: Data, from parent: URL, beforePathRevalidation: () throws -> Void) throws -> Self {
+        try Task.checkCancellation()
+        guard let child = subfolders.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
+        return try Self.withFolderPath(parent) { path, _ in
+            var namedParent = stat()
+            guard fstatat(AT_FDCWD, path, &namedParent, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                  ObservedVersion(namedParent) == rootVersion else { throw ScanError.selectionChanged }
+            guard namedParent.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
+            return try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { parentFD, parentStream, parentInfo in
+                guard ObservedVersion(parentInfo) == rootVersion,
+                      let volume = rootVolume, Self.realVolume(of: parentFD) == volume,
+                      try Self.hasExactLeaf(child.id, in: parentStream) else { throw ScanError.selectionChanged }
+                var leaf = child.id
+                leaf.append(0)
+                return try leaf.withUnsafeBytes { raw in
+                    guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
+                    var named = stat()
+                    guard fstatat(parentFD, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                          ObservedVersion(named) == child.version,
+                          Self.realVolume(at: name, relativeTo: parentFD) == volume else {
+                        throw ScanError.selectionChanged
+                    }
+                    return try Self.withOpenedFolder(at: name, relativeTo: parentFD, invalid: .selectionChanged) {
+                        childFD, childStream, opened in
+                        guard ObservedVersion(opened) == child.version, Self.realVolume(of: childFD) == volume else {
+                            throw ScanError.selectionChanged
+                        }
+                        let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
+                                                   version: child.version, includingSubfolders: true)
+                        try Task.checkCancellation()
+                        try beforePathRevalidation()
+                        try Task.checkCancellation()
+                        guard try Self.hasExactLeaf(child.id, in: parentStream),
+                              Self.folderMatches(child.version, at: name, relativeTo: parentFD, pinned: childFD),
+                              Self.folderMatches(rootVersion, at: path, pinned: parentFD),
+                              Self.realVolume(at: name, relativeTo: parentFD) == volume,
+                              Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume else {
+                            throw ScanError.selectionChanged
+                        }
+                        try Task.checkCancellation()
+                        return result
                     }
                 }
             }
@@ -141,16 +203,33 @@ public struct SelectedFolderCatalog: Sendable {
             guard pathBytes.first == UInt8(ascii: "/"), !components.contains(where: isDotEntry) else {
                 throw ScanError.invalidLocation
             }
+            // All descriptor work below is synchronous, so this thread-local scope
+            // cannot cross a suspension. Refuse the operation if we cannot opt out.
+            let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+            let scope = IOPOL_SCOPE_THREAD
+            let previous = getiopolicy_np(type, scope)
+            guard previous >= 0 else { throw ScanError.accessDenied }
+            if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF { return try body(pathname, components.last) }
+            guard setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+                throw ScanError.accessDenied
+            }
+            defer { _ = setiopolicy_np(type, scope, previous) }
             return try body(pathname, components.last)
         }
     }
 
     private static func withOpenedFolder<T>(
-        at pathname: UnsafePointer<CChar>, invalid: ScanError,
+        at pathname: UnsafePointer<CChar>, relativeTo directory: Int32 = AT_FDCWD, invalid: ScanError,
         _ body: (Int32, UnsafeMutablePointer<DIR>, stat) throws -> T
     ) throws -> T {
         try Task.checkCancellation()
-        let fd = Darwin.open(pathname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
+        var named = stat()
+        guard fstatat(directory, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
+            throw lookupError(errno, invalid: invalid)
+        }
+        guard named.st_mode & S_IFMT == S_IFDIR else { throw invalid }
+        guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
+        let fd = openat(directory, pathname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw lookupError(errno, invalid: invalid) }
         var stream: UnsafeMutablePointer<DIR>?
         defer {
@@ -162,29 +241,46 @@ public struct SelectedFolderCatalog: Sendable {
         guard fstat(fd, &before) == 0, fstatfs(fd, &volume) == 0 else { throw ScanError.accessDenied }
         guard before.st_mode & S_IFMT == S_IFDIR,
               volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw invalid }
+        guard before.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
         try Task.checkCancellation()
         guard let opened = fdopendir(fd) else { throw ScanError.accessDenied }
         stream = opened // fdopendir takes ownership only on success.
         return try body(fd, opened, before)
     }
 
-    private static func readEntries(from stream: UnsafeMutablePointer<DIR>, in fd: Int32) throws -> [Entry] {
+    private static func scan(folderName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
+                             version: ObservedVersion, includingSubfolders: Bool) throws -> Self {
         var entries: [Entry] = []
+        var subfolders: [Subfolder] = []
+        let volume = includingSubfolders ? realVolume(of: fd) : nil
         _ = try visitDirectory(stream) { bytes, namePointer in
+            let isTextName = hasTextExtension(bytes)
             guard bytes.first != UInt8(ascii: "."), !bytes.contains(0), !bytes.contains(UInt8(ascii: "/")),
-                  hasTextExtension(bytes), let name = String(validating: bytes, as: UTF8.self),
-                  isSafeDisplayName(name) else { return false }
+                  includingSubfolders || isTextName,
+                  let name = String(validating: bytes, as: UTF8.self), isSafeDisplayName(name) else { return false }
 
             var info = stat()
             // A validated single component has no ancestors to follow relative to this pinned fd.
             guard fstatat(fd, namePointer, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
                 throw lookupError(errno, invalid: .changedWhileScanning)
             }
-            guard info.st_mode & S_IFMT == S_IFREG, info.st_flags & UInt32(UF_HIDDEN) == 0 else { return false }
-            entries.append(Entry(id: Data(bytes), name: name, version: ObservedVersion(info)))
+            guard info.st_flags & UInt32(UF_HIDDEN) == 0 else { return false }
+            switch info.st_mode & S_IFMT {
+            case S_IFREG where isTextName:
+                entries.append(Entry(id: Data(bytes), name: name, version: ObservedVersion(info)))
+            case S_IFDIR where info.st_flags & UInt32(SF_DATALESS) == 0:
+                if let volume, realVolume(at: namePointer, relativeTo: fd) == volume {
+                    subfolders.append(Subfolder(id: Data(bytes), name: name, version: ObservedVersion(info)))
+                }
+            default: break
+            }
             return false
         }
-        return entries
+        // Stable byte order; do not collapse canonically equivalent names.
+        entries.sort { $0.id.lexicographicallyPrecedes($1.id) }
+        subfolders.sort { $0.id.lexicographicallyPrecedes($1.id) }
+        return Self(folderName: folderName, entries: entries, subfolders: subfolders,
+                    rootVersion: version, rootVolume: volume)
     }
 
     private static func hasExactLeaf(_ id: Data, in stream: UnsafeMutablePointer<DIR>) throws -> Bool {
@@ -224,10 +320,35 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    private static func folderMatches(_ version: ObservedVersion, at pathname: UnsafePointer<CChar>, pinned fd: Int32) -> Bool {
+    // The packed reply is a 32-bit byte count followed by Darwin's two-word fsid_t.
+    private struct RealVolume: Equatable, Sendable {
+        var length: UInt32 = 0
+        var firstWord: Int32 = 0
+        var secondWord: Int32 = 0
+    }
+
+    private static func realVolume(of fd: Int32) -> RealVolume? {
+        ".".withCString { realVolume(at: $0, relativeTo: fd) }
+    }
+
+    private static func realVolume(at name: UnsafePointer<CChar>, relativeTo directory: Int32) -> RealVolume? {
+        // On an APFS volume group, stat.st_dev can be shared across firmlinks.
+        var attributes = attrlist()
+        attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attributes.forkattr = attrgroup_t(ATTR_CMNEXT_REALFSID)
+        var volume = RealVolume()
+        let size = MemoryLayout<RealVolume>.size
+        let options = UInt(FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW_ANY)
+        guard getattrlistat(directory, name, &attributes, &volume, size, options) == 0,
+              volume.length == size else { return nil }
+        return volume
+    }
+
+    private static func folderMatches(_ version: ObservedVersion, at pathname: UnsafePointer<CChar>,
+                                      relativeTo directory: Int32 = AT_FDCWD, pinned fd: Int32) -> Bool {
         var named = stat()
         var pinned = stat()
-        return fstatat(AT_FDCWD, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0
+        return fstatat(directory, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0
             && ObservedVersion(named) == version && fstat(fd, &pinned) == 0 && ObservedVersion(pinned) == version
     }
 
