@@ -77,6 +77,88 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func sidebarMarkdownCreationSeparatesCreationFromTheListRefresh(_ exceedsLimit: Bool) async throws {
+        try await withFixture { root, initialCatalog in
+            if exceedsLimit {
+                let existingCount = try FileManager.default.contentsOfDirectory(atPath: root.path).count
+                for index in existingCount..<SelectedFolderCatalog.entryLimit {
+                    try Data().write(to: root.appending(path: ".excluded-\(index)"))
+                }
+            }
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "初稿")
+            let draft = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存", to: draft)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestFolderCatalog(in: .sidebar)
+            let initialID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(initialID) { catalog }
+
+            try #require(session.requestSidebarMarkdownCreation(reportID: initialID, name: "新規.md"))
+            let id = try #require(session.folderCatalogRequest)
+            await session.createSidebarMarkdown(id) { useSelection in await useSelection(root) }
+
+            #expect(try Data(contentsOf: root.appending(path: "新規.md")).isEmpty)
+            #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
+            #expect(session.folderCatalogRequest == nil && !session.isBusy)
+            if exceedsLimit {
+                #expect(session.sidebarFolderCatalog?.id == initialID)
+                #expect(session.fileNotice?.contains("作成しましたが、一覧を更新できませんでした") == true)
+            } else {
+                #expect(session.sidebarFolderCatalog?.id != initialID)
+                #expect(session.sidebarFolderCatalog?.catalog.names.contains("新規.md") == true)
+                #expect(session.fileNotice?.contains("作成しました") == true)
+            }
+            let visibleNames = try #require(session.sidebarFolderCatalog?.catalog.names)
+            #expect(Set(initialCatalog.names).isSubset(of: Set(visibleNames)))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sidebarMarkdownCreationDoesNotWriteAfterCancellationOrComposition(_ composing: Bool) async throws {
+        try await withFixture { root, _ in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "原稿")
+            let draft = try #require(session.tabs.selectedID)
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reportID) { catalog }
+            #expect(session.requestSidebarMarkdownCreation(reportID: UUID(), name: "新規.md") == false)
+            #expect(session.requestSidebarMarkdownCreation(reportID: reportID, name: "../範囲外.md") == false)
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, name: "新規.md"))
+            let id = try #require(session.folderCatalogRequest)
+            await session.createSidebarMarkdown(id) { useSelection in
+                if composing { session.tabs.setComposing(true, in: draft) } else { session.cancelFolderCatalog(id) }
+                await useSelection(root)
+            }
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: "新規.md").path) == false)
+            #expect(session.sidebarFolderCatalog?.id == reportID)
+            #expect(session.fileNotice == nil && !session.isBusy)
+        }
+    }
+
+    @Test func sidebarMarkdownCreationRejectsRepeatedPickerCallbacksAndDoesNotUnlockEarly() async throws {
+        try await withFixture { root, _ in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "原稿")
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reportID) { catalog }
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, name: "新規.md"))
+            let id = try #require(session.folderCatalogRequest)
+            await session.createSidebarMarkdown(id) { useSelection in
+                await useSelection(root)
+                session.cancelFolderCatalog(id)
+                #expect(session.isBusy && session.folderCatalogRequest == id)
+                await useSelection(root)
+            }
+            #expect(session.fileNotice == "「新規.md」を作成しました。")
+            #expect(try Data(contentsOf: root.appending(path: "新規.md")).isEmpty)
+            #expect(!session.isBusy)
+        }
+    }
+
     @Test func sidebarRootRefreshReplacesOnlyTheCurrentReportAfterSuccess() async throws {
         try await withFixture { root, _ in
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)

@@ -101,12 +101,16 @@ public struct SelectedFolderCatalog: Sendable {
         try createEmptyMarkdown(named: name, in: selectedRoot, beforeCommit: {})
     }
 
+    package static func isValidNewMarkdownName(_ name: String) -> Bool {
+        let bytes = name.utf8
+        return bytes.prefix(Int(NAME_MAX) + 1).count <= NAME_MAX && bytes.first != UInt8(ascii: ".") &&
+            !bytes.contains(UInt8(ascii: "/")) && !bytes.contains(UInt8(ascii: ":")) &&
+            name.lowercased().hasSuffix(".md") && isSafeDisplayName(name)
+    }
+
     func createEmptyMarkdown(named name: String, in selectedRoot: URL, beforeCommit: () throws -> Void) throws {
         try Task.checkCancellation()
-        let bytes = name.utf8
-        guard bytes.prefix(Int(NAME_MAX) + 1).count <= NAME_MAX, bytes.first != UInt8(ascii: "."),
-              !bytes.contains(UInt8(ascii: "/")), !bytes.contains(UInt8(ascii: ":")),
-              name.lowercased().hasSuffix(".md"), Self.isSafeDisplayName(name) else { throw CreateError.invalidName }
+        guard Self.isValidNewMarkdownName(name) else { throw CreateError.invalidName }
         guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
         try Self.withFolderPath(selectedRoot) { path, _ in
             try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, _, info in

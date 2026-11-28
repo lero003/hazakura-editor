@@ -174,6 +174,9 @@ struct WorkspaceOpenDocumentsPane: View {
                                 Label("親フォルダに戻る", systemImage: "arrow.up")
                             }
                             .buttonStyle(.plain)
+                        } else {
+                            SidebarMarkdownCreation(session: session, reportID: report.id)
+                                .id(report.id)
                         }
                         if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
                             Text("ここより深い階層を見るには、フォルダを選び直してください。")
@@ -283,6 +286,50 @@ struct WorkspaceOpenDocumentsPane: View {
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityValue(tab.isReadOnly ? "読み取り専用" : "")
         .disabled(selected)
+    }
+}
+
+private struct SidebarMarkdownCreation: View {
+    let session: WorkspaceSession
+    let reportID: UUID
+    @State private var isNaming = false
+    @State private var name = ""
+    @FocusState private var nameIsFocused: Bool
+
+    var body: some View {
+        if isNaming {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("ファイル名（例：原稿.md）", text: $name)
+                    .accessibilityLabel("作成するMarkdownのファイル名")
+                    .focused($nameIsFocused)
+                    .onExitCommand {
+                        guard nameIsFocused, !session.hasNativeMarkedText else { return }
+                        closeNameField()
+                    }
+                Button("作成先を確認…") {
+                    guard session.requestSidebarMarkdownCreation(reportID: reportID, name: name) else { return }
+                    closeNameField()
+                }
+                .disabled(!SelectedFolderCatalog.isValidNewMarkdownName(name))
+                Button("キャンセル", action: closeNameField)
+            }
+            .onAppear { nameIsFocused = true }
+        } else {
+            Button {
+                guard session.canRequestFolderCatalog else { return }
+                isNaming = true
+            } label: {
+                Label("空の原稿を作成…", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(.plain)
+            .help("このフォルダに空のMarkdownファイルを作成する")
+        }
+    }
+
+    private func closeNameField() {
+        nameIsFocused = false
+        name = ""
+        isNaming = false
     }
 }
 
