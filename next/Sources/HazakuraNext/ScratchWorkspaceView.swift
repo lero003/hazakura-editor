@@ -95,13 +95,29 @@ struct ScratchWorkspaceView: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .padding(12)
-            if session.isZenMode {
-                focusedTabBar
-            } else {
-                tabBar
+            GeometryReader { geometry in
+                let layout = WorkspacePaneLayout(width: geometry.size.width, isFocused: session.isZenMode)
+                VStack(spacing: 0) {
+                    if session.isZenMode {
+                        focusedTabBar
+                    } else {
+                        tabBar(showsTabs: layout.sidebarWidth == nil)
+                    }
+                    Divider()
+                    HStack(spacing: 0) {
+                        if let width = layout.sidebarWidth {
+                            WorkspaceOpenDocumentsPane(session: session).frame(width: width)
+                            Divider()
+                        }
+                        // Keep the editor in this slot at every width and in every display mode.
+                        editors.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if let width = layout.previewWidth {
+                            Divider()
+                            WorkspaceMarkdownPane(session: session).frame(width: width)
+                        }
+                    }
+                }
             }
-            Divider()
-            editors
         }
         .frame(minWidth: 450, minHeight: 300)
         .task(id: openID) {
@@ -389,14 +405,18 @@ struct ScratchWorkspaceView: View {
         await write(destination)
     }
 
-    private var tabBar: some View {
+    private func tabBar(showsTabs: Bool) -> some View {
         HStack(spacing: 8) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(session.tabs.tabs) { tab in
-                        tabButton(for: tab)
+            if showsTabs {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(session.tabs.tabs) { tab in
+                            tabButton(for: tab)
+                        }
                     }
                 }
+            } else {
+                Spacer(minLength: 0)
             }
             if session.recovery != nil {
                 Button {

@@ -1,0 +1,87 @@
+import AppKit
+@testable import HazakuraNext
+import Testing
+
+@MainActor
+struct WorkspacePreviewPaneTests {
+    @Test func layoutPrioritizesTheEditorWhenNarrowOrFocused() {
+        let wide = WorkspacePaneLayout(width: 900, isFocused: false)
+        #expect(wide.sidebarWidth != nil && wide.previewWidth != nil)
+        #expect(900 - (wide.sidebarWidth ?? 0) - (wide.previewWidth ?? 0) > 400)
+
+        let narrow = WorkspacePaneLayout(width: 700, isFocused: false)
+        #expect(narrow.sidebarWidth != nil && narrow.previewWidth == nil)
+        let compact = WorkspacePaneLayout(width: 450, isFocused: false)
+        #expect(compact.sidebarWidth == nil && compact.previewWidth == nil)
+        let focused = WorkspacePaneLayout(width: 1_200, isFocused: true)
+        #expect(focused.sidebarWidth == nil && focused.previewWidth == nil)
+    }
+
+    @Test func paneCoalescesRepeatedRefreshAndReleasesAnOutdatedSnapshot() throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let id = try #require(session.tabs.selectedID)
+        var preview = WorkspaceMarkdownPaneState()
+        #expect(preview.outdatedSnapshotID(in: session) == nil)
+
+        preview.refresh(in: session)
+        let first = try #require(preview.currentSnapshot(in: session))
+        preview.refresh(in: session)
+        #expect(preview.snapshot?.id == first.id)
+
+        session.applyCommittedSource("# 次の版", to: id)
+        #expect(preview.currentSnapshot(in: session) == nil)
+        #expect(preview.outdatedSnapshotID(in: session) == first.id)
+        preview.removeOutdatedSnapshot(in: session)
+        #expect(preview.snapshot == nil)
+        #expect(preview.outdatedSnapshotID(in: session) == nil)
+        #expect(preview.needsRefresh)
+        preview.refresh(in: session)
+        #expect(preview.currentSnapshot(in: session)?.source == "# 次の版")
+        #expect(preview.needsRefresh == false)
+    }
+
+    @Test func paneCapturesTheSelectedRevisionWithoutStartingAModalOperation() throws {
+        let source = "# か\u{3099}\r\n本文"
+        let session = WorkspaceSession(source: source)
+        let document = try #require(session.tabs.selectedTab?.document)
+        let checkpoint = session.tabs.recoveryDrafts
+
+        let preview = try #require(session.captureMarkdownPreview())
+        #expect(preview.documentID == document.id)
+        #expect(preview.revision == document.revision)
+        #expect(preview.source.utf8.elementsEqual(source.utf8))
+        #expect(session.isMarkdownPreviewCurrent(preview))
+        #expect(session.markdownPreview == nil)
+        #expect(session.canEditSource && session.canChangeTab)
+        #expect(session.tabs.recoveryDrafts == checkpoint)
+
+        session.applyCommittedSource("# 更新", to: document.id)
+        #expect(session.isMarkdownPreviewCurrent(preview) == false)
+        let updated = try #require(session.captureMarkdownPreview())
+        #expect(updated.source == "# 更新")
+        session.newTab()
+        #expect(session.isMarkdownPreviewCurrent(updated) == false)
+    }
+
+    @Test func paneCaptureRefusesUnannouncedNativeComposition() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let editor = NSTextView(frame: frame)
+        window.contentView = editor
+        try #require(window.makeFirstResponder(editor))
+        let session = WorkspaceSession(source: "原稿")
+        session.window = window
+        editor.setMarkedText("変換", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(editor.hasMarkedText() && !session.tabs.isComposing)
+
+        #expect(session.captureMarkdownPreview() == nil)
+        #expect(editor.hasMarkedText())
+        #expect(session.markdownPreview == nil)
+        editor.unmarkText()
+        #expect(session.captureMarkdownPreview()?.source == "原稿")
+    }
+}

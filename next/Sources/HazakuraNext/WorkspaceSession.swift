@@ -403,15 +403,25 @@ final class WorkspaceSession {
         }
     }
 
-    func requestMarkdownPreview() {
-        guard canPreviewMarkdown, let selected = tabs.selectedTab else { return }
-        sourceReveal = nil
+    func captureMarkdownPreview() -> MarkdownPreviewSnapshot? {
+        guard canPreviewMarkdown, let selected = tabs.selectedTab else { return nil }
         let revision = selected.document.revision
         let position = markdownReadingPositions[selected.id]
-        // Keep the native editor mounted. The sheet is a copy of the selected committed revision.
-        markdownPreview = MarkdownPreviewSnapshot(documentID: selected.id, revision: revision,
-                                                   title: Self.title(for: selected), source: selected.document.source,
-                                                   readingBlockIndex: position?.revision == revision ? position?.blockIndex : nil)
+        return MarkdownPreviewSnapshot(
+            documentID: selected.id, revision: revision, title: Self.title(for: selected), source: selected.document.source,
+            readingBlockIndex: position?.revision == revision ? position?.blockIndex : nil
+        )
+    }
+
+    func isMarkdownPreviewCurrent(_ snapshot: MarkdownPreviewSnapshot) -> Bool {
+        guard let selected = tabs.selectedTab else { return false }
+        return selected.id == snapshot.documentID && selected.document.revision == snapshot.revision
+    }
+
+    func requestMarkdownPreview() {
+        guard let snapshot = captureMarkdownPreview() else { return }
+        sourceReveal = nil
+        markdownPreview = snapshot
     }
 
     func rememberMarkdownReadingPosition(_ blockIndex: Int, previewID: UUID) {
