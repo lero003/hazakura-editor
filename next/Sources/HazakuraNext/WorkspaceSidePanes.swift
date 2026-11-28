@@ -158,8 +158,23 @@ struct WorkspaceOpenDocumentsPane: View {
                     if let report = session.sidebarFolderCatalog {
                         Divider().padding(.vertical, 4)
                         folderHeader(report)
-                        if report.catalog.entries.isEmpty {
-                            Text("直下に原稿の候補がありません。")
+                        if session.canReturnToSidebarParent {
+                            Button {
+                                session.returnToSidebarParent(from: report.id)
+                            } label: {
+                                Label("親フォルダに戻る", systemImage: "arrow.up")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
+                            Text("ここより深い階層を見るには、フォルダを選び直してください。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(report.catalog.subfolders) { child in
+                            subfolderButton(child, reportID: report.id)
+                        }
+                        if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
+                            Text("直下に原稿や子フォルダの候補がありません。")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         ForEach(report.catalog.entries) { entry in
@@ -194,6 +209,26 @@ struct WorkspaceOpenDocumentsPane: View {
             .buttonStyle(.borderless)
             .help("フォルダの一覧を閉じる（原稿は閉じません）")
         }
+    }
+
+    private func subfolderButton(_ child: SelectedFolderCatalog.Subfolder, reportID: UUID) -> some View {
+        Button {
+            session.requestSidebarSubfolder(reportID: reportID, childID: child.id)
+        } label: {
+            Label {
+                Text(verbatim: child.name).lineLimit(1).truncationMode(.middle)
+            } icon: {
+                Image(systemName: "folder").accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(child.name)
+        .accessibilityHint("一覧を表示するには、続けて親フォルダを選び直します。")
+        .disabled(session.sidebarFolderDepthLimitReached)
     }
 
     private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID) -> some View {

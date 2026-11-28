@@ -69,7 +69,10 @@ final class WorkspaceSession {
         let comparison: OriginalFileComparison
     }
 
-    enum FolderCatalogPresentation { case sheet, sidebar }
+    enum FolderCatalogPresentation {
+        case sheet, sidebar
+        case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
+    }
 
     private struct FolderCatalogRequest {
         let id = UUID()
@@ -85,6 +88,7 @@ final class WorkspaceSession {
         let id = UUID()
         let catalog: SelectedFolderCatalog
         let entry: SelectedFolderCatalog.Entry
+        let isFromSidebar: Bool
         fileprivate(set) var hasStarted = false
     }
 
@@ -167,7 +171,11 @@ final class WorkspaceSession {
     private var pendingFolderCatalog: FolderCatalogRequest?
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
-    private(set) var sidebarFolderCatalog: FolderCatalogReport?
+    private var sidebarFolderTrail: [FolderCatalogReport] = []
+    static let sidebarFolderDepthLimit = 8
+    var sidebarFolderCatalog: FolderCatalogReport? { sidebarFolderTrail.last }
+    var canReturnToSidebarParent: Bool { sidebarFolderTrail.count > 1 }
+    var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
     private(set) var folderCatalogReport: FolderCatalogReport?
     private(set) var folderEntryOpening: FolderEntryOpening?
@@ -713,9 +721,29 @@ final class WorkspaceSession {
 
     func requestFolderCatalog(in presentation: FolderCatalogPresentation = .sheet) {
         guard canRequestFolderCatalog else { return }
+        if case .sidebarChild = presentation { return } // Child selection must originate in the current report.
+        enqueueFolderCatalog(presentation)
+    }
+
+    @discardableResult
+    func requestSidebarSubfolder(reportID: UUID, childID: Data) -> Bool {
+        guard canRequestFolderCatalog, !sidebarFolderDepthLimitReached,
+              let parent = sidebarFolderCatalog, parent.id == reportID,
+              let child = parent.catalog.subfolders.first(where: { $0.id == childID }) else { return false }
+        enqueueFolderCatalog(.sidebarChild(parent: parent, child: child))
+        return true
+    }
+
+    private func enqueueFolderCatalog(_ presentation: FolderCatalogPresentation) {
         fileNotice = nil
         exitNotice = nil
         pendingFolderCatalog = FolderCatalogRequest(presentation: presentation)
+    }
+
+    func folderCatalogPresentation(for id: UUID) -> FolderCatalogPresentation? {
+        guard let request = pendingFolderCatalog, request.id == id else { return nil }
+        if case let .sidebarChild(parent, _) = request.presentation, sidebarFolderCatalog?.id != parent.id { return nil }
+        return request.presentation
     }
 
     func cancelFolderCatalog(_ id: UUID) {
@@ -728,22 +756,30 @@ final class WorkspaceSession {
         folderCatalogReport = nil
     }
 
+    func returnToSidebarParent(from id: UUID) {
+        guard canRequestFolderCatalog, canReturnToSidebarParent, sidebarFolderCatalog?.id == id else { return }
+        sidebarFolderTrail.removeLast()
+        fileNotice = nil
+    }
+
     func dismissSidebarFolderCatalog(_ id: UUID) {
         guard canRequestFolderCatalog, sidebarFolderCatalog?.id == id else { return }
-        sidebarFolderCatalog = nil
+        sidebarFolderTrail = []
     }
 
     func clearFolderCatalog() {
         pendingFolderCatalog = nil
         folderCatalogReport = nil
-        sidebarFolderCatalog = nil
+        sidebarFolderTrail = []
         folderEntryOpening = nil
     }
 
     /// Stage exactly one row. A second action on the parent window starts a fresh folder selection.
     @discardableResult
     func prepareFolderEntry(reportID: UUID, entryID: Data) -> Bool {
-        guard stageFolderEntry(in: folderCatalogReport, reportID: reportID, entryID: entryID) else { return false }
+        guard stageFolderEntry(in: folderCatalogReport, reportID: reportID, entryID: entryID, isFromSidebar: false) else {
+            return false
+        }
         folderCatalogReport = nil
         return true
     }
@@ -751,17 +787,20 @@ final class WorkspaceSession {
     @discardableResult
     func prepareSidebarFolderEntry(reportID: UUID, entryID: Data) -> Bool {
         guard canRequestFolderCatalog,
-              stageFolderEntry(in: sidebarFolderCatalog, reportID: reportID, entryID: entryID) else { return false }
+              stageFolderEntry(in: sidebarFolderCatalog, reportID: reportID, entryID: entryID, isFromSidebar: true) else {
+            return false
+        }
         fileNotice = nil
         exitNotice = nil
         return true
     }
 
-    private func stageFolderEntry(in report: FolderCatalogReport?, reportID: UUID, entryID: Data) -> Bool {
+    private func stageFolderEntry(in report: FolderCatalogReport?, reportID: UUID, entryID: Data,
+                                  isFromSidebar: Bool) -> Bool {
         guard let report, report.id == reportID,
               folderEntryOpening == nil, activeFolderReadID == nil, canOpenFolderEntry,
               let entry = report.catalog.entries.first(where: { $0.id == entryID }) else { return false }
-        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry)
+        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry, isFromSidebar: isFromSidebar)
         return true
     }
 
@@ -814,19 +853,20 @@ final class WorkspaceSession {
             activeFolderReadID = nil
             cancelFolderCatalog(id)
         }
-        guard !Task.isCancelled, folderInputIsCommitted else { return }
+        guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
         do {
-            guard let snapshot = try await read(), !Task.isCancelled, folderCatalogRequest == id,
-                  folderInputIsCommitted else { return }
+            guard let snapshot = try await read(), !Task.isCancelled, folderInputIsCommitted,
+                  folderCatalogPresentation(for: id) != nil else { return }
             let report = FolderCatalogReport(id: id, catalog: snapshot)
             switch request.presentation {
             case .sheet: folderCatalogReport = report
-            case .sidebar: sidebarFolderCatalog = report
+            case .sidebar: sidebarFolderTrail = [report]
+            case .sidebarChild: sidebarFolderTrail.append(report)
             }
         } catch is CancellationError {
             // Cancellation has no result or failure notice.
         } catch {
-            guard !Task.isCancelled, folderCatalogRequest == id, folderInputIsCommitted else { return }
+            guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
             let reason: String = switch error as? SelectedFolderCatalog.ScanError {
             case .tooManyEntries: "直下に\(SelectedFolderCatalog.entryLimit)件以下の項目があるフォルダを選んでください。"
             case .changedWhileScanning, .selectionChanged, .entryNotListed: "一覧の取得中にフォルダが変わりました。選び直してください。"

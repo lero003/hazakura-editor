@@ -306,19 +306,34 @@ struct ScratchWorkspaceView: View {
     }
 
     private func pickFolderCatalog(_ id: UUID) async throws -> SelectedFolderCatalog? {
-        let panel = folderPanel()
-        panel.title = "一覧を確認するフォルダを選ぶ"
-        panel.message = "フォルダ直下のMarkdown・テキストの候補名だけを確認します。本文は開きません。"
-        panel.prompt = "一覧を確認"
+        guard let presentation = session.folderCatalogPresentation(for: id) else { return nil }
+        let panel: NSOpenPanel
+        if case let .sidebarChild(parent, child) = presentation {
+            // A listed directory can be a Finder package. Its identity is still
+            // checked by readSubfolder after the user explicitly reselects it.
+            panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
+            panel.title = "親フォルダを選び直す"
+            panel.message = "「\(child.name)」の一覧を表示するには、子ではなく親の「\(parent.catalog.folderName)」を選び直してください。"
+            panel.prompt = "子フォルダの一覧を表示"
+        } else {
+            panel = Self.makeFolderPanel()
+            panel.title = "一覧を確認するフォルダを選ぶ"
+            panel.message = "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。"
+            panel.prompt = "一覧を確認"
+        }
         return try await withChosenOpenURL(panel, isCurrent: {
-            session.folderCatalogRequest == id && session.folderInputIsCommitted
+            session.folderCatalogPresentation(for: id) != nil && session.folderInputIsCommitted
         }) { url in
-            try await SelectedFolderCatalog.read(from: url)
+            switch presentation {
+            case .sheet: try await SelectedFolderCatalog.read(from: url)
+            case .sidebar: try await SelectedFolderCatalog.read(from: url, includingSubfolders: true)
+            case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
+            }
         }
     }
 
     private func pickFolderForEntry(_ opening: WorkspaceSession.FolderEntryOpening) async throws -> SelectedTextFile? {
-        let panel = folderPanel()
+        let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: opening.isFromSidebar)
         panel.title = "一覧を取得したフォルダを選び直す"
         panel.message = "選んだ「\(opening.entry.name)」だけを読み取り専用で開きます。先ほどと同じフォルダを選んでください。"
         panel.prompt = "原稿を開く"
@@ -329,12 +344,12 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func folderPanel() -> NSOpenPanel {
+    static func makeFolderPanel(treatsPackagesAsDirectories: Bool = false) -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = false
         panel.canCreateDirectories = false
-        panel.treatsFilePackagesAsDirectories = false
+        panel.treatsFilePackagesAsDirectories = treatsPackagesAsDirectories
         panel.canDownloadUbiquitousContents = false
         panel.canResolveUbiquitousConflicts = false
         // Changing package treatment can update both selection flags in recent macOS versions.
