@@ -1,5 +1,6 @@
 import AppKit
 @testable import HazakuraNext
+import HazakuraNextCore
 import Testing
 
 @MainActor
@@ -137,6 +138,66 @@ struct WorkspacePreviewPaneTests {
         #expect(preview.needsRefresh == false)
     }
 
+    @Test func livePreviewSkipsOldRevisionsBeforeRenderingAndUsesTheLatestCommittedSource() async throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let document = try #require(session.tabs.selectedID)
+        let first = try #require(session.markdownPreviewRevision)
+        let skipped = await WorkspaceLiveMarkdownPreview.load(for: first, in: session, wait: {
+            session.applyCommittedSource("# 次の版", to: document)
+        }, render: { _ in
+            Issue.record("A superseded revision must not reach the renderer.")
+            return .rendered([])
+        })
+        #expect(skipped == nil)
+        let latest = try #require(session.markdownPreviewRevision)
+        let drafts = session.tabs.recoveryDrafts
+        let output = await WorkspaceLiveMarkdownPreview.load(for: latest, in: session, wait: {}, render: { source in
+            #expect(source == "# 次の版")
+            return try await MarkdownPreview.render(source)
+        })
+        let rendered = try #require(output?.result)
+        let expected = try await MarkdownPreview.render("# 次の版")
+        #expect(rendered == expected)
+        #expect(session.tabs.recoveryDrafts == drafts && session.markdownPreview == nil && session.canEditSource)
+    }
+
+    @Test(arguments: [true, false])
+    func livePreviewDropsAResultAfterPaneHidingOrTabChange(hide: Bool) async throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let first = try #require(session.markdownPreviewRevision)
+        let output = await WorkspaceLiveMarkdownPreview.load(for: first, in: session, wait: {}, render: { _ in
+            if hide { session.toggleSidePane(.preview) } else { session.newTab() }
+            return .rendered([])
+        })
+        #expect(output == nil)
+    }
+
+    @Test func livePreviewCancellationBeforeRenderingLeavesNothingToShow() async throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let revision = try #require(session.markdownPreviewRevision)
+        let output = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {
+            throw CancellationError()
+        }, render: { _ in
+            Issue.record("A cancelled delay must not reach the renderer.")
+            return .rendered([])
+        })
+        #expect(output == nil)
+    }
+
+    @Test func livePreviewDropsAResultFromARendererThatReturnsAfterTaskCancellation() async throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let revision = try #require(session.markdownPreviewRevision)
+        let task = Task { @MainActor in
+            await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {}, render: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .rendered([])
+            })
+        }
+        let output = await task.value
+        #expect(task.isCancelled)
+        #expect(output == nil)
+    }
+
     @Test func paneCapturesTheSelectedRevisionWithoutStartingAModalOperation() throws {
         let source = "# か\u{3099}\r\n本文"
         let session = WorkspaceSession(source: source)
@@ -160,19 +221,30 @@ struct WorkspacePreviewPaneTests {
         #expect(session.isMarkdownPreviewCurrent(updated) == false)
     }
 
-    @Test func paneCaptureRefusesUnannouncedNativeComposition() throws {
-        _ = NSApplication.shared
-        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+    @Test(arguments: [true, false])
+    func livePreviewChecksUnannouncedNativeCompositionBeforeAndAfterRendering(beforeRender: Bool) async throws {
+        let session = WorkspaceSession(source: "# 確定済み")
+        let (window, editor) = try attachNativeEditor(to: session)
         defer { window.close() }
-        let editor = NSTextView(frame: frame)
-        window.contentView = editor
-        try #require(window.makeFirstResponder(editor))
+        let revision = try #require(session.markdownPreviewRevision)
+        let output = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {
+            if beforeRender { markText(in: editor) }
+        }, render: { source in
+            #expect(!beforeRender)
+            #expect(source == "# 確定済み")
+            markText(in: editor)
+            return .rendered([])
+        })
+        #expect(output == nil)
+        #expect(editor.hasMarkedText() && !session.tabs.isComposing)
+        #expect(session.tabs.selectedTab?.document.source == "# 確定済み")
+    }
+
+    @Test func paneCaptureRefusesUnannouncedNativeComposition() throws {
         let session = WorkspaceSession(source: "原稿")
-        session.window = window
-        editor.setMarkedText("変換", selectedRange: NSRange(location: 2, length: 0),
-                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        let (window, editor) = try attachNativeEditor(to: session)
+        defer { window.close() }
+        markText(in: editor)
         try #require(editor.hasMarkedText() && !session.tabs.isComposing)
 
         #expect(session.captureMarkdownPreview() == nil)
@@ -185,5 +257,24 @@ struct WorkspacePreviewPaneTests {
         editor.unmarkText()
         #expect(session.captureMarkdownPreview()?.source == "原稿")
         #expect(session.canToggleSidePane)
+    }
+
+    private func attachNativeEditor(to session: WorkspaceSession) throws -> (NSWindow, NSTextView) {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let editor = NSTextView(frame: frame)
+        window.contentView = editor
+        let focused = window.makeFirstResponder(editor)
+        if !focused { window.close() }
+        try #require(focused)
+        session.window = window
+        return (window, editor)
+    }
+
+    private func markText(in editor: NSTextView) {
+        editor.setMarkedText("変換", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 }

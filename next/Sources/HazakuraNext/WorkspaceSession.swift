@@ -105,6 +105,11 @@ final class WorkspaceSession {
         let choices: [Choice]
     }
 
+    struct MarkdownPreviewRevision: Hashable {
+        let documentID: UUID
+        let revision: UInt64
+    }
+
     struct MarkdownPreviewSnapshot: Identifiable {
         let id = UUID()
         let documentID: UUID
@@ -466,8 +471,28 @@ final class WorkspaceSession {
         }
     }
 
+    var markdownPreviewRevision: MarkdownPreviewRevision? {
+        guard let selected = tabs.selectedTab else { return nil }
+        return MarkdownPreviewRevision(documentID: selected.id, revision: selected.document.revision)
+    }
+
+    func canRenderLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> Bool {
+        canOfferTabBarActions && !hasNativeMarkedText && !isZenMode && showsSidePane(.preview) &&
+            paneComparisonReport == nil && markdownPreviewRevision == revision
+    }
+
+    func captureLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> MarkdownPreviewSnapshot? {
+        guard canRenderLiveMarkdownPreview(for: revision) else { return nil }
+        return captureSelectedMarkdownPreview()
+    }
+
     func captureMarkdownPreview() -> MarkdownPreviewSnapshot? {
-        guard canPreviewMarkdown, let selected = tabs.selectedTab else { return nil }
+        guard canPreviewMarkdown else { return nil }
+        return captureSelectedMarkdownPreview()
+    }
+
+    private func captureSelectedMarkdownPreview() -> MarkdownPreviewSnapshot? {
+        guard let selected = tabs.selectedTab else { return nil }
         let revision = selected.document.revision
         let position = markdownReadingPositions[selected.id]
         return MarkdownPreviewSnapshot(

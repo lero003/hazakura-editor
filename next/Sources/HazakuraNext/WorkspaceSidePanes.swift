@@ -307,6 +307,7 @@ struct WorkspaceMarkdownPaneState {
 struct WorkspaceMarkdownPane: View {
     let session: WorkspaceSession
     @State private var state = WorkspaceMarkdownPaneState()
+    @State private var followsEdits = false
 
     var body: some View {
         Group {
@@ -332,15 +333,30 @@ struct WorkspaceMarkdownPane: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                Button("更新") { state.refresh(in: session) }
-                    .accessibilityLabel("右のMarkdownプレビューを更新")
-                    .disabled(current != nil || !session.canOfferTabBarActions || session.tabs.selectedID == nil)
+                if !followsEdits {
+                    Button("更新") { state.refresh(in: session) }
+                        .accessibilityLabel("右のMarkdownプレビューを更新")
+                        .disabled(current != nil || !session.canOfferTabBarActions || session.tabs.selectedID == nil)
+                }
             }
+            Toggle("編集に追随", isOn: Binding(get: { followsEdits }, set: { enabled in
+                guard session.canOfferTabBarActions, !session.hasNativeMarkedText else { return }
+                state = WorkspaceMarkdownPaneState()
+                followsEdits = enabled
+            }))
+            .disabled(!session.canOfferTabBarActions)
+            .help("入力が確定し、編集が落ち着いてからプレビューを更新する")
             Button("原本の版を比較…") { session.requestOriginalComparison(in: .pane) }
                 .disabled(!session.canOfferOriginalComparison)
                 .help("原本を選び直し、このペインに行差分を表示する")
             Divider()
-            if let snapshot = current {
+            if followsEdits, let revision = session.markdownPreviewRevision {
+                WorkspaceLiveMarkdownPane(revision: revision, session: session)
+                    .id(revision)
+            } else if followsEdits {
+                Text("表示する原稿がありません。")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if let snapshot = current {
                 Text(verbatim: snapshot.title).font(.callout).lineLimit(1)
                 WorkspaceMarkdownPaneBody(snapshot: snapshot, session: session)
                     .id(snapshot.id)
@@ -407,6 +423,69 @@ private struct WorkspaceOriginalComparisonPane: View {
     }
 }
 
+@MainActor
+struct WorkspaceLiveMarkdownPreview {
+    let title: String
+    let result: MarkdownPreview.Result
+
+    static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
+        await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) }, render: { source in
+            try await MarkdownPreview.render(source)
+        })
+    }
+
+    static func load(
+        for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession,
+        wait: @MainActor () async throws -> Void,
+        render: @MainActor (String) async throws -> MarkdownPreview.Result
+    ) async -> Self? {
+        guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
+        let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
+        do {
+            try await wait()
+            guard !Task.isCancelled, let captured = session.captureLiveMarkdownPreview(for: revision) else { return nil }
+            snapshot = captured
+        } catch {
+            return nil
+        }
+        let result: MarkdownPreview.Result
+        do {
+            result = try await render(snapshot.source)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            result = .unavailable(.parseFailed)
+        }
+        guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
+        return Self(title: snapshot.title, result: result)
+    }
+}
+
+private struct WorkspaceLiveMarkdownPane: View {
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    @State private var output: WorkspaceLiveMarkdownPreview?
+
+    var body: some View {
+        let mayRender = session.canOfferTabBarActions
+        VStack(alignment: .leading, spacing: 8) {
+            if let output, session.markdownPreviewRevision == revision {
+                Text(verbatim: output.title).font(.callout).lineLimit(1)
+                WorkspaceMarkdownResultView(result: output.result)
+            } else {
+                Text("確定した原稿のプレビューを待っています…")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: mayRender, priority: .userInitiated) {
+            guard mayRender, output == nil,
+                  let rendered = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session),
+                  !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return }
+            output = rendered
+        }
+    }
+}
+
 private struct WorkspaceMarkdownPaneBody: View {
     let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
     let session: WorkspaceSession
@@ -414,27 +493,10 @@ private struct WorkspaceMarkdownPaneBody: View {
 
     var body: some View {
         Group {
-            switch result {
-            case nil:
+            if let result {
+                WorkspaceMarkdownResultView(result: result)
+            } else {
                 ProgressView("プレビューを作成しています…")
-            case .rendered(let blocks) where blocks.isEmpty:
-                Text("表示する本文がありません。").foregroundStyle(.secondary)
-            case .rendered(let blocks):
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(blocks.indices, id: \.self) { index in
-                            MarkdownPreviewBlockView(block: blocks[index])
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                }
-            case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
-                Text("原稿がプレビューの上限を超えています。原文は編集ペインで確認できます。")
-                    .foregroundStyle(.secondary)
-            case .unavailable(.parseFailed):
-                Text("Markdownを読み取れませんでした。原文は編集ペインで確認できます。")
-                    .foregroundStyle(.secondary)
             }
         }
         .task(priority: .userInitiated) {
@@ -448,6 +510,33 @@ private struct WorkspaceMarkdownPaneBody: View {
                 guard !Task.isCancelled, session.isMarkdownPreviewCurrent(snapshot) else { return }
                 result = .unavailable(.parseFailed)
             }
+        }
+    }
+}
+
+private struct WorkspaceMarkdownResultView: View {
+    let result: MarkdownPreview.Result
+
+    var body: some View {
+        switch result {
+        case .rendered(let blocks) where blocks.isEmpty:
+            Text("表示する本文がありません。").foregroundStyle(.secondary)
+        case .rendered(let blocks):
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(blocks.indices, id: \.self) { index in
+                        MarkdownPreviewBlockView(block: blocks[index])
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            }
+        case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
+            Text("原稿がプレビューの上限を超えています。原文は編集ペインで確認できます。")
+                .foregroundStyle(.secondary)
+        case .unavailable(.parseFailed):
+            Text("Markdownを読み取れませんでした。原文は編集ペインで確認できます。")
+                .foregroundStyle(.secondary)
         }
     }
 }
