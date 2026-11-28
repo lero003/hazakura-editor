@@ -309,8 +309,24 @@ struct WorkspaceMarkdownPane: View {
     @State private var state = WorkspaceMarkdownPaneState()
 
     var body: some View {
+        Group {
+            if let report = session.paneComparisonReport {
+                WorkspaceOriginalComparisonPane(report: report, session: session)
+                    .id(report.id)
+            } else {
+                preview
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("右ペイン")
+    }
+
+    private var preview: some View {
         let current = state.currentSnapshot(in: session)
-        VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("プレビュー")
                     .font(.headline)
@@ -320,6 +336,9 @@ struct WorkspaceMarkdownPane: View {
                     .accessibilityLabel("右のMarkdownプレビューを更新")
                     .disabled(current != nil || !session.canOfferTabBarActions || session.tabs.selectedID == nil)
             }
+            Button("原本の版を比較…") { session.requestOriginalComparison(in: .pane) }
+                .disabled(!session.canOfferOriginalComparison)
+                .help("原本を選び直し、このペインに行差分を表示する")
             Divider()
             if let snapshot = current {
                 Text(verbatim: snapshot.title).font(.callout).lineLimit(1)
@@ -333,11 +352,58 @@ struct WorkspaceMarkdownPane: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("右のMarkdownプレビュー")
+        .accessibilityLabel("Markdownプレビュー")
+    }
+}
+
+private struct WorkspaceOriginalComparisonPane: View {
+    let report: WorkspaceSession.ComparisonReport
+    let session: WorkspaceSession
+    @State private var mode: Mode = .lines
+
+    private enum Mode: Hashable { case lines, summary }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("原本との比較").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                Button {
+                    session.dismissPaneComparison(report.id)
+                } label: {
+                    Label("比較を閉じる", systemImage: "xmark").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("比較を閉じてMarkdownプレビューに戻る")
+                .disabled(!session.canOfferTabBarActions)
+            }
+            Text("比較時点の読み取り専用表示")
+                .font(.caption).foregroundStyle(.secondary)
+            if report.comparison.diskStatus == .differentIdentity {
+                Label {
+                    Text("選んだファイルは原本と識別情報が異なります。")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).accessibilityHidden(true)
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Picker("比較の表示方法", selection: $mode) {
+                Text("行の差分").tag(Mode.lines)
+                Text("バイト比較").tag(Mode.summary)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Divider()
+            switch mode {
+            case .lines:
+                ComparisonLineDiffPane(comparison: report.comparison, compact: true)
+            case .summary:
+                ScrollView { OriginalComparisonSummary(comparison: report.comparison) }
+            }
+        }
     }
 }
 

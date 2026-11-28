@@ -174,6 +174,7 @@ struct ScratchWorkspaceView: View {
             session.clearFolderCatalog()
             if let id = session.comparisonRequestID { session.cancelOriginalComparison(id) }
             if let id = session.comparisonReport?.id { session.dismissOriginalComparison(id) }
+            if let id = session.paneComparisonReport?.id { session.dismissPaneComparison(id) }
             if let id = session.markdownPreview?.id { session.dismissMarkdownPreview(id) }
             session.cancelSourceNavigation()
             if let id = session.bookPreviewRequest?.id { session.dismissBookPreview(id) }

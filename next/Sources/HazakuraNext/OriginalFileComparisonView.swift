@@ -20,7 +20,7 @@ struct OriginalFileComparisonView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            summary
+            OriginalComparisonSummary(comparison: comparison)
             Divider()
             Picker("比較の表示方法", selection: $mode) {
                 Text("版ごとに読む").tag(Mode.versions)
@@ -54,8 +54,12 @@ struct OriginalFileComparisonView: View {
         .padding(20)
         .frame(width: 620, height: 500)
     }
+}
 
-    private var summary: some View {
+struct OriginalComparisonSummary: View {
+    let comparison: OriginalFileComparison
+
+    var body: some View {
         let before = comparison.baseline.format.encoding
         let selected = comparison.disk.format.encoding
         return VStack(alignment: .leading, spacing: 4) {
@@ -115,10 +119,18 @@ enum ComparisonLineDiffPair: Hashable, CaseIterable {
     }
 }
 
-private struct ComparisonLineDiffPane: View {
+struct ComparisonLineDiffPane: View {
     let comparison: OriginalFileComparison
-    @State private var pair: ComparisonLineDiffPair = .baselineToDraft
+    let compact: Bool
+    @State private var pair: ComparisonLineDiffPair
     @State private var completed: (pair: ComparisonLineDiffPair, result: LineDiff.Result)?
+
+    init(comparison: OriginalFileComparison, compact: Bool = false) {
+        self.comparison = comparison
+        self.compact = compact
+        // When comparing from the workspace, start with the file just selected.
+        _pair = State(initialValue: compact ? .baselineToDisk : .baselineToDraft)
+    }
 
     var body: some View {
         let requestedPair = pair
@@ -128,11 +140,13 @@ private struct ComparisonLineDiffPane: View {
                     Text(option.title).tag(option)
                 }
             }
-            Text("本文と改行を行ごとに比較します。文字コードとBOMの違いは上の比較結果を参照してください。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if !compact {
+                Text("本文と改行を行ごとに比較します。文字コードとBOMの違いは上の比較結果を参照してください。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let completed, completed.pair == requestedPair {
-                LineDiffView(result: completed.result)
+                LineDiffView(result: completed.result, compact: compact)
                     .id(requestedPair)
             } else {
                 ProgressView("行の差分を計算しています…")

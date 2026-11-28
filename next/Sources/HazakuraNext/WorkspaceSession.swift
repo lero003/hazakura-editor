@@ -54,8 +54,11 @@ final class WorkspaceSession {
         var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source]) async throws -> Data = MarkdownEPUBExport.renderBook
     }
 
+    enum ComparisonPresentation { case sheet, pane }
+
     private struct ComparisonRequest: Identifiable {
         let id = UUID()
+        let presentation: ComparisonPresentation
         let documentID: UUID
         let revision: UInt64
         let baseline: SelectedTextFile
@@ -152,6 +155,9 @@ final class WorkspaceSession {
             if let request = sourceSearchRequest, !matchesSourceNavigation(request) {
                 dismissSourceSearch(request.id)
             }
+            if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
+                paneComparisonReport = nil
+            }
             guard let reveal = sourceReveal else { return }
             if tabs.selectedID != reveal.documentID || tabs.isComposing {
                 sourceReveal = nil
@@ -187,6 +193,8 @@ final class WorkspaceSession {
     private var comparisonRequest: ComparisonRequest?
     private var readingComparisonID: UUID?
     private(set) var comparisonReport: ComparisonReport?
+    // Presentation only: unlike the sheet, this does not reserve the editing slot.
+    private(set) var paneComparisonReport: ComparisonReport?
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
     private var confirmedBookInput: BookExportInput?
@@ -618,17 +626,19 @@ final class WorkspaceSession {
         return reveal.range
     }
 
+    var canOfferOriginalComparison: Bool { canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil }
+
     var canCompareOriginal: Bool {
-        !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil &&
-            tabs.selectedTab?.copyOrigin != nil
+        canOfferOriginalComparison && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
-    func requestOriginalComparison() {
+    func requestOriginalComparison(in presentation: ComparisonPresentation = .sheet) {
         guard canCompareOriginal, let selected = tabs.selectedTab, let origin = selected.copyOrigin else { return }
         fileNotice = nil
         exitNotice = nil
-        comparisonRequest = ComparisonRequest(documentID: selected.id, revision: selected.document.revision,
-                                              baseline: origin.baseline, draftSource: selected.document.source)
+        comparisonRequest = ComparisonRequest(presentation: presentation, documentID: selected.id,
+                                              revision: selected.document.revision, baseline: origin.baseline,
+                                              draftSource: selected.document.source)
     }
 
     func cancelOriginalComparison(_ id: UUID) {
@@ -639,6 +649,16 @@ final class WorkspaceSession {
     func dismissOriginalComparison(_ id: UUID) {
         guard comparisonReport?.id == id else { return }
         comparisonReport = nil
+    }
+
+    func dismissPaneComparison(_ id: UUID) {
+        guard paneComparisonReport?.id == id else { return }
+        paneComparisonReport = nil
+    }
+
+    private func isSelectedComparisonRevision(_ report: ComparisonReport) -> Bool {
+        guard let tab = tabs.selectedTab else { return false }
+        return tab.id == report.documentID && tab.document.revision == report.revision
     }
 
     func canOpenComparedDisk(_ id: UUID) -> Bool {
@@ -682,8 +702,12 @@ final class WorkspaceSession {
             let comparison = await compare(request.baseline, disk, request.draftSource)
             // Keep the read slot reserved through calculation, then revalidate before displaying it.
             guard canFinishOriginalComparison(request) else { return }
-            comparisonReport = ComparisonReport(id: id, documentID: request.documentID,
-                                                revision: request.revision, comparison: comparison)
+            let report = ComparisonReport(id: id, documentID: request.documentID,
+                                          revision: request.revision, comparison: comparison)
+            switch request.presentation {
+            case .sheet: comparisonReport = report
+            case .pane: paneComparisonReport = report
+            }
         } catch is CancellationError {
             // Cancelling the picker or the read must not publish a comparison.
         } catch {

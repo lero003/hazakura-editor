@@ -41,6 +41,57 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func paneComparisonDoesNotBlockEditingAndIsReleasedOnRevisionOrTabChange(edit: Bool) async throws {
+        try await withOriginal { url, _, session, documentID in
+            let draft = "比較時点の編集\n"
+            session.applyCommittedSource(draft, to: documentID)
+            let disk = Data("ディスクの更新\r\n".utf8)
+            try disk.write(to: url)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestOriginalComparison(in: .pane)
+            let id = try #require(session.comparisonRequestID)
+            #expect(session.isBusy && !session.canEditSource)
+            await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+
+            let report = try #require(session.paneComparisonReport)
+            #expect(report.id == id && report.comparison.draftSource == draft)
+            #expect(report.comparison.disk.originalBytes == disk)
+            #expect(session.comparisonReport == nil)
+            #expect(!session.isBusy && session.canEditSource)
+            #expect(!session.canOpenComparedDisk(id))
+            session.dismissPaneComparison(UUID())
+            #expect(session.paneComparisonReport?.id == id)
+            #expect(session.tabs.recoveryDrafts == drafts)
+
+            if edit {
+                session.applyCommittedSource("後続の編集", to: documentID)
+                #expect(session.tabs.selectedTab?.document.source == "後続の編集")
+            } else {
+                session.newTab()
+                #expect(session.tabs.selectedID != documentID)
+                session.selectTab(documentID)
+                #expect(session.tabs.recoveryDrafts == drafts)
+            }
+            #expect(session.paneComparisonReport == nil)
+            #expect(try Data(contentsOf: url) == disk)
+        }
+    }
+
+    @Test func cancelledPaneComparisonDoesNotPublishToEitherSurface() async throws {
+        try await withOriginal { _, baseline, session, _ in
+            session.requestOriginalComparison(in: .pane)
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) {
+                session.cancelOriginalComparison(id)
+                #expect(session.isFinishingCancelledComparison)
+                return baseline
+            }
+            #expect(session.paneComparisonReport == nil && session.comparisonReport == nil)
+            #expect(!session.isBusy && session.canEditSource)
+        }
+    }
+
     @Test func lineDiffUsesTheChosenSnapshotsWithoutChangingTheDraftOrOriginal() async throws {
         try await withOriginal { url, baseline, session, documentID in
             let draft = "編集版\r"
@@ -111,8 +162,9 @@ struct WorkspaceOriginalComparisonTests {
             defer { window.close() }
             markText(in: view)
             try #require(view.hasMarkedText() && !session.tabs.isComposing)
+            #expect(session.canOfferOriginalComparison)
             #expect(!session.canCompareOriginal)
-            session.requestOriginalComparison()
+            session.requestOriginalComparison(in: .pane)
             try #require(session.comparisonRequestID == nil)
 
             view.unmarkText()

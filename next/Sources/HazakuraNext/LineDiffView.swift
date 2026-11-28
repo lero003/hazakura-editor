@@ -3,6 +3,7 @@ import SwiftUI
 
 struct LineDiffView: View {
     let result: LineDiff.Result
+    var compact = false
 
     var body: some View {
         switch result {
@@ -17,10 +18,10 @@ struct LineDiffView: View {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(rows) { row in
-                            DiffRow(row: row)
+                            DiffRow(row: row, compact: compact)
                         }
                     } header: {
-                        columnHeaders
+                        if !compact { columnHeaders }
                     }
                 }
             }
@@ -36,8 +37,10 @@ struct LineDiffView: View {
     private func notice(_ message: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(message).fontWeight(.medium)
-            Text("各版の本文を確認するには「版ごとに読む」に戻ってください。")
-                .foregroundStyle(.secondary)
+            if !compact {
+                Text("各版の本文を確認するには「版ごとに読む」に戻ってください。")
+                    .foregroundStyle(.secondary)
+            }
         }
         .font(.callout)
         .padding(12)
@@ -71,45 +74,31 @@ struct LineDiffView: View {
     private struct DiffRow: View {
         private static let byteLimit = 1_024
         let row: LineDiff.Row
+        let compact: Bool
 
         var body: some View {
-            let preview = BoundedTextPreview(source: row.text, byteLimit: Self.byteLimit)
-            HStack(alignment: .firstTextBaseline, spacing: Columns.spacing) {
-                Text(verbatim: marker)
-                    .font(.callout.monospaced().weight(.semibold))
-                    .frame(width: Columns.marker)
-                    .accessibilityLabel(Text(kindLabel))
-                lineNumber(row.beforeLine, label: "比較元")
-                lineNumber(row.afterLine, label: "比較先")
-                VStack(alignment: .leading, spacing: 2) {
-                    if preview.isTruncated {
-                        Text(preview.text.isEmpty
-                             ? "先頭の文字が表示上限を超えています。"
-                             : "先頭のみ表示（最大 \(Self.byteLimit) バイト）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if !preview.isTruncated && preview.text.isEmpty {
-                        Text("（空行）")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else if !preview.text.isEmpty {
-                        Text(verbatim: preview.text)
-                            .font(.system(.callout, design: .monospaced))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if preview.text.unicodeScalars.contains(where: { $0.value == 0xFEFF }) {
-                            Text("表示範囲の本文に不可視文字 U+FEFF があります。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            Group {
+                if compact {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: Columns.spacing) {
+                            mark
+                            lineNumber(row.beforeLine, label: "比較元")
+                            Text("→").accessibilityHidden(true)
+                            lineNumber(row.afterLine, label: "比較先")
+                            Spacer(minLength: 0)
+                            ending
                         }
+                        content
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: Columns.spacing) {
+                        mark.frame(width: Columns.marker)
+                        lineNumber(row.beforeLine, label: "比較元")
+                        lineNumber(row.afterLine, label: "比較先")
+                        content
+                        ending.frame(width: Columns.ending, alignment: .trailing)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(endingLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: Columns.ending, alignment: .trailing)
-                    .accessibilityLabel(Text("改行：\(Text(endingLabel))"))
             }
             .padding(.horizontal, Columns.inset)
             .padding(.vertical, 4)
@@ -117,11 +106,53 @@ struct LineDiffView: View {
             .accessibilityElement(children: .combine)
         }
 
+        private var mark: some View {
+            Text(verbatim: marker)
+                .font(.callout.monospaced().weight(.semibold))
+                .accessibilityLabel(Text(kindLabel))
+        }
+
+        private var ending: some View {
+            Text(endingLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(Text("改行：\(Text(endingLabel))"))
+        }
+
+        private var content: some View {
+            let preview = BoundedTextPreview(source: row.text, byteLimit: Self.byteLimit)
+            return VStack(alignment: .leading, spacing: 2) {
+                if preview.isTruncated {
+                    Text(preview.text.isEmpty
+                         ? "先頭の文字が表示上限を超えています。"
+                         : "先頭のみ表示（最大 \(Self.byteLimit) バイト）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !preview.isTruncated && preview.text.isEmpty {
+                    Text("（空行）")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else if !preview.text.isEmpty {
+                    Text(verbatim: preview.text)
+                        .font(.system(.callout, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if preview.text.unicodeScalars.contains(where: { $0.value == 0xFEFF }) {
+                        Text("表示範囲の本文に不可視文字 U+FEFF があります。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
         private func lineNumber(_ number: Int?, label: LocalizedStringKey) -> some View {
             Text(verbatim: number.map { String($0) } ?? "—")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: Columns.lineNumber, alignment: .trailing)
+                .fixedSize(horizontal: compact, vertical: false)
+                .frame(width: compact ? nil : Columns.lineNumber, alignment: .trailing)
                 .accessibilityLabel(number.map { Text("\(Text(label))：\($0) 行目") } ?? Text("\(Text(label))：該当行なし"))
         }
 
