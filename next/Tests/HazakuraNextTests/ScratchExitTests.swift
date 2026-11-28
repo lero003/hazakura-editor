@@ -98,6 +98,19 @@ struct ScratchExitTests {
         #expect(session.isLMode)
         #expect(session.isZenMode == false)
 
+        let pane = WorkspaceSession.SidePane.preview
+        let paneToggle = NSSelectorFromString("toggleSidePane:")
+        try #require(delegate.responds(to: paneToggle))
+        let paneItem = NSMenuItem(title: pane.title, action: paneToggle, keyEquivalent: "")
+        paneItem.tag = pane.rawValue
+        #expect(delegate.validateMenuItem(paneItem) == false)
+        #expect(paneItem.state == .on)
+        _ = delegate.perform(paneToggle, with: paneItem)
+        #expect(session.showsSidePane(pane))
+        session.toggleSidePane(pane)
+        #expect(delegate.validateMenuItem(paneItem) == false)
+        #expect(paneItem.state == .off)
+
         session.toggleZenMode()
         let zenToggle = NSSelectorFromString("toggleZenMode:")
         let zenItem = NSMenuItem(title: "集中表示", action: zenToggle, keyEquivalent: "")

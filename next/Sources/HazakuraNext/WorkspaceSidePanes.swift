@@ -5,11 +5,11 @@ struct WorkspacePaneLayout {
     let sidebarWidth: CGFloat?
     let previewWidth: CGFloat?
 
-    init(width: CGFloat, isFocused: Bool) {
+    init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true) {
         // Keep room for the editor before showing supplemental panes. At the minimum
         // window width the tab strip and the existing preview sheet are still available.
-        sidebarWidth = !isFocused && width >= 640 ? min(220, width * 0.23) : nil
-        previewWidth = !isFocused && width >= 800 ? min(360, width * 0.32) : nil
+        sidebarWidth = !isFocused && showsDocuments && width >= 640 ? min(220, width * 0.23) : nil
+        previewWidth = !isFocused && showsPreview && width >= 800 ? min(360, width * 0.32) : nil
     }
 }
 

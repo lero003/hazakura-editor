@@ -17,6 +17,52 @@ struct WorkspacePreviewPaneTests {
         #expect(focused.sidebarWidth == nil && focused.previewWidth == nil)
     }
 
+    @Test func eitherPaneCanBeHiddenWithoutChangingTheDocumentOrTheOtherPane() throws {
+        let session = WorkspaceSession(source: "初稿")
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("確定した原稿", to: id)
+        let draft = session.tabs.recoveryDraft(for: id)
+        let preview = try #require(session.captureMarkdownPreview())
+
+        session.toggleSidePane(.documents)
+        #expect(session.workspacePaneLayout(width: 900).sidebarWidth == nil)
+        #expect(session.workspacePaneLayout(width: 900).previewWidth != nil)
+        session.toggleSidePane(.preview)
+        #expect(session.workspacePaneLayout(width: 900).previewWidth == nil)
+        #expect(session.workspacePaneLayout(width: 900).sidebarWidth == nil)
+
+        session.toggleZenMode()
+        #expect(session.canToggleSidePane == false)
+        session.toggleSidePane(.preview)
+        session.toggleZenMode()
+        #expect(session.showsSidePane(.preview) == false)
+        session.toggleSidePane(.preview)
+        #expect(session.workspacePaneLayout(width: 450).previewWidth == nil)
+        #expect(session.workspacePaneLayout(width: 900).previewWidth != nil)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(session.isMarkdownPreviewCurrent(preview) && session.canEditSource)
+    }
+
+    @Test func paneTogglesDoNotChangePendingInputOrAnActiveSheetRequest() throws {
+        let session = WorkspaceSession(source: "原稿")
+        let id = try #require(session.tabs.selectedID)
+        session.tabs.setComposing(true, in: id)
+        #expect(session.canToggleSidePane == false)
+        session.toggleSidePane(.documents)
+        #expect(session.showsSidePane(.documents) && session.tabs.isComposing)
+        session.tabs.setComposing(false, in: id)
+
+        session.requestMarkdownPreview()
+        let sheet = try #require(session.markdownPreview)
+        #expect(session.canToggleSidePane == false)
+        session.toggleSidePane(.preview)
+        #expect(session.showsSidePane(.preview) && session.markdownPreview?.id == sheet.id)
+        session.dismissMarkdownPreview(sheet.id)
+        #expect(session.canToggleSidePane)
+        #expect(session.showsSidePane(.preview))
+    }
+
     @Test func paneCoalescesRepeatedRefreshAndReleasesAnOutdatedSnapshot() throws {
         let session = WorkspaceSession(source: "# 初版")
         let id = try #require(session.tabs.selectedID)
@@ -79,9 +125,13 @@ struct WorkspacePreviewPaneTests {
         try #require(editor.hasMarkedText() && !session.tabs.isComposing)
 
         #expect(session.captureMarkdownPreview() == nil)
+        #expect(session.canToggleSidePane == false)
+        session.toggleSidePane(.preview)
+        #expect(session.showsSidePane(.preview))
         #expect(editor.hasMarkedText())
         #expect(session.markdownPreview == nil)
         editor.unmarkText()
         #expect(session.captureMarkdownPreview()?.source == "原稿")
+        #expect(session.canToggleSidePane)
     }
 }

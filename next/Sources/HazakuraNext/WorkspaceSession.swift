@@ -176,6 +176,7 @@ final class WorkspaceSession {
     // Window-local presentation, independent of the selected document and its recovery state.
     private(set) var isLMode = false
     private(set) var isZenMode = false
+    private var hiddenSidePanes: Set<SidePane> = []
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int)] = [:]
     private var sourceReveal: SourceReveal?
@@ -311,6 +312,31 @@ final class WorkspaceSession {
     func toggleZenMode() {
         guard canToggleZenMode else { return }
         isZenMode.toggle()
+    }
+
+    enum SidePane: Int, CaseIterable {
+        case documents, preview
+
+        var title: String {
+            switch self {
+            case .documents: "原稿一覧ペインを自動表示"
+            case .preview: "プレビューペインを自動表示"
+            }
+        }
+    }
+
+    var canToggleSidePane: Bool { !isZenMode && canStartPresentationAction }
+
+    func showsSidePane(_ pane: SidePane) -> Bool { !hiddenSidePanes.contains(pane) }
+
+    func toggleSidePane(_ pane: SidePane) {
+        guard canToggleSidePane else { return }
+        if hiddenSidePanes.remove(pane) == nil { hiddenSidePanes.insert(pane) }
+    }
+
+    func workspacePaneLayout(width: CGFloat) -> WorkspacePaneLayout {
+        WorkspacePaneLayout(width: width, isFocused: isZenMode,
+                            showsDocuments: showsSidePane(.documents), showsPreview: showsSidePane(.preview))
     }
 
     enum Appearance: Int, CaseIterable {

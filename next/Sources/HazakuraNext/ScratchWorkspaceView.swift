@@ -96,7 +96,7 @@ struct ScratchWorkspaceView: View {
             .foregroundStyle(.secondary)
             .padding(12)
             GeometryReader { geometry in
-                let layout = WorkspacePaneLayout(width: geometry.size.width, isFocused: session.isZenMode)
+                let layout = session.workspacePaneLayout(width: geometry.size.width)
                 VStack(spacing: 0) {
                     if session.isZenMode {
                         focusedTabBar
@@ -418,6 +418,19 @@ struct ScratchWorkspaceView: View {
             } else {
                 Spacer(minLength: 0)
             }
+            Menu {
+                ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
+                    Toggle(isOn: Binding(get: { session.showsSidePane(pane) }, set: { visible in
+                        if visible != session.showsSidePane(pane) { session.toggleSidePane(pane) }
+                    })) {
+                        Text(pane.title)
+                    }
+                }
+            } label: {
+                Label("ペインの表示", systemImage: "rectangle.split.3x1").labelStyle(.iconOnly)
+            }
+            .menuIndicator(.hidden)
+            .help("ウィンドウ幅に応じて表示するペインを選ぶ")
             if session.recovery != nil {
                 Button {
                     session.requestRecovery()
