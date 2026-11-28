@@ -3,7 +3,7 @@
 Status: Operational
 Scope: 第二世代の実装・検証と第一世代の候補・配布・過去の証跡
 Authority: High
-Last reviewed: 2026-11-25（第二世代方針）
+Last reviewed: 2026-11-29（第二世代の実機引き渡し）
 
 ## 第二世代 — macOSネイティブ再構築
 
@@ -24,6 +24,12 @@ Last reviewed: 2026-11-25（第二世代方針）
 - `--build-sandbox-preview` は権限検証専用の別Bundle IDでアドホック署名したバンドルを生成し、起動はしない。権限宣言はApp Sandboxとユーザー選択項目の読み書きのみ。通常版とは別の起動経路で復旧領域には接続しない。[S6](next-native-acceptance.md#サンドボックス権限の試験)で実際の起動・選択・取消・保存先の権限を別途確認する。配布候補ではない。
 - [第一世代との比較・実機受け入れ手順](next-native-acceptance.md)を用意した。GUIの操作、実際の入力ソースによる日本語IME、長文の性能、VoiceOver、署名済み候補は未受け入れ。最低OS・対応機種・配布方式・推論基盤は未確定。
 - 第一世代の製品ソース・ビルド・リリース計画は変更しない。段階的リファクタは旧ブランチとドラフトPRに保持し、下記の配布記録にも第二世代にも合流させない。
+
+### 実機引き渡しの基準点
+
+- **2026-11-29（JST）時点：現行の技術検証版を実機確認へ渡せる。** クリーンな `3c9f70e8` の `next/` は、ネイティブ実装の最終変更 `577f1b9b` と同一。macOS 27.2.1 / arm64 / Swift 6.4.2 で Swift Testing 549件、合成原稿8件のSHA-256と世代間の同名4組のバイト一致、開発用3バンドルのビルドとアドホック署名・権限宣言の照合が成功した。アプリは起動していない。
+- 同じ `3c9f70e8` の [Next Native CI](https://github.com/lero003/hazakura-editor/actions/runs/46133621000) と Quality の frontend / native は成功。独立した[開発ダッシュボード](../next-dashboard/README.md)のNode回帰試験29件もローカルで成功した。ダッシュボードの評価は参考で、実機結果の正本ではない。
+- 実機の合否は未判定。[受け入れ手順](next-native-acceptance.md)と[記録ひな形](next-native-acceptance-record.md)で、まず日本語IME・保存と復旧・実際のピッカー権限を確認する。原本への上書き・競合解決、実原稿を使う推論、設定移行、正式な署名・公証と世代交代は、この引き渡しとは別。
 
 ## Current State
 
