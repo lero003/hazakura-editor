@@ -135,16 +135,36 @@ struct WorkspaceOpenDocumentsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("開いている原稿")
+            Text("ワークスペース")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            if session.tabs.tabs.isEmpty {
-                Text("原稿がありません").foregroundStyle(.secondary)
+            Button {
+                session.requestFolderCatalog(in: .sidebar)
+            } label: {
+                Label("フォルダを選ぶ…", systemImage: "folder")
             }
+            .help("選んだフォルダの直下にある原稿の名前を表示する")
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    Text("開いている原稿")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityAddTraits(.isHeader)
+                    if session.tabs.tabs.isEmpty {
+                        Text("原稿がありません").foregroundStyle(.secondary)
+                    }
                     ForEach(session.tabs.tabs) { tab in
                         documentButton(for: tab)
+                    }
+                    if let report = session.sidebarFolderCatalog {
+                        Divider().padding(.vertical, 4)
+                        folderHeader(report)
+                        if report.catalog.entries.isEmpty {
+                            Text("直下に原稿の候補がありません。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(report.catalog.entries) { entry in
+                            folderEntryButton(entry, reportID: report.id)
+                        }
                     }
                 }
             }
@@ -154,7 +174,46 @@ struct WorkspaceOpenDocumentsPane: View {
         .background(.quaternary.opacity(0.25))
         .disabled(!session.canOfferTabBarActions)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("開いている原稿の一覧")
+        .accessibilityLabel("ワークスペース")
+    }
+
+    private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: report.catalog.folderName)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+                .help(report.catalog.folderName)
+            Spacer(minLength: 4)
+            Button {
+                session.dismissSidebarFolderCatalog(report.id)
+            } label: {
+                Label("フォルダの一覧を閉じる", systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .help("フォルダの一覧を閉じる（原稿は閉じません）")
+        }
+    }
+
+    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID) -> some View {
+        Button {
+            session.prepareSidebarFolderEntry(reportID: reportID, entryID: entry.id)
+        } label: {
+            Label {
+                Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
+            } icon: {
+                Image(systemName: "doc").accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(entry.name)
+        .accessibilityHint("読み取り専用で開くには、続けて同じフォルダを選び直します。")
+        .disabled(!session.tabs.canCreateTab)
     }
 
     private func documentButton(for tab: ScratchTabs.Tab) -> some View {

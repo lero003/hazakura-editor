@@ -69,6 +69,13 @@ final class WorkspaceSession {
         let comparison: OriginalFileComparison
     }
 
+    enum FolderCatalogPresentation { case sheet, sidebar }
+
+    private struct FolderCatalogRequest {
+        let id = UUID()
+        let presentation: FolderCatalogPresentation
+    }
+
     struct FolderCatalogReport: Identifiable {
         let id: UUID
         let catalog: SelectedFolderCatalog
@@ -157,7 +164,10 @@ final class WorkspaceSession {
     private enum OpenPhase { case choosing, reading }
     // Cancellation invalidates the request but keeps the slot until the picker/read returns.
     private var openPhase: OpenPhase?
-    private(set) var folderCatalogRequest: UUID?
+    private var pendingFolderCatalog: FolderCatalogRequest?
+    var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
+    // A retained sidebar report contains metadata, not a scope or an operation.
+    private(set) var sidebarFolderCatalog: FolderCatalogReport?
     private var activeFolderReadID: UUID?
     private(set) var folderCatalogReport: FolderCatalogReport?
     private(set) var folderEntryOpening: FolderEntryOpening?
@@ -701,16 +711,16 @@ final class WorkspaceSession {
     var canOpenFolderEntry: Bool { folderInputIsCommitted && tabs.canCreateTab }
     var canRequestFolderCatalog: Bool { !isBusy && folderInputIsCommitted && window?.attachedSheet == nil }
 
-    func requestFolderCatalog() {
+    func requestFolderCatalog(in presentation: FolderCatalogPresentation = .sheet) {
         guard canRequestFolderCatalog else { return }
         fileNotice = nil
         exitNotice = nil
-        folderCatalogRequest = UUID()
+        pendingFolderCatalog = FolderCatalogRequest(presentation: presentation)
     }
 
     func cancelFolderCatalog(_ id: UUID) {
         guard folderCatalogRequest == id else { return }
-        folderCatalogRequest = nil
+        pendingFolderCatalog = nil
     }
 
     func dismissFolderCatalogReport(_ id: UUID) {
@@ -718,20 +728,40 @@ final class WorkspaceSession {
         folderCatalogReport = nil
     }
 
+    func dismissSidebarFolderCatalog(_ id: UUID) {
+        guard canRequestFolderCatalog, sidebarFolderCatalog?.id == id else { return }
+        sidebarFolderCatalog = nil
+    }
+
     func clearFolderCatalog() {
-        folderCatalogRequest = nil
+        pendingFolderCatalog = nil
         folderCatalogReport = nil
+        sidebarFolderCatalog = nil
         folderEntryOpening = nil
     }
 
     /// Stage exactly one row. A second action on the parent window starts a fresh folder selection.
     @discardableResult
     func prepareFolderEntry(reportID: UUID, entryID: Data) -> Bool {
-        guard let report = folderCatalogReport, report.id == reportID,
+        guard stageFolderEntry(in: folderCatalogReport, reportID: reportID, entryID: entryID) else { return false }
+        folderCatalogReport = nil
+        return true
+    }
+
+    @discardableResult
+    func prepareSidebarFolderEntry(reportID: UUID, entryID: Data) -> Bool {
+        guard canRequestFolderCatalog,
+              stageFolderEntry(in: sidebarFolderCatalog, reportID: reportID, entryID: entryID) else { return false }
+        fileNotice = nil
+        exitNotice = nil
+        return true
+    }
+
+    private func stageFolderEntry(in report: FolderCatalogReport?, reportID: UUID, entryID: Data) -> Bool {
+        guard let report, report.id == reportID,
               folderEntryOpening == nil, activeFolderReadID == nil, canOpenFolderEntry,
               let entry = report.catalog.entries.first(where: { $0.id == entryID }) else { return false }
         folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry)
-        folderCatalogReport = nil
         return true
     }
 
@@ -778,7 +808,7 @@ final class WorkspaceSession {
 
     /// The picker callback releases its selected URL before returning the metadata snapshot.
     func readFolderCatalog(_ id: UUID, using read: @MainActor () async throws -> SelectedFolderCatalog?) async {
-        guard folderCatalogRequest == id, activeFolderReadID == nil else { return }
+        guard let request = pendingFolderCatalog, request.id == id, activeFolderReadID == nil else { return }
         activeFolderReadID = id
         defer {
             activeFolderReadID = nil
@@ -788,7 +818,11 @@ final class WorkspaceSession {
         do {
             guard let snapshot = try await read(), !Task.isCancelled, folderCatalogRequest == id,
                   folderInputIsCommitted else { return }
-            folderCatalogReport = FolderCatalogReport(id: id, catalog: snapshot)
+            let report = FolderCatalogReport(id: id, catalog: snapshot)
+            switch request.presentation {
+            case .sheet: folderCatalogReport = report
+            case .sidebar: sidebarFolderCatalog = report
+            }
         } catch is CancellationError {
             // Cancellation has no result or failure notice.
         } catch {

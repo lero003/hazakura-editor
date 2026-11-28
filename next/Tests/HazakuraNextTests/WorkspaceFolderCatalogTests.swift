@@ -36,6 +36,80 @@ struct WorkspaceFolderCatalogTests {
         #expect(session.canEditSource)
     }
 
+    @Test func sidebarCatalogRemainsUsableAfterOpeningAnEntryWithoutChangingTheDraft() async throws {
+        try await withFixture { folder, catalog in
+            let session = WorkspaceSession(source: "原稿")
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の原稿", to: draftID)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestFolderCatalog(in: .sidebar)
+            let id = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(id) { catalog }
+            #expect(session.sidebarFolderCatalog?.id == id)
+            #expect(session.folderCatalogReport == nil)
+            #expect(session.canEditSource && !session.isBusy)
+
+            let entry = try #require(catalog.entries.first { $0.name == "原稿.md" })
+            #expect(session.prepareSidebarFolderEntry(reportID: UUID(), entryID: entry.id) == false)
+            try #require(session.prepareSidebarFolderEntry(reportID: id, entryID: entry.id))
+            let openingID = try #require(session.folderEntryOpening?.id)
+            #expect(session.folderEntryOpening?.hasStarted == false)
+            session.startOpeningFolderEntry(openingID)
+            await session.readPreparedFolderEntry(openingID) { opening in
+                try await opening.catalog.readEntry(opening.entry.id, from: folder)
+            }
+            #expect(session.tabs.selectedTab?.isReadOnly == true)
+            #expect(session.tabs.selectedTab?.document.source == "# 原稿\r\n")
+            #expect(session.tabs.recoveryDrafts == drafts)
+            #expect(session.sidebarFolderCatalog?.id == id)
+            #expect(!session.isBusy)
+        }
+    }
+
+    @Test func sidebarDoesNotConsumeRowsDuringCompositionOrAnotherRequest() async throws {
+        let session = WorkspaceSession(source: "原稿")
+        let catalog = try await fixtureCatalog()
+        session.requestFolderCatalog(in: .sidebar)
+        let id = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(id) { catalog }
+        let entry = try #require(catalog.entries.first)
+        let document = try #require(session.tabs.selectedID)
+        let (window, view) = try attachNativeEditor(to: session)
+        defer { window.close() }
+        markText(in: view)
+        try #require(view.hasMarkedText() && !session.tabs.isComposing)
+        #expect(session.prepareSidebarFolderEntry(reportID: id, entryID: entry.id) == false)
+        session.dismissSidebarFolderCatalog(id)
+        #expect(session.sidebarFolderCatalog?.id == id && view.hasMarkedText())
+        view.unmarkText()
+        session.tabs.setComposing(true, in: document)
+        #expect(session.prepareSidebarFolderEntry(reportID: id, entryID: entry.id) == false)
+        session.tabs.setComposing(false, in: document)
+        session.requestFolderCatalog()
+        let sheetID = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(sheetID) { catalog }
+        #expect(session.prepareSidebarFolderEntry(reportID: id, entryID: entry.id) == false)
+        #expect(session.sidebarFolderCatalog?.id == id && session.folderCatalogReport?.id == sheetID)
+        session.dismissFolderCatalogReport(sheetID)
+        session.requestFolderCatalog(in: .sidebar)
+        let refreshID = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(refreshID) {
+            session.cancelFolderCatalog(refreshID)
+            return catalog
+        }
+        #expect(session.sidebarFolderCatalog?.id == id)
+
+        session.requestFolderCatalog(in: .sidebar)
+        let replacementID = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(replacementID) { catalog }
+        session.dismissSidebarFolderCatalog(id)
+        #expect(session.prepareSidebarFolderEntry(reportID: id, entryID: entry.id) == false)
+        #expect(session.sidebarFolderCatalog?.id == replacementID)
+        session.dismissSidebarFolderCatalog(replacementID)
+        #expect(session.sidebarFolderCatalog == nil)
+        #expect(session.prepareSidebarFolderEntry(reportID: replacementID, entryID: entry.id) == false)
+    }
+
     @Test func initialAndLateCompositionDoNotPresentTheCatalog() async throws {
         let session = WorkspaceSession(source: "サンプル")
         let selected = try #require(session.tabs.selectedID)
