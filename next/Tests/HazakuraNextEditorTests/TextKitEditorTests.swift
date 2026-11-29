@@ -285,6 +285,90 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func nativeHeadingFontTransactionReflowsWithoutChangingCommittedSourceOrUndo() throws {
+        let heading = String(repeating: "桜の見出し", count: 6) + "👩‍💻"
+        let source = "## \(heading) ##\r\n続き"
+        let body = NSRange(location: 3, length: heading.utf16.count)
+        var reported: [String] = []
+        let coordinator = TextKitEditor.Coordinator { reported.append($0) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        resizeEditor(scrollView, width: 260)
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let manager = try #require(view.textLayoutManager)
+        let content = try #require(view.textContentStorage)
+        let storage = try #require(content.textStorage)
+        let undo = try #require(view.undoManager)
+        let baseFont = try #require(view.font)
+        let headingFont = NSFont.systemFont(ofSize: baseFont.pointSize * 1.5, weight: .semibold)
+        let insertion = NSRange(location: source.utf16.count, length: 0)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        view.insertText("。", replacementRange: insertion)
+        view.breakUndoCoalescing()
+        undo.endUndoGrouping()
+        try #require(undo.canUndo)
+        let edited = source + "。"
+        let selection = NSRange(location: body.location, length: 2)
+        view.setSelectedRange(selection)
+        let typingFont = view.typingAttributes[.font] as? NSFont
+
+        func headingLineHeights() throws -> [CGFloat] {
+            var heights: [CGFloat] = []
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) {
+                heights = $0.textLineFragments.map { $0.typographicBounds.height }
+                return false
+            }
+            try #require(!heights.isEmpty)
+            return heights
+        }
+
+        // AppKit can register attribute changes as undoable. Scope suppression
+        // to this synchronous presentation transaction, never to text input.
+        func setHeadingFont(_ font: NSFont) {
+            undo.disableUndoRegistration()
+            defer { undo.enableUndoRegistration() }
+            content.performEditingTransaction { storage.addAttribute(.font, value: font, range: body) }
+        }
+
+        // Probe the public attributes-only transaction on our actual plain-text view.
+        // The production editor does not yet apply this font asynchronously.
+        let before = try headingLineHeights()
+        setHeadingFont(headingFont)
+        let styled = try headingLineHeights()
+        #expect(styled.count > before.count)
+        let styledLineHeight = try #require(styled.max())
+        let baseLineHeight = try #require(before.max())
+        #expect(styledLineHeight > baseLineHeight)
+        #expect(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == baseFont)
+        #expect(storage.attribute(.font, at: insertion.location, effectiveRange: nil) as? NSFont == baseFont)
+        #expect(view.selectedRange() == selection)
+        #expect(view.typingAttributes[.font] as? NSFont == typingFont)
+        #expect(window.firstResponder === view)
+        #expect(view.string.utf8.elementsEqual(edited.utf8))
+        #expect(reported.count == 1)
+
+        setHeadingFont(baseFont)
+        #expect(try headingLineHeights() == before)
+        #expect(view.selectedRange() == selection)
+        #expect(view.textLayoutManager === manager)
+        #expect(view.undoManager === undo)
+        undo.undo()
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(!undo.canUndo)
+        try #require(undo.canRedo)
+        // A presentation update while a redo is available must not discard it.
+        setHeadingFont(headingFont)
+        setHeadingFont(baseFont)
+        #expect(!undo.canUndo)
+        try #require(undo.canRedo)
+        undo.redo()
+        #expect(view.string.utf8.elementsEqual(edited.utf8))
+        #expect(reported.map { Array($0.utf8) } == [edited, source, edited].map { Array($0.utf8) })
+    }
+
+    @Test
     func focusLayoutUsesTheCurrentFontForRestoredAndNewTextInTheMiddle() throws {
         let source = "最初の行\r\nもと👩‍💻\n次の行"
         let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: nil)
