@@ -6,6 +6,7 @@ struct AppearanceSettingsView: View {
     @State private var choice: WorkspaceSession.Appearance
     @State private var readerTextSize: MarkdownReaderTextSize
     @State private var hiddenSidePanes: Set<WorkspaceSession.SidePane>
+    @State private var resettingPreferences = false
     @State private var saveRejected = false
 
     init(session: WorkspaceSession, request: WorkspaceSession.AppearanceSettingsRequest) {
@@ -50,13 +51,27 @@ struct AppearanceSettingsView: View {
                 Label("設定を保存できませんでした。変換を確定するか、設定を開き直してください。", systemImage: "info.circle")
                     .font(.callout)
             }
+            Text(resettingPreferences
+                 ? "初期化はまだ保存していません。「保存」で現在の選択を反映します。"
+                 : "「初期値に戻す」で外観・読書の文字サイズ・ペインの選択を戻します。変更は「保存」まで反映されません。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
+                Button("初期値に戻す") {
+                    choice = .system
+                    readerTextSize = .standard
+                    hiddenSidePanes = []
+                    resettingPreferences = true
+                    saveRejected = false
+                }
                 Spacer()
                 Button("キャンセル") { session.dismissAppearanceSettings(request.id) }
                     .keyboardShortcut(.cancelAction)
                 Button("保存") {
                     saveRejected = !session.confirmAppearanceSettings(
-                        request.id, choice: choice, readerTextSize: readerTextSize, hiddenSidePanes: hiddenSidePanes
+                        request.id, choice: choice, readerTextSize: readerTextSize, hiddenSidePanes: hiddenSidePanes,
+                        resettingPreferences: resettingPreferences
                     )
                 }
                 .keyboardShortcut(.defaultAction)

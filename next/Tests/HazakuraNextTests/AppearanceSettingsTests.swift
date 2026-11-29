@@ -220,6 +220,56 @@ struct AppearanceSettingsTests {
         #expect(fixture.rawRecord == NSDictionary(dictionary: record))
     }
 
+    @Test(arguments: [false, true])
+    func explicitResetClearsOnlyPresentationKeys(_ unrecognizedValues: Bool) throws {
+        let fixture = try Fixture(initialRecord: [
+            "appearance": unrecognizedValues ? "future-appearance" : "dark",
+            "readerTextSize": unrecognizedValues ? "future-size" : "large",
+            "documentsPaneVisibility": unrecognizedValues ? "future-visibility" : "hidden",
+            "previewPaneVisibility": unrecognizedValues ? "future-visibility" : "hidden",
+            "unrelated": "keep",
+        ])
+        defer { fixture.close() }
+        let session = fixture.session
+        let documentID = try #require(session.tabs.selectedID)
+        let originalSource = session.tabs.selectedTab?.document.source
+        let documentsWereVisible = session.showsSidePane(.documents)
+        let previewWasVisible = session.showsSidePane(.preview)
+        let originalRecord = fixture.rawRecord
+        session.requestAppearanceSettings()
+        let cancelled = try #require(session.appearanceSettingsRequest)
+        session.dismissAppearanceSettings(cancelled.id)
+        session.requestAppearanceSettings()
+        let request = try #require(session.appearanceSettingsRequest)
+        #expect(!session.confirmAppearanceSettings(cancelled.id, choice: .system, readerTextSize: .standard,
+                                                   hiddenSidePanes: [], resettingPreferences: true))
+        #expect(fixture.rawRecord == originalRecord)
+        #expect(session.appearanceSettingsRequest?.id == request.id)
+
+        session.tabs.setComposing(true, in: documentID)
+        #expect(!session.confirmAppearanceSettings(request.id, choice: .system, readerTextSize: .standard,
+                                                   hiddenSidePanes: [], resettingPreferences: true))
+        #expect(fixture.rawRecord == originalRecord)
+        session.tabs.setComposing(false, in: documentID)
+        try #require(session.confirmAppearanceSettings(request.id, choice: .system, readerTextSize: .standard,
+                                                        hiddenSidePanes: [], resettingPreferences: true))
+        #expect(fixture.record == ["unrelated": "keep"])
+        #expect(fixture.window.appearance == nil)
+        #expect(session.readerTextSizeDefault == .standard)
+        #expect(session.showsSidePane(.documents) == documentsWereVisible)
+        #expect(session.showsSidePane(.preview) == previewWasVisible)
+        #expect(session.tabs.selectedID == documentID)
+        #expect(session.tabs.selectedTab?.document.source == originalSource)
+        #expect(session.tabs.selectedTab?.document.revision == 0)
+
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        let reopened = WorkspaceSession(source: "# 別の原稿", appearanceStore: store)
+        #expect(store.load() == .system)
+        #expect(reopened.readerTextSizeDefault == .standard)
+        #expect(reopened.showsSidePane(.documents))
+        #expect(reopened.showsSidePane(.preview))
+    }
+
     @Test func cancellationLeavesChoiceUntouchedAndExpiresOnlyItsOwnRequest() throws {
         var record = Fixture.initialRecord
         record["documentsPaneVisibility"] = "hidden"

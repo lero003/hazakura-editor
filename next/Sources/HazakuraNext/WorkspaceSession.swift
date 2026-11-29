@@ -590,16 +590,24 @@ final class WorkspaceSession {
     }
 
     func confirmAppearanceSettings(
-        _ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize, hiddenSidePanes: Set<SidePane>
+        _ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize, hiddenSidePanes: Set<SidePane>,
+        resettingPreferences: Bool = false
     ) -> Bool {
         guard let request = appearanceSettingsRequest, request.id == id, let appearanceStore, let window,
               !tabs.isComposing, !hasNativeMarkedText else { return false }
-        // A fallback shown for an unrecognized record isn't itself a request to overwrite that record.
-        if choice != request.initialChoice, !applyAndSaveAppearance(choice, to: window) { return false }
-        if readerTextSize != request.initialReaderTextSize { appearanceStore.saveReaderTextSize(readerTextSize) }
+        // A displayed fallback alone does not replace an unrecognized record. Explicit reset does.
+        if resettingPreferences || choice != request.initialChoice {
+            guard applyAndSaveAppearance(choice, to: window) else { return false }
+        }
+        if resettingPreferences || readerTextSize != request.initialReaderTextSize {
+            appearanceStore.saveReaderTextSize(readerTextSize)
+        }
         // Save defaults independently; the layout and temporary choices of this window stay intact.
-        for pane in request.initialHiddenSidePanes.symmetricDifference(hiddenSidePanes) {
-            appearanceStore.saveSidePane(pane, hidden: hiddenSidePanes.contains(pane))
+        for pane in SidePane.allCases {
+            let hidden = hiddenSidePanes.contains(pane)
+            if resettingPreferences || hidden != request.initialHiddenSidePanes.contains(pane) {
+                appearanceStore.saveSidePane(pane, hidden: hidden)
+            }
         }
         dismissAppearanceSettings(id)
         return true
