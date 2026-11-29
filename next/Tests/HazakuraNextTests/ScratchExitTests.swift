@@ -159,6 +159,59 @@ struct ScratchExitTests {
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
     }
 
+    @Test func unconfirmedAssistBlocksWindowCloseAndQuitEvenWithACleanModel() throws {
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate()
+        let window = delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let id = try #require(session.tabs.selectedID)
+        let editor = try installTextView(in: window)
+        try #require(session.beginAssistCommit(documentID: id, editor: editor, sourceBeforeEdit: "# 原稿"))
+        editor.string = "編集面にだけある本文"
+        session.finishAssistCommit(confirmed: false)
+
+        #expect(!delegate.windowShouldClose(window))
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+        #expect(probe.prompts.isEmpty)
+        #expect(probe.replies.isEmpty)
+        #expect(session.exitNotice == session.assistCloseNotice)
+        #expect(session.tabs.selectedTab?.document.revision == 0)
+        #expect(editor.string == "編集面にだけある本文")
+
+        editor.string = "# 原稿"
+        session.applyCommittedSource(editor.string, to: id)
+        #expect(session.exitNotice == nil)
+        #expect(delegate.windowShouldClose(window))
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
+    }
+
+    @Test(arguments: [false, true])
+    func unconfirmedAssistInvalidatesEarlierExitConsent(isQuit: Bool) throws {
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate()
+        let window = delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let id = try #require(session.tabs.selectedID)
+        let editor = try installTextView(in: window)
+        session.applyCommittedSource("確定済み", to: id)
+        if isQuit {
+            try #require(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+        } else {
+            #expect(!delegate.windowShouldClose(window))
+        }
+        let prompt = try #require(probe.prompts.first)
+        try #require(session.beginAssistCommit(documentID: id, editor: editor, sourceBeforeEdit: "確定済み"))
+        session.finishAssistCommit(confirmed: false)
+        prompt.finish(true)
+
+        #expect(delegate.session === session)
+        #expect(probe.replies == (isQuit ? [false] : []))
+        #expect(session.tabs.selectedTab?.document.source == "確定済み")
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
     @Test func nativeMarkedTextBlocksCleanWindowCloseAndQuitBeforeModelNotification() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()

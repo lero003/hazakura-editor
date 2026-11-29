@@ -54,11 +54,26 @@ enum AssistNativeReview {
         guard let source = confirmedEditorSource() else { throw ApplyError.editorUnavailable }
         var receipt: Receipt?
         try flow.approve(reviewID: reviewID, tabs: session.tabs, editorSource: source) { edit in
+            let protectsWorkspace = origin == .workspace
+            if protectsWorkspace {
+                guard session.beginAssistCommit(documentID: edit.documentID, editor: editor, sourceBeforeEdit: source) else {
+                    throw ApplyError.editorUnavailable
+                }
+            }
+            var confirmed = false
+            defer { if protectsWorkspace { session.finishAssistCommit(confirmed: confirmed) } }
             guard TextKitEditor.applyReviewedEdit(in: window, documentID: edit.documentID, expectedSource: source,
                                                  selection: edit.selection, replacement: edit.replacement,
                                                  resultingSource: edit.resultingSource, stillCurrent: {
                 sameEditingContext() && session.tabs.selectedTab?.document.revision == edit.revision
-            }) else { throw ApplyError.nativeRefused }
+            }) else {
+                // On refusal, exact unchanged bytes are sufficient even if focus moved.
+                if protectsWorkspace, let model = session.tabs.tabs.first(where: { $0.id == edit.documentID })?.document {
+                    confirmed = !editor.hasMarkedText() && editor.string.utf8.elementsEqual(source.utf8) &&
+                        model.revision == edit.revision && model.source.utf8.elementsEqual(source.utf8)
+                }
+                throw ApplyError.nativeRefused
+            }
 
             guard let native = confirmedEditorSource(), native.utf8.elementsEqual(edit.resultingSource.utf8),
                   let model = session.tabs.selectedTab?.document else { throw ApplyError.commitNotConfirmed }
@@ -81,6 +96,7 @@ enum AssistNativeReview {
                   committed.revision - edit.revision == 1, committed.source.utf8.elementsEqual(native.utf8) else {
                 throw ApplyError.commitNotConfirmed
             }
+            confirmed = true
             receipt = Receipt(reviewID: review.id, origin: origin, documentID: committed.id,
                               appliedRevision: committed.revision, confirmation: confirmation,
                               selection: edit.selection, before: review.before, after: review.after, rows: review.rows)

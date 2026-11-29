@@ -87,6 +87,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === window, let session, presentedExit == nil else { return false }
+        if let notice = session.assistCloseNotice {
+            session.exitNotice = notice
+            return false
+        }
         switch exitGate.request(.window, tabs: session.tabs,
                                 busy: session.isBusy || session.hasNativeMarkedText || sender.attachedSheet != nil) {
         case .allow:
@@ -119,6 +123,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return presentedExit.destination == .application ? .terminateLater : .terminateCancel
         }
         guard let window, let session else { return .terminateNow }
+        if let notice = session.assistCloseNotice {
+            session.exitNotice = notice
+            return .terminateCancel
+        }
         switch exitGate.request(.application, tabs: session.tabs,
                                 busy: session.isBusy || session.hasNativeMarkedText || window.attachedSheet != nil) {
         case .allow:
@@ -142,11 +150,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                 return
             }
             let accepted = exitGate.resolve(ticket, discard: discard, tabs: session.tabs,
-                                            busy: session.isBusy || session.hasNativeMarkedText)
+                                            busy: session.isBusy || session.hasNativeMarkedText || session.hasUnconfirmedAssistEdit)
             guard accepted, recovery != nil else {
                 presentedExit = nil
                 if discard && !accepted {
-                    session.exitNotice = "原稿の状態が変わったため、閉じませんでした。操作をやり直してください。"
+                    session.exitNotice = session.assistCloseNotice ?? "原稿の状態が変わったため、閉じませんでした。操作をやり直してください。"
                 }
                 finish(accepted)
                 return

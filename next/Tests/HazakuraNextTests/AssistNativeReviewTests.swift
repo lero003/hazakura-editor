@@ -444,6 +444,12 @@ struct AssistNativeReviewTests {
             fixture.window.contentView = nil
         }
         let undo = try #require(fixture.editor.undoManager)
+        let session = fixture.session
+        session.newTab()
+        let siblingID = try #require(session.tabs.selectedID)
+        try #require(siblingID != fixture.documentID)
+        session.selectTab(fixture.documentID)
+        try #require(session.tabs.selectedID == fixture.documentID)
         let selection = NSRange(location: "冒頭\r\n".utf16.count, length: "古い本文".utf16.count)
         let review = try await fixture.presentReplacement(candidate, in: selection)
         fixture.commits.dropNext = { published in
@@ -463,20 +469,94 @@ struct AssistNativeReviewTests {
         #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
         #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
         #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
-        #expect(fixture.session.tabs.recoveryDrafts.isEmpty)
+        #expect(session.tabs.recoveryDrafts.isEmpty)
+        #expect(session.hasUnconfirmedAssistEdit)
         await recovery.waitForCurrentWorker()
         #expect(await recorder.writes.isEmpty)
 
+        // A duplicate publication of the old model bytes is not proof that the native buffer recovered.
+        session.applyCommittedSource(source, to: fixture.documentID)
+        #expect(session.hasUnconfirmedAssistEdit)
+
+        session.selectTab(siblingID)
+        try #require(session.tabs.selectedID == siblingID)
+        #expect(session.hasUnconfirmedAssistEdit)
+        session.selectTab(fixture.documentID)
+        try #require(session.tabs.selectedID == fixture.documentID)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.prepareTabClose() == nil)
+        #expect(session.tabs.selectedID == fixture.documentID) // Clean tabs also return nil when actually closed.
+        #expect(session.reserveExitDiscard() == nil)
+
+        try #require(session.tabs.selectedID == fixture.documentID && fixture.editor.window === fixture.window)
         try #require(fixture.editor.undoManager === undo && undo.canUndo)
         undo.undo()
         #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
-        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
-        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.selectedTab?.document.revision == 0)
+        #expect(session.hasUnconfirmedAssistEdit == false)
         #expect(fixture.commits.callbackCount == 2)
         #expect(undo.canUndo == false)
         #expect(undo.canRedo)
         await recovery.waitForCurrentWorker()
         #expect(await recorder.writes.isEmpty)
+    }
+
+    @Test func workspaceApprovalLosingFocusAfterTheCommitStaysProtectedUntilUndo() async throws {
+        let source = "原稿 か\u{3099}\r\n"
+        let candidate = "別の原稿"
+        let recorder = CheckpointRecorder()
+        let recovery = recorder.makeQueue()
+        let fixture = try Fixture(source: source, recovery: recovery)
+        defer { fixture.window.contentView = nil }
+        let session = fixture.session
+        let undo = try #require(fixture.editor.undoManager)
+        let review = try await fixture.presentReplacement(
+            candidate, in: NSRange(location: 0, length: source.utf16.count)
+        )
+        fixture.commits.dropNext = { published in
+            // Deliver the normal commit, then invalidate the post-edit focus check.
+            session.applyCommittedSource(published, to: fixture.documentID)
+            #expect(session.hasUnconfirmedAssistEdit)
+            #expect(session.prepareTabClose() == nil)
+            #expect(session.reserveExitDiscard() == nil)
+            #expect(fixture.window.makeFirstResponder(nil))
+        }
+
+        #expect(throws: AssistNativeReview.ApplyError.commitNotConfirmed) {
+            _ = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: session,
+                                               origin: .workspace, expectedEditor: fixture.editor)
+        }
+        #expect(fixture.window.firstResponder !== fixture.editor)
+        #expect(fixture.flow.review == nil)
+        #expect(fixture.commits.callbackCount == 1)
+        #expect(fixture.editor.string.utf8.elementsEqual(candidate.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(candidate.utf8) == true)
+        #expect(session.tabs.selectedTab?.document.revision == 1)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.prepareTabClose() == nil)
+        #expect(session.reserveExitDiscard() == nil)
+
+        let applied = try #require(session.tabs.recoveryDraft(for: fixture.documentID))
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes == [applied])
+
+        try #require(fixture.window.makeFirstResponder(fixture.editor))
+        try #require(fixture.window.firstResponder === fixture.editor)
+        #expect(session.hasUnconfirmedAssistEdit)
+        // Repeating the adopted bytes after refocus does not verify the refused transaction.
+        session.applyCommittedSource(candidate, to: fixture.documentID)
+        #expect(session.hasUnconfirmedAssistEdit)
+        try #require(fixture.editor.undoManager === undo && undo.canUndo)
+        undo.undo()
+        #expect(fixture.commits.callbackCount == 2)
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.selectedTab?.document.revision == 2)
+        #expect(session.hasUnconfirmedAssistEdit == false)
+        let undone = RecoveryDraft(id: applied.id, revision: 2, source: source)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes == [applied, undone])
     }
 
     @Test(arguments: [false, true])

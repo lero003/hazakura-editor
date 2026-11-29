@@ -156,6 +156,44 @@ final class WorkspaceSession {
     }
     @ObservationIgnored private weak var activeAssistReview: AssistReviewHandoff?
 
+    private struct AssistCommit {
+        let documentID: UUID
+        let sourceBeforeEdit: String
+        // Keep the exact buffer alive if focus changes or its view is removed.
+        let editor: NSTextView
+        var isApplying = true
+    }
+    private var assistCommit: AssistCommit?
+    var hasUnconfirmedAssistEdit: Bool { assistCommit != nil }
+    var assistCloseNotice: String? {
+        hasUnconfirmedAssistEdit ? "候補を反映した本文をまだ確認できないため、閉じられません。対象の原稿に戻り、元に戻す操作をお試しください。" : nil
+    }
+
+    func beginAssistCommit(documentID: UUID, editor: NSTextView, sourceBeforeEdit: String) -> Bool {
+        guard assistCommit == nil else { return false }
+        assistCommit = AssistCommit(documentID: documentID, sourceBeforeEdit: sourceBeforeEdit, editor: editor)
+        return true
+    }
+
+    func finishAssistCommit(confirmed: Bool) {
+        if confirmed {
+            assistCommit = nil
+        } else {
+            assistCommit?.isApplying = false
+        }
+    }
+
+    private func resolveAssistCommitIfMatching(source: String, documentID: UUID) {
+        guard let commit = assistCommit, !commit.isApplying, commit.documentID == documentID,
+              let window, commit.editor.window === window, window.firstResponder === commit.editor,
+              !commit.editor.hasMarkedText(), !tabs.isComposing, tabs.selectedID == documentID,
+              let model = tabs.selectedTab?.document,
+              source.utf8.elementsEqual(commit.sourceBeforeEdit.utf8),
+              commit.editor.string.utf8.elementsEqual(source.utf8), model.source.utf8.elementsEqual(source.utf8) else { return }
+        if exitNotice == assistCloseNotice { exitNotice = nil }
+        assistCommit = nil
+    }
+
     func registerAssistReview(_ handoff: AssistReviewHandoff) {
         activeAssistReview?.cancel()
         activeAssistReview = handoff
@@ -304,7 +342,7 @@ final class WorkspaceSession {
     }
 
     var canCycleTabs: Bool { tabs.tabs.count > 1 && tabs.selectedID != nil && canChangeTab }
-    var canRequestTabClose: Bool { tabs.selectedID != nil && canChangeTab }
+    var canRequestTabClose: Bool { !hasUnconfirmedAssistEdit && tabs.selectedID != nil && canChangeTab }
 
     func requestTabClose() {
         guard let window, window.isVisible, window.isKeyWindow, let id = prepareTabClose() else { return }
@@ -1554,9 +1592,12 @@ final class WorkspaceSession {
     }
 
     func applyCommittedSource(_ source: String, to id: UUID) {
-        guard let draft = tabs.applyCommittedSource(source, to: id) else { return }
-        if !isDiscarding { exitNotice = nil }
-        recovery?.enqueue(draft)
+        if let draft = tabs.applyCommittedSource(source, to: id) {
+            if !isDiscarding { exitNotice = nil }
+            recovery?.enqueue(draft)
+        }
+        // Undo can restore bytes already present in the model, without creating a revision.
+        resolveAssistCommitIfMatching(source: source, documentID: id)
     }
 
     enum RecoveryStatus {
@@ -1624,7 +1665,7 @@ final class WorkspaceSession {
         defer { pendingDiscard = nil }
         guard discard else { return nil }
         let ticket = request.ticket
-        guard !hasExclusiveOperation, !hasNativeMarkedText,
+        guard !hasUnconfirmedAssistEdit, !hasExclusiveOperation, !hasNativeMarkedText,
               let draft = tabs.draftForDiscard(ticket) else {
             exitNotice = "原稿の状態が変わったため、閉じませんでした。操作をやり直してください。"
             return nil
@@ -1638,7 +1679,7 @@ final class WorkspaceSession {
     }
 
     func reserveExitDiscard() -> [RecoveryDraft]? {
-        guard !isBusy, !tabs.isComposing, !hasNativeMarkedText else { return nil }
+        guard !hasUnconfirmedAssistEdit, !isBusy, !tabs.isComposing, !hasNativeMarkedText else { return nil }
         isDiscarding = true
         return tabs.recoveryDrafts
     }
@@ -1653,6 +1694,10 @@ final class WorkspaceSession {
     }
 
     private func finishDiscard(_ confirmed: [RecoveryDraft], then accept: () -> Bool) async -> Bool {
+        if let notice = assistCloseNotice {
+            exitNotice = notice
+            return false
+        }
         exitNotice = nil
         do {
             try await recovery?.discardConfirmed(confirmed)
@@ -1660,11 +1705,11 @@ final class WorkspaceSession {
             exitNotice = "復旧記録を整理できなかったため、原稿は閉じていません。もう一度お試しください。"
             return false
         }
-        guard accept() else {
+        guard !hasUnconfirmedAssistEdit, accept() else {
             // If the authorization no longer applies, re-stage any still-open drafts whose
             // older checkpoint may have just been removed. Never discard the new in-memory text.
             for draft in tabs.recoveryDrafts { recovery?.enqueue(draft) }
-            exitNotice = "原稿の状態が変わったため、閉じませんでした。操作をやり直してください。"
+            exitNotice = assistCloseNotice ?? "原稿の状態が変わったため、閉じませんでした。操作をやり直してください。"
             return false
         }
         return true
