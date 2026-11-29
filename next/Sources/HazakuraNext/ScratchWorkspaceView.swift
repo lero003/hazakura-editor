@@ -114,6 +114,9 @@ struct ScratchWorkspaceView: View {
                     Label("復旧用の保存先を利用できません。この起動中の原稿は退避されません。", systemImage: "exclamationmark.triangle")
                 } else if let failure = session.recovery?.failure {
                     Label(failure, systemImage: "exclamationmark.triangle")
+                    Button("復旧用の退避を再試行") { session.retryRecoveryCheckpoints() }
+                        .disabled(!session.canOfferRecoveryCheckpointRetry)
+                        .help("確定済みの原稿の退避だけをやり直します。原稿ファイルには保存しません。")
                 }
             }
             .font(.callout)

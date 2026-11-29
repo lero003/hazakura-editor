@@ -1842,6 +1842,15 @@ final class WorkspaceSession {
         recovery != nil && !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
+    var canOfferRecoveryCheckpointRetry: Bool {
+        !recoveryUnavailable && recovery?.canRetryFailedCheckpoints == true && canOfferTabBarActions
+    }
+
+    func retryRecoveryCheckpoints() {
+        guard canOfferRecoveryCheckpointRetry, !hasNativeMarkedText, window?.attachedSheet == nil else { return }
+        recovery?.retryFailedCheckpoints()
+    }
+
     func requestRecovery() {
         guard canRequestRecovery else { return }
         showsRecovery = true

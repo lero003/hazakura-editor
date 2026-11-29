@@ -43,8 +43,8 @@ final class RecoveryCheckpointQueue {
     // Keep only the latest snapshot per live ID, in first-pending order so edits cannot starve other IDs.
     @ObservationIgnored private var pending: [RecoveryDraft] = []
     @ObservationIgnored private var inFlight: RecoveryDraft?
-    @ObservationIgnored private var worker: Task<Void, Never>?
-    @ObservationIgnored private var isCleaningUp = false
+    private var worker: Task<Void, Never>?
+    private var isCleaningUp = false
 
     convenience init(store: DraftRecoveryStore?) {
         self.init(backend: store.map { store in
@@ -136,6 +136,15 @@ final class RecoveryCheckpointQueue {
     /// The live-tab owner assigns a single byte snapshot to each (ID, revision) pair.
     func hasCheckpointed(_ draft: RecoveryDraft) -> Bool {
         checkpointedRevisions[draft.id] == draft.revision
+    }
+
+    var canRetryFailedCheckpoints: Bool {
+        backend != nil && failure != nil && worker == nil && !isCleaningUp && !pending.isEmpty
+    }
+
+    func retryFailedCheckpoints() {
+        guard canRetryFailedCheckpoints, let backend else { return }
+        startWorkerIfNeeded(backend)
     }
 
     /// This only joins the current worker for synchronization; it never retries failed work.

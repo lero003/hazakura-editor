@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HazakuraNextCore
 import Testing
@@ -156,6 +157,82 @@ struct RecoveryCheckpointQueueTests {
         #expect(queue.failure == nil)
     }
 
+    @Test(arguments: [false, true])
+    func explicitRetryUsesTheRetainedCommittedVersionWithoutAnotherEdit(_ keepsFailing: Bool) async throws {
+        let store = ControlledStore(failsFirstCheckpoint: true, failsEveryCheckpoint: keepsFailing)
+        let queue = makeQueue(store)
+        let session = WorkspaceSession(source: "初期値", recovery: queue)
+        let id = try #require(session.tabs.selectedID)
+        #expect(!session.canOfferRecoveryCheckpointRetry)
+        session.applyCommittedSource("退避対象\r\nか\u{3099}", to: id)
+        let committed = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        try #require(queue.failure != nil)
+        #expect(await store.history == [.checkpoint(committed)])
+        #expect(!queue.hasCheckpointed(committed))
+
+        session.tabs.setComposing(true, in: id)
+        #expect(!session.canOfferRecoveryCheckpointRetry)
+        session.retryRecoveryCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(committed)])
+        session.tabs.setComposing(false, in: id)
+
+        try #require(session.canOfferRecoveryCheckpointRetry)
+        session.retryRecoveryCheckpoints()
+        #expect(!session.canOfferRecoveryCheckpointRetry)
+        #expect(queue.failure != nil)
+        session.retryRecoveryCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(committed), .checkpoint(committed)])
+        #expect(await store.overlappingMutations == false)
+        #expect(session.tabs.recoveryDraft(for: id) == committed)
+        #expect(session.tabs.selectedID == id)
+        #expect(queue.hasCheckpointed(committed) == !keepsFailing)
+        #expect((queue.failure != nil) == keepsFailing)
+        #expect(session.canOfferRecoveryCheckpointRetry == keepsFailing)
+        let saved = await store.candidates()
+        if keepsFailing {
+            #expect(saved.isEmpty)
+        } else {
+            #expect(saved.first?.source.utf8.elementsEqual(committed.source.utf8) == true)
+        }
+    }
+
+    @Test func retryControlDoesNotDependOnTheTimingOfNativeSheetDetachment() async throws {
+        let store = ControlledStore(failsFirstCheckpoint: true)
+        let queue = makeQueue(store)
+        let session = WorkspaceSession(source: "初期値", recovery: queue)
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("確定版", to: id)
+        let committed = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        try #require(session.canOfferRecoveryCheckpointRetry)
+
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = RetrySheetWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { window.close(); sheet.close() }
+        session.window = window
+        session.requestMarkdownPreview()
+        let preview = try #require(session.markdownPreview)
+        #expect(!session.canOfferRecoveryCheckpointRetry)
+        window.simulatedSheet = sheet
+        session.dismissMarkdownPreview(preview.id)
+        #expect(session.canOfferRecoveryCheckpointRetry)
+        session.retryRecoveryCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(committed)])
+
+        window.simulatedSheet = nil
+        session.retryRecoveryCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(queue.hasCheckpointed(committed))
+        #expect(await store.history == [.checkpoint(committed), .checkpoint(committed)])
+    }
+
     @Test func cancellingCleanupWhileAwaitingAWriteKeepsPendingWorkAndUnblocksQueue() async throws {
         let gate = Gate()
         defer { gate.release() }
@@ -272,6 +349,12 @@ struct RecoveryCheckpointQueueTests {
     }
 }
 
+@MainActor
+private final class RetrySheetWindow: NSWindow {
+    var simulatedSheet: NSWindow?
+    override var attachedSheet: NSWindow? { simulatedSheet }
+}
+
 /// A one-shot, cancellation-aware gate. Finishing before the waiter arrives also opens it.
 private struct Gate: Sendable {
     private let pair = AsyncStream<Void>.makeStream()
@@ -297,6 +380,7 @@ private actor ControlledStore {
     private let firstCheckpointGate: Gate?
     private let cleanupGate: Gate?
     private let failsFirstCheckpoint: Bool
+    private let failsEveryCheckpoint: Bool
     private let failsCleanup: Bool
     private var stored: [UUID: RecoveryDraft] = [:]
     private var activeMutations = 0
@@ -305,11 +389,12 @@ private actor ControlledStore {
     private(set) var overlappingMutations = false
 
     init(firstCheckpointGate: Gate? = nil, cleanupGate: Gate? = nil,
-         failsFirstCheckpoint: Bool = false, failsCleanup: Bool = false) {
+         failsFirstCheckpoint: Bool = false, failsCleanup: Bool = false, failsEveryCheckpoint: Bool = false) {
         (calls, continuation) = AsyncStream<Call>.makeStream()
         self.firstCheckpointGate = firstCheckpointGate
         self.cleanupGate = cleanupGate
         self.failsFirstCheckpoint = failsFirstCheckpoint
+        self.failsEveryCheckpoint = failsEveryCheckpoint
         self.failsCleanup = failsCleanup
     }
 
@@ -321,6 +406,7 @@ private actor ControlledStore {
             await firstCheckpointGate?.wait()
             if failsFirstCheckpoint { throw TestError.io }
         }
+        if failsEveryCheckpoint { throw TestError.io }
         stored[draft.id] = draft
     }
 
