@@ -392,8 +392,8 @@ struct WorkspaceCopySaveTests {
         session.requestOpen()
         #expect(session.fileNotice == nil)
         let openID = try #require(session.openRequest)
-        await session.openSelectedFile(openID) { throw SelectedTextFile.ReadError.tooLarge }
-        await session.openSelectedFile(UUID()) {
+        await session.openSelectedFile(openID) { _ in throw SelectedTextFile.ReadError.tooLarge }
+        await session.openSelectedFile(UUID()) { _ in
             Issue.record("An obsolete open must not start a read.")
             throw SelectedTextFile.ReadError.notRegularFile
         }
@@ -403,7 +403,7 @@ struct WorkspaceCopySaveTests {
         session.requestOpen()
         let cancelled = try #require(session.openRequest)
         let selected = session.tabs.selectedID
-        await session.openSelectedFile(cancelled) {
+        await session.openSelectedFile(cancelled) { _ in
             session.cancelOpen(cancelled)
             #expect(session.isBusy)
             session.requestOpen()

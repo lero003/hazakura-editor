@@ -10,6 +10,7 @@ struct ScratchWorkspaceView: View {
     @State private var savePanel: NSSavePanel?
 
     private enum SavePurpose { case copy, bookEPUB, export(WorkspaceSession.ExportFormat) }
+    private enum OpenPurpose { case open(SelectedTextFile.LegacyJapaneseEncoding?), compare }
 
     var body: some View {
         let openID = session.openRequest
@@ -124,8 +125,8 @@ struct ScratchWorkspaceView: View {
         .frame(minWidth: 450, minHeight: 300)
         .task(id: openID) {
             if let openID {
-                await session.openSelectedFile(openID) {
-                    try await readThroughOpenPanel(comparing: false, beforeRead: {
+                await session.openSelectedFile(openID) { encoding in
+                    try await readThroughOpenPanel(for: .open(encoding), beforeRead: {
                         session.beginOpenRead(openID)
                     }) { session.openRequest == openID }
                 }
@@ -168,7 +169,7 @@ struct ScratchWorkspaceView: View {
         .task(id: compareID) {
             if let compareID {
                 await session.readOriginalComparison(compareID) {
-                    try await readThroughOpenPanel(comparing: true) { session.comparisonRequestID == compareID }
+                    try await readThroughOpenPanel(for: .compare) { session.comparisonRequestID == compareID }
                 }
             }
         }
@@ -277,6 +278,9 @@ struct ScratchWorkspaceView: View {
                 ? "読み取り専用 — 比較時のディスク版です。比較後の変更は反映されません。"
                 : "読み取り専用 — 開いた時点の原文です。編集用コピーは別のタブに作れます。"
         }
+        if session.originalComparisonNeedsLegacySupport {
+            return "コピーを保存できます。この文字コードで開いた原稿の原本比較は未対応です。"
+        }
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
     }
 
@@ -293,7 +297,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private func readThroughOpenPanel(
-        comparing: Bool, beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
+        for purpose: OpenPurpose, beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
     ) async throws -> SelectedTextFile? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
@@ -303,13 +307,23 @@ struct ScratchWorkspaceView: View {
         panel.resolvesAliases = false
         panel.canDownloadUbiquitousContents = false
         panel.canResolveUbiquitousConflicts = false
-        if comparing {
+        switch purpose {
+        case .compare:
             panel.title = "比較する原本を選ぶ"
             panel.message = "開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。"
             panel.prompt = "比較"
+        case let .open(.some(encoding)):
+            let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
+            panel.title = "\(name)で開く原稿を選ぶ"
+            panel.message = "今回選ぶファイルだけを\(name)として読み取り専用で開きます。"
+        case .open(nil):
+            break
         }
         return try await withChosenOpenURL(panel, isCurrent: isCurrent) { url in
             guard beforeRead() else { throw CancellationError() }
+            if case let .open(.some(encoding)) = purpose {
+                return try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            }
             return try await SelectedTextFile.read(from: url)
         }
     }
@@ -528,7 +542,7 @@ struct ScratchWorkspaceView: View {
                 }
                 .help("原稿を新しいファイルに保存（⌘⇧S）")
                 .disabled(session.tabs.selectedTab?.isReadOnly != false)
-                if session.tabs.selectedTab?.copyOrigin != nil {
+                if session.tabs.selectedTab?.copyOrigin != nil && !session.originalComparisonNeedsLegacySupport {
                     Button {
                         session.requestOriginalComparison()
                     } label: {

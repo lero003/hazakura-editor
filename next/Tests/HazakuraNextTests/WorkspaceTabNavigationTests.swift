@@ -155,14 +155,92 @@ struct WorkspaceTabNavigationTests {
         #expect(session.tabs.selectedID == first)
     }
 
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func openingWithAnExplicitEncodingIsReadOnlyAndDoesNotChangeTheNextOpen(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        let url = try makeOpenFixtureURL()
+        let bytes = Data(encoding == .shiftJIS ? [0x93, 0xFA, 0x0D, 0x0A] : [0xC6, 0xFC, 0x0D, 0x0A])
+        try bytes.write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = WorkspaceSession(source: "未編集")
+        let draft = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存の原稿", to: draft)
+        let drafts = session.tabs.recoveryDrafts
+
+        session.requestOpen(legacyEncoding: encoding)
+        let cancelled = try #require(session.openRequest)
+        await session.openSelectedFile(cancelled) { choice in
+            try #require(session.beginOpenRead(cancelled))
+            let snapshot = try await SelectedTextFile.read(from: url, legacyEncoding: #require(choice))
+            session.cancelOpenRead(cancelled)
+            return snapshot
+        }
+        #expect(session.tabs.tabs.map(\.id) == [draft] && session.tabs.selectedID == draft)
+        #expect(session.tabs.recoveryDrafts == drafts && session.fileNotice == nil && !session.isBusy)
+
+        session.requestOpen(legacyEncoding: encoding)
+        let request = try #require(session.openRequest)
+        await session.openSelectedFile(request) { choice in
+            try #require(session.beginOpenRead(request))
+            return try await SelectedTextFile.read(from: url, legacyEncoding: #require(choice))
+        }
+        let opened = try #require(session.tabs.selectedTab)
+        #expect(opened.id != draft && opened.isReadOnly)
+        #expect(opened.document.source.utf8.elementsEqual("日\r\n".utf8))
+        #expect(opened.selectedFile?.format.encoding == .legacyJapanese(encoding))
+        #expect(opened.selectedFile?.originalBytes == bytes)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(session.openRequest == nil && !session.isBusy)
+
+        session.requestOpen()
+        let ordinary = try #require(session.openRequest)
+        await session.openSelectedFile(request) { _ in
+            Issue.record("A stale request must not read using its previous encoding.")
+            return nil
+        }
+        await session.openSelectedFile(ordinary) { choice in
+            #expect(choice == nil)
+            try #require(session.beginOpenRead(ordinary))
+            return try await SelectedTextFile.read(from: url)
+        }
+        #expect(session.fileNotice?.contains("文字コードが不正") == true)
+        #expect(session.tabs.tabs.map(\.id) == [draft, opened.id])
+        #expect(session.tabs.selectedID == opened.id)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    @Test func originalComparisonDoesNotRedecodeAnExplicitlyOpenedLegacyCopyAsUTF8() async throws {
+        let url = try makeOpenFixtureURL()
+        // These bytes mean different text in Shift-JIS and UTF-8.
+        try Data([0xC2, 0xB6]).write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = WorkspaceSession(source: "原稿")
+        session.requestOpen(legacyEncoding: .shiftJIS)
+        let request = try #require(session.openRequest)
+        await session.openSelectedFile(request) { choice in
+            try #require(session.beginOpenRead(request))
+            return try await SelectedTextFile.read(from: url, legacyEncoding: #require(choice))
+        }
+        try #require(session.tabs.selectedTab?.isReadOnly == true)
+        session.makeEditableCopy()
+        let copy = try #require(session.tabs.selectedTab)
+        try #require(copy.copyOrigin?.format.encoding == .legacyJapanese(.shiftJIS))
+        #expect(copy.document.source == "ﾂｶ")
+        #expect(!session.canOfferOriginalComparison && !session.canCompareOriginal)
+        session.requestOriginalComparison()
+        session.requestOriginalComparison(in: .pane)
+        #expect(session.comparisonRequestID == nil)
+        #expect(session.canSaveCopy && session.tabs.selectedID == copy.id)
+    }
+
     @Test func aDuplicateOpenCallbackCannotConsumeTheInFlightRequest() async throws {
         let session = WorkspaceSession(source: "原稿")
         let selected = try #require(session.tabs.selectedID)
         session.requestOpen()
         let request = try #require(session.openRequest)
 
-        await session.openSelectedFile(request) {
-            await session.openSelectedFile(request) {
+        await session.openSelectedFile(request) { _ in
+            await session.openSelectedFile(request) { _ in
                 Issue.record("The duplicate must not start a picker or read.")
                 return nil
             }
@@ -194,7 +272,7 @@ struct WorkspaceTabNavigationTests {
         session.cancelOpenRead(id)
         #expect(session.openRequest == id)
 
-        await session.openSelectedFile(id) {
+        await session.openSelectedFile(id) { _ in
             #expect(session.cancellableOpenReadID == nil)
             #expect(!session.beginOpenRead(UUID()))
             try #require(session.beginOpenRead(id))
@@ -225,7 +303,7 @@ struct WorkspaceTabNavigationTests {
         session.requestOpen()
         let retry = try #require(session.openRequest)
         try #require(retry != id)
-        await session.openSelectedFile(retry) {
+        await session.openSelectedFile(retry) { _ in
             try #require(session.beginOpenRead(retry))
             session.cancelOpenRead(id)
             #expect(session.cancellableOpenReadID == retry)
@@ -247,7 +325,7 @@ struct WorkspaceTabNavigationTests {
         markText(in: view)
         try #require(view.hasMarkedText() && !session.tabs.isComposing)
 
-        await session.openSelectedFile(request) {
+        await session.openSelectedFile(request) { _ in
             Issue.record("The picker must not present during composition.")
             return nil
         }
@@ -274,7 +352,7 @@ struct WorkspaceTabNavigationTests {
         let request = try #require(session.openRequest)
         var previousRanges: [NSRange] = []
 
-        await session.openSelectedFile(request) {
+        await session.openSelectedFile(request) { _ in
             if timing != .beforeRead { try #require(session.beginOpenRead(request)) }
             markText(in: view)
             try #require(view.hasMarkedText() && !session.tabs.isComposing)
@@ -317,7 +395,7 @@ struct WorkspaceTabNavigationTests {
         let request = try #require(session.openRequest)
 
         var inputRanges: [NSRange] = []
-        await session.openSelectedFile(request) {
+        await session.openSelectedFile(request) { _ in
             let snapshot = try await SelectedTextFile.read(from: file)
             markText(in: view)
             try #require(view.hasMarkedText() && !session.tabs.isComposing)
@@ -336,7 +414,7 @@ struct WorkspaceTabNavigationTests {
         view.unmarkText()
         session.requestOpen()
         let retry = try #require(session.openRequest)
-        await session.openSelectedFile(retry) { try await SelectedTextFile.read(from: file) }
+        await session.openSelectedFile(retry) { _ in try await SelectedTextFile.read(from: file) }
         #expect(session.openRequest == nil)
         #expect(session.tabs.selectedID != id)
         #expect(session.tabs.selectedTab?.isReadOnly == true)
@@ -423,6 +501,25 @@ struct WorkspaceTabNavigationTests {
         #expect(session.tabs.recoveryDrafts == drafts)
         #expect(delegate.window === window)
         #expect(session.isZenMode)
+    }
+
+    @Test func explicitEncodingCommandsAreSeparateFromOrdinaryOpenAndCannotTargetAnOffscreenWindow() throws {
+        let delegate = ScratchApplicationDelegate(source: "原稿")
+        let window = delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
+        let ordinary = try #require(file.item(withTitle: "読み取り専用で開く…"))
+        let encodings = try #require(file.item(withTitle: "文字コードを指定して開く")?.submenu)
+        #expect(ordinary.keyEquivalent == "o" && ordinary.keyEquivalentModifierMask == .command)
+        for title in ["Shift-JISで開く…", "EUC-JPで開く…"] {
+            let item = try #require(encodings.item(withTitle: title))
+            let action = try #require(item.action)
+            #expect(action != ordinary.action && item.target === delegate && item.keyEquivalent.isEmpty)
+            #expect(!delegate.validateMenuItem(item))
+            _ = delegate.perform(action, with: item)
+            #expect(session.openRequest == nil)
+        }
     }
 
     @Test func closeTabMenuIsDistinctFromCloseWindowAndCannotTargetAnOffscreenWindow() throws {

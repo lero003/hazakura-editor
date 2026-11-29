@@ -178,7 +178,13 @@ final class WorkspaceSession {
     }
 
     private(set) var pendingDiscard: TabDiscardRequest?
-    private(set) var openRequest: UUID?
+    private struct OpenRequest {
+        let id = UUID()
+        let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
+    }
+
+    private var pendingOpen: OpenRequest?
+    var openRequest: UUID? { pendingOpen?.id }
     private enum OpenPhase { case choosing, reading }
     // Cancellation invalidates the request but keeps the slot until the picker/read returns.
     private var openPhase: OpenPhase?
@@ -666,7 +672,14 @@ final class WorkspaceSession {
         return reveal.range
     }
 
-    var canOfferOriginalComparison: Bool { canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil }
+    var originalComparisonNeedsLegacySupport: Bool {
+        if case .legacyJapanese? = tabs.selectedTab?.copyOrigin?.format.encoding { return true }
+        return false
+    }
+
+    var canOfferOriginalComparison: Bool {
+        canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil && !originalComparisonNeedsLegacySupport
+    }
 
     var canCompareOriginal: Bool {
         canOfferOriginalComparison && !hasNativeMarkedText && window?.attachedSheet == nil
@@ -1477,11 +1490,11 @@ final class WorkspaceSession {
         return true
     }
 
-    func requestOpen() {
+    func requestOpen(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {
         guard canAddTab else { return }
         exitNotice = nil
         fileNotice = nil
-        openRequest = UUID()
+        pendingOpen = OpenRequest(legacyEncoding: legacyEncoding)
     }
 
     var cancellableOpenReadID: UUID? { openPhase == .reading ? openRequest : nil }
@@ -1500,11 +1513,13 @@ final class WorkspaceSession {
     }
 
     func cancelOpen(_ request: UUID) {
-        if openRequest == request { openRequest = nil }
+        if openRequest == request { pendingOpen = nil }
     }
 
-    func openSelectedFile(_ request: UUID, read: () async throws -> SelectedTextFile?) async {
-        guard openRequest == request, openPhase == nil else { return }
+    func openSelectedFile(
+        _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
+    ) async {
+        guard let pendingOpen, pendingOpen.id == request, openPhase == nil else { return }
         openPhase = .choosing
         defer {
             openPhase = nil
@@ -1513,7 +1528,7 @@ final class WorkspaceSession {
         guard canContinueOpen(request) else { return }
         do {
             // The editor may have regained focus and started composing during the read.
-            guard let file = try await read(), canContinueOpen(request) else { return }
+            guard let file = try await read(pendingOpen.legacyEncoding), canContinueOpen(request) else { return }
             if tabs.openReadOnly(file) == nil {
                 fileNotice = "開けませんでした。別のタブを閉じてから、もう一度お試しください。"
             }

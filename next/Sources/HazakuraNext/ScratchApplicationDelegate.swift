@@ -199,6 +199,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         let file = addMenu("ファイル", to: bar)
         addCommand("新規タブ", #selector(newTab(_:)), "t", to: file)
         addCommand("読み取り専用で開く…", #selector(openFile(_:)), "o", to: file)
+        let openEncodings = addMenu("文字コードを指定して開く", to: file)
+        addCommand("Shift-JISで開く…", #selector(openShiftJIS(_:)), "", to: openEncodings)
+        addCommand("EUC-JPで開く…", #selector(openEUCJP(_:)), "", to: openEncodings)
         addCommand("フォルダの原稿一覧…", #selector(showFolderCatalog(_:)), "", to: file)
         addCommand("編集用コピーを開く", #selector(makeEditableCopy(_:)), "", to: file)
         addCommand("原本の版を比較…", #selector(compareOriginal(_:)), "", to: file)
@@ -277,6 +280,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
     @objc private func selectNextTab(_ sender: Any?) { menuSession?.cycleTab(.next) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
+    @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
+    @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
@@ -331,7 +336,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return menuSession === session && session.canSetAppearance
         }
         return switch item.action {
-        case #selector(newTab(_:)), #selector(openFile(_:)): menuSession?.canAddTab == true
+        case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
+            menuSession?.canAddTab == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
         case #selector(showFolderCatalog(_:)): menuSession?.canRequestFolderCatalog == true
