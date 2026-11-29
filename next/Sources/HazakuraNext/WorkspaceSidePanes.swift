@@ -692,7 +692,7 @@ private struct WorkspaceMarkdownResultView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(blocks.indices, id: \.self) { index in
-                        MarkdownPreviewBlockView(block: blocks[index])
+                        MarkdownPreviewBlockView(block: blocks[index], language: language)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

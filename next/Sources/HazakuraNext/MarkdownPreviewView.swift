@@ -678,7 +678,7 @@ struct MarkdownReaderBlockRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MarkdownPreviewBlockView(block: block, textSize: textSize)
+            MarkdownPreviewBlockView(block: block, textSize: textSize, language: language)
                 .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
             if let reveal, let location = block.headingLocation {
                 Button(language.title("原文の\(location.line)行目へ", "Go to Source Line \(location.line)",
@@ -703,9 +703,42 @@ struct MarkdownReaderBlockRow: View {
     }
 }
 
+struct MarkdownPreviewAnnotations {
+    let language: WorkspaceMenuLanguage
+
+    var quote: String { language.title("引用", "Quote", "いんよう") }
+    var divider: String { language.title("区切り線", "Divider", "くぎりせん") }
+    var table: String { language.title("表", "Table", "ひょう") }
+    var emptyCell: String { language.title("空欄", "Empty cell", "くうらん") }
+    var markerSeparator: String { language.title("、", ", ", "、") }
+
+    func listItem(_ marker: String) -> String {
+        if marker == "•" { return language.title("箇条書きの項目", "Bullet item", "かじょうがきのこうもく") }
+        return language.title("リスト項目：", "List item: ", "りすとこうもく：") + marker
+    }
+
+    func codeBlock(_ text: String) -> String {
+        language.title("コードブロック：", "Code block: ", "こーどぶろっく：") + text
+    }
+
+    func unsupported(_ kind: MarkdownPreview.Unsupported) -> String {
+        switch kind {
+        case .table:
+            language.title("この表は表示できません。", "This table cannot be displayed.", "このひょうはひょうじできません。")
+        case .html:
+            language.title("HTMLの表示には対応していません。", "HTML is not displayed.", "HTMLはひょうじしません。")
+        case .other:
+            language.title("このMarkdown記法には対応していません。", "This Markdown syntax is not supported.", "このMarkdownのかきかたにはたいおうしていません。")
+        }
+    }
+}
+
 struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
     var textSize: MarkdownReaderTextSize = .standard
+    let language: WorkspaceMenuLanguage
+
+    private var annotations: MarkdownPreviewAnnotations { .init(language: language) }
 
     var body: some View {
         if case .heading(let level) = block.kind {
@@ -739,11 +772,9 @@ struct MarkdownPreviewBlockView: View {
         block.containers.compactMap { container in
             switch container {
             case .quote:
-                ("│", String(localized: "引用"))
+                ("│", annotations.quote)
             case .listItem(let item):
-                item.marker.map { marker in
-                    (marker, marker == "•" ? String(localized: "箇条書きの項目") : String(localized: "リスト項目：\(marker)"))
-                }
+                item.marker.map { marker in (marker, annotations.listItem(marker)) }
             }
         }
     }
@@ -755,7 +786,7 @@ struct MarkdownPreviewBlockView: View {
         }
         .monospacedDigit()
         .foregroundStyle(.secondary)
-        .accessibilityLabel(Text(verbatim: markers.map(\.label).joined(separator: "、")))
+        .accessibilityLabel(Text(verbatim: markers.map(\.label).joined(separator: annotations.markerSeparator)))
     }
 
     @ViewBuilder
@@ -772,11 +803,11 @@ struct MarkdownPreviewBlockView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 6))
-                .accessibilityLabel(Text("コードブロック：\(Text(verbatim: text))"))
+                .accessibilityLabel(Text(verbatim: annotations.codeBlock(text)))
         case .thematicBreak:
             Divider()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("区切り線")
+                .accessibilityLabel(annotations.divider)
         case .table:
             if let table = block.table {
                 tableGrid(table)
@@ -804,7 +835,7 @@ struct MarkdownPreviewBlockView: View {
                                 Rectangle().fill(.background)
                                 if isHeader { Rectangle().fill(.primary.opacity(0.08)) }
                             }
-                            .accessibilityLabel(runs.isEmpty ? Text("空欄") : Text(verbatim: runs.map(\.text).joined()))
+                            .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
                             .accessibilityAddTraits(isHeader ? .isHeader : [])
                     }
                 }
@@ -813,13 +844,14 @@ struct MarkdownPreviewBlockView: View {
         .padding(1)
         .background(.quaternary)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("表")
+        .accessibilityLabel(annotations.table)
     }
 
     private func unsupportedContent(_ kind: MarkdownPreview.Unsupported) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(unsupportedLabel(kind))
+            Text(annotations.unsupported(kind))
                 .font(textSize.calloutFont.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
             if !block.runs.isEmpty {
                 Text(verbatim: plainText)
                     .font(textSize.calloutFont.monospaced())
@@ -860,14 +892,6 @@ struct MarkdownPreviewBlockView: View {
             fragment.swiftUI.font = font
             if run.strikethrough { fragment.swiftUI.strikethroughStyle = .single }
             text.append(fragment)
-        }
-    }
-
-    private func unsupportedLabel(_ kind: MarkdownPreview.Unsupported) -> LocalizedStringKey {
-        switch kind {
-        case .table: "この表は表示できません。"
-        case .html: "HTMLの表示には対応していません。"
-        case .other: "このMarkdown記法には対応していません。"
         }
     }
 }

@@ -42,7 +42,7 @@ struct MarkdownReaderPageMeasurementTests {
         let narrow = try heights(of: blocks, width: 220)
         let wide = try heights(of: blocks, width: 640)
         #expect(narrow[paragraph] > wide[paragraph])
-        let headingWithoutAction = height(of: MarkdownPreviewBlockView(block: blocks[heading]), width: 640)
+        let headingWithoutAction = height(of: MarkdownPreviewBlockView(block: blocks[heading], language: .japanese), width: 640)
         #expect(wide[heading] > headingWithoutAction.rounded(.up))
         #expect(wide[table] > 0)
 
@@ -117,6 +117,31 @@ struct MarkdownReaderPageMeasurementTests {
         }
         for index in blocks.indices {
             #expect(large.rowHeights[index] > standard.rowHeights[index], "Expected a taller \(blocks[index].kind) row")
+        }
+    }
+
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func annotationsTranslateOnlyLabelsAndKeepVerbatimPayload(_ language: WorkspaceMenuLanguage) {
+        let annotations = MarkdownPreviewAnnotations(language: language)
+        let code = "let name = \"か\u{3099}\"\r\n"
+        let codeLabel = annotations.codeBlock(code)
+        #expect(codeLabel.utf8.suffix(code.utf8.count).elementsEqual(code.utf8))
+        switch language {
+        case .japanese:
+            #expect(annotations.unsupported(.html) == "HTMLの表示には対応していません。")
+            #expect(annotations.emptyCell == "空欄")
+            #expect(annotations.listItem("7.") == "リスト項目：7.")
+            #expect(codeLabel.hasPrefix("コードブロック："))
+        case .english:
+            #expect(annotations.unsupported(.html) == "HTML is not displayed.")
+            #expect(annotations.emptyCell == "Empty cell")
+            #expect(annotations.listItem("7.") == "List item: 7.")
+            #expect(codeLabel.hasPrefix("Code block: "))
+        case .kana:
+            #expect(annotations.unsupported(.html) == "HTMLはひょうじしません。")
+            #expect(annotations.emptyCell == "くうらん")
+            #expect(annotations.listItem("7.") == "りすとこうもく：7.")
+            #expect(codeLabel.hasPrefix("こーどぶろっく："))
         }
     }
 
