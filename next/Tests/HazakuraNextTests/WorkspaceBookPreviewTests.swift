@@ -37,6 +37,28 @@ struct WorkspaceBookPreviewTests {
         #expect(session.exportRequest?.language == exportLanguage)
     }
 
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func bookRenderFailureNamesTheTabWithoutExposingTheManuscript(_ language: WorkspaceMenuLanguage) async throws {
+        let hidden = "非公開原稿"
+        let id = UUID()
+        let sources: [MarkdownBookPreview.Source] = [
+            .init(id: id, title: hidden, text: String(repeating: "x", count: 128 * 1_024 + 1)),
+            .init(id: UUID(), title: "別の原稿", text: "# Another chapter")
+        ]
+        let failure = try #require(await #expect(throws: MarkdownBookPreview.Failure.self) {
+            _ = try await MarkdownBookPreview.render(sources)
+        })
+        #expect(failure == .unavailable(sectionID: id, .inputTooLarge))
+        let notice = language.bookRenderFailure(failure, tabNumber: 7)
+        let expected: String = switch language {
+        case .japanese: "タブ 7を表示できません。本文が1件あたりの上限（128 KiB）を超えています。 元の原稿は変わりません。"
+        case .english: "Could not display tab 7. This manuscript exceeds the 128 KiB limit. The original manuscripts were not changed."
+        case .kana: "たぶ 7をひょうじできません。ほんぶんが1けんあたりのじょうげん（128 KiB）をこえています。 もとのげんこうはかわりません。"
+        }
+        #expect(notice == expected)
+        #expect(!notice.contains(hidden))
+    }
+
     @Test func revealsAHeadingInItsOwnChapterWithoutChangingTheDrafts() async throws {
         let source = "はじめに\r\n\r\n## 春のしおり\r\n"
         let session = WorkspaceSession(source: source)

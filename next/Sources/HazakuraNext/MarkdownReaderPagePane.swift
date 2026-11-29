@@ -12,6 +12,7 @@ struct MarkdownReaderPagePane: View {
     let jump: (Int) -> Void
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
     var textSize: MarkdownReaderTextSize = .standard
+    var language: WorkspaceMenuLanguage = .japanese
     @Binding var prefersSpread: Bool
 
     @Environment(\.self) private var environment
@@ -28,7 +29,8 @@ struct MarkdownReaderPagePane: View {
         // Reserve scroller space in each column so page content never changes the row proposal.
         return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
                          scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
-                         environment: environment, includesSourceReveal: reveal != nil, textSize: textSize)
+                         environment: environment, includesSourceReveal: reveal != nil, textSize: textSize,
+                         language: language)
     }
 
     var body: some View {
@@ -48,13 +50,17 @@ struct MarkdownReaderPagePane: View {
                 if let viewport, viewport == geometry.size, let key, let measurement, let visible {
                     pageColumns(measurement, visible: visible, columns: columns, width: viewport.width, at: key)
                 } else if blocks.isEmpty {
-                    Text("表示する本文がありません。")
+                    Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
                         .padding(LayoutKey.padding)
                 } else if viewport == geometry.size, key == nil || result != nil {
-                    Text("ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文表示でお読みください。")
+                    Text(language.title(
+                        "ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文表示でお読みください。",
+                        "There isn’t enough room to lay out the pages, or the text couldn’t be measured. Switch to the full text view to keep reading.",
+                        "ぺーじをならべるばしょがたりないか、ほんぶんのたかさをはかれませんでした。ぜんぶんひょうじでおよみください。"
+                    ))
                         .padding(LayoutKey.padding)
                 } else {
-                    ProgressView("ページを組版中…")
+                    ProgressView(language.title("ページを組版中…", "Laying out pages…", "ぺーじをならべています…"))
                         .padding(LayoutKey.padding)
                 }
             }
@@ -111,15 +117,21 @@ struct MarkdownReaderPagePane: View {
         }
         .id(page.range.lowerBound)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("ページ \(index + 1) の本文")
+        .accessibilityLabel(Text(language.title(
+            "ページ \(index + 1) の本文", "Content on page \(index + 1)", "ぺーじ \(index + 1) のほんぶん"
+        )))
     }
 
     private func pageNavigation(_ pages: MarkdownReaderPages?, visible: Range<Int>?, columns: Int,
                                 at key: LayoutKey?) -> some View {
         let previous = visible.flatMap { firstBlock(ofGroupContaining: $0.lowerBound - 1, in: pages, columns: columns) }
         let next = visible.flatMap { firstBlock(ofGroupContaining: $0.upperBound, in: pages, columns: columns) }
-        let previousLabel: LocalizedStringKey = columns == 2 ? "前の見開きへ" : "前のページへ"
-        let nextLabel: LocalizedStringKey = columns == 2 ? "次の見開きへ" : "次のページへ"
+        let previousLabel = columns == 2
+            ? language.title("前の見開きへ", "Previous Spread", "まえのみひらきへ")
+            : language.title("前のページへ", "Previous Page", "まえのぺーじへ")
+        let nextLabel = columns == 2
+            ? language.title("次の見開きへ", "Next Spread", "つぎのみひらきへ")
+            : language.title("次のページへ", "Next Page", "つぎのぺーじへ")
         return HStack(spacing: 8) {
             Button(previousLabel, systemImage: "chevron.left") { go(to: previous, columns: columns, at: key) }
                 .labelStyle(.iconOnly)
@@ -137,26 +149,39 @@ struct MarkdownReaderPagePane: View {
                 .help(Text(nextLabel))
                 .disabled(next == nil)
             Divider().frame(height: 16)
-            Toggle("見開き", isOn: Binding(get: { prefersSpread }, set: { enabled in
-                guard isCurrent() else { return }
-                prefersSpread = enabled
-            }))
+            Toggle(language.title("見開き", "Two-Page Spread", "みひらき"),
+                   isOn: Binding(get: { prefersSpread }, set: { enabled in
+                       guard isCurrent() else { return }
+                       prefersSpread = enabled
+                   }))
                 .toggleStyle(.checkbox)
-                .help("横幅が足りないときは一時的に1ページで表示します。")
+                .help(Text(language.title(
+                    "横幅が足りないときは一時的に1ページで表示します。",
+                    "Shows one page at a time when there isn’t enough room for two.",
+                    "よこはばがたりないときは、いちじてきに1ぺーじでひょうじします。"
+                )))
             if prefersSpread, columns == 1, viewport != nil {
-                Text("幅不足のため1ページ")
+                Text(language.title("幅不足のため1ページ", "Too narrow for two pages", "はばがたりないため1ぺーじ"))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("ページ送り")
+        .accessibilityLabel(Text(language.title("ページ送り", "Page Navigation", "ぺーじおくり")))
     }
 
     private func pageCount(_ visible: Range<Int>, total: Int) -> Text {
-        if visible.count == 1 { return Text("ページ \(visible.lowerBound + 1) / \(total)") }
-        return Text("ページ \(visible.lowerBound + 1)–\(visible.upperBound) / \(total)")
+        let first = visible.lowerBound + 1
+        if visible.count == 1 {
+            return Text(language.title(
+                "ページ \(first) / \(total)", "Page \(first) of \(total)", "ぺーじ \(first) / \(total)"
+            ))
+        }
+        let last = visible.upperBound
+        return Text(language.title(
+            "ページ \(first)–\(last) / \(total)", "Pages \(first)–\(last) of \(total)", "ぺーじ \(first)–\(last) / \(total)"
+        ))
     }
 
     private func firstBlock(ofGroupContaining index: Int, in layout: MarkdownReaderPages?, columns: Int) -> Int? {
@@ -200,6 +225,7 @@ struct MarkdownReaderPagePane: View {
         private let rowStyle: RowStyle
         let includesSourceReveal: Bool
         private let textSize: MarkdownReaderTextSize
+        private let language: WorkspaceMenuLanguage
 
         private struct RowStyle: Equatable {
             let displayScale: CGFloat
@@ -211,7 +237,8 @@ struct MarkdownReaderPagePane: View {
         }
 
         init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues,
-              includesSourceReveal: Bool = true, textSize: MarkdownReaderTextSize = .standard) {
+              includesSourceReveal: Bool = true, textSize: MarkdownReaderTextSize = .standard,
+              language: WorkspaceMenuLanguage = .japanese) {
             let width = (viewport.width - scrollerGutter - 2 * Self.padding).rounded(.down)
             let height = (viewport.height - 2 * Self.padding).rounded(.down)
             guard width.isFinite, width > 0, height.isFinite, height > 0 else { return nil }
@@ -219,6 +246,7 @@ struct MarkdownReaderPagePane: View {
             pageHeight = height
             self.includesSourceReveal = includesSourceReveal
             self.textSize = textSize
+            self.language = language
             rowStyle = RowStyle(displayScale: environment.displayScale, dynamicTypeSize: environment.dynamicTypeSize,
                                 controlSize: environment.controlSize, layoutDirection: environment.layoutDirection,
                                 locale: environment.locale, font: environment.font)
@@ -226,12 +254,13 @@ struct MarkdownReaderPagePane: View {
 
         func hasSameRowLayout(as other: Self) -> Bool {
             rowWidth == other.rowWidth && rowStyle == other.rowStyle && textSize == other.textSize &&
-                includesSourceReveal == other.includesSourceReveal
+                includesSourceReveal == other.includesSourceReveal && language == other.language
         }
 
         @MainActor func row(_ block: MarkdownPreview.Block, isSearchResult: Bool,
                             reveal: ((MarkdownPreview.HeadingLocation) -> Void)?) -> some View {
-            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal, textSize: textSize)
+            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal, textSize: textSize,
+                                   language: language)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: rowWidth, alignment: .leading)
                 .environment(\.displayScale, rowStyle.displayScale)

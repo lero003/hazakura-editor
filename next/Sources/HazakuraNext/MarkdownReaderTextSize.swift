@@ -4,9 +4,15 @@ import SwiftUI
 enum MarkdownReaderTextSize: CaseIterable, Hashable {
     case standard, large
 
-    var title: LocalizedStringKey { self == .standard ? "標準" : "大きめ" }
     var bodyFont: Font { self == .standard ? .body : .system(size: 20) }
     var calloutFont: Font { self == .standard ? .callout : .system(size: 18) }
+
+    func title(in language: WorkspaceMenuLanguage) -> String {
+        switch self {
+        case .standard: language.title("標準", "Standard", "ふつう")
+        case .large: language.title("大きめ", "Large", "おおきめ")
+        }
+    }
 
     func headingFont(level: Int) -> Font {
         if self == .large {
@@ -30,14 +36,17 @@ enum MarkdownReaderTextSize: CaseIterable, Hashable {
 }
 
 struct MarkdownReaderTextSizePicker: View {
-    var title: LocalizedStringKey = "本文の文字サイズ"
+    var title: LocalizedStringKey? = nil
+    var language: WorkspaceMenuLanguage = .japanese
     @Binding var selection: MarkdownReaderTextSize
 
     var body: some View {
-        Picker(title, selection: $selection) {
+        Picker(selection: $selection) {
             ForEach(MarkdownReaderTextSize.allCases, id: \.self) { size in
-                Text(size.title).tag(size)
+                Text(size.title(in: language)).tag(size)
             }
+        } label: {
+            title.map { Text($0) } ?? Text(language.title("本文の文字サイズ", "Text Size", "ほんぶんのもじのおおきさ"))
         }
         .pickerStyle(.menu)
         .fixedSize()

@@ -530,15 +530,21 @@ struct MarkdownReaderBlockRow: View {
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
     var textSize: MarkdownReaderTextSize = .standard
+    var language: WorkspaceMenuLanguage = .japanese
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             MarkdownPreviewBlockView(block: block, textSize: textSize)
                 .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
             if let reveal, let location = block.headingLocation {
-                Button("原文の\(location.line)行目へ") { reveal(location) }
+                Button(language.title("原文の\(location.line)行目へ", "Go to Source Line \(location.line)",
+                                      "げんぶんの\(location.line)ぎょうめへ")) { reveal(location) }
                     .font(.callout)
-                    .accessibilityHint("プレビューを閉じて、この見出しの原文を表示します。")
+                    .accessibilityHint(language.title(
+                        "プレビューを閉じて、この見出しの原文を表示します。",
+                        "Closes this view and shows the source for this heading.",
+                        "このがめんをとじて、このみだしのげんぶんをひょうじします。"
+                    ))
             }
         }
         .overlay {

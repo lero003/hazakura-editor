@@ -72,10 +72,11 @@ struct BookPreviewView: View {
         case .choosing, .selectionChanged:
             chapterSelectionContent
         case .loading(let sources):
-            ProgressView("読書用の表示を作成しています…")
+            ProgressView(request.language.title("読書用の表示を作成しています…", "Preparing the book…",
+                                                "どくしょのひょうじをつくっています…"))
                 .task(priority: .userInitiated) { await render(sources) }
         case .ready(let sections):
-            BookReadingPane(sections: sections, initialTextSize: initialTextSize,
+            BookReadingPane(sections: sections, language: request.language, initialTextSize: initialTextSize,
                             readerIsCurrent: { session.bookPreviewRequest?.id == request.id },
                             reveal: { chapterID, heading in
                                 session.requestBookReveal(request.id, chapterID: chapterID, offset: heading.utf16Offset)
@@ -87,7 +88,11 @@ struct BookPreviewView: View {
                 } icon: {
                     Image(systemName: "info.circle")
                 }
-                Text("選び直すには、この画面を閉じて「表示」メニューから開き直してください。")
+                Text(verbatim: request.language.title(
+                    "選び直すには、この画面を閉じて「表示」メニューから開き直してください。",
+                    "To change your selection, close this view and reopen it from the View menu.",
+                    "えらびなおすには、このがめんをとじて「ひょうじ」めにゅーからひらきなおしてください。"
+                ))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -362,22 +367,19 @@ struct BookPreviewView: View {
         } catch is CancellationError {
             return
         } catch let failure as MarkdownBookPreview.Failure {
-            switch failure {
-            case .invalidSelection:
-                result = .failed("2件以上の原稿を選び直してください。")
-            case .tooLarge:
-                result = .failed("選んだ原稿の合計が256 KiBを超えています。対象を減らしてください。")
-            case .unavailable(let id, let reason):
-                let tabLabel = request.choices.first { $0.id == id }.map { "タブ \($0.number)" } ?? "選んだ原稿"
-                let detail = switch reason {
-                case .inputTooLarge: "本文が1件あたりの上限（128 KiB）を超えています。"
-                case .tooManyBlocks, .tooComplex: "本文の構造が表示の上限を超えています。"
-                case .parseFailed: "Markdownを読み取れませんでした。"
-                }
-                result = .failed("\(tabLabel)を表示できません。\(detail) 元の原稿は変わりません。")
+            let tabNumber: Int?
+            if case .unavailable(let id, _) = failure {
+                tabNumber = request.choices.first { $0.id == id }?.number
+            } else {
+                tabNumber = nil
             }
+            result = .failed(request.language.bookRenderFailure(failure, tabNumber: tabNumber))
         } catch {
-            result = .failed("読書用の表示を作成できませんでした。元の原稿は変わりません。")
+            result = .failed(request.language.title(
+                "読書用の表示を作成できませんでした。元の原稿は変わりません。",
+                "Could not prepare the book. The original manuscripts were not changed.",
+                "どくしょのひょうじをつくれませんでした。もとのげんこうはかわりません。"
+            ))
         }
         guard !Task.isCancelled, session.bookPreviewRequest?.id == request.id, case .loading = phase else { return }
         phase = result
@@ -386,6 +388,7 @@ struct BookPreviewView: View {
 
 private struct BookReadingPane: View {
     let sections: [MarkdownBookPreview.Section]
+    let language: WorkspaceMenuLanguage
     let readerIsCurrent: () -> Bool
     let reveal: (UUID, MarkdownPreview.HeadingLocation) -> Bool
     @State private var revealRejected = false
@@ -402,10 +405,11 @@ private struct BookReadingPane: View {
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
 
-    init(sections: [MarkdownBookPreview.Section], initialTextSize: MarkdownReaderTextSize,
+    init(sections: [MarkdownBookPreview.Section], language: WorkspaceMenuLanguage, initialTextSize: MarkdownReaderTextSize,
          readerIsCurrent: @escaping () -> Bool,
          reveal: @escaping (UUID, MarkdownPreview.HeadingLocation) -> Bool) {
         self.sections = sections
+        self.language = language
         self.readerIsCurrent = readerIsCurrent
         self.reveal = reveal
         _textSize = State(initialValue: initialTextSize)
@@ -421,12 +425,14 @@ private struct BookReadingPane: View {
         let section = sections[sectionIndex]
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("前の原稿") { move(by: -1) }
+                Button(language.title("前の原稿", "Previous Manuscript", "まえのげんこう")) { move(by: -1) }
                     .disabled(sectionIndex == 0)
                 Text("\(sectionIndex + 1) / \(sections.count)")
                     .monospacedDigit()
-                    .accessibilityLabel("\(sections.count)件中\(sectionIndex + 1)件目")
-                Button("次の原稿") { move(by: 1) }
+                    .accessibilityLabel(language.title("\(sections.count)件中\(sectionIndex + 1)件目",
+                                                       "Manuscript \(sectionIndex + 1) of \(sections.count)",
+                                                       "\(sections.count)けんちゅう\(sectionIndex + 1)けんめ"))
+                Button(language.title("次の原稿", "Next Manuscript", "つぎのげんこう")) { move(by: 1) }
                     .disabled(sectionIndex + 1 == sections.count)
                 Spacer()
                 Button {
@@ -437,15 +443,25 @@ private struct BookReadingPane: View {
                         clearSearchResult()
                     }
                 } label: {
-                    Label(showsSearch ? "検索を閉じる" : "本文を検索", systemImage: "magnifyingglass")
+                    Label(showsSearch ? language.title("検索を閉じる", "Close Search", "けんさくをとじる")
+                                      : language.title("本文を検索", "Search Text", "ほんぶんをけんさく"),
+                          systemImage: "magnifyingglass")
                 }
-                Button(showsPages ? "全文を表示" : "ページで読む", action: togglePages)
-                    .help("表示中の原稿を全文またはページで表示します。")
+                Button(showsPages ? language.title("全文を表示", "Show Full Text", "ぜんぶんをひょうじ")
+                                  : language.title("ページで読む", "Read by Page", "ぺーじでよむ"),
+                       action: togglePages)
+                    .help(language.title("表示中の原稿を全文またはページで表示します。",
+                                         "Switch between full text and pages for the current manuscript.",
+                                         "いまのげんこうを、ぜんぶんまたはぺーじでひょうじします。"))
             }
-            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
+            MarkdownReaderTextSizePicker(language: language, selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
             if showsSearch { searchControls }
             if revealRejected {
-                Text("原稿の版や入力状態を確認できないため、原文へ移動していません。")
+                Text(verbatim: language.title(
+                    "原稿の版や入力状態を確認できないため、原文へ移動していません。",
+                    "Could not verify the manuscript version or input state. The source position was not changed.",
+                    "げんこうのばんやにゅうりょくのじょうたいをかくにんできないため、げんぶんへいどうしていません。"
+                ))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Text(verbatim: section.title)
@@ -461,7 +477,7 @@ private struct BookReadingPane: View {
                         cursor.setBlock(block, in: sections, viewportID: viewportID)
                     }, reveal: headingReveal(for: section, viewportID: viewportID, mode: displayedMode,
                                              pageJump: displayedJump, size: displayedSize),
-                    textSize: displayedSize, prefersSpread: $prefersSpread
+                    textSize: displayedSize, language: language, prefersSpread: $prefersSpread
                 )
                 .id(viewportID)
             } else {
@@ -482,44 +498,50 @@ private struct BookReadingPane: View {
     private var searchControls: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                TextField("選んだ原稿の本文を検索", text: Binding(get: { searchQuery }, set: { query in
+                TextField(language.title("選んだ原稿の本文を検索", "Search Selected Manuscripts", "えらんだげんこうのほんぶんをけんさく"),
+                          text: Binding(get: { searchQuery }, set: { query in
                     guard !searchQuery.utf8.elementsEqual(query.utf8) else { return }
                     searchQuery = query
                     clearSearchResult()
                 }))
                 .focused($searchFieldFocused)
                 .onAppear { searchFieldFocused = true }
-                Button("検索", action: submitSearch)
+                Button(language.title("検索", "Search", "けんさく"), action: submitSearch)
                     .disabled(searchRequest != nil && searchResult == nil)
             }
             switch searchResult {
             case .emptyQuery:
-                Text("検索する語句を入力してください。")
+                Text(verbatim: language.title("検索する語句を入力してください。", "Enter a search term.", "けんさくすることばをいれてください。"))
             case .queryTooLong:
-                Text("検索語句が長すぎます（UTF-8で\(MarkdownReaderSearch.queryByteLimit)バイトまで）。")
+                let limit = MarkdownReaderSearch.queryByteLimit
+                Text(verbatim: language.title("検索語句が長すぎます（UTF-8で\(limit)バイトまで）。",
+                                              "The search term is too long (limit: \(limit) UTF-8 bytes).",
+                                              "けんさくすることばがながすぎます（UTF-8で\(limit)ばいとまで）。"))
             case .matches(let matches) where matches.isEmpty:
-                Text("一致する箇所はありません。")
+                Text(verbatim: language.title("一致する箇所はありません。", "No matches.", "いっちするところはありません。"))
             case .matches(let matches):
                 HStack(spacing: 8) {
-                    Button("前の一致へ", systemImage: "chevron.up") { moveMatch(by: -1) }
+                    Button(language.title("前の一致へ", "Previous Match", "まえのいっちへ"), systemImage: "chevron.up") { moveMatch(by: -1) }
                         .labelStyle(.iconOnly)
                         .disabled(searchSelection == 0)
-                    Button("次の一致へ", systemImage: "chevron.down") { moveMatch(by: 1) }
+                    Button(language.title("次の一致へ", "Next Match", "つぎのいっちへ"), systemImage: "chevron.down") { moveMatch(by: 1) }
                         .labelStyle(.iconOnly)
                         .disabled(searchSelection + 1 >= matches.count)
-                    Text("一致した箇所：\(searchSelection + 1) / \(matches.count)")
+                    Text(verbatim: language.title("一致した箇所：\(searchSelection + 1) / \(matches.count)",
+                                                  "Match \(searchSelection + 1) of \(matches.count)",
+                                                  "いっちしたところ：\(searchSelection + 1) / \(matches.count)"))
                         .monospacedDigit()
-                    Button("現在の一致へ移動") {
+                    Button(language.title("現在の一致へ移動", "Go to Current Match", "いまのいっちへいどう")) {
                         if let activeMatch { jump(to: activeMatch) }
                     }
                 }
             case nil:
-                if searchRequest != nil { ProgressView("検索中…") }
+                if searchRequest != nil { ProgressView(language.title("検索中…", "Searching…", "けんさくちゅう…")) }
             }
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("選んだ原稿の本文検索")
+        .accessibilityLabel(language.title("選んだ原稿の本文検索", "Search in selected manuscripts", "えらんだげんこうのほんぶんけんさく"))
     }
 
     private func isDisplayed(_ viewportID: UUID, mode: UUID) -> Bool {
@@ -546,11 +568,11 @@ private struct BookReadingPane: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if section.blocks.isEmpty {
-                    Text("表示する本文がありません。")
+                    Text(verbatim: language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
                 } else {
                     ForEach(section.blocks.indices, id: \.self) { index in
                         MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted,
-                                               reveal: revealHeading, textSize: textSize)
+                                               reveal: revealHeading, textSize: textSize, language: language)
                     }
                 }
             }
@@ -562,7 +584,7 @@ private struct BookReadingPane: View {
             // A displaced scroll view must not overwrite the current position.
             if isDisplayed(viewportID, mode: mode) { position = next }
         }), anchor: .top)
-        .accessibilityLabel("原稿の本文")
+        .accessibilityLabel(language.title("原稿の本文", "Manuscript Text", "げんこうのほんぶん"))
     }
 
     private var activeMatch: MarkdownReaderSearch.BookMatch? {
