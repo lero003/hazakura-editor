@@ -428,17 +428,8 @@ final class WorkspaceSession {
     func invalidateTabDiscard() { pendingDiscard = nil }
 
     private func presentTabDiscard(_ id: UUID, in window: NSWindow) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "この検証用原稿を破棄しますか？"
-        alert.informativeText = recovery == nil
-            ? "このタブの未保存原稿が削除されます。"
-            : "このタブの未保存原稿と、その復旧記録が削除されます。"
-        let cancel = alert.addButton(withTitle: "キャンセル")
-        cancel.keyEquivalent = "\u{1B}"
-        let discard = alert.addButton(withTitle: "破棄")
-        discard.keyEquivalent = ""
-        discard.hasDestructiveAction = true
+        let alert = DraftDiscardAlert.make(scope: .tab, language: appearanceStore?.loadMenuLanguage() ?? .japanese,
+                                           includesRecovery: recovery != nil)
         alert.beginSheetModal(for: window) { [weak self, weak window] result in
             guard let self else { return }
             let approved = result == .alertSecondButtonReturn && window != nil && window === self.window

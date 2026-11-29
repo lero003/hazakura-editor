@@ -45,7 +45,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.windowTitle = windowTitle
         let includesRecovery = recovery != nil
         self.presentExit = presentExit ?? { window, ticket, completion in
-            Self.presentNativeExit(window, ticket, includesRecovery: includesRecovery, completion)
+            Self.presentNativeExit(window, ticket, includesRecovery: includesRecovery,
+                                   language: appearanceStore?.loadMenuLanguage() ?? .japanese, completion)
         }
         self.replyToQuit = replyToQuit
     }
@@ -189,25 +190,16 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         _ window: NSWindow,
         _ ticket: WindowExitGate.Ticket,
         includesRecovery: Bool,
+        language: WorkspaceMenuLanguage,
         _ completion: @escaping @MainActor (Bool) -> Void
     ) {
         if NSApp.isHidden { NSApp.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "未保存の原稿が\(ticket.count)件あります"
-        let isQuit = ticket.destination == .application
-        let drafts = includesRecovery ? "未保存原稿とその復旧記録" : "未保存原稿"
-        alert.informativeText = isQuit
-            ? "破棄して終了すると、開いている\(drafts)が削除されます。"
-            : "破棄して閉じると、このウィンドウの\(drafts)が削除されます。"
-        let keep = alert.addButton(withTitle: "編集を続ける")
-        keep.keyEquivalent = "\u{1B}"
-        let discard = alert.addButton(withTitle: isQuit ? "破棄して終了" : "破棄して閉じる")
-        discard.keyEquivalent = ""
-        discard.hasDestructiveAction = true
+        let scope: DraftDiscardAlert.Scope = ticket.destination == .application
+            ? .application(count: ticket.count) : .window(count: ticket.count)
+        let alert = DraftDiscardAlert.make(scope: scope, language: language, includesRecovery: includesRecovery)
         alert.beginSheetModal(for: window) { result in completion(result == .alertSecondButtonReturn) }
     }
 
