@@ -14,31 +14,42 @@ struct MarkdownReaderPagePane: View {
 
     @Environment(\.self) private var environment
     @State private var viewport: CGSize?
+    @State private var prefersSpread = false
     @State private var completed: (key: LayoutKey, measurement: Measurement?)?
 
+    private var columns: Int {
+        MarkdownReaderSpread.columns(in: viewport?.width ?? 0, prefersSpread: prefersSpread)
+    }
+
     private var layoutKey: LayoutKey? {
-        viewport.flatMap {
-            // Reserve legacy scroller space even with overlay scrollers or when the page fits.
-            // A change of page or scrollbar presentation must not change the row proposal.
-            LayoutKey(viewport: $0, scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
-                      environment: environment)
-        }
+        guard let viewport else { return nil }
+        let columnWidth = MarkdownReaderSpread.columnWidth(in: viewport.width, columns: columns)
+        // Reserve scroller space in each column so page content never changes the row proposal.
+        return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
+                         scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
+                         environment: environment)
     }
 
     var body: some View {
+        let columns = self.columns
         let key = layoutKey
         let result = completed.flatMap { $0.key == key ? $0 : nil }
         let measurement = result?.measurement
         let pages = measurement?.pages
-        let index = pages.flatMap { $0.pageIndex(containing: readingBlock) ?? $0.pages.indices.first }
-        VStack(spacing: 8) {
-            ZStack(alignment: .topLeading) {
-                if let key, let measurement, let index {
-                    pageContent(measurement, page: measurement.pages.pages[index], at: key)
+        let visible = pages.flatMap { layout in
+            layout.pageIndex(containing: readingBlock).flatMap {
+                MarkdownReaderSpread.pageRange(containing: $0, pageCount: layout.pages.count, columns: columns)
+            }
+        }
+        return VStack(spacing: 8) {
+            // Measure the allocated viewport, not the fixed-width pages from the previous layout.
+            GeometryReader { geometry in
+                if let viewport, viewport == geometry.size, let key, let measurement, let visible {
+                    pageColumns(measurement, visible: visible, columns: columns, width: viewport.width, at: key)
                 } else if blocks.isEmpty {
                     Text("表示する本文がありません。")
                         .padding(LayoutKey.padding)
-                } else if (viewport != nil && key == nil) || result != nil {
+                } else if viewport == geometry.size, key == nil || result != nil {
                     Text("ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文または章表示でお読みください。")
                         .padding(LayoutKey.padding)
                 } else {
@@ -46,16 +57,34 @@ struct MarkdownReaderPagePane: View {
                         .padding(LayoutKey.padding)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(.background, in: .rect(cornerRadius: 8))
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
-            pageNavigation(pages, index: index, at: key)
+            pageNavigation(pages, visible: visible, columns: columns, at: key)
         }
         .task(id: key, priority: .utility) { await repaginate(at: key) }
     }
 
-    private func pageContent(_ measurement: Measurement, page: MarkdownReaderPages.Page, at key: LayoutKey) -> some View {
-        ScrollViewReader { scroll in
+    private func pageColumns(_ measurement: Measurement, visible: Range<Int>, columns: Int, width: CGFloat,
+                             at key: LayoutKey) -> some View {
+        let columnWidth = MarkdownReaderSpread.columnWidth(in: width, columns: columns)
+        return HStack(alignment: .top, spacing: MarkdownReaderSpread.gap) {
+            ForEach(visible, id: \.self) { index in
+                pageContent(measurement, index: index, at: key)
+                    .frame(width: columnWidth)
+            }
+            if columns == 2, visible.count == 1 {
+                // Keep the last, unpaired page at the same width and on the leading side.
+                Color.clear.frame(width: columnWidth).accessibilityHidden(true)
+            }
+        }
+        // This reader presents horizontal text: earlier pages are on the left.
+        // LayoutKey restores the row environment inside each column.
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func pageContent(_ measurement: Measurement, index: Int, at key: LayoutKey) -> some View {
+        let page = measurement.pages.pages[index]
+        return ScrollViewReader { scroll in
             // Keep a scroll container even on fitting pages: layout variance must not clip a row.
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: LayoutKey.spacing) {
@@ -75,35 +104,60 @@ struct MarkdownReaderPagePane: View {
         }
         .id(page.range.lowerBound)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("プレビュー本文")
+        .accessibilityLabel("ページ \(index + 1) の本文")
     }
 
-    private func pageNavigation(_ pages: MarkdownReaderPages?, index: Int?, at key: LayoutKey?) -> some View {
-        let previous = index.flatMap { firstBlock(of: $0 - 1, in: pages) }
-        let next = index.flatMap { firstBlock(of: $0 + 1, in: pages) }
+    private func pageNavigation(_ pages: MarkdownReaderPages?, visible: Range<Int>?, columns: Int,
+                                at key: LayoutKey?) -> some View {
+        let previous = visible.flatMap { firstBlock(ofGroupContaining: $0.lowerBound - 1, in: pages, columns: columns) }
+        let next = visible.flatMap { firstBlock(ofGroupContaining: $0.upperBound, in: pages, columns: columns) }
+        let previousLabel: LocalizedStringKey = columns == 2 ? "前の見開きへ" : "前のページへ"
+        let nextLabel: LocalizedStringKey = columns == 2 ? "次の見開きへ" : "次のページへ"
         return HStack(spacing: 8) {
-            Button("前のページへ", systemImage: "chevron.left") { go(to: previous, at: key) }
+            Button(previousLabel, systemImage: "chevron.left") { go(to: previous, columns: columns, at: key) }
+                .labelStyle(.iconOnly)
+                .help(Text(previousLabel))
                 .disabled(previous == nil)
             Spacer(minLength: 0)
-            if let index, let pages {
-                Text("ページ \(index + 1) / \(pages.pages.count)").monospacedDigit()
+            if let visible, let pages {
+                pageCount(visible, total: pages.pages.count)
+                    .lineLimit(1)
+                    .monospacedDigit()
             }
             Spacer(minLength: 0)
-            Button("次のページへ", systemImage: "chevron.right") { go(to: next, at: key) }
+            Button(nextLabel, systemImage: "chevron.right") { go(to: next, columns: columns, at: key) }
+                .labelStyle(.iconOnly)
+                .help(Text(nextLabel))
                 .disabled(next == nil)
+            Divider().frame(height: 16)
+            Toggle("見開き", isOn: $prefersSpread)
+                .toggleStyle(.checkbox)
+                .help("横幅が足りないときは一時的に1ページで表示します。")
+            if prefersSpread, columns == 1, viewport != nil {
+                Text("幅不足のため1ページ")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("ページ送り")
     }
 
-    private func firstBlock(of index: Int, in layout: MarkdownReaderPages?) -> Int? {
-        guard let layout, layout.pages.indices.contains(index) else { return nil }
-        return layout.pages[index].range.lowerBound
+    private func pageCount(_ visible: Range<Int>, total: Int) -> Text {
+        if visible.count == 1 { return Text("ページ \(visible.lowerBound + 1) / \(total)") }
+        return Text("ページ \(visible.lowerBound + 1)–\(visible.upperBound) / \(total)")
     }
 
-    private func go(to block: Int?, at key: LayoutKey?) {
-        guard let block, key == layoutKey, isCurrent() else { return }
+    private func firstBlock(ofGroupContaining index: Int, in layout: MarkdownReaderPages?, columns: Int) -> Int? {
+        guard let layout, let range = MarkdownReaderSpread.pageRange(
+            containing: index, pageCount: layout.pages.count, columns: columns
+        ) else { return nil }
+        return layout.pages[range.lowerBound].range.lowerBound
+    }
+
+    private func go(to block: Int?, columns: Int, at key: LayoutKey?) {
+        guard let block, columns == self.columns, key == layoutKey, isCurrent() else { return }
         jump(block)
     }
 
