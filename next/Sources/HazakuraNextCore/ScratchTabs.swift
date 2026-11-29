@@ -66,6 +66,17 @@ public struct ScratchTabs {
         }
     }
 
+    /// A snapshot for an exclusive first save. Neither the snapshot nor its receipt grants file access.
+    package struct FirstSaveAttempt: Sendable {
+        package let id = UUID()
+        package let documentID: UUID
+        package let revision: UInt64
+        package let source: String
+        package let encoding: SelectedTextFile.Encoding
+        package let draft: RecoveryDraft?
+        fileprivate let recoveryID: UUID
+    }
+
     public struct DiscardTicket: Equatable {
         fileprivate let id: UUID
         fileprivate let revision: UInt64
@@ -119,6 +130,33 @@ public struct ScratchTabs {
             return nil
         }
         return appendTab(ScratchDocument(source: file.source), file: .editable(baseline: file, savedRevision: 0))
+    }
+
+    package func prepareFirstSave(for id: UUID) -> FirstSaveAttempt? {
+        guard !isComposing, let tab = tabs.first(where: { $0.id == id }),
+              tab.file == nil, let recoveryID = tab.recoveryID else { return nil }
+        let source = tab.document.source
+        // A body-leading U+FEFF needs a separate marker to survive reopening.
+        let inheritedEncoding = tab.copyOrigin?.format.encoding ?? .utf8
+        let encoding: SelectedTextFile.Encoding = inheritedEncoding == .utf8 && source.unicodeScalars.first?.value == 0xFEFF
+            ? .utf8BOM : inheritedEncoding
+        return FirstSaveAttempt(documentID: id, revision: tab.document.revision, source: source,
+                                encoding: encoding, draft: tab.recoveryDraft, recoveryID: recoveryID)
+    }
+
+    /// Bind an untitled tab to the verified publication without recreating its editor or draft.
+    @discardableResult
+    package mutating func recordFirstSave(_ attempt: FirstSaveAttempt, receipt: SelectedTextCopyWriter.FirstSaveReceipt) -> Bool {
+        guard receipt.attemptID == attempt.id, case let .saved(file) = receipt.outcome,
+              let index = tabs.firstIndex(where: { $0.id == attempt.documentID }), tabs[index].file == nil,
+              tabs[index].recoveryID == attempt.recoveryID, attempt.revision <= tabs[index].document.revision,
+              (attempt.revision < tabs[index].document.revision ||
+               SourceEquality.matches(tabs[index].document.source, attempt.source)),
+              file.format.encoding == attempt.encoding,
+              SourceEquality.matches(file.source, attempt.source),
+              !tabs.contains(where: { $0.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true }) else { return false }
+        tabs[index].file = .editable(baseline: file, savedRevision: attempt.revision)
+        return true
     }
 
     package func prepareOriginalSave(for id: UUID) -> OriginalSaveAttempt? {

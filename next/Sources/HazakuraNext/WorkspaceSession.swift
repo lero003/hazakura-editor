@@ -197,6 +197,7 @@ final class WorkspaceSession {
         var focusesEditor = false
     }
 
+    @ObservationIgnored private var firstSaveWindowGeneration = UUID()
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
             if oldValue !== window {
@@ -206,6 +207,8 @@ final class WorkspaceSession {
                 pendingSourceReplacement = nil
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
+                firstSaveWindowGeneration = UUID()
+                if let id = firstSaveRequest?.id { cancelFirstSave(id) }
                 if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
                 selectedOriginalAccess.removeAll()
                 if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
@@ -394,6 +397,13 @@ final class WorkspaceSession {
     }
     private(set) var folderCatalogReport: FolderCatalogReport?
     private(set) var folderEntryOpening: FolderEntryOpening?
+    struct FirstSaveRequest {
+        let attempt: ScratchTabs.FirstSaveAttempt
+        let language: WorkspaceMenuLanguage
+        var id: UUID { attempt.id }
+    }
+    private(set) var firstSaveRequest: FirstSaveRequest?
+    private var isWritingFirstSave = false
     private(set) var saveCopyRequest: SaveCopyRequest?
     // A live-tab record of successful writes, not a saved-document baseline or a URL.
     private var copyWrittenRevisions: [UUID: UInt64] = [:]
@@ -495,7 +505,8 @@ final class WorkspaceSession {
     var isBusy: Bool { pendingDiscard != nil || hasExclusiveOperation }
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
     private var hasOperationBesidesComparisonReport: Bool {
-        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || isSavingOriginal || saveCopyRequest != nil || exportRequest != nil ||
+        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || isSavingOriginal ||
+            firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             showsRecovery || isDiscarding || pendingSourceReplacement != nil
@@ -2134,6 +2145,144 @@ final class WorkspaceSession {
                            "りんくではなくふぁいるそのものをえらび、よみとるけんげんがあるかたしかめてください。")
         }
     }
+    var canSaveDocument: Bool { canSaveOriginal || canSaveNewDraft }
+
+    private var canSaveNewDraft: Bool {
+        guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
+              let tab = tabs.selectedTab else { return false }
+        return !tab.isReadOnly && tab.originalSaveBaseline == nil
+    }
+
+    func requestDocumentSave() {
+        if tabs.selectedTab?.originalSaveBaseline == nil {
+            requestFirstSave()
+        } else {
+            requestOriginalSave()
+        }
+    }
+
+    @discardableResult
+    func requestFirstSave() -> UUID? {
+        guard canSaveNewDraft, let id = tabs.selectedID, let attempt = tabs.prepareFirstSave(for: id) else { return nil }
+        firstSaveRequest = FirstSaveRequest(attempt: attempt, language: savedMenuLanguage)
+        fileNotice = nil
+        exitNotice = nil
+        return attempt.id
+    }
+
+    func prepareFirstSaveDestination(_ id: UUID) -> FirstSaveRequest? {
+        guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave,
+              !Task.isCancelled, firstSaveTargetMatches(request.attempt) else { return nil }
+        return request
+    }
+
+    func cancelFirstSave(_ id: UUID) {
+        guard firstSaveRequest?.id == id, !isWritingFirstSave else { return }
+        firstSaveRequest = nil
+    }
+
+    func reportFirstSaveSheetDidNotDetach(_ id: UUID) {
+        guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave else { return }
+        fileNotice = request.language.title("保存画面の終了を確認できなかったため、保存していません。",
+                                            "The save panel did not close. Nothing was saved.",
+                                            "ほぞんのがめんがとじたことをかくにんできなかったため、ほぞんしていません。")
+    }
+
+    private func firstSaveTargetMatches(_ attempt: ScratchTabs.FirstSaveAttempt) -> Bool {
+        guard supportsEditableOriginals, canOutputSelectedSource, window?.attachedSheet == nil,
+              !tabs.isComposing, !hasNativeMarkedText, let tab = tabs.selectedTab else { return false }
+        return tab.id == attempt.documentID && !tab.isReadOnly && tab.originalSaveBaseline == nil &&
+            tab.document.revision == attempt.revision && SourceEquality.matches(tab.document.source, attempt.source)
+    }
+
+    func writeRequestedFirstSave(
+        _ id: UUID, to access: SelectedOpenAccess,
+        using writer: @MainActor (ScratchTabs.FirstSaveAttempt, URL) async throws -> SelectedTextCopyWriter.FirstSaveReceipt = {
+            try await SelectedTextCopyWriter.writeFirstSave($0, to: $1)
+        }
+    ) async {
+        guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave, let recovery else { return }
+        let generation = firstSaveWindowGeneration
+        let attempt = request.attempt
+        let language = request.language
+        isWritingFirstSave = true
+        defer {
+            isWritingFirstSave = false
+            firstSaveRequest = nil
+        }
+        func requireCurrentTarget() throws {
+            try Task.checkCancellation()
+            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id, firstSaveTargetMatches(attempt) else {
+                throw CancellationError()
+            }
+        }
+        do {
+            try requireCurrentTarget()
+            if let draft = attempt.draft {
+                try await recovery.checkpointBeforeOriginalSave(draft, revalidate: requireCurrentTarget)
+                try requireCurrentTarget()
+            }
+        } catch is CancellationError {
+            if firstSaveWindowGeneration == generation, !Task.isCancelled {
+                fileNotice = language.title("原稿の状態が変わったため、保存していません。",
+                                            "The draft changed. Nothing was saved.",
+                                            "げんこうのじょうたいがかわったため、ほぞんしていません。")
+            }
+            return
+        } catch {
+            if firstSaveWindowGeneration == generation {
+                fileNotice = language.title("この版を復旧用に退避できなかったため、保存していません。",
+                                            "Nothing was saved because this revision could not be protected for recovery.",
+                                            "このばんをふっきゅうようにのこせなかったため、ほぞんしていません。")
+            }
+            return
+        }
+        do {
+            let receipt = try await writer(attempt, access.url)
+            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id else { return }
+            guard receipt.destination.absoluteString.utf8.elementsEqual(access.url.absoluteString.utf8),
+                  tabs.recordFirstSave(attempt, receipt: receipt) else {
+                fileNotice = language.title("新しいファイルの保存結果を確認できません。原稿はこのタブに残っています。保存先を確認してください。",
+                                            "The new file could not be verified. Your draft is still open. Check the destination.",
+                                            "あたらしいふぁいるのほぞんけっかをかくにんできません。げんこうはのこっています。ほぞんさきをかくにんしてください。")
+                return
+            }
+            selectedOriginalAccess[attempt.documentID] = access
+            copyWrittenRevisions[attempt.documentID] = nil
+            let cleanupFailed: Bool
+            if let draft = attempt.draft {
+                do {
+                    try await recovery.removeSavedCheckpoint(draft)
+                    cleanupFailed = false
+                } catch {
+                    cleanupFailed = true
+                }
+            } else {
+                cleanupFailed = false
+            }
+            guard firstSaveWindowGeneration == generation, selectedOriginalAccess[attempt.documentID] === access,
+                  let tab = tabs.selectedTab, tab.id == attempt.documentID else { return }
+            let laterInput = tabs.recoveryDraft(for: attempt.documentID) != nil || tabs.isComposing || hasNativeMarkedText
+            var message = laterInput
+                ? language.title("新しいファイルに保存しました。その後の入力は未保存です。",
+                                 "Saved to a new file. Later input has not been saved.",
+                                 "あたらしいふぁいるにほぞんしました。そのあとのにゅうりょくはまだほぞんしていません。")
+                : language.title("新しいファイルに保存しました。", "Saved to a new file.", "あたらしいふぁいるにほぞんしました。")
+            if cleanupFailed {
+                message += language.title(" 保存した版の復旧記録が残っている場合があります。",
+                                          " A recovery copy of the saved version may remain.",
+                                          " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
+            }
+            currentFileNotice = .originalSaved(documentID: attempt.documentID, revision: tab.document.revision, message: message)
+        } catch is CancellationError {
+            // Cancellation from the writer is only a pre-publication result.
+        } catch {
+            guard firstSaveWindowGeneration == generation else { return }
+            fileNotice = language.title("原稿を保存できませんでした。", "Could not save the draft. ", "げんこうをほぞんできませんでした。")
+                + Self.copyWriteFailure(error, language: language)
+        }
+    }
+
     var canSaveOriginal: Bool {
         guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
               let tab = tabs.selectedTab, selectedOriginalAccess[tab.id] != nil,

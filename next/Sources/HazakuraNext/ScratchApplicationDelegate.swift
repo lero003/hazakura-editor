@@ -240,7 +240,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {
-            addCommand(language.title("原本に保存", "Save to Original", "もとのふぁいるにほぞん"), #selector(saveOriginal(_:)), "s", to: file)
+            addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
         }
         addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
@@ -341,7 +341,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
-    @objc private func saveOriginal(_ sender: Any?) { menuSession?.requestOriginalSave() }
+    @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
 
     private static let copyEncodings: [SelectedTextFile.Encoding] = [
@@ -426,7 +426,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(showFolderCatalog(_:)): menuSession?.canRequestFolderCatalog == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
-        case #selector(saveOriginal(_:)): menuSession?.canSaveOriginal == true
+        case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
         case #selector(saveEncodedCopy(_:)):
             Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true

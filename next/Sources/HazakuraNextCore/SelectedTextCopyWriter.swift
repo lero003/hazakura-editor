@@ -8,7 +8,54 @@ public enum SelectedTextCopyWriter {
         case tooLarge, alreadyExists, accessDenied
     }
 
+    /// Evidence for one first-save attempt and its explicitly selected destination.
+    /// An unverified receipt means publication occurred; it is not a saved baseline.
+    package struct FirstSaveReceipt: Sendable {
+        package enum Outcome: Sendable {
+            case saved(SelectedTextFile)
+            case unverifiedAfterPublication
+        }
+
+        package let attemptID: UUID
+        package let destination: URL
+        package let outcome: Outcome
+
+        fileprivate init(attemptID: UUID, destination: URL, outcome: Outcome) {
+            self.attemptID = attemptID
+            self.destination = destination
+            self.outcome = outcome
+        }
+    }
+
     package static let pdfByteLimit = 16 * 1024 * 1024
+
+    /// The caller holds the selection's access and protects the draft in recovery.
+    /// Like a copy, first save can only publish to a new name.
+    @concurrent
+    package static func writeFirstSave(_ attempt: ScratchTabs.FirstSaveAttempt, to url: URL) async throws -> FirstSaveReceipt {
+        try writeFirstSave(attempt, to: url, afterPublication: {})
+    }
+
+    // Per-write test seam to exercise verification after the exclusive rename.
+    static func writeFirstSave(
+        _ attempt: ScratchTabs.FirstSaveAttempt, to url: URL, afterPublication: () throws -> Void
+    ) throws -> FirstSaveReceipt {
+        try Task.checkCancellation()
+        let destination = try Destination(url)
+        let bytes = try encode(attempt.source, encoding: attempt.encoding)
+        let outcome: FirstSaveReceipt.Outcome = try publishNewFile(bytes, to: destination, stageAccess: O_RDWR) { publication in
+            do {
+                try afterPublication()
+                let saved = try verifiedFirstSave(publication, at: destination, bytes: bytes, encoding: attempt.encoding)
+                try Task.checkCancellation()
+                return .saved(saved)
+            } catch {
+                // A failed check (including cancellation) cannot undo a visible rename.
+                return .unverifiedAfterPublication
+            }
+        }
+        return FirstSaveReceipt(attemptID: attempt.id, destination: url, outcome: outcome)
+    }
 
     /// Pass the URL from an explicit save-picker action and keep its existing access alive
     /// through this call. If it does not permit sibling staging, fail without a direct-write fallback.
@@ -53,6 +100,18 @@ public enum SelectedTextCopyWriter {
     }
 
     private static func writeNewFile(_ bytes: Data, to destination: Destination) throws {
+        try publishNewFile(bytes, to: destination, stageAccess: O_WRONLY) { _ in }
+    }
+
+    private struct Publication {
+        let stage: Int32 // Valid only while the publication callback runs.
+        let stagedInfo: stat
+        let parentInfo: stat
+    }
+
+    private static func publishNewFile<Output>(
+        _ bytes: Data, to destination: Destination, stageAccess: Int32, inspect: (Publication) -> Output
+    ) throws -> Output {
         try Task.checkCancellation()
 
         let parent = try openParent(destination.parentPath)
@@ -66,7 +125,7 @@ public enum SelectedTextCopyWriter {
         let prefix = destination.leaf.lowercased().hasPrefix(".hazakura-copy-a-")
             ? ".hazakura-copy-b-" : ".hazakura-copy-a-"
         let stageName = prefix + UUID().uuidString
-        let stage = openat(parent, stageName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
+        let stage = openat(parent, stageName, stageAccess | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
         guard stage >= 0 else { throw WriteError.accessDenied }
         var committed = false
         defer {
@@ -107,7 +166,40 @@ public enum SelectedTextCopyWriter {
             throw WriteError.accessDenied
         }
         committed = true
-        // Do not report cancellation or a close error after the new copy is visible.
+        // Inspect while the same descriptor is still pinned. Copy/export does not
+        // report cancellation or close errors after the new copy is visible.
+        return inspect(Publication(stage: stage, stagedInfo: stageInfo, parentInfo: parentInfo))
+    }
+
+    private static func verifiedFirstSave(
+        _ publication: Publication, at destination: Destination, bytes: Data, encoding: SelectedTextFile.Encoding
+    ) throws -> SelectedTextFile {
+        try Task.checkCancellation()
+        let stage = publication.stage
+        let staged = publication.stagedInfo
+        var current = stat()
+        // Rename can change ctime. Compare the object and modification time to
+        // the pre-publication observation, then check the new version while reading.
+        guard fstat(stage, &current) == 0, isPrivateStage(current), current.st_size == bytes.count,
+              SelectedTextFile.Version(current).identifiesSameObject(as: .init(staged)),
+              current.st_mtimespec.tv_sec == staged.st_mtimespec.tv_sec,
+              current.st_mtimespec.tv_nsec == staged.st_mtimespec.tv_nsec,
+              lseek(stage, 0, SEEK_SET) == 0 else { throw WriteError.accessDenied }
+        try requireNoACL(stage)
+
+        let legacy: SelectedTextFile.LegacyJapaneseEncoding?
+        if case let .legacyJapanese(codec) = encoding { legacy = codec } else { legacy = nil }
+        let saved = try SelectedTextFile.readPinned(stage, name: destination.leaf, before: current, legacyEncoding: legacy) { version in
+            let parent = try openParent(destination.parentPath)
+            defer { _ = Darwin.close(parent) }
+            let parentInfo = try trustedParentInfo(parent)
+            var named = stat()
+            guard SelectedTextFile.Version(parentInfo).identifiesSameObject(as: .init(publication.parentInfo)),
+                  fstatat(parent, destination.leaf, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                  isPrivateStage(named), SelectedTextFile.Version(named) == version else { throw WriteError.invalidLocation }
+        }
+        guard saved.originalBytes == bytes, saved.format.encoding == encoding else { throw WriteError.accessDenied }
+        return saved
     }
 
     /// Checks URL shape only. The writer still validates and opens the selected destination itself.

@@ -38,6 +38,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private enum SavePurpose {
+        case firstSave(UUID, SelectedTextFile.Encoding, WorkspaceMenuLanguage)
         case copy(SelectedTextFile.Encoding, WorkspaceMenuLanguage)
         case assistRescue
         case export(WorkspaceSession.ExportFormat, WorkspaceMenuLanguage)
@@ -61,6 +62,7 @@ struct ScratchWorkspaceView: View {
         let canReceiveSidebarTrash = folderID.map { session.canReceiveSidebarTrashSelection($0) } ?? false
         let folderOpening = session.folderEntryOpening
         let folderOpeningID = folderOpening?.hasStarted == true ? folderOpening?.id : nil
+        let firstSaveID = session.firstSaveRequest?.id
         let saveID = session.saveCopyRequest?.id
         let exportID = session.exportPickerID
         let compareID = session.comparisonRequestID
@@ -231,13 +233,16 @@ struct ScratchWorkspaceView: View {
                 await session.readPreparedFolderEntry(folderOpeningID) { try await pickFolderForEntry($0) }
             }
         }
+        .task(id: firstSaveID) {
+            if let firstSaveID { await saveNewDraft(firstSaveID) }
+        }
         .task(id: saveID) {
             if let saveID {
                 defer { session.cancelSaveCopy(saveID) }
                 guard session.prepareSaveCopyDestination(saveID), let request = session.saveCopyRequest else { return }
                 let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request.encoding, request.language)
                 await withSelectedDestination(for: purpose) { destination in
-                    await session.writeRequestedCopy(saveID, to: destination)
+                    await session.writeRequestedCopy(saveID, to: destination.url)
                 }
             }
         }
@@ -251,7 +256,7 @@ struct ScratchWorkspaceView: View {
                 let purpose: SavePurpose = request.bookCount == nil
                     ? .export(request.format, request.language) : .bookEPUB(request.language)
                 await withSelectedDestination(for: purpose) { destination in
-                    await session.writeRequestedExport(exportID, to: destination)
+                    await session.writeRequestedExport(exportID, to: destination.url)
                 }
             }
         }
@@ -473,6 +478,9 @@ struct ScratchWorkspaceView: View {
         if session.isSavingOriginal {
             return session.savedMenuLanguage.title("原本に保存しています…", "Saving to the original file…",
                                                    "もとのふぁいるにほぞんしています…")
+        }
+        if let request = session.firstSaveRequest {
+            return request.language.title("原稿を保存しています…", "Saving the draft…", "げんこうをほぞんしています…")
         }
         if let request = session.saveCopyRequest {
             return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
@@ -1030,11 +1038,29 @@ struct ScratchWorkspaceView: View {
         return result
     }
 
-    private func withSelectedDestination(for purpose: SavePurpose, write: @MainActor (URL) async -> Void) async {
+    private func saveNewDraft(_ id: UUID) async {
+        defer { session.cancelFirstSave(id) }
+        guard let request = session.prepareFirstSaveDestination(id) else { return }
+        await withSelectedDestination(for: .firstSave(id, request.attempt.encoding, request.language)) { access in
+            await session.writeRequestedFirstSave(id, to: access)
+        }
+    }
+
+    private func withSelectedDestination(for purpose: SavePurpose, write: @MainActor (SelectedOpenAccess) async -> Void) async {
         guard !Task.isCancelled, savePanel == nil,
               let window = session.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
         let panel = NSSavePanel()
         switch purpose {
+        case let .firstSave(_, encoding, language):
+            let encodingName = encoding.displayName(in: language)
+            panel.title = language.title("原稿を保存", "Save Draft", "げんこうをほぞん")
+            panel.message = language.title("\(encodingName)で保存します。既存のファイルは置き換えません。",
+                                           "Save as \(encodingName). Existing files won’t be replaced.",
+                                           "\(encodingName)でほぞんします。いまあるふぁいるはおきかえません。")
+            panel.prompt = language.title("保存", "Save", "ほぞん")
+            panel.nameFieldStringValue = language.title("名称未設定.md", "Untitled.md", "なまえなし.md")
+            panel.allowedContentTypes = []
+            panel.isExtensionHidden = false
         case let .copy(encoding, language):
             let encodingName = encoding.displayName(in: language)
             panel.title = language.title("原稿のコピーを保存", "Save a Copy", "げんこうのこぴーをほぞん")
@@ -1100,10 +1126,27 @@ struct ScratchWorkspaceView: View {
         let answer = await panel.beginSheetModal(for: window)
         if savePanel === panel { savePanel = nil }
         guard answer == .OK, let destination = panel.url else { return }
-        // The panel grants this choice only for the current write. Do not store a bookmark or path.
-        defer { destination.stopAccessingSecurityScopedResource() }
+        // Balance the panel's implicit scope. Copy/export borrow it; a verified first save
+        // transfers ownership to the same tab for subsequent saves, without a bookmark.
+        let access = SelectedOpenAccess(url: destination)
+        if case let .firstSave(id, _, _) = purpose {
+            // AppKit can deliver OK before finishing the sheet animation. Wait for
+            // observed detachment, never for a guessed number of main-queue turns.
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(2))
+            while window.attachedSheet === panel || panel.sheetParent != nil {
+                guard !Task.isCancelled, session.window === window, window.isVisible,
+                      session.firstSaveRequest?.id == id else { return }
+                guard clock.now < deadline else {
+                    session.reportFirstSaveSheetDidNotDetach(id)
+                    return
+                }
+                do { try await clock.sleep(for: .milliseconds(20)) } catch { return }
+            }
+        }
         guard !Task.isCancelled, session.window === window, window.isVisible else { return }
-        await write(destination)
+        await write(access)
+        withExtendedLifetime(access) {}
     }
 
     private func tabBar(showsTabs: Bool) -> some View {
