@@ -708,7 +708,7 @@ struct TextKitEditorTests {
     @Test(arguments: [true, false])
     func revealWaitsForBothSheetEndAndKeyWindow(sheetEndsFirst: Bool) async throws {
         var attempts = 0
-        let coordinator = TextKitEditor.Coordinator(revealSourceSelection: { _ in
+        let coordinator = TextKitEditor.Coordinator(focusesSourceReveal: true, revealSourceSelection: { _ in
             attempts += 1
             return NSRange(location: 2, length: 0)
         }) { _ in Issue.record("A reveal must not report an edit.") }
@@ -720,6 +720,9 @@ struct TextKitEditorTests {
         let textView = try #require(scrollView.documentView as? NSTextView)
         let selection = NSRange(location: 0, length: 1)
         textView.setSelectedRange(selection)
+        // AppKit may return from a sheet without assigning focus to the newly selected editor.
+        try #require(window.makeFirstResponder(nil))
+        try #require(window.firstResponder !== textView)
 
         if sheetEndsFirst {
             window.simulatedSheet = nil
@@ -744,6 +747,7 @@ struct TextKitEditorTests {
         await drainRevealChecks()
         #expect(attempts == 1)
         #expect(textView.selectedRange() == NSRange(location: 2, length: 0))
+        #expect(window.firstResponder === textView)
         #expect(textView.isEditable == false)
     }
 

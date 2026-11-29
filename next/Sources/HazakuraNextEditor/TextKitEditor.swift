@@ -261,6 +261,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let isFocusLayout: Bool
     private let canEdit: @MainActor () -> Bool
     private let onCompositionChange: (Bool) -> Void
+    private let focusesSourceReveal: Bool
     private let revealSourceSelection: @MainActor (String) -> NSRange?
     private let onChange: (String) -> Void
 
@@ -279,7 +280,8 @@ public struct TextKitEditor: NSViewRepresentable {
     /// It is asked after view updates or native availability changes, only while the editor
     /// is active, selectable, unlocked, not composing, and in a key window without a sheet.
     /// Return a UTF-16 range at character boundaries to select and scroll, or nil.
-    /// Navigation does not focus or edit the view and creates no undo operation.
+    /// Navigation does not focus the view unless explicitly requested with `focusesSourceReveal`.
+    /// It never edits or creates undo.
     ///
     /// Edit and composition callbacks are synchronous on the main actor, only while attached to a window.
     /// `onChange` reports committed source (including Undo/Redo), never marked candidates.
@@ -294,6 +296,7 @@ public struct TextKitEditor: NSViewRepresentable {
         isFocusLayout: Bool = false,
         canEdit: @escaping @MainActor () -> Bool = { true },
         onCompositionChange: @escaping (Bool) -> Void = { _ in },
+        focusesSourceReveal: Bool = false,
         revealSourceSelection: @escaping @MainActor (String) -> NSRange? = { _ in nil },
         onChange: @escaping (String) -> Void
     ) {
@@ -304,13 +307,15 @@ public struct TextKitEditor: NSViewRepresentable {
         self.isFocusLayout = isFocusLayout
         self.canEdit = canEdit
         self.onCompositionChange = onCompositionChange
+        self.focusesSourceReveal = focusesSourceReveal
         self.revealSourceSelection = revealSourceSelection
         self.onChange = onChange
     }
 
     public func makeCoordinator() -> Coordinator {
         Coordinator(canEdit: canEdit, onCompositionChange: onCompositionChange,
-                    revealSourceSelection: revealSourceSelection, onChange: onChange)
+                    focusesSourceReveal: focusesSourceReveal, revealSourceSelection: revealSourceSelection,
+                     onChange: onChange)
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -322,6 +327,7 @@ public struct TextKitEditor: NSViewRepresentable {
         // Replacing the buffer here would disturb selection, undo and marked text.
         context.coordinator.canEdit = canEdit
         context.coordinator.onCompositionChange = onCompositionChange
+        context.coordinator.focusesSourceReveal = focusesSourceReveal
         context.coordinator.revealSourceSelection = revealSourceSelection
         context.coordinator.onChange = onChange
         Self.setActive(isActive, in: nsView, readOnly: isReadOnly)
@@ -474,6 +480,7 @@ public struct TextKitEditor: NSViewRepresentable {
     public final class Coordinator: NSObject {
         fileprivate var canEdit: @MainActor () -> Bool
         fileprivate var onCompositionChange: (Bool) -> Void
+        fileprivate var focusesSourceReveal: Bool
         fileprivate var revealSourceSelection: @MainActor (String) -> NSRange?
         fileprivate var onChange: (String) -> Void
         private weak var textView: MarkdownTextView?
@@ -485,11 +492,13 @@ public struct TextKitEditor: NSViewRepresentable {
         init(
             canEdit: @escaping @MainActor () -> Bool = { true },
             onCompositionChange: @escaping (Bool) -> Void = { _ in },
+            focusesSourceReveal: Bool = false,
             revealSourceSelection: @escaping @MainActor (String) -> NSRange? = { _ in nil },
             onChange: @escaping (String) -> Void
         ) {
             self.canEdit = canEdit
             self.onCompositionChange = onCompositionChange
+            self.focusesSourceReveal = focusesSourceReveal
             self.revealSourceSelection = revealSourceSelection
             self.onChange = onChange
         }
@@ -548,7 +557,9 @@ public struct TextKitEditor: NSViewRepresentable {
         }
 
         private func revealSourceSelectionIfAvailable() {
-            guard let textView, textView.canRevealSource else { return }
+            guard let textView, textView.canRevealSource, let window = textView.window else { return }
+            let shouldFocus = focusesSourceReveal
+            if shouldFocus, (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return }
             let source = textView.string
             guard let range = revealSourceSelection(source), range.location >= 0, range.length >= 0 else { return }
             let utf16 = source.utf16
@@ -559,6 +570,13 @@ public struct TextKitEditor: NSViewRepresentable {
             guard String.Index(start, within: source) != nil, String.Index(end, within: source) != nil,
                   self.textView === textView, textView.canRevealSource,
                   SourceEquality.matches(textView.string, source) else { return }
+            // Tab activation can occur while the reader sheet still holds focus.
+            // A confirmed source reveal is an explicit request to return to this editor.
+            if shouldFocus, window.firstResponder !== textView {
+                guard window.makeFirstResponder(textView), window.firstResponder === textView,
+                      self.textView === textView, textView.window === window, textView.canRevealSource,
+                      SourceEquality.matches(textView.string, source) else { return }
+            }
             textView.setSelectedRange(range)
             textView.scrollRangeToVisible(range)
         }

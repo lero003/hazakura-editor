@@ -166,6 +166,7 @@ final class WorkspaceSession {
         let source: String
         let range: NSRange
         let changedNotice: String
+        var focusesEditor = false
     }
 
     @ObservationIgnored weak var window: NSWindow? {
@@ -859,21 +860,45 @@ final class WorkspaceSession {
     }
 
     var readySourceRevealID: UUID? {
-        markdownPreview == nil && lineJumpRequest == nil && sourceSearchRequest == nil ? sourceReveal?.id : nil
+        guard markdownPreview == nil, bookPreviewRequest == nil, lineJumpRequest == nil, sourceSearchRequest == nil else { return nil }
+        return sourceReveal?.id
+    }
+
+    func sourceRevealNeedsFocus(_ id: UUID, documentID: UUID) -> Bool {
+        readySourceRevealID == id && sourceReveal?.documentID == documentID && sourceReveal?.focusesEditor == true
+    }
+
+    func requestBookReveal(_ id: UUID, chapterID: UUID, offset: Int) -> Bool {
+        let changesTab = tabs.selectedID != chapterID
+        guard bookPreviewRequest?.id == id, sourceReveal == nil, !tabs.isComposing, !hasNativeMarkedText,
+              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              let input = confirmedBookInput, let revision = input.revisions[chapterID],
+              let source = input.sources.first(where: { $0.id == chapterID })?.text,
+              let tab = tabs.tabs.first(where: { $0.id == chapterID }), tab.document.revision == revision,
+              SourceEquality.matches(tab.document.source, source), Self.isValidHeadingOffset(offset, in: source),
+              tabs.select(chapterID) else { return false }
+        sourceReveal = SourceReveal(id: id, documentID: chapterID, revision: revision, source: source,
+                                    range: NSRange(location: offset, length: 0),
+                                    changedNotice: "原稿が変わったため、見出しに移動していません。", focusesEditor: changesTab)
+        dismissBookPreview(id)
+        return true
     }
 
     func requestMarkdownReveal(_ previewID: UUID, offset: Int) -> Bool {
         guard let preview = markdownPreview, preview.id == previewID, sourceReveal == nil,
               !tabs.isComposing, !hasNativeMarkedText, let selected = tabs.selectedTab, selected.id == preview.documentID,
-              selected.document.revision == preview.revision, offset >= 0 else { return false }
-        // Reject an unusable anchor before the reader dismisses its sheet.
-        let units = preview.source.utf16
-        guard let target = units.index(units.startIndex, offsetBy: offset, limitedBy: units.endIndex),
-              target != units.endIndex, String.Index(target, within: preview.source) != nil else { return false }
+              selected.document.revision == preview.revision, Self.isValidHeadingOffset(offset, in: preview.source) else { return false }
         sourceReveal = SourceReveal(id: previewID, documentID: preview.documentID, revision: preview.revision,
                                     source: preview.source, range: NSRange(location: offset, length: 0),
                                     changedNotice: "原稿が変わったため、見出しに移動していません。")
         return true
+    }
+
+    private static func isValidHeadingOffset(_ offset: Int, in source: String) -> Bool {
+        guard offset >= 0 else { return false }
+        let units = source.utf16
+        guard let target = units.index(units.startIndex, offsetBy: offset, limitedBy: units.endIndex) else { return false }
+        return target != units.endIndex && String.Index(target, within: source) != nil
     }
 
     private var canOpenSourceNavigation: Bool {

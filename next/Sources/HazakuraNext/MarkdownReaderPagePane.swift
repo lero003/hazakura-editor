@@ -85,12 +85,18 @@ struct MarkdownReaderPagePane: View {
 
     private func pageContent(_ measurement: Measurement, index: Int, at key: LayoutKey) -> some View {
         let page = measurement.pages.pages[index]
+        let revealHeading = reveal.map { reveal in
+            { (heading: MarkdownPreview.HeadingLocation) in
+                guard key == layoutKey, completed?.key == key, isCurrent() else { return }
+                reveal(heading)
+            }
+        }
         return ScrollViewReader { scroll in
             // Keep a scroll container even on fitting pages: layout variance must not clip a row.
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: LayoutKey.spacing) {
                     ForEach(page.range, id: \.self) { index in
-                        key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: reveal)
+                        key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: revealHeading)
                             .frame(minHeight: measurement.rowHeights[index], alignment: .topLeading)
                             .id(index)
                     }

@@ -833,6 +833,7 @@ struct ScratchWorkspaceView: View {
                     isFocusLayout: isLMode,
                     canEdit: { session.canEditSource },
                     onCompositionChange: { session.tabs.setComposing($0, in: id) },
+                    focusesSourceReveal: revealID.map { session.sourceRevealNeedsFocus($0, documentID: id) } ?? false,
                     revealSourceSelection: { editorSource in
                         guard let revealID else { return nil }
                         return session.takeSourceReveal(revealID, documentID: id, editorSource: editorSource)

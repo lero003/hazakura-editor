@@ -5,6 +5,58 @@ import Testing
 
 @MainActor
 struct WorkspaceBookPreviewTests {
+    @Test func revealsAHeadingInItsOwnChapterWithoutChangingTheDrafts() async throws {
+        let source = "はじめに\r\n\r\n## 春のしおり\r\n"
+        let session = WorkspaceSession(source: source)
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("## 別の原稿", to: second)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestBookPreview()
+        let id = try #require(session.bookPreviewRequest?.id)
+        let sources = try #require(session.confirmBookPreview(id, orderedTabIDs: [second, first]))
+        let sections = try await MarkdownBookPreview.render(sources)
+        let section = try #require(sections.last)
+        let heading = try #require(section.blocks.compactMap(\.headingLocation).first)
+
+        try #require(session.requestBookReveal(id, chapterID: section.id, offset: heading.utf16Offset))
+        #expect(session.bookPreviewRequest == nil)
+        #expect(session.tabs.selectedID == first)
+        let revealID = try #require(session.readySourceRevealID)
+        #expect(session.takeSourceReveal(revealID, documentID: second, editorSource: "## 別の原稿") == nil)
+        #expect(session.takeSourceReveal(revealID, documentID: first, editorSource: source) ==
+                NSRange(location: "はじめに\r\n\r\n".utf16.count, length: 0))
+        #expect(session.takeSourceReveal(revealID, documentID: first, editorSource: source) == nil)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(session.tabs.tabs.map(\.id) == [first, second])
+    }
+
+    @Test func refusesUnconfirmedStaleOrComposingBookRevealsWithoutDismissing() throws {
+        let session = WorkspaceSession(source: "## 見出し")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let excluded = try #require(session.tabs.selectedID)
+        session.newTab()
+        let selected = try #require(session.tabs.selectedID)
+        session.requestBookPreview()
+        let id = try #require(session.bookPreviewRequest?.id)
+        #expect(!session.requestBookReveal(id, chapterID: first, offset: 0))
+        try #require(session.confirmBookPreview(id, orderedTabIDs: [selected, first]) != nil)
+        #expect(!session.requestBookReveal(UUID(), chapterID: first, offset: 0))
+        #expect(!session.requestBookReveal(id, chapterID: excluded, offset: 0))
+        #expect(!session.requestBookReveal(id, chapterID: first, offset: Int.max))
+        session.tabs.setComposing(true, in: selected)
+        #expect(!session.requestBookReveal(id, chapterID: first, offset: 0))
+        session.tabs.setComposing(false, in: selected)
+        session.applyCommittedSource("## 見出しの変更", to: first)
+        session.applyCommittedSource("## 見出し", to: first)
+        #expect(!session.requestBookReveal(id, chapterID: first, offset: 0))
+        #expect(session.tabs.selectedID == selected)
+        #expect(session.bookPreviewRequest?.id == id)
+        #expect(session.readySourceRevealID == nil)
+    }
+
     @Test func confirmationFreezesOnlyChosenTabsInExplicitOrderWithoutReorderingTheWorkspace() throws {
         let session = WorkspaceSession(source: "# 最初")
         let first = try #require(session.tabs.selectedID)

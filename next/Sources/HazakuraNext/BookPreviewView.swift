@@ -81,7 +81,10 @@ struct BookPreviewView: View {
                 .task(priority: .userInitiated) { await render(sources) }
         case .ready(let sections):
             BookReadingPane(sections: sections, initialTextSize: initialTextSize,
-                            readerIsCurrent: { session.bookPreviewRequest?.id == request.id })
+                            readerIsCurrent: { session.bookPreviewRequest?.id == request.id },
+                            reveal: { chapterID, heading in
+                                session.requestBookReveal(request.id, chapterID: chapterID, offset: heading.utf16Offset)
+                            })
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 8) {
                 Label {
@@ -269,6 +272,8 @@ struct BookPreviewView: View {
 private struct BookReadingPane: View {
     let sections: [MarkdownBookPreview.Section]
     let readerIsCurrent: () -> Bool
+    let reveal: (UUID, MarkdownPreview.HeadingLocation) -> Bool
+    @State private var revealRejected = false
     @State private var cursor = BookReadingCursor()
     @State private var position = ScrollPosition(idType: Int.self)
     @State private var showsPages = false
@@ -283,9 +288,11 @@ private struct BookReadingPane: View {
     @FocusState private var searchFieldFocused: Bool
 
     init(sections: [MarkdownBookPreview.Section], initialTextSize: MarkdownReaderTextSize,
-         readerIsCurrent: @escaping () -> Bool) {
+         readerIsCurrent: @escaping () -> Bool,
+         reveal: @escaping (UUID, MarkdownPreview.HeadingLocation) -> Bool) {
         self.sections = sections
         self.readerIsCurrent = readerIsCurrent
+        self.reveal = reveal
         _textSize = State(initialValue: initialTextSize)
     }
 
@@ -295,6 +302,7 @@ private struct BookReadingPane: View {
         let viewportID = cursor.viewportID
         let displayedMode = modeID
         let displayedSize = textSize
+        let displayedJump = cursor.jumpID
         let section = sections[sectionIndex]
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -321,6 +329,10 @@ private struct BookReadingPane: View {
             }
             MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
             if showsSearch { searchControls }
+            if revealRejected {
+                Text("原稿の版や入力状態を確認できないため、原文へ移動していません。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Text(verbatim: section.title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -332,7 +344,9 @@ private struct BookReadingPane: View {
                     jump: { block in
                         guard isDisplayed(viewportID, mode: displayedMode) else { return }
                         cursor.setBlock(block, in: sections, viewportID: viewportID)
-                    }, reveal: nil, textSize: displayedSize, prefersSpread: $prefersSpread
+                    }, reveal: headingReveal(for: section, viewportID: viewportID, mode: displayedMode,
+                                             pageJump: displayedJump, size: displayedSize),
+                    textSize: displayedSize, prefersSpread: $prefersSpread
                 )
                 .id(viewportID)
             } else {
@@ -401,8 +415,19 @@ private struct BookReadingPane: View {
         activeMatch.flatMap { $0.sectionID == section.id ? $0.blockIndex : nil }
     }
 
+    private func headingReveal(for section: MarkdownBookPreview.Section, viewportID: UUID, mode: UUID,
+                               pageJump: UUID? = nil, size: MarkdownReaderTextSize)
+        -> (MarkdownPreview.HeadingLocation) -> Void {
+        { heading in
+            guard isDisplayed(viewportID, mode: mode), textSize == size,
+                  pageJump == nil || cursor.jumpID == pageJump else { return }
+            revealRejected = !reveal(section.id, heading)
+        }
+    }
+
     private func sectionBody(_ section: MarkdownBookPreview.Section, viewportID: UUID, mode: UUID) -> some View {
         let highlighted = highlightedBlock(in: section)
+        let revealHeading = headingReveal(for: section, viewportID: viewportID, mode: mode, size: textSize)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if section.blocks.isEmpty {
@@ -410,7 +435,7 @@ private struct BookReadingPane: View {
                 } else {
                     ForEach(section.blocks.indices, id: \.self) { index in
                         MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted,
-                                               reveal: nil, textSize: textSize)
+                                               reveal: revealHeading, textSize: textSize)
                     }
                 }
             }
