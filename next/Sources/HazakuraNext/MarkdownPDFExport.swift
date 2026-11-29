@@ -28,10 +28,15 @@ enum MarkdownPDFExport {
     }
 
     /// Experimental in-memory paper rendering. Not used by the workspace export command.
-    static func renderPaperProbe(source: String, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) async throws -> Data {
+    static func renderPaperProbe(
+        source: String,
+        assemblePaper: @escaping MarkdownPDFPaper.Assembly = { try await MarkdownPDFPaper.assemble($0) },
+        didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }
+    ) async throws -> Data {
         let html = try await MarkdownHTMLExport.render(source: source)
         try Task.checkCancellation()
-        return try await Capture(paper: true, didRequestTile: didRequestTile).run(html: html, didStartCapture: {})
+        return try await Capture(assemblePaper: assemblePaper, didRequestTile: didRequestTile)
+            .run(html: html, didStartCapture: {})
     }
 
     nonisolated static func captureRect(width: Double, height: Double) throws -> CGRect {
@@ -59,7 +64,7 @@ enum MarkdownPDFExport {
     private final class Capture: NSObject, WKNavigationDelegate {
         private let clock = ContinuousClock()
         private nonisolated let cancelled = Mutex(false)
-        private let paper: Bool
+        private let assemblePaper: MarkdownPDFPaper.Assembly?
         private let didRequestTile: @MainActor (Int) -> Void
         private var paperTask: Task<Void, Never>?
         private var tileCompletion: CheckedContinuation<Data, any Error>?
@@ -70,8 +75,8 @@ enum MarkdownPDFExport {
         private var deadline: ContinuousClock.Instant?
         private var watchdog: Task<Void, Never>?
 
-        init(paper: Bool = false, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) {
-            self.paper = paper
+        init(assemblePaper: MarkdownPDFPaper.Assembly? = nil, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) {
+            self.assemblePaper = assemblePaper
             self.didRequestTile = didRequestTile
         }
 
@@ -113,7 +118,7 @@ enum MarkdownPDFExport {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-            let frame = paper ? MarkdownPDFPaper.tile : CGRect(x: 0, y: 0, width: pageWidth, height: 160)
+            let frame = assemblePaper != nil ? MarkdownPDFPaper.tile : CGRect(x: 0, y: 0, width: pageWidth, height: 160)
             let view = WKWebView(frame: frame, configuration: configuration)
             self.view = view
             view.navigationDelegate = self
@@ -142,9 +147,9 @@ enum MarkdownPDFExport {
             guard canAdvance(), let navigation, navigation === self.navigation,
                   webView.url?.absoluteString == "about:blank" else { return }
             self.navigation = nil
-            if paper {
+            if let assemblePaper {
                 webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
-                    self?.capturePaper(measurement: result)
+                    self?.capturePaper(measurement: result, assemblePaper: assemblePaper)
                 }
                 return
             }
@@ -167,7 +172,7 @@ enum MarkdownPDFExport {
                 })
         }
 
-        private func capturePaper(measurement: Result<Any, any Error>) {
+        private func capturePaper(measurement: Result<Any, any Error>, assemblePaper: @escaping MarkdownPDFPaper.Assembly) {
             guard canAdvance() else { return }
             guard case let .success(value) = measurement, let count = value as? Int else {
                 finish(.failure(MarkdownPDFExportError.renderingFailed))
@@ -180,7 +185,7 @@ enum MarkdownPDFExport {
             paperTask = Task { [weak self] in
                 let result: Result<Data, any Error>
                 do {
-                    result = .success(try await MarkdownPDFPaper.captureAndAssemble(pageCount: count) { [weak self] index in
+                    result = .success(try await MarkdownPDFPaper.captureAndAssemble(pageCount: count, assemblePaper: assemblePaper) { [weak self] index in
                         guard let self else { throw CancellationError() }
                         return try await self.captureTile(at: index)
                     })

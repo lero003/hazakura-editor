@@ -143,10 +143,10 @@ struct MarkdownPDFExportTests {
         await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/cancelled-paper.pdf"), using: .init(
             renderPDF: { source in
                 do {
-                    return try await MarkdownPDFExport.renderPaperProbe(source: source) { index in
+                    return try await MarkdownPDFExport.renderPaperProbe(source: source, didRequestTile: { index in
                         requests.append(index)
                         if index == 1 { session.cancelExportRendering(id) }
-                    }
+                    })
                 } catch is CancellationError {
                     observedCancellation = true
                     throw CancellationError()
@@ -159,6 +159,63 @@ struct MarkdownPDFExportTests {
         #expect(!session.isBusy && session.canExport && session.fileNotice == nil)
         let retry = try await MarkdownPDFExport.renderPaperProbe(source: source)
         #expect(try #require(PDFDocument(data: retry)).pageCount > 1)
+    }
+
+    @Test(arguments: [false, true])
+    func paperProbeStopsWaitingForAssemblyWithoutPublishing(_ expire: Bool) async throws {
+        let source = "# Assembly cutoff\n\n日本語の合成原稿"
+        let session = WorkspaceSession(source: source)
+        session.requestExport(.pdf)
+        let id = try #require(session.exportRequest?.id)
+        var releaseAssembly: CheckedContinuation<Void, Never>?
+        var assemblyReturned: CheckedContinuation<Bool, Never>?
+        var stoppedAsExpected = false
+        await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/assembly-cutoff.pdf"), using: .init(
+            renderPDF: { source in
+                do {
+                    return try await MarkdownPDFExport.renderPaperProbe(source: source, assemblePaper: { tiles in
+                        let result = try await MarkdownPDFPaper.assemble(tiles)
+                        // Hold valid bytes until the caller has returned. Like a native
+                        // operation, this wait intentionally ignores cancellation.
+                        let failsafe = Task { @MainActor in
+                            // A broken watchdog must fail this test instead of hanging CI.
+                            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                            guard let pending = releaseAssembly else { return }
+                            releaseAssembly = nil
+                            Issue.record("Export did not return while the assembly result was held.")
+                            pending.resume()
+                        }
+                        await withCheckedContinuation { continuation in
+                            releaseAssembly = continuation
+                            if !expire { session.cancelExportRendering(id) }
+                        }
+                        failsafe.cancel()
+                        assemblyReturned?.resume(returning: Task.isCancelled)
+                        assemblyReturned = nil
+                        return result
+                    })
+                } catch {
+                    stoppedAsExpected = expire ? (error as? MarkdownPDFExportError == .timedOut) : error is CancellationError
+                    throw error
+                }
+            },
+            writePDF: { _, _ in Issue.record("Unaccepted assembly bytes must not reach publication.") }
+        ))
+        let release = try #require(releaseAssembly, "The assembly result must still be held when export returns.")
+        releaseAssembly = nil
+        let wasCancelled = await withCheckedContinuation { continuation in
+            assemblyReturned = continuation
+            release.resume()
+        }
+        #expect(wasCancelled && stoppedAsExpected)
+        #expect(!session.isBusy && session.canExport)
+        if expire {
+            #expect(session.fileNotice?.contains("時間") == true)
+        } else {
+            #expect(session.fileNotice == nil)
+        }
+        let retry = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        #expect(PDFDocument(data: retry)?.pageCount == 1)
     }
 
     @Test func paperProbeReturnsOneBlankPageForAnEmptyProjection() async throws {

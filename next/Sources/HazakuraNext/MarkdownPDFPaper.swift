@@ -75,10 +75,16 @@ enum MarkdownPDFPaper {
         })()
         """
 
+    typealias Assembly = @MainActor ([Data]) async throws -> Data
+
     /// Request only measured pages, in order. The renderer owns WebKit's shared
     /// deadline and may have to ignore late native callbacks after cancellation.
     @MainActor
-    static func captureAndAssemble(pageCount: Int, capture: @MainActor (Int) async throws -> Data) async throws -> Data {
+    static func captureAndAssemble(
+        pageCount: Int,
+        assemblePaper: Assembly = { try await assemble($0) },
+        capture: @MainActor (Int) async throws -> Data
+    ) async throws -> Data {
         try Task.checkCancellation()
         try validatePageCount(pageCount)
         do {
@@ -94,7 +100,7 @@ enum MarkdownPDFPaper {
                 remainingBytes -= data.count
                 tiles.append(data)
             }
-            let result = try await assemble(tiles)
+            let result = try await assemblePaper(tiles)
             try Task.checkCancellation()
             return result
         } catch {
