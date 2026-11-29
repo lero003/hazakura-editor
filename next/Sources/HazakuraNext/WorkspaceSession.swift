@@ -193,6 +193,7 @@ final class WorkspaceSession {
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
                 selectedOriginalAccess.removeAll()
+                if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
             }
         }
     }
@@ -345,10 +346,16 @@ final class WorkspaceSession {
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
     private var sidebarFolderTrail: [FolderCatalogReport] = []
+    // Only the URL from the sidebar's explicit root selection is retained. Child
+    // reports and the independent list never confer access of their own.
+    @ObservationIgnored private var sidebarRootAccess: SelectedOpenAccess?
     private(set) var workspaceDocumentsPresentationID: UUID?
     static let sidebarFolderDepthLimit = 8
     var sidebarFolderCatalog: FolderCatalogReport? { sidebarFolderTrail.last }
     var canReturnToSidebarParent: Bool { sidebarFolderTrail.count > 1 }
+    var canReuseSidebarRootAccess: Bool {
+        sidebarFolderTrail.count == 1 && sidebarRootAccess != nil && window != nil
+    }
     var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
     private(set) var isCreatingSidebarMarkdown = false
@@ -1463,12 +1470,14 @@ final class WorkspaceSession {
 
     func dismissSidebarFolderCatalog(_ id: UUID) {
         guard canRequestFolderCatalog, sidebarFolderCatalog?.id == id else { return }
+        sidebarRootAccess = nil
         sidebarFolderTrail = []
     }
 
     func clearFolderCatalog() {
         pendingFolderCatalog = nil
         folderCatalogReport = nil
+        sidebarRootAccess = nil
         sidebarFolderTrail = []
         folderEntryOpening = nil
     }
@@ -1492,6 +1501,9 @@ final class WorkspaceSession {
         }
         fileNotice = nil
         exitNotice = nil
+        if canReuseSidebarRootAccess {
+            folderEntryOpening?.hasStarted = true
+        }
         return true
     }
 
@@ -1540,7 +1552,15 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, canReadFolderEntry(id) else { return }
         do {
-            guard let file = try await read(opening), !Task.isCancelled, canReadFolderEntry(id) else { return }
+            let file: SelectedTextFile?
+            if opening.isFromSidebar, !canReturnToSidebarParent, let access = sidebarRootAccess {
+                guard let window, window.attachedSheet == nil else { return }
+                defer { withExtendedLifetime(access) {} }
+                file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+            } else {
+                file = try await read(opening)
+            }
+            guard let file, !Task.isCancelled, canReadFolderEntry(id) else { return }
             _ = tabs.openReadOnly(file)
         } catch is CancellationError {
             // A cancelled picker/read never creates a tab or a failure notice.
@@ -1563,8 +1583,11 @@ final class WorkspaceSession {
         }
     }
 
-    /// The picker callback releases its selected URL before returning the metadata snapshot.
-    func readFolderCatalog(_ id: UUID, using read: @MainActor () async throws -> SelectedFolderCatalog?) async {
+    /// Only a successfully listed sidebar root keeps its explicit selection.
+    func readFolderCatalog(
+        _ id: UUID, chooseSidebarRoot: (@MainActor () async throws -> SelectedOpenAccess?)? = nil,
+        using read: @MainActor () async throws -> SelectedFolderCatalog?
+    ) async {
         guard let request = pendingFolderCatalog, request.id == id, activeFolderReadID == nil else { return }
         if case .sidebarCreate = request.presentation { return }
         activeFolderReadID = id
@@ -1574,12 +1597,32 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
         do {
-            guard let snapshot = try await read(), !Task.isCancelled, folderInputIsCommitted,
+            let snapshot: SelectedFolderCatalog?
+            var newRootAccess: SelectedOpenAccess?
+            switch request.presentation {
+            case .sidebar where chooseSidebarRoot != nil:
+                guard let chooseSidebarRoot, let owner = window,
+                      let access = try await chooseSidebarRoot(), window === owner,
+                      !Task.isCancelled, folderInputIsCommitted,
+                      folderCatalogPresentation(for: id) != nil else { return }
+                newRootAccess = access
+                snapshot = try await SelectedFolderCatalog.read(from: access.url, includingSubfolders: true)
+            case let .sidebarRootRefresh(root) where sidebarRootAccess != nil:
+                guard let access = sidebarRootAccess, let window, window.attachedSheet == nil else { return }
+                defer { withExtendedLifetime(access) {} }
+                snapshot = try await root.catalog.refresh(from: access.url)
+            default:
+                snapshot = try await read()
+            }
+            guard let snapshot, !Task.isCancelled, folderInputIsCommitted,
                   folderCatalogPresentation(for: id) != nil else { return }
             let report = FolderCatalogReport(id: id, catalog: snapshot, language: request.language)
             switch request.presentation {
             case .sheet: folderCatalogReport = report
-            case .sidebar, .sidebarRootRefresh: sidebarFolderTrail = [report]
+            case .sidebar:
+                sidebarRootAccess = newRootAccess
+                sidebarFolderTrail = [report]
+            case .sidebarRootRefresh: sidebarFolderTrail = [report]
             case .sidebarChild: sidebarFolderTrail.append(report)
             case .sidebarCreate: return // Writes are handled by createSidebarMarkdown.
             case let .sidebarChildRefresh(parent, child):

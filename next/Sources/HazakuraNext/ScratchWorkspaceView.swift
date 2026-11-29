@@ -198,7 +198,11 @@ struct ScratchWorkspaceView: View {
                 if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
                     await pickFolderForMarkdownCreation(folderID, folder: folder.catalog, parent: parent?.catalog, name: name)
                 } else {
-                    await session.readFolderCatalog(folderID) { try await pickFolderCatalog(folderID) }
+                    await session.readFolderCatalog(folderID, chooseSidebarRoot: {
+                        try await chooseSidebarRoot(folderID)
+                    }) {
+                        try await pickFolderCatalog(folderID)
+                    }
                 }
             }
         }
@@ -675,6 +679,30 @@ struct ScratchWorkspaceView: View {
         }
     }
 
+    private func chooseSidebarRoot(_ id: UUID) async throws -> SelectedOpenAccess? {
+        guard let language = session.folderCatalogLanguage(for: id) else { return nil }
+        return try await chooseOpenAccess(Self.makeInitialFolderPanel(language: language, sidebar: true), isCurrent: {
+            guard case .sidebar? = session.folderCatalogPresentation(for: id) else { return false }
+            return session.folderInputIsCommitted
+        })
+    }
+
+    private static func makeInitialFolderPanel(language: WorkspaceMenuLanguage, sidebar: Bool) -> NSOpenPanel {
+        let panel = makeFolderPanel()
+        panel.title = language.title("一覧を確認するフォルダを選ぶ", "Choose a Folder to List", "いちらんをみるふぉるだをえらぶ")
+        panel.message = sidebar ? language.title(
+            "直下の一覧を表示し、このウィンドウで選択中のフォルダへのアクセスを保持します。本文は原稿を選ぶまで読み込みません。",
+            "List items directly in the folder and keep access while it is selected in this window. File contents are read only when you choose a file.",
+            "すぐしたのいちらんをだし、このまどでえらんでいるあいだは、ふぉるだにあくせすできます。ほんぶんは、ふぁいるをえらぶまでよみこみません。"
+        ) : language.title(
+            "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。",
+            "Only the names of eligible items directly in the selected folder will be listed. No file contents will be read.",
+            "えらんだふぉるだのすぐしたにあるこうほのなまえだけをかくにんします。ほんぶんはひらきません。"
+        )
+        panel.prompt = language.title("一覧を確認", "Show List", "いちらんをみる")
+        return panel
+    }
+
     private func pickFolderCatalog(_ id: UUID) async throws -> SelectedFolderCatalog? {
         guard let presentation = session.folderCatalogPresentation(for: id) else { return nil }
         let language = session.folderCatalogLanguage(for: id) ?? .japanese
@@ -717,26 +745,20 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
         case .sidebarCreate:
             return nil
-        case .sheet, .sidebar:
-            panel = Self.makeFolderPanel()
-            panel.title = language.title("一覧を確認するフォルダを選ぶ", "Choose a Folder to List", "いちらんをみるふぉるだをえらぶ")
-            panel.message = language.title(
-                "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。",
-                "Only the names of eligible items directly in the selected folder will be listed. No file contents will be read.",
-                "えらんだふぉるだのすぐしたにあるこうほのなまえだけをかくにんします。ほんぶんはひらきません。"
-            )
-            panel.prompt = language.title("一覧を確認", "Show List", "いちらんをみる")
+        case .sheet:
+            panel = Self.makeInitialFolderPanel(language: language, sidebar: false)
+        case .sidebar:
+            return nil // The session takes ownership of this selection separately.
         }
         return try await withChosenOpenURL(panel, isCurrent: {
             session.folderCatalogPresentation(for: id) != nil && session.folderInputIsCommitted
         }) { url in
             switch presentation {
             case .sheet: try await SelectedFolderCatalog.read(from: url)
-            case .sidebar: try await SelectedFolderCatalog.read(from: url, includingSubfolders: true)
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
-            case .sidebarCreate: throw CancellationError()
+            case .sidebar, .sidebarCreate: throw CancellationError()
             }
         }
     }

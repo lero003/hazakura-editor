@@ -1,7 +1,7 @@
 import Foundation
 
-/// Retains the URL delivered by the system's explicit file selection, without rebuilding it.
-/// Releases any borrowed scope exactly once. This is not a bookmark or a folder grant.
+/// Owns the exact URL and scope delivered by an explicit system selection or native file drop.
+/// Releases the scope once. It does not create a bookmark or grant access to the parent.
 final class SelectedOpenAccess {
     let url: URL
     private let needsStop: Bool

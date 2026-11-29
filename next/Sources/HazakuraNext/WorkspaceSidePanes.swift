@@ -181,17 +181,13 @@ struct WorkspaceOpenDocumentsPane: View {
                         Button {
                             session.requestSidebarRefresh(reportID: report.id)
                         } label: {
-                            Label(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…"),
-                                  systemImage: "arrow.clockwise")
+                            let title = session.canReuseSidebarRootAccess
+                                ? language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
+                                : language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")
+                            Label(title, systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(.plain)
-                        .help(session.canReturnToSidebarParent
-                              ? language.title("親フォルダを選び直し、表示中の一覧だけを更新する",
-                                               "Choose the parent folder again to refresh only this list.",
-                                               "おやのふぉるだをえらびなおし、ひょうじちゅうのいちらんだけをこうしんします。")
-                              : language.title("同じフォルダを選び直し、直下の一覧だけを更新する",
-                                               "Choose the same folder again to refresh only the items directly in it.",
-                                               "おなじふぉるだをえらびなおし、すぐしたのいちらんだけをこうしんします。"))
+                        .help(folderRefreshHint(language: language))
                         if session.canReturnToSidebarParent {
                             Button {
                                 session.returnToSidebarParent(from: report.id)
@@ -291,6 +287,22 @@ struct WorkspaceOpenDocumentsPane: View {
         .disabled(session.sidebarFolderDepthLimitReached)
     }
 
+    private func folderRefreshHint(language: WorkspaceMenuLanguage) -> String {
+        if session.canReuseSidebarRootAccess {
+            return language.title("選択中のフォルダの直下だけを更新します。本文は読み込みません。",
+                                  "Refresh only the items directly in the selected folder. No file contents will be read.",
+                                  "えらんでいるふぉるだのすぐしただけをこうしんします。ほんぶんはよみこみません。")
+        }
+        if session.canReturnToSidebarParent {
+            return language.title("親フォルダを選び直し、表示中の一覧だけを更新します。",
+                                  "Choose the parent folder again to refresh only this list.",
+                                  "おやのふぉるだをえらびなおし、ひょうじちゅうのいちらんだけをこうしんします。")
+        }
+        return language.title("同じフォルダを選び直し、直下の一覧だけを更新します。",
+                              "Choose the same folder again to refresh only the items directly in it.",
+                              "おなじふぉるだをえらびなおし、すぐしたのいちらんだけをこうしんします。")
+    }
+
     private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID,
                                    language: WorkspaceMenuLanguage) -> some View {
         Button {
@@ -308,7 +320,11 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(entry.name)
-        .accessibilityHint(Text(language.title(
+        .accessibilityHint(Text(session.canReuseSidebarRootAccess ? language.title(
+            "対応するテキストだけを読み取り専用で開きます。",
+            "Only supported text opens read-only.",
+            "よめるてきすとだけをよみとりせんようでひらきます。"
+        ) : language.title(
             "同じフォルダを選び直してください。対応するテキストだけを読み取り専用で開きます。",
             "Choose the same folder again. Only supported text opens read-only.",
             "おなじふぉるだをえらびなおしてください。よめるてきすとだけをよみとりせんようでひらきます。"

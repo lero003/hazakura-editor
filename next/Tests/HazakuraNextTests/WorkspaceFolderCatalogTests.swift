@@ -18,6 +18,127 @@ struct WorkspaceFolderCatalogTests {
         #expect(reselection.canDownloadUbiquitousContents == false)
     }
 
+    @Test func sidebarRootReusesTheSelectionForRefreshAndReadOnlyOpening() async throws {
+        try await withFixture { folder, _ in
+            let session = WorkspaceSession(source: "未保存の原稿")
+            let window = makeWindow()
+            session.window = window
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
+            let startingID = session.tabs.selectedID
+            session.requestFolderCatalog(in: .sidebar)
+            let selectionID = try #require(session.folderCatalogRequest)
+            weak var selection: SelectedOpenAccess?
+            await session.readFolderCatalog(selectionID, chooseSidebarRoot: {
+                let access = SelectedOpenAccess(droppedURL: folder)
+                selection = access
+                return access
+            }) {
+                Issue.record("The initial sidebar read must use the selected URL.")
+                return nil
+            }
+            let initial = try #require(session.sidebarFolderCatalog)
+            #expect(selection != nil)
+
+            try Data("new file".utf8).write(to: folder.appending(path: "README"))
+            #expect(session.requestSidebarRefresh(reportID: initial.id))
+            let refreshID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(refreshID) {
+                Issue.record("Refreshing the selected root must not open a second picker.")
+                return nil
+            }
+            let refreshed = try #require(session.sidebarFolderCatalog)
+            #expect(refreshed.id == refreshID)
+            let entry = try #require(refreshed.catalog.entries.first(where: { $0.name == "README" }))
+            #expect(session.prepareSidebarFolderEntry(reportID: refreshed.id, presentationID: presentationID, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            #expect(opening.hasStarted)
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("Opening a row in the selected root must not open a second picker.")
+                return nil
+            }
+            #expect(session.tabs.selectedTab?.document.source == "new file")
+            #expect(session.tabs.selectedTab?.isReadOnly == true)
+            #expect(session.tabs.tabs.first(where: { $0.id == startingID })?.document.source == "未保存の原稿")
+
+            session.dismissSidebarFolderCatalog(refreshed.id)
+            #expect(session.sidebarFolderCatalog == nil)
+            #expect(selection == nil)
+        }
+    }
+
+    @Test func aChangedRootDoesNotFallBackToOpeningItsReplacement() async throws {
+        try await withFixture { folder, _ in
+            let root = folder.appending(path: "selected", directoryHint: .isDirectory)
+            let moved = folder.appending(path: "old", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            try Data("original".utf8).write(to: root.appending(path: "note.md"))
+            let session = WorkspaceSession(source: "未保存の原稿")
+            let window = makeWindow()
+            session.window = window
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let selectionID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(selectionID, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) { nil }
+            let report = try #require(session.sidebarFolderCatalog)
+            let entry = try #require(report.catalog.entries.first)
+
+            try FileManager.default.moveItem(at: root, to: moved)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            try Data("different file".utf8).write(to: root.appending(path: "note.md"))
+            #expect(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentationID, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("An identity mismatch must not fall back to another picker.")
+                return nil
+            }
+            #expect(session.tabs.tabs.count == 1)
+            #expect(session.fileNotice != nil)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+        }
+    }
+
+    @Test func aRootSelectionCannotSurviveItsWindowChangingAndReturning() async throws {
+        try await withFixture { folder, _ in
+            let session = WorkspaceSession(source: "")
+            let first = makeWindow()
+            let second = makeWindow()
+            session.window = first
+            session.requestFolderCatalog(in: .sidebar)
+            let stale = try #require(session.folderCatalogRequest)
+            weak var selection: SelectedOpenAccess?
+            await session.readFolderCatalog(stale, chooseSidebarRoot: {
+                let access = SelectedOpenAccess(droppedURL: folder)
+                selection = access
+                session.window = second
+                session.window = first
+                return access
+            }) { nil }
+            #expect(session.sidebarFolderCatalog == nil)
+            #expect(selection == nil)
+
+            session.requestFolderCatalog(in: .sidebar)
+            let current = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(current, chooseSidebarRoot: {
+                let access = SelectedOpenAccess(droppedURL: folder)
+                selection = access
+                return access
+            }) { nil }
+            #expect(session.sidebarFolderCatalog?.id == current)
+            #expect(selection != nil)
+            session.window = nil
+            #expect(session.sidebarFolderCatalog == nil)
+            #expect(selection == nil)
+        }
+    }
+
+    private func makeWindow() -> NSWindow {
+        _ = NSApplication.shared
+        return NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                        styleMask: [.titled], backing: .buffered, defer: false)
+    }
+
     @Test func localizesOnlyTheFallbackForAnUnsafeFolderName() async throws {
         try await withFixture { root, _ in
             let unsafe = root.appending(path: "selected\nfolder", directoryHint: .isDirectory)
