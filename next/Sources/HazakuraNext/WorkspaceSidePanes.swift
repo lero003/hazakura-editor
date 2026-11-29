@@ -407,9 +407,11 @@ struct WorkspaceMarkdownPane: View {
             }
             .disabled(revision == nil || !session.canOfferTabBarActions)
             .help("選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う")
-            Button("原本の版を比較…") { session.requestOriginalComparison(in: .pane) }
-                .disabled(!session.canOfferOriginalComparison)
-                .help("原本を選び直し、このペインに行差分を表示する")
+            Button("原本の版を比較…") {
+                if let revision { session.requestOriginalComparison(fromPane: revision) }
+            }
+            .disabled(revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true)
+            .help("原本を選び直し、このペインに行差分を表示する")
             Divider()
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session)

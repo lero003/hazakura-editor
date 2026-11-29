@@ -328,7 +328,7 @@ struct WorkspaceTabNavigationTests {
         try #require(copy.copyOrigin?.format.encoding == .legacyJapanese(.shiftJIS))
         #expect(copy.document.source == "ﾂｶ")
         #expect(session.canOfferOriginalComparison && session.canCompareOriginal)
-        session.requestOriginalComparison(in: .pane)
+        session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
         let comparisonID = try #require(session.comparisonRequestID)
         await session.readOriginalComparison(comparisonID) { encoding in
             #expect(encoding == .shiftJIS)

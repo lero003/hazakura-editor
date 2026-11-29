@@ -939,7 +939,21 @@ final class WorkspaceSession {
         canOfferOriginalComparison && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
-    func requestOriginalComparison(in presentation: ComparisonPresentation = .sheet) {
+    func canOfferPaneOriginalComparison(for revision: MarkdownPreviewRevision) -> Bool {
+        canOfferOriginalComparison && !isZenMode && showsSidePane(.preview) &&
+            paneComparisonReport == nil && markdownPreviewRevision == revision
+    }
+
+    func requestOriginalComparison(fromPane revision: MarkdownPreviewRevision) {
+        guard canOfferPaneOriginalComparison(for: revision) else { return }
+        requestOriginalComparison(in: .pane)
+    }
+
+    func requestOriginalComparison() {
+        requestOriginalComparison(in: .sheet)
+    }
+
+    private func requestOriginalComparison(in presentation: ComparisonPresentation) {
         guard canCompareOriginal, let selected = tabs.selectedTab, let origin = selected.copyOrigin else { return }
         fileNotice = nil
         exitNotice = nil

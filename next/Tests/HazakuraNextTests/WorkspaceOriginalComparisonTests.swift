@@ -73,7 +73,7 @@ struct WorkspaceOriginalComparisonTests {
             try bytes.write(to: url)
             session.applyCommittedSource("手元の編集", to: documentID)
             let recovery = session.tabs.recoveryDrafts
-            session.requestOriginalComparison(in: .pane)
+            session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
             let id = try #require(session.comparisonRequestID)
             await session.readOriginalComparison(id) { requested in
                 let encoding = try #require(requested)
@@ -95,7 +95,7 @@ struct WorkspaceOriginalComparisonTests {
             let disk = Data("ディスクの更新\r\n".utf8)
             try disk.write(to: url)
             let drafts = session.tabs.recoveryDrafts
-            session.requestOriginalComparison(in: .pane)
+            session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
             let id = try #require(session.comparisonRequestID)
             #expect(session.isBusy && !session.canEditSource)
             await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
@@ -124,9 +124,54 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func unavailablePaneComparisonDoesNotReserveThePicker(_ focused: Bool) async throws {
+        try await withOriginal { _, _, session, documentID in
+            let offered = try #require(session.markdownPreviewRevision)
+            try #require(session.canOfferPaneOriginalComparison(for: offered))
+            if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
+            try #require(session.workspacePaneLayout(width: 900).previewWidth == nil)
+            let drafts = session.tabs.recoveryDrafts
+            #expect(!session.canOfferPaneOriginalComparison(for: offered))
+            session.requestOriginalComparison(fromPane: offered)
+            #expect(session.comparisonRequestID == nil)
+            #expect(!session.isBusy && session.canEditSource)
+            #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == drafts)
+
+            // Hiding the pane does not remove the independent menu action.
+            session.requestOriginalComparison()
+            #expect(session.comparisonRequestID != nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func paneComparisonCannotRetargetAnActionToAnotherCopyOrRevision(_ edit: Bool) async throws {
+        try await withOriginal { url, baseline, session, documentID in
+            let offered = try #require(session.markdownPreviewRevision)
+            if edit {
+                session.applyCommittedSource("次の版", to: documentID)
+            } else {
+                try #require(session.tabs.openReadOnly(baseline) != nil)
+                session.makeEditableCopy()
+            }
+            let current = try #require(session.markdownPreviewRevision)
+            try #require(current != offered && session.canOfferPaneOriginalComparison(for: current))
+            let drafts = session.tabs.recoveryDrafts
+            #expect(!session.canOfferPaneOriginalComparison(for: offered))
+            session.requestOriginalComparison(fromPane: offered)
+            #expect(session.comparisonRequestID == nil && session.paneComparisonReport == nil)
+            #expect(!session.isBusy && session.canEditSource)
+            #expect(session.markdownPreviewRevision == current && session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+
+            session.requestOriginalComparison(fromPane: current)
+            #expect(session.comparisonRequestID != nil)
+        }
+    }
+
     @Test func cancelledPaneComparisonDoesNotPublishToEitherSurface() async throws {
         try await withOriginal { _, baseline, session, _ in
-            session.requestOriginalComparison(in: .pane)
+            session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
             let id = try #require(session.comparisonRequestID)
             await session.readOriginalComparison(id) { _ in
                 session.cancelOriginalComparison(id)
@@ -213,7 +258,7 @@ struct WorkspaceOriginalComparisonTests {
             try #require(view.hasMarkedText() && !session.tabs.isComposing)
             #expect(session.canOfferOriginalComparison)
             #expect(!session.canCompareOriginal)
-            session.requestOriginalComparison(in: .pane)
+            session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
             try #require(session.comparisonRequestID == nil)
 
             view.unmarkText()
