@@ -1,6 +1,6 @@
 import Foundation
 
-/// A read-only projection of Markdown source. Only plain text, display hints, and heading locations cross into the view.
+/// A read-only projection of Markdown source: plain text, display hints and verified heading metadata.
 package enum MarkdownPreview {
     package enum Result: Sendable, Equatable {
         case rendered([Block])
@@ -51,6 +51,7 @@ package enum MarkdownPreview {
         package let containers: [Container]
         package fileprivate(set) var runs: [Run]
         package fileprivate(set) var headingLocation: HeadingLocation?
+        fileprivate var readingAnchor: MarkdownReadingAnchor?
         package let table: Table?
     }
 
@@ -77,7 +78,7 @@ package enum MarkdownPreview {
     private static let projectionWorkLimit = 8_192
 
     @concurrent
-    package static func render(_ source: String) async throws -> Result {
+    package static func render(_ source: String, includesReadingAnchors: Bool = false) async throws -> Result {
         try Task.checkCancellation()
         guard source.utf8.prefix(byteLimit + 1).count <= byteLimit else {
             try Task.checkCancellation()
@@ -171,7 +172,9 @@ package enum MarkdownPreview {
             try Task.checkCancellation()
             return .unavailable(.tooComplex)
         }
-        if let sourceLines { try sourceLines.locateHeadings(headingSpans, in: &blocks) }
+        if let sourceLines {
+            try sourceLines.locateHeadings(headingSpans, in: &blocks, includesReadingAnchors: includesReadingAnchors)
+        }
         try Task.checkCancellation()
         return .rendered(blocks)
     }
@@ -317,7 +320,7 @@ package enum MarkdownPreview {
             return bytes[start] & 0xC0 != 0x80 && (end == last.upperBound || bytes[end] & 0xC0 != 0x80)
         }
 
-        func locateHeadings(_ spans: [HeadingSpan?], in blocks: inout [Block]) throws {
+        func locateHeadings(_ spans: [HeadingSpan?], in blocks: inout [Block], includesReadingAnchors: Bool) throws {
             // If spans overlap or are out of source order, don't expose any anchors.
             // The preview still renders, without deciding which positions to trust.
             var previousEndLine = 0
@@ -333,8 +336,10 @@ package enum MarkdownPreview {
                 guard let first = content(of: firstLine, containers: containers, mayStartListItem: true),
                       first.startIndex < lines[firstLine - 1].bytes.lowerBound + span.first.startColumn else { continue }
                 let hashes = first.prefix { $0 == 0x23 }
+                let lastHeadingLine: Int
                 if !hashes.isEmpty, first.dropFirst(hashes.count).first.map(Self.isIndent) == true {
                     guard hashes.count == level, span.endLine == firstLine else { continue }
+                    lastHeadingLine = firstLine
                 } else {
                     // A leading link reference definition can shift a Setext heading's
                     // inline positions onto the definition. Never use that line as an anchor.
@@ -342,8 +347,18 @@ package enum MarkdownPreview {
                           span.endLine < lines.count,
                           let underline = content(of: span.endLine + 1, containers: containers, mayStartListItem: false),
                           isSetextUnderline(underline, level: level) else { continue }
+                    lastHeadingLine = span.endLine + 1
                 }
-                blocks[index].headingLocation = HeadingLocation(utf16Offset: lines[firstLine - 1].utf16Offset, line: firstLine)
+                let start = lines[firstLine - 1]
+                blocks[index].headingLocation = HeadingLocation(utf16Offset: start.utf16Offset, line: firstLine)
+                // Keep the existing heading location for editor jumps. A Setext fingerprint
+                // additionally needs a boundary that rules out omitted preceding content.
+                if includesReadingAnchors, lastHeadingLine == firstLine || (
+                    containers.isEmpty && (firstLine == 1 || bytes[lines[firstLine - 2].bytes].allSatisfy(Self.isIndent))
+                ) {
+                    let extent = start.bytes.lowerBound..<lines[lastHeadingLine - 1].bytes.upperBound
+                    blocks[index].readingAnchor = MarkdownReadingAnchor(sourceBytes: bytes[extent], level: level)
+                }
             }
         }
 
@@ -454,5 +469,27 @@ package enum MarkdownPreview {
         }
         return Run(text: text, emphasis: style.contains(.emphasized), strong: style.contains(.stronglyEmphasized),
                    code: style.contains(.code), strikethrough: style.contains(.strikethrough))
+    }
+}
+
+extension MarkdownReadingAnchor {
+    /// Capture only when the source span can identify the selected heading unambiguously.
+    package static func capture(blockIndex: Int, in blocks: [MarkdownPreview.Block]) -> Self? {
+        guard blocks.indices.contains(blockIndex), let anchor = blocks[blockIndex].readingAnchor,
+              anchor.resolve(in: blocks) == blockIndex else { return nil }
+        return anchor
+    }
+
+    /// An unverified heading of the same level could be another match. Do not guess.
+    package func resolve(in blocks: [MarkdownPreview.Block]) -> Int? {
+        var match: Int?
+        for (index, block) in blocks.enumerated() where block.kind == .heading(level: level) {
+            guard let candidate = block.readingAnchor else { return nil }
+            if candidate == self {
+                guard match == nil else { return nil }
+                match = index
+            }
+        }
+        return match
     }
 }
