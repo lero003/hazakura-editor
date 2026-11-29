@@ -8,8 +8,13 @@ import Observation
 final class WorkspaceSession {
     struct SaveCopyRequest: Identifiable {
         let id = UUID()
+        fileprivate enum Basis {
+            case document(revision: UInt64)
+            case assistRescue(commitID: UUID)
+        }
+
         let documentID: UUID
-        let revision: UInt64
+        fileprivate let basis: Basis
         let source: String
         let encoding: SelectedTextFile.Encoding
     }
@@ -164,6 +169,7 @@ final class WorkspaceSession {
     @ObservationIgnored private weak var activeAssistReview: AssistReviewHandoff?
 
     private struct AssistCommit {
+        let id = UUID()
         let documentID: UUID
         let sourceBeforeEdit: String
         // Keep the exact buffer alive if focus changes or its view is removed.
@@ -1296,9 +1302,21 @@ final class WorkspaceSession {
         guard canSaveCopy, let selected = tabs.selectedTab else { return }
         exitNotice = nil
         fileNotice = nil
-        saveCopyRequest = SaveCopyRequest(documentID: selected.id, revision: selected.document.revision,
+        saveCopyRequest = SaveCopyRequest(documentID: selected.id, basis: .document(revision: selected.document.revision),
                                           source: selected.document.source,
                                           encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8)
+    }
+
+    /// A deliberate rescue saves the retained editor, not an unverified model revision.
+    func requestAssistRescueCopy() {
+        guard !isBusy, window?.attachedSheet == nil,
+              let commit = assistCommit, !commit.isApplying,
+              tabs.tabs.contains(where: { $0.id == commit.documentID }),
+              !tabs.isComposing, !hasNativeMarkedText, !commit.editor.hasMarkedText() else { return }
+        fileNotice = nil
+        // A separate BOM preserves a leading U+FEFF as part of the rescued body.
+        saveCopyRequest = SaveCopyRequest(documentID: commit.documentID, basis: .assistRescue(commitID: commit.id),
+                                          source: commit.editor.string, encoding: .utf8BOM)
     }
 
     func prepareSaveCopyDestination(_ requestID: UUID) -> Bool {
@@ -1321,10 +1339,14 @@ final class WorkspaceSession {
         isWritingCopy = true
         do {
             try await writer(request.source, request.encoding, destination)
-            // A successful return means the new file was published. Record the actual
-            // written revision, not the current selection or revision after suspension.
-            if tabs.tabs.contains(where: { $0.id == request.documentID }) {
-                copyWrittenRevisions[request.documentID] = request.revision
+            // A successful return means the new file was published. Rescue does not certify a model revision.
+            switch request.basis {
+            case .document(let revision):
+                if tabs.tabs.contains(where: { $0.id == request.documentID }) {
+                    copyWrittenRevisions[request.documentID] = revision
+                }
+            case .assistRescue:
+                fileNotice = "救出用のコピーを保存しました。元の原稿と復旧記録は変更していません。"
             }
         } catch is CancellationError {
             // The writer only reports cancellation before publishing the new file.
@@ -1338,6 +1360,22 @@ final class WorkspaceSession {
     }
 
     private func validateSaveCopySource(_ request: SaveCopyRequest) -> Bool {
+        switch request.basis {
+        case .assistRescue(let commitID):
+            guard let commit = assistCommit, commit.id == commitID, !commit.isApplying,
+                  tabs.tabs.contains(where: { $0.id == request.documentID }),
+                  !tabs.isComposing, !hasNativeMarkedText, !commit.editor.hasMarkedText(),
+                  commit.editor.string.utf8.elementsEqual(request.source.utf8) else {
+                fileNotice = "救出する本文の状態が変わったため、保存していません。もう一度お試しください。"
+                return false
+            }
+            return true
+        case .document(let revision):
+            return validateDocumentCopy(request, revision: revision)
+        }
+    }
+
+    private func validateDocumentCopy(_ request: SaveCopyRequest, revision: UInt64) -> Bool {
         guard assistCommit?.documentID != request.documentID else {
             fileNotice = "候補を反映した本文をまだ確認できないため、コピーを保存していません。"
             return false
@@ -1347,7 +1385,7 @@ final class WorkspaceSession {
             return false
         }
         guard let selected = tabs.selectedTab, selected.id == request.documentID,
-              selected.document.revision == request.revision else {
+              selected.document.revision == revision else {
             fileNotice = "原稿が変わったため、コピーを保存していません。もう一度お試しください。"
             return false
         }
