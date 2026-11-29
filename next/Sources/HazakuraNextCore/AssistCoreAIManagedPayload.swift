@@ -65,22 +65,21 @@ package enum AssistCoreAIManagedPayload {
               sha256: "d8295b4cfa2c0304d71e061954857de1c2a827b6b937aaad6968f4ad0d9ee7c2"),
     ]
 
-    /// Verifies the listed payload through independently opened pack-scoped
-    /// descriptors. This cannot enumerate the pack or bind the files to a snapshot.
     // Match the archive's directoryDestination, not the SDK's merged URL namespace.
     private static let managedDirectory = "CoreAIModels/gemma-4-e4b-it-int4-provider-v2/"
 
+    /// Verifies the listed payload through independently opened pack-scoped
+    /// descriptors. This cannot enumerate the pack or bind the files to a snapshot.
     static func verifyManagedFiles(_ openFile: (String) throws -> FileDescriptor) throws -> Bool {
         try verifyManagedFiles(pinnedFiles) { try openFile(managedDirectory + $0) }
     }
 
-    /// The caller supplies a trusted private directory and opens only the
-    /// authorized managed pack. The staged URL is borrowed through `use` only.
-    @concurrent
-    static func withStagedManagedFiles<Result: Sendable>(
+    /// Call off the main actor. The caller supplies a trusted private directory
+    /// and opens only the authorized managed pack. The URL is borrowed in `use`.
+    static func withStagedManagedFiles<Result>(
         in parent: URL,
-        openFile: @Sendable (String) throws -> FileDescriptor,
-        use: @Sendable (URL) async throws -> Result
+        openFile: (String) throws -> FileDescriptor,
+        use: (URL) async throws -> Result
     ) async throws -> Result {
         try await withStagedTree(pinnedFiles, in: parent, openFile: { try openFile(managedDirectory + $0) }, use: use)
     }
