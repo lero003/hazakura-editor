@@ -2,7 +2,7 @@ import AppKit
 import HazakuraNextCore
 import HazakuraNextEditor
 
-/// Native sheet lifecycle for the isolated synthetic review demo.
+/// Owns one pinned selection from generation through the native review sheet.
 @MainActor
 final class AssistReviewHandoff {
     enum HandoffError: Error, Equatable { case editorUnavailable, inactive }
@@ -18,6 +18,7 @@ final class AssistReviewHandoff {
     }
 
     private let flow: AssistProposalFlow
+    private let origin: AssistNativeReview.Origin
     private let documentID: UUID
     private let revision: UInt64
     private weak var session: WorkspaceSession?
@@ -28,8 +29,9 @@ final class AssistReviewHandoff {
     private var preparation: Task<AssistProposalFlow.Review, any Error>?
 
     private init(flow: AssistProposalFlow, request: AssistProposalFlow.Request, session: WorkspaceSession,
-                 window: NSWindow, editor: NSTextView, documentID: UUID, revision: UInt64) {
+                 window: NSWindow, editor: NSTextView, origin: AssistNativeReview.Origin, documentID: UUID, revision: UInt64) {
         self.flow = flow
+        self.origin = origin
         self.session = session
         self.window = window
         self.editor = editor
@@ -39,7 +41,17 @@ final class AssistReviewHandoff {
     }
 
     static func begin(in session: WorkspaceSession) throws -> AssistReviewHandoff {
-        guard session.recovery == nil, !session.recoveryUnavailable,
+        guard session.recovery == nil, session.assistSystemCoordinator == nil else { throw HandoffError.editorUnavailable }
+        return try begin(in: session, origin: .syntheticFixture)
+    }
+
+    static func beginWorkspace(in session: WorkspaceSession) throws -> AssistReviewHandoff {
+        guard session.recovery != nil, session.assistSystemCoordinator != nil else { throw HandoffError.editorUnavailable }
+        return try begin(in: session, origin: .workspace)
+    }
+
+    private static func begin(in session: WorkspaceSession, origin: AssistNativeReview.Origin) throws -> AssistReviewHandoff {
+        guard !session.recoveryUnavailable, !session.hasUnconfirmedAssistEdit,
               let window = session.window, window.isKeyWindow, window.attachedSheet == nil,
               !session.isBusy, session.canEditSource, !session.tabs.isComposing,
               let tab = session.tabs.selectedTab, !tab.isReadOnly,
@@ -51,7 +63,7 @@ final class AssistReviewHandoff {
         let flow = AssistProposalFlow()
         let request = try flow.begin(tabs: session.tabs, editorSource: snapshot.source, selection: snapshot.range)
         let handoff = AssistReviewHandoff(flow: flow, request: request, session: session, window: window,
-                                          editor: snapshot.editor, documentID: tab.id, revision: tab.document.revision)
+                                          editor: snapshot.editor, origin: origin, documentID: tab.id, revision: tab.document.revision)
         session.registerAssistReview(handoff)
         return handoff
     }
@@ -62,14 +74,35 @@ final class AssistReviewHandoff {
         }
     }
 
-    /// The handoff owns the cancellable wait so target invalidation can stop it independently of the caller.
     func prepare(using coordinator: AssistGenerationCoordinator,
                  deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
+        guard origin == .syntheticFixture else { throw HandoffError.inactive }
+        return try await prepare(using: coordinator, backend: .syntheticFixture, instruction: "", deadline: deadline)
+    }
+
+    func prepareSystemReview(instruction: String, deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
+        guard origin == .workspace, let coordinator = session?.assistSystemCoordinator else { throw HandoffError.inactive }
+        return try await prepare(using: coordinator, backend: .systemDefault, instruction: instruction, deadline: deadline)
+    }
+
+    /// The handoff owns the cancellable wait so target invalidation can stop it independently of the caller.
+    private func prepare(using coordinator: AssistGenerationCoordinator, backend: AssistGenerationRequest.Backend,
+                         instruction: String, deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
         guard case .preparing(let request) = phase, preparation == nil else { throw HandoffError.inactive }
         do {
             try Task.checkCancellation()
-            let job = try request.generationRequest()
+            let job = try request.generationRequest(backend: backend, instruction: instruction)
             let task = Task {
+                try Task.checkCancellation()
+                // Check on the turn that starts generation, not before the parent yields to this task.
+                if origin == .workspace {
+                    guard let session, let window, let editor, isCurrent(session, in: window, editor: editor),
+                          let source = TextKitEditor.captureReviewedEdit(in: window, documentID: documentID),
+                          isCurrent(session, in: window, editor: editor),
+                          let document = session.tabs.selectedTab?.document,
+                          source.utf8.elementsEqual(document.source.utf8) else { throw HandoffError.editorUnavailable }
+                }
+                try Task.checkCancellation()
                 let response = try await coordinator.generate(job, deadline: deadline)
                 return try await request.prepareReview(response: response)
             }
@@ -144,7 +177,7 @@ final class AssistReviewHandoff {
         guard let session, let window, let editor, isCurrent(session, in: window, editor: editor) else {
             throw HandoffError.editorUnavailable
         }
-        return try AssistNativeReview.approve(reviewID: reviewID, flow: flow, session: session, origin: .syntheticFixture,
+        return try AssistNativeReview.approve(reviewID: reviewID, flow: flow, session: session, origin: origin,
                                               expectedEditor: editor)
     }
 
@@ -172,7 +205,7 @@ final class AssistReviewHandoff {
     private func isCurrent(_ session: WorkspaceSession, in window: NSWindow, editor: NSTextView) -> Bool {
         session.window === window && window.isKeyWindow && window.attachedSheet == nil &&
             window.firstResponder === editor && editor.window === window &&
-            !session.isBusy && session.canEditSource && !session.tabs.isComposing &&
+            !session.isBusy && session.canEditSource && !session.tabs.isComposing && !session.hasUnconfirmedAssistEdit &&
             session.tabs.selectedID == documentID && session.tabs.selectedTab?.document.revision == revision
     }
 }

@@ -6,6 +6,169 @@ import Testing
 
 @MainActor
 struct AssistReviewHandoffTests {
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceSystemPreparationPublishesOnlyTheSelectedTextDiff() async throws {
+        let requests = AsyncStream<AssistGenerationRequest>.makeStream()
+        defer { requests.continuation.finish() }
+        let candidate = "新しい文"
+        let generation = AssistGenerationCoordinator(backend: { job in
+            requests.continuation.yield(job)
+            return .init(requestID: job.requestID, result: .success(candidate))
+        })
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
+        defer { fixture.window.contentView = nil }
+
+        #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
+            _ = try AssistReviewHandoff.begin(in: fixture.session)
+        }
+        let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        let instruction = "短く、自然な文に整えて"
+        let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+        await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
+            _ = try await handoff.prepare(using: generation, deadline: deadline)
+        }
+        let movedCursor = NSRange(location: 0, length: 0)
+        fixture.editor.setSelectedRange(movedCursor)
+        let review = try await handoff.prepareSystemReview(instruction: instruction, deadline: deadline)
+        requests.continuation.finish()
+        var jobs = requests.stream.makeAsyncIterator()
+        let received = await jobs.next()
+        let job = try #require(received)
+        #expect(job.backend == .systemDefault)
+        #expect(job.operation == .rewrite)
+        #expect(job.selectedSource.utf8.elementsEqual("古い文".utf8))
+        #expect(job.instruction.utf8.elementsEqual(instruction.utf8))
+        let extraJob = await jobs.next()
+        #expect(extraJob == nil)
+        #expect(review.before.utf8.elementsEqual(job.selectedSource.utf8))
+        #expect(review.after.utf8.elementsEqual(candidate.utf8))
+        #expect(review.rows.count == 2)
+        #expect(review.rows.filter { $0.kind == .removed }.map(\.text) == ["古い文"])
+        #expect(review.rows.filter { $0.kind == .added }.map(\.text) == [candidate])
+        fixture.expectUnchanged()
+
+        try handoff.present(review)
+        fixture.expectUnchanged()
+        #expect(fixture.editor.selectedRange() == movedCursor)
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.isEmpty)
+    }
+
+    enum MissingWorkspaceRequirement: CaseIterable, Sendable {
+        case recovery, availableRecovery, systemCoordinator
+    }
+
+    @Test(arguments: MissingWorkspaceRequirement.allCases)
+    func workspaceBeginRequiresAvailableRecoveryAndInjectedSystemCoordinator(
+        _ missing: MissingWorkspaceRequirement
+    ) throws {
+        let checkpoints = CheckpointRecorder()
+        let fixture = try Fixture(
+            recovery: missing == .recovery ? nil : checkpoints.makeQueue(),
+            recoveryUnavailable: missing == .availableRecovery,
+            assistSystemCoordinator: missing == .systemCoordinator ? nil : AssistGenerationCoordinator(backend: { _ in
+                Issue.record("Workspace begin must not invoke generation.")
+                return nil
+            })
+        )
+        defer { fixture.window.contentView = nil }
+
+        #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
+            _ = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        }
+        fixture.expectUnchanged()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func demoHandoffCannotPrepareSystemReview() async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
+            _ = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        }
+        let demo = try AssistReviewHandoff.begin(in: fixture.session)
+
+        await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
+            _ = try await demo.prepareSystemReview(instruction: "短く整えて",
+                                                  deadline: ContinuousClock().now.advanced(by: .seconds(120)))
+        }
+        fixture.expectUnchanged()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceTargetInvalidationStopsWaitingAndIgnoresLateSystemResponse() async throws {
+        let backend = GatedBackend()
+        defer { backend.close() }
+        let generation = AssistGenerationCoordinator(backend: { await backend.generate($0) })
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
+        defer { fixture.window.contentView = nil }
+        fixture.session.newTab()
+        let otherID = try #require(fixture.session.tabs.selectedID)
+        try #require(otherID != fixture.documentID)
+        fixture.session.selectTab(fixture.documentID)
+
+        let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+        let pending = launchPreparation {
+            try await handoff.prepareSystemReview(instruction: "短く整えて", deadline: deadline)
+        }
+        defer { pending.task.cancel() }
+        let requestID = try await next(from: backend.started.stream)
+        #expect(generation.isBusy)
+
+        fixture.session.selectTab(otherID)
+        try #require(fixture.session.tabs.selectedID == otherID)
+        fixture.session.selectTab(fixture.documentID)
+        try #require(fixture.session.tabs.selectedID == fixture.documentID)
+        try #require(fixture.window.firstResponder === fixture.editor)
+        let stopped = try await next(from: pending.result)
+        #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try stopped.get() }
+        let cancelledID = try await next(from: backend.cancelled.stream)
+        #expect(cancelledID == requestID)
+        #expect(generation.isBusy)
+        fixture.expectUnchanged()
+
+        backend.release()
+        await generation.waitForCurrentExecutionToEnd()
+        #expect(generation.isBusy == false)
+        await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
+            _ = try await handoff.prepareSystemReview(instruction: "別案に整えて", deadline: deadline)
+        }
+        #expect(backend.received == [requestID])
+        fixture.expectUnchanged()
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceRechecksFocusOnTheTurnThatStartsGeneration() async throws {
+        let generation = AssistGenerationCoordinator(backend: { _ in
+            Issue.record("The request reached the backend after focus was lost.")
+            return nil
+        })
+        let recovery = CheckpointRecorder().makeQueue()
+        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
+        defer { fixture.window.contentView = nil }
+        let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+        // Run through the outer prepare until it hands off to its scheduled worker.
+        let pending = Task.immediate { @MainActor in
+            try await handoff.prepareSystemReview(instruction: "", deadline: deadline)
+        }
+        defer { pending.cancel() }
+        try #require(fixture.window.makeFirstResponder(nil))
+
+        await #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
+            _ = try await pending.value
+        }
+        #expect(!generation.isBusy)
+        fixture.expectUnchanged()
+    }
+
     enum StopReason: Sendable { case tabRoundTrip, windowRoundTrip, callerCancellation }
 
     @Test(.timeLimit(.minutes(1)), arguments: [StopReason.tabRoundTrip, .windowRoundTrip, .callerCancellation])
@@ -23,7 +186,7 @@ struct AssistReviewHandoffTests {
         // The watchdog must fire before the generation deadline if stop signaling regresses.
         let deadline = ContinuousClock().now.advanced(by: .seconds(120))
         let handoff = try AssistReviewHandoff.begin(in: fixture.session)
-        let pending = launchPreparation(handoff, using: coordinator, deadline: deadline)
+        let pending = launchPreparation { try await handoff.prepare(using: coordinator, deadline: deadline) }
         defer {
             pending.task.cancel()
             backend.close()
@@ -75,7 +238,7 @@ struct AssistReviewHandoffTests {
         fixture.expectUnchanged()
 
         let retry = try AssistReviewHandoff.begin(in: fixture.session)
-        let restarted = launchPreparation(retry, using: coordinator, deadline: deadline)
+        let restarted = launchPreparation { try await retry.prepare(using: coordinator, deadline: deadline) }
         defer { restarted.task.cancel() }
         let prepared = try await next(from: restarted.result).get()
         #expect(prepared.before == "古い文")
@@ -305,13 +468,13 @@ struct AssistReviewHandoffTests {
     }
 
     private func launchPreparation(
-        _ handoff: AssistReviewHandoff, using coordinator: AssistGenerationCoordinator, deadline: ContinuousClock.Instant
+        _ prepare: @escaping @MainActor () async throws -> AssistProposalFlow.Review
     ) -> (task: Task<Void, Never>, result: AsyncStream<Result<AssistProposalFlow.Review, any Error>>) {
         let result = AsyncStream<Result<AssistProposalFlow.Review, any Error>>.makeStream()
         let task = Task {
             defer { result.continuation.finish() }
             do {
-                let review = try await handoff.prepare(using: coordinator, deadline: deadline)
+                let review = try await prepare()
                 result.continuation.yield(.success(review))
             } catch {
                 result.continuation.yield(.failure(error))
@@ -364,6 +527,18 @@ struct AssistReviewHandoffTests {
         }
     }
 
+    private actor CheckpointRecorder {
+        private(set) var writes: [RecoveryDraft] = []
+
+        @MainActor func makeQueue() -> RecoveryCheckpointQueue {
+            RecoveryCheckpointQueue(backend: .init(
+                checkpoint: { await self.record($0) }, candidates: { [] }, discardConfirmed: { _ in }
+            ))
+        }
+
+        private func record(_ draft: RecoveryDraft) { writes.append(draft) }
+    }
+
     @MainActor
     private struct Fixture {
         static let source = "前\r\n古い文\n後ろ"
@@ -374,8 +549,10 @@ struct AssistReviewHandoffTests {
         let editor: NSTextView
         private let coordinator: TextKitEditor.Coordinator
 
-        init() throws {
-            let session = WorkspaceSession(source: Self.source)
+        init(recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
+             assistSystemCoordinator: AssistGenerationCoordinator? = nil) throws {
+            let session = WorkspaceSession(source: Self.source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
+                                           assistSystemCoordinator: assistSystemCoordinator)
             let id = try #require(session.tabs.selectedID)
             let coordinator = TextKitEditor(initialText: Self.source, documentID: id,
                                             canEdit: { session.canEditSource },
@@ -437,11 +614,13 @@ struct AssistReviewHandoffTests {
             #expect(window.makeFirstResponder(editor))
         }
 
-        func expectUnchanged() {
-            #expect(editor.string.utf8.elementsEqual(Self.source.utf8))
-            #expect(session.tabs.selectedTab?.document.revision == 0)
-            #expect(session.tabs.recoveryDrafts.isEmpty)
-            #expect(editor.undoManager?.canUndo == false)
+        func expectUnchanged(sourceLocation: SourceLocation = #_sourceLocation) {
+            #expect(editor.string.utf8.elementsEqual(Self.source.utf8), sourceLocation: sourceLocation)
+            #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(Self.source.utf8) == true,
+                    sourceLocation: sourceLocation)
+            #expect(session.tabs.selectedTab?.document.revision == 0, sourceLocation: sourceLocation)
+            #expect(session.tabs.recoveryDrafts.isEmpty, sourceLocation: sourceLocation)
+            #expect(editor.undoManager?.canUndo == false, sourceLocation: sourceLocation)
         }
     }
 

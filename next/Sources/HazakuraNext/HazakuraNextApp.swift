@@ -58,8 +58,12 @@ struct HazakuraNextApp {
             let isNormalBundle = Bundle.main.bundleIdentifier == "dev.hazakura.editor.next.dev"
             let bookStore = isNormalBundle ? BookCompositionStore.development() : nil
             let appearanceStore = isNormalBundle ? AppearancePreferenceStore.development() : nil
+            let assistCoordinator = isNormalBundle ? AssistGenerationCoordinator(backend: { request in
+                await AssistSystemBackend.generate(request)
+            }) : nil
             withExtendedLifetime(lease) {
-                run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore)
+                run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,
+                    assistSystemCoordinator: assistCoordinator)
             }
         } catch DraftRecoveryStore.StoreError.lockContended {
             // Launch Services brings the running app forward. If invoked directly, a second
@@ -72,10 +76,12 @@ struct HazakuraNextApp {
 
     @MainActor private static func run(
         source: String, recovery: RecoveryCheckpointQueue?, recoveryUnavailable: Bool = false,
-        bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil
+        bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
+        assistSystemCoordinator: AssistGenerationCoordinator? = nil
     ) {
         run(delegate: ScratchApplicationDelegate(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
-                                                 bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore))
+                                                 bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
+                                                 assistSystemCoordinator: assistSystemCoordinator))
     }
 
     @MainActor private static func run(delegate: any NSApplicationDelegate) {

@@ -333,14 +333,17 @@ final class WorkspaceSession {
     private(set) var isDiscarding = false
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
+    let assistSystemCoordinator: AssistGenerationCoordinator?
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
 
     init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
-         bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil) {
+         bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
+         assistSystemCoordinator: AssistGenerationCoordinator? = nil) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
+        self.assistSystemCoordinator = assistSystemCoordinator
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         hiddenSidePanes = appearanceStore?.loadHiddenSidePanes() ?? []
