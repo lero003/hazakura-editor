@@ -40,7 +40,7 @@ struct AssistCoreAIAssetInventory {
     }
 
     /// The scope is synchronous: this thread-local policy never crosses an await.
-    private static func withoutMaterialization<Result>(_ body: () throws -> Result) throws -> Result {
+    static func withoutMaterialization<Result>(_ body: () throws -> Result) throws -> Result {
         let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
         let scope = IOPOL_SCOPE_THREAD
         let previous = getiopolicy_np(type, scope)

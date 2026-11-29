@@ -1,4 +1,5 @@
 import BackgroundAssets
+import System
 
 /// Managed-pack operations for one allowlisted model. Download status and version
 /// observations do not attest the bytes or grant permission to load them.
@@ -95,6 +96,71 @@ enum AssistCoreAIManagedPack {
             try Task.checkCancellation()
             if error is CancellationError { throw CancellationError() }
             throw (error as? AcquisitionError) ?? AcquisitionError.unavailable
+        }
+    }
+
+    enum VerificationOutcome: Equatable, Sendable {
+        case unsupported
+        case observedPinnedPayload(version: Int)
+    }
+
+    enum VerificationError: Error, Equatable {
+        case unconfiguredVersion, notDownloaded, versionMismatch, invalidPayload, unavailable
+    }
+
+    /// Observes the fixed, already-downloaded pack through the configured
+    /// distribution manager. No URL, descriptor or authorization to load escapes.
+    @concurrent
+    static func verifyLocalPayload(
+        using configuredManager: AssetPackManager, expectedVersion: Int?
+    ) async throws -> VerificationOutcome {
+        #if arch(arm64) && compiler(>=6.4.2)
+        if #available(macOS 27.2, *) {
+            return try await verifyLocalPayload(
+                isSupported: true, expectedVersion: expectedVersion,
+                readStatus: { id in await configuredManager.localStatus(ofAssetPackWithID: id) },
+                readLocalVersion: { id in try configuredManager.localVersion(ofAssetPackWithID: id) },
+                verifyFiles: { id in
+                    try AssistCoreAIManagedPayload.verifyManagedFiles { path in
+                        try configuredManager.descriptor(for: FilePath(path), searchingInAssetPackWithID: id)
+                    }
+                }
+            )
+        }
+        #endif
+        try Task.checkCancellation()
+        return .unsupported
+    }
+
+    static func verifyLocalPayload(
+        isSupported: Bool, expectedVersion: Int?, readStatus: (String) async -> AssetPack.Status,
+        readLocalVersion: (String) throws -> Int, verifyFiles: (String) throws -> Bool
+    ) async throws -> VerificationOutcome {
+        try Task.checkCancellation()
+        guard isSupported else { return .unsupported }
+        guard let expectedVersion, expectedVersion > 0 else { throw VerificationError.unconfiguredVersion }
+
+        func checkLocalVersion() async throws {
+            let status = try await inspectLocalStatus(isSupported: true, readStatus: readStatus)
+            guard status == .reportedDownloaded else { throw VerificationError.notDownloaded }
+            try Task.checkCancellation()
+            let version = try readLocalVersion(packID)
+            try Task.checkCancellation()
+            guard version == expectedVersion else { throw VerificationError.versionMismatch }
+        }
+
+        do {
+            try await checkLocalVersion()
+            try Task.checkCancellation()
+            guard try verifyFiles(packID) else { throw VerificationError.invalidPayload }
+            try Task.checkCancellation()
+            try await checkLocalVersion()
+            try Task.checkCancellation()
+            return .observedPinnedPayload(version: expectedVersion)
+        } catch {
+            try Task.checkCancellation()
+            if error is CancellationError { throw CancellationError() }
+            throw (error as? VerificationError) ?? VerificationError.unavailable
         }
     }
 

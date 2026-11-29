@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import System
 
 /// Checks only the listed bytes of the fixed E4B v2 candidate. No path, handle,
 /// or permission to load escapes. The caller establishes asset provenance.
@@ -62,6 +63,32 @@ package enum AssistCoreAIManagedPayload {
         .init(path: "THIRD_PARTY_MODEL_NOTICE.md", byteCount: 1_209,
               sha256: "d8295b4cfa2c0304d71e061954857de1c2a827b6b937aaad6968f4ad0d9ee7c2"),
     ]
+
+    /// Verifies the listed payload through independently opened pack-scoped
+    /// descriptors. This cannot enumerate the pack or bind the files to a snapshot.
+    static func verifyManagedFiles(_ openFile: (String) throws -> FileDescriptor) throws -> Bool {
+        // Match the archive's directoryDestination, not the SDK's merged URL namespace.
+        let directory = "CoreAIModels/gemma-4-e4b-it-int4-provider-v2/"
+        return try verifyManagedFiles(pinnedFiles) { try openFile(directory + $0) }
+    }
+
+    static func verifyManagedFiles(
+        _ files: [FilePin], openFile: (String) throws -> FileDescriptor
+    ) throws -> Bool {
+        guard !files.isEmpty else { return false }
+        return try AssistCoreAIAssetInventory.withoutMaterialization {
+            for file in files {
+                try Task.checkCancellation()
+                _ = try file.pathComponents()
+                let descriptor = try openFile(file.path)
+                defer { try? descriptor.close() }
+                guard let digest = try SelectedFileBytes.hashManagedFile(descriptor.rawValue, exactSize: file.byteCount),
+                      file.matches(byteCount: file.byteCount, digest: digest) else { return false }
+            }
+            try Task.checkCancellation()
+            return true
+        }
+    }
 
     /// Checks the fixed inventory and individual files, not an atomic directory snapshot.
     @concurrent

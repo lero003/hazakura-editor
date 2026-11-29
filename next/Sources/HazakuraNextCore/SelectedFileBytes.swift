@@ -30,15 +30,35 @@ package enum SelectedFileBytes {
     ) {
         try withSelectedDescriptor(from: url) { fd, before, revalidate in
             try requireLocalVolume(fd)
-            let (hasher, byteCount, version) = try consumePinned(
-                fd, before: before, byteLimit: byteLimit, initial: { SHA256() }
-            ) { hasher, chunk in
-                hasher.update(bufferPointer: chunk)
-            }
-            let digest = hasher.finalize()
-            try revalidate(version)
-            return (byteCount, digest, version)
+            let result = try hashDescriptor(fd, before: before, byteLimit: byteLimit)
+            try revalidate(result.version)
+            return result
         }
+    }
+
+    /// The caller owns a freshly opened descriptor. This checks the opened
+    /// file, not a path or the pack membership claimed by the resolver.
+    static func hashManagedFile(_ fd: Int32, exactSize: Int) throws -> SHA256.Digest? {
+        try Task.checkCancellation()
+        var before = stat()
+        guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
+        guard before.st_mode & S_IFMT == S_IFREG, before.st_size == exactSize else { return nil }
+        try requireLocalVolume(fd)
+        try requireDownloaded(before)
+        guard lseek(fd, 0, SEEK_SET) == 0 else { throw ReadError.accessDenied }
+        let result = try hashDescriptor(fd, before: before, byteLimit: exactSize)
+        return result.byteCount == exactSize ? result.digest : nil
+    }
+
+    private static func hashDescriptor(_ fd: Int32, before: stat, byteLimit: Int) throws -> (
+        byteCount: Int, digest: SHA256.Digest, version: Version
+    ) {
+        let (hasher, byteCount, version) = try consumePinned(
+            fd, before: before, byteLimit: byteLimit, initial: { SHA256() }
+        ) { hasher, chunk in
+            hasher.update(bufferPointer: chunk)
+        }
+        return (byteCount, hasher.finalize(), version)
     }
 
     private static func requireLocalVolume(_ fd: Int32) throws {
