@@ -1,25 +1,67 @@
 import Foundation
 
+/// The model-side payload. The pinned document, revision and range never cross this boundary.
+package struct AssistGenerationRequest: Sendable {
+    package enum Backend: Sendable { case syntheticFixture }
+    package enum Operation: Sendable { case rewrite }
+
+    package let requestID: UUID
+    package let backend: Backend
+    package let operation: Operation
+    package let selectedSource: String
+    package let instruction: String
+
+    fileprivate init(requestID: UUID, selectedSource: String, instruction: String) {
+        self.requestID = requestID
+        backend = .syntheticFixture
+        operation = .rewrite
+        self.selectedSource = selectedSource
+        self.instruction = instruction
+    }
+}
+
+/// Finite response status: no diagnostic strings or editor authority.
+package struct AssistGenerationResponse: Sendable {
+    package enum Failure: Error, Equatable { case unavailable, interrupted, timedOut, cancelled }
+
+    package let requestID: UUID
+    package let result: Result<String, Failure>
+
+    package init(requestID: UUID, result: Result<String, Failure>) {
+        self.requestID = requestID
+        self.result = result
+    }
+}
+
 /// One window-owned, in-memory review flow. No inference, editor writes, file access, or persistence.
 /// The caller owns and cancels its preparation task, and discards the request on cancellation or failure.
 @MainActor
 package final class AssistProposalFlow {
     package enum FlowError: Error, Equatable {
-        case busy, inactive, staleTarget, unreviewable
+        case busy, inactive, staleTarget, unreviewable, invalidInstruction, mismatchedResponse
     }
 
     package struct Request: Sendable {
         package let id: UUID
         fileprivate let target: AssistProposalTarget
 
-        package var selectedSource: String { target.selectedSource }
+        package func generationRequest(instruction: String = "") throws -> AssistGenerationRequest {
+            let limit = 2_048
+            let bytes = instruction.utf8.prefix(limit + 1)
+            guard bytes.count <= limit, !bytes.contains(where: { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }) else {
+                throw FlowError.invalidInstruction
+            }
+            return AssistGenerationRequest(requestID: id, selectedSource: target.selectedSource, instruction: instruction)
+        }
 
-        /// Run this on the response to the fixed selection. The review is not published by this work.
+        /// Prepare the diff only. The caller must still publish it against live editor state.
         @concurrent
-        package func prepareReview(candidate: String) async throws -> Review {
+        package func prepareReview(response: AssistGenerationResponse) async throws -> Review {
             try Task.checkCancellation()
+            guard response.requestID == id else { throw FlowError.mismatchedResponse }
+            let candidate = try response.result.get()
             let resultingSource = try target.prepareReplacement(candidate)
-            let diff = try await LineDiff.compare(before: selectedSource, after: candidate)
+            let diff = try await LineDiff.compare(before: target.selectedSource, after: candidate)
             try Task.checkCancellation()
             // The existing Diff view truncates per-line text beyond 1 KiB. Reject a review
             // that would hide any text rather than deriving approval from a shortened diff.

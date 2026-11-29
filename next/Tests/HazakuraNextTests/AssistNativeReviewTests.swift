@@ -18,7 +18,23 @@ struct AssistNativeReviewTests {
         fixture.editor.setSelectedRange(range)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: before,
                                              selection: fixture.editor.selectedRange())
-        let review = try await request.prepareReview(candidate: after)
+        let openingCallbackCount = fixture.commits.callbackCount
+        await #expect(throws: AssistGenerationResponse.Failure.interrupted) {
+            _ = try await request.prepareReview(
+                response: AssistGenerationResponse(requestID: request.id, result: .failure(.interrupted))
+            )
+        }
+        #expect(fixture.flow.review == nil)
+        #expect(fixture.editor.string.utf8.elementsEqual(before.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.commits.callbackCount == openingCallbackCount)
+        #expect(undoManager.canUndo == false)
+        #expect(fixture.session.tabs.recoveryDrafts.isEmpty)
+
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success(after))
+        )
+        #expect(fixture.flow.review == nil)
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: fixture.editor.string)
         #expect(fixture.editor.string.utf8.elementsEqual(before.utf8))
         #expect(fixture.session.tabs.recoveryDrafts.isEmpty)
@@ -66,7 +82,9 @@ struct AssistNativeReviewTests {
         fixture.editor.setSelectedRange(selection)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: fixture.editor.string,
                                              selection: fixture.editor.selectedRange())
-        let review = try await request.prepareReview(candidate: after)
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success(after))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: fixture.editor.string)
         if dropsNativeCallback { fixture.commits.dropNext = { _ in } }
 
@@ -105,7 +123,9 @@ struct AssistNativeReviewTests {
         let source = fixture.editor.string
         let selection = NSRange(location: 0, length: source.utf16.count)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source, selection: selection)
-        let review = try await request.prepareReview(candidate: "提案")
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success("提案"))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: source)
 
         fixture.session.newTab()
@@ -126,7 +146,9 @@ struct AssistNativeReviewTests {
         let source = fixture.editor.string
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source,
                                              selection: NSRange(location: 0, length: source.utf16.count))
-        let review = try await request.prepareReview(candidate: "提案")
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success("提案"))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: source)
         fixture.window.reportsKey = false
 
@@ -150,7 +172,9 @@ struct AssistNativeReviewTests {
         let source = fixture.editor.string
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source,
                                              selection: NSRange(location: 0, length: source.utf16.count))
-        let review = try await request.prepareReview(candidate: "提案")
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success("提案"))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: source)
         fixture.session.requestOpen()
         #expect(fixture.session.isBusy)
@@ -173,7 +197,9 @@ struct AssistNativeReviewTests {
         fixture.editor.setSelectedRange(range)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source,
                                              selection: fixture.editor.selectedRange())
-        let review = try await request.prepareReview(candidate: "提案")
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success("提案"))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: source)
         let delegate = EditProbeDelegate()
         fixture.editor.delegate = delegate
@@ -201,7 +227,9 @@ struct AssistNativeReviewTests {
         let source = fixture.editor.string
         let range = NSRange(location: 0, length: source.utf16.count)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source, selection: range)
-        let review = try await request.prepareReview(candidate: "提案")
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success("提案"))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: source)
 
         #expect(throws: AssistNativeReview.ApplyError.editorUnavailable) {
@@ -231,7 +259,9 @@ struct AssistNativeReviewTests {
         fixture.editor.setSelectedRange(selection)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: fixture.editor.string,
                                              selection: fixture.editor.selectedRange())
-        let review = try await request.prepareReview(candidate: candidate)
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success(candidate))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: fixture.editor.string)
         fixture.editor.setSelectedRange(NSRange(location: 1, length: 0))
         var selectionAfterNativeEdit: NSRange?
@@ -294,7 +324,9 @@ struct AssistNativeReviewTests {
         }
         let selection = NSRange(location: 0, length: source.utf16.count)
         let request = try fixture.flow.begin(tabs: fixture.session.tabs, editorSource: source, selection: selection)
-        let review = try await request.prepareReview(candidate: candidate)
+        let review = try await request.prepareReview(
+            response: AssistGenerationResponse(requestID: request.id, result: .success(candidate))
+        )
         try fixture.flow.present(review, tabs: fixture.session.tabs, editorSource: fixture.editor.string)
         fixture.commits.dropNext = { published in
             #expect(published.utf8.elementsEqual(candidate.utf8))

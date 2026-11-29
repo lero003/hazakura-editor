@@ -16,8 +16,9 @@ struct AssistReviewSample: Identifiable {
         let flow = AssistProposalFlow()
         let request = try flow.begin(tabs: tabs, editorSource: source,
                                      selection: NSRange(location: prefix.utf16.count, length: before.utf16.count))
-        // Prepare only. Nothing publishes or consumes an approval in this sample.
-        return try await request.prepareReview(candidate: after)
+        // Prepare only. The synthetic responder never receives the rest of the document.
+        let job = try request.generationRequest()
+        return try await request.prepareReview(response: .init(requestID: job.requestID, result: .success(after)))
     }
 }
 

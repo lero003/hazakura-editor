@@ -55,7 +55,8 @@ final class AssistReviewHandoff {
     /// The caller owns the Task and calls cancel on abandonment. A late result cannot publish after cancel.
     func prepare(candidate: String) async throws -> AssistProposalFlow.Review {
         guard case .preparing(let request) = phase else { throw HandoffError.inactive }
-        return try await request.prepareReview(candidate: candidate)
+        let job = try request.generationRequest()
+        return try await request.prepareReview(response: .init(requestID: job.requestID, result: .success(candidate)))
     }
 
     func present(_ review: AssistProposalFlow.Review) throws {
