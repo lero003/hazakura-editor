@@ -10,6 +10,66 @@ enum MarkdownPDFPaper {
     static let tile = CGRect(x: 0, y: 0, width: paper.width - margin * 2, height: paper.height - margin * 2)
     static let pageLimit = 16
 
+    static func captureRect(at index: Int) -> CGRect {
+        tile.offsetBy(dx: CGFloat(index) * paper.width, dy: 0)
+    }
+
+    // The only input is our inert, escaped HTML projection. Keep the fixed style
+    // and geometry check in the same isolated-world evaluation before capture.
+    static let layoutScript = """
+        (() => {
+            const width = \(Int(tile.width)), height = \(Int(tile.height));
+            const stride = \(Int(paper.width)), pageLimit = \(pageLimit);
+            const style = document.createElement('style');
+            style.textContent = `
+                html,body { margin:0; padding:0 }
+                body { width:${width}px; height:${height}px; line-height:1.375;
+                       column-count:1; column-width:${width}px; column-gap:${stride-width}px; column-fill:auto }
+                h1,h2,h3,h4,h5,h6 { break-after:avoid-column }
+                tr { break-inside:avoid-column }
+            `;
+            document.head.append(style);
+            // Outside list markers do not appear in text ranges or scrollWidth.
+            if (Array.from(document.querySelectorAll('li[value]')).some(item => item.value < -99 || item.value > 999))
+                return 0;
+            const seen = new Set();
+            let fragments = 0;
+            function fits(rects) {
+                for (const rect of rects) {
+                    if (++fragments > 32768) return false;
+                    if (rect.width === 0 || rect.height === 0) continue;
+                    const index = Math.floor(rect.left / stride);
+                    if (![rect.left,rect.right,rect.top,rect.bottom].every(Number.isFinite) ||
+                        index < 0 || index >= pageLimit || rect.right > index * stride + width ||
+                        rect.top < 0 || rect.bottom > height) return false;
+                    seen.add(index);
+                }
+                return true;
+            }
+            const range = document.createRange();
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (node.nodeType === Node.TEXT_NODE) {
+                    range.selectNodeContents(node);
+                    if (!fits(range.getClientRects())) return 0;
+                } else {
+                    const rects = node.getClientRects();
+                    // A row too tall to fit its own page is unsupported. WebKit can
+                    // report multiple fragments even when the whole row fits on paper.
+                    if (node.localName === 'tr' && Array.from(rects).reduce((sum, rect) => sum + rect.height, 0) > height)
+                        return 0;
+                    if (!fits(rects)) return 0;
+                }
+            }
+            const count = seen.size === 0 ? 1 : Math.max(...seen) + 1;
+            if (seen.size !== 0 && seen.size !== count) return 0;
+            const root = document.documentElement;
+            if (root.scrollWidth > (count-1) * stride + width || root.scrollHeight > height) return 0;
+            return count;
+        })()
+        """
+
     /// Request only measured pages, in order. The renderer owns WebKit's shared
     /// deadline and may have to ignore late native callbacks after cancellation.
     @MainActor

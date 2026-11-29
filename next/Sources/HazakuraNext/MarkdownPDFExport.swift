@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import HazakuraNextCore
+import Synchronization
 import WebKit
 
 // Keep WebKit's diagnostics (which may contain URLs) out of user-facing errors.
@@ -24,6 +25,13 @@ enum MarkdownPDFExport {
         let html = try await MarkdownHTMLExport.render(source: source)
         try Task.checkCancellation()
         return try await Capture().run(html: html, didStartCapture: didStartCapture)
+    }
+
+    /// Experimental in-memory paper rendering. Not used by the workspace export command.
+    static func renderPaperProbe(source: String, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) async throws -> Data {
+        let html = try await MarkdownHTMLExport.render(source: source)
+        try Task.checkCancellation()
+        return try await Capture(paper: true, didRequestTile: didRequestTile).run(html: html, didStartCapture: {})
     }
 
     nonisolated static func captureRect(width: Double, height: Double) throws -> CGRect {
@@ -50,12 +58,22 @@ enum MarkdownPDFExport {
     @MainActor
     private final class Capture: NSObject, WKNavigationDelegate {
         private let clock = ContinuousClock()
+        private nonisolated let cancelled = Mutex(false)
+        private let paper: Bool
+        private let didRequestTile: @MainActor (Int) -> Void
+        private var paperTask: Task<Void, Never>?
+        private var tileCompletion: CheckedContinuation<Data, any Error>?
         private var view: WKWebView?
         private var navigation: WKNavigation?
         private var allowedInitialLoad = false
         private var completion: CheckedContinuation<Data, any Error>?
         private var deadline: ContinuousClock.Instant?
         private var watchdog: Task<Void, Never>?
+
+        init(paper: Bool = false, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) {
+            self.paper = paper
+            self.didRequestTile = didRequestTile
+        }
 
         func run(html: String, didStartCapture: @MainActor () -> Void) async throws -> Data {
             try await withTaskCancellationHandler {
@@ -76,6 +94,8 @@ enum MarkdownPDFExport {
                     throw error
                 }
             } onCancel: {
+                // Set this before queuing cleanup: WebKit can deliver a callback first.
+                self.cancelled.withLock { $0 = true }
                 Task { @MainActor in self.finish(.failure(CancellationError())) }
             }
         }
@@ -93,8 +113,8 @@ enum MarkdownPDFExport {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: pageWidth, height: 160),
-                                 configuration: configuration)
+            let frame = paper ? MarkdownPDFPaper.tile : CGRect(x: 0, y: 0, width: pageWidth, height: 160)
+            let view = WKWebView(frame: frame, configuration: configuration)
             self.view = view
             view.navigationDelegate = self
             // No UI delegate, window, user scripts, message handlers or URL loaders.
@@ -122,6 +142,12 @@ enum MarkdownPDFExport {
             guard canAdvance(), let navigation, navigation === self.navigation,
                   webView.url?.absoluteString == "about:blank" else { return }
             self.navigation = nil
+            if paper {
+                webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
+                    self?.capturePaper(measurement: result)
+                }
+                return
+            }
             // macOS WKWebView has no public preflight contentSize API. This bounded DOM
             // read uses fixed code in an isolated client world, never author JavaScript.
             // Outside list markers can protrude left without expanding root.scrollWidth.
@@ -139,6 +165,51 @@ enum MarkdownPDFExport {
                 """, in: nil, in: .defaultClient, completionHandler: { [weak self] result in
                     self?.capture(measurement: result)
                 })
+        }
+
+        private func capturePaper(measurement: Result<Any, any Error>) {
+            guard canAdvance() else { return }
+            guard case let .success(value) = measurement, let count = value as? Int else {
+                finish(.failure(MarkdownPDFExportError.renderingFailed))
+                return
+            }
+            guard (1...MarkdownPDFPaper.pageLimit).contains(count) else {
+                finish(.failure(MarkdownPDFExportError.documentTooLarge))
+                return
+            }
+            paperTask = Task { [weak self] in
+                let result: Result<Data, any Error>
+                do {
+                    result = .success(try await MarkdownPDFPaper.captureAndAssemble(pageCount: count) { [weak self] index in
+                        guard let self else { throw CancellationError() }
+                        return try await self.captureTile(at: index)
+                    })
+                } catch {
+                    result = .failure(error)
+                }
+                guard let self, self.canAdvance() else { return }
+                self.paperTask = nil
+                self.finish(result)
+            }
+        }
+
+        private func captureTile(at index: Int) async throws -> Data {
+            try Task.checkCancellation()
+            guard canAdvance(), let view else { throw CancellationError() }
+            let configuration = WKPDFConfiguration()
+            configuration.rect = MarkdownPDFPaper.captureRect(at: index)
+            return try await withCheckedThrowingContinuation { continuation in
+                tileCompletion = continuation
+                view.createPDF(configuration: configuration) { [weak self] result in
+                    guard let self, self.canAdvance(), let pending = self.tileCompletion else { return }
+                    self.tileCompletion = nil
+                    switch result {
+                    case .success(let data): pending.resume(returning: data)
+                    case .failure: pending.resume(throwing: MarkdownPDFExportError.renderingFailed)
+                    }
+                }
+                if tileCompletion != nil { didRequestTile(index) }
+            }
         }
 
         private func capture(measurement: Result<Any, any Error>) {
@@ -196,6 +267,10 @@ enum MarkdownPDFExport {
 
         private func canAdvance() -> Bool {
             guard completion != nil, let deadline else { return false }
+            if cancelled.withLock({ $0 }) {
+                finish(.failure(CancellationError()))
+                return false
+            }
             guard clock.now < deadline else {
                 finish(.failure(MarkdownPDFExportError.timedOut))
                 return false
@@ -209,6 +284,11 @@ enum MarkdownPDFExport {
             watchdog?.cancel()
             watchdog = nil
             navigation = nil
+            paperTask?.cancel()
+            paperTask = nil
+            let pendingTile = tileCompletion
+            tileCompletion = nil
+            pendingTile?.resume(throwing: CancellationError())
             // stopLoading cancels navigation; capture has no native cancellation API.
             // Release the private view and ignore late callbacks on all exit paths.
             view?.stopLoading()
