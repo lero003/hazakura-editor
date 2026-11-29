@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -75,6 +76,22 @@ public struct SelectedTextFile: Sendable {
         /// Excludes content and metadata changes while also checking for reuse of an inode.
         func identifiesSameObject(as other: Self) -> Bool {
             identity == other.identity && generation == other.generation && birthTime == other.birthTime
+        }
+
+        /// Hint for matching already-open book chapters, never authority to read a file.
+        /// The record may require reconfirmation if the system assigns a different device number.
+        var bookChapterFingerprint: Data {
+            var hash = SHA256()
+            hash.update(data: Data("hazakura-next/book-chapter/1".utf8))
+            func add<T: FixedWidthInteger>(_ value: T) {
+                Swift.withUnsafeBytes(of: value.littleEndian) { hash.update(bufferPointer: $0) }
+            }
+            add(Int64(identity.device))
+            add(UInt64(identity.inode))
+            add(generation)
+            add(Int64(birthTime.seconds))
+            add(Int64(birthTime.nanoseconds))
+            return Data(hash.finalize())
         }
 
         private struct Timestamp: Equatable, Sendable {
