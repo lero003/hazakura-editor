@@ -3,7 +3,9 @@ import HazakuraNextCore
 import SwiftUI
 
 @MainActor
-private final class MarkdownTextView: NSTextView {
+// This storage is owned and edited by the main-actor AppKit view. Its delegate
+// callback is synchronous, but the legacy protocol has no actor annotation.
+private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate {
     weak var editorCoordinator: TextKitEditor.Coordinator?
     private lazy var editorUndoManager = EditorUndoManager(textView: self)
     private var documentID: UUID?
@@ -12,6 +14,7 @@ private final class MarkdownTextView: NSTextView {
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
+    var presentationFont: NSFont?
     var isProcessingEdit: Bool { textInputDepth > 0 || reviewedEditValidation != nil }
 
     static func make(documentID: UUID?) -> MarkdownTextView {
@@ -148,6 +151,16 @@ private final class MarkdownTextView: NSTextView {
         return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
 
+    func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        // AppKit Undo/Redo restores attributed substrings captured in the old mode.
+        // Keep those restored characters in the current font without a new undo operation.
+        guard editedMask.contains(.editedCharacters), editedRange.length > 0,
+              let presentationFont, !isReadOnly, !isProcessingEdit, !hasMarkedText(),
+              editorUndoManager.isUndoing || editorUndoManager.isRedoing else { return }
+        textStorage.addAttribute(.font, value: presentationFont, range: editedRange)
+    }
+
     override func cut(_ sender: Any?) {
         // Refuse before AppKit can copy the selection to the pasteboard.
         guard canMutate else { return }
@@ -190,26 +203,28 @@ private final class MarkdownTextView: NSTextView {
         // sees the final buffer and marked state, even when unmark edits no characters.
         guard !isProcessingEdit else { return }
         editorCoordinator?.didFinishTextInput()
-        (enclosingScrollView as? EditorScrollView)?.applyEditorInsets()
+        (enclosingScrollView as? EditorScrollView)?.applyEditorLayout()
     }
 }
 
 @MainActor
 private final class EditorScrollView: NSScrollView {
     static let normalInset = NSSize(width: 12, height: 12)
+    static let normalFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    private static let readingFont = NSFont.systemFont(ofSize: NSFont.systemFontSize + 3, weight: .regular)
 
     var isFocusLayout = false {
         didSet {
-            if oldValue != isFocusLayout { applyEditorInsets() }
+            if oldValue != isFocusLayout { applyEditorLayout() }
         }
     }
 
     override func tile() {
         super.tile()
-        applyEditorInsets()
+        applyEditorLayout()
     }
 
-    func applyEditorInsets() {
+    func applyEditorLayout() {
         guard let textView = documentView as? MarkdownTextView,
               !textView.isProcessingEdit, !textView.hasMarkedText(),
               let container = textView.textContainer else { return }
@@ -223,6 +238,12 @@ private final class EditorScrollView: NSScrollView {
             inset = NSSize(width: max(gutter, min(136, (availableWidth - 720) / 2)), height: 32)
         }
         if textView.textContainerInset != inset { textView.textContainerInset = inset }
+        // The plain-text editor's font changes native layout, not the Markdown buffer.
+        let font = isFocusLayout ? Self.readingFont : Self.normalFont
+        if textView.presentationFont != font {
+            textView.presentationFont = font
+            textView.font = font
+        }
     }
 }
 
@@ -270,7 +291,7 @@ public struct TextKitEditor: NSViewRepresentable {
     /// `isActive` enables editing and requests native focus on activation. Inactive editors
     /// retain selection and undo history; the caller controls visibility and hit testing.
     /// `isReadOnly` lets an active tab select and copy its source without editing.
-    /// `isFocusLayout` adjusts only the text insets, deferring changes during marked input.
+    /// `isFocusLayout` adjusts the insets and the plain-text font, deferring changes during marked input.
     /// `canEdit` is checked synchronously before native edits and Undo/Redo, without
     /// changing the selection or history. Only block edits when no composition is active.
     /// Keep the editor active, and block tab switches/new tabs, from `onCompositionChange(true)`
@@ -454,7 +475,8 @@ public struct TextKitEditor: NSViewRepresentable {
         textView.mathExpressionCompletionType = .no
         textView.writingToolsBehavior = .none
 
-        textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        textView.presentationFont = EditorScrollView.normalFont
+        textView.font = EditorScrollView.normalFont
         textView.textContainerInset = EditorScrollView.normalInset
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -472,6 +494,7 @@ public struct TextKitEditor: NSViewRepresentable {
         guard textView.textLayoutManager != nil, let storage = textView.textContentStorage?.textStorage else {
             preconditionFailure("The Markdown editor requires TextKit 2.")
         }
+        storage.delegate = textView
         coordinator?.observeEdits(in: textView, storage: storage)
         return scrollView
     }

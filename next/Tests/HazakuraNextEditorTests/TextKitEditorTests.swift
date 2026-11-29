@@ -81,16 +81,22 @@ struct TextKitEditorTests {
         let storage = try #require(textView.textContentStorage?.textStorage)
         let undoManager = try #require(textView.undoManager)
         let normalInset = textView.textContainerInset
-        let font = textView.font
+        let font = try #require(textView.font)
         #expect(normalInset == NSSize(width: 12, height: 12))
 
         textView.insertText(insertion, replacementRange: NSRange(location: 0, length: 0))
         let selection = NSRange(location: 0, length: 2)
         textView.setSelectedRange(selection)
-        let styledSource = NSAttributedString(attributedString: storage)
-        textView.scrollRangeToVisible(NSRange(location: source.utf16.count, length: 0))
-        let scrollOrigin = scrollView.contentView.bounds.origin
-        try #require(scrollOrigin.y > 0)
+        // Sample a laid-out line, not only NSTextView's typing attributes.
+        func firstLineHeight() throws -> CGFloat {
+            var height: CGFloat?
+            layoutManager.enumerateTextLayoutFragments(from: layoutManager.documentRange.location, options: [.ensuresLayout]) {
+                height = $0.textLineFragments.first?.typographicBounds.height
+                return false
+            }
+            return try #require(height)
+        }
+        let normalLineHeight = try firstLineHeight()
 
         TextKitEditor.setFocusLayout(true, in: scrollView)
         #expect(textView.textContainerInset.width > normalInset.width)
@@ -99,29 +105,65 @@ struct TextKitEditorTests {
         #expect(textView.textLayoutManager === layoutManager)
         #expect(textView.textContentStorage?.textStorage === storage)
         #expect(textView.undoManager === undoManager)
-        #expect(textView.font == font)
-        #expect(storage.isEqual(to: styledSource))
+        #expect((textView.font?.pointSize ?? 0) > font.pointSize)
+        #expect(try firstLineHeight() > normalLineHeight)
         #expect(textView.selectedRange() == selection)
         #expect(window.firstResponder === textView)
-        #expect(scrollView.contentView.bounds.origin == scrollOrigin)
         #expect(textView.string.utf8.elementsEqual((insertion + source).utf8))
         #expect(reported == [Array((insertion + source).utf8)])
 
         undoManager.undo()
         #expect(textView.string.utf8.elementsEqual(source.utf8))
+        #expect(try firstLineHeight() > normalLineHeight)
         try #require(undoManager.canRedo)
         let undoneSelection = textView.selectedRange()
         window.makeFirstResponder(nil)
         TextKitEditor.setFocusLayout(false, in: scrollView)
         #expect(textView.textContainerInset == normalInset)
+        #expect(textView.font == font)
         #expect(textView.selectedRange() == undoneSelection)
         #expect(window.firstResponder === window)
         #expect(undoManager.canUndo == false)
         #expect(undoManager.canRedo)
         undoManager.redo()
         #expect(textView.string.utf8.elementsEqual((insertion + source).utf8))
+        #expect(try firstLineHeight() == normalLineHeight)
         #expect(reported == [Array((insertion + source).utf8), Array(source.utf8), Array((insertion + source).utf8)])
         #expect(textView.textLayoutManager === layoutManager)
+    }
+
+    @Test
+    func focusLayoutUsesTheCurrentFontForRestoredAndNewTextInTheMiddle() throws {
+        let source = "最初の行\r\nもと👩‍💻\n次の行"
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: nil)
+        let window = makeWindow(containing: scrollView)
+        defer { window.contentView = nil }
+        let textView = try #require(scrollView.documentView as? NSTextView)
+        let storage = try #require(textView.textContentStorage?.textStorage)
+        let undo = try #require(textView.undoManager)
+        let normalFont = try #require(textView.font)
+        let middle = NSRange(location: "最初の行\r\n".utf16.count, length: "もと👩‍💻".utf16.count)
+        let replacement = "別の本文"
+        textView.insertText(replacement, replacementRange: middle)
+        try #require(undo.canUndo)
+
+        TextKitEditor.setFocusLayout(true, in: scrollView)
+        let readingFont = try #require(textView.font)
+        try #require(readingFont != normalFont)
+        undo.undo()
+        #expect(textView.string.utf8.elementsEqual(source.utf8))
+        #expect(storage.attribute(.font, at: middle.location, effectiveRange: nil) as? NSFont == readingFont)
+
+        TextKitEditor.setFocusLayout(false, in: scrollView)
+        try #require(undo.canRedo)
+        undo.redo()
+        #expect(textView.string.utf8.elementsEqual("最初の行\r\n別の本文\n次の行".utf8))
+        #expect(storage.attribute(.font, at: middle.location, effectiveRange: nil) as? NSFont == normalFont)
+        let insertion = NSRange(location: middle.location + replacement.utf16.count, length: 0)
+        textView.setSelectedRange(insertion)
+        textView.insertText("追記", replacementRange: implicitRange)
+        #expect(textView.string.utf8.elementsEqual("最初の行\r\n別の本文追記\n次の行".utf8))
+        #expect(storage.attribute(.font, at: insertion.location, effectiveRange: nil) as? NSFont == normalFont)
     }
 
     @Test(arguments: [true, false])
@@ -130,7 +172,7 @@ struct TextKitEditorTests {
         let coordinator = TextKitEditor.Coordinator(onCompositionChange: { events.append(.composing($0)) }) {
             events.append(.source($0))
         }
-        let scrollView = TextKitEditor.makeScrollView(initialText: "# ", isFocusLayout: true, coordinator: coordinator)
+        let scrollView = TextKitEditor.makeScrollView(initialText: "# ", isFocusLayout: !commits, coordinator: coordinator)
         let window = makeWindow(containing: scrollView)
         defer { window.contentView = nil }
         resizeEditor(scrollView, width: 1500)
@@ -138,7 +180,8 @@ struct TextKitEditorTests {
         let layoutManager = try #require(textView.textLayoutManager)
         let container = try #require(textView.textContainer)
         let originalInset = textView.textContainerInset
-        try #require(originalInset.width > 12)
+        let originalFont = try #require(textView.font)
+        #expect((originalInset.width > 12) == !commits)
         textView.setSelectedRange(NSRange(location: 2, length: 0))
         setMarkedText("かな", in: textView)
         try #require(textView.hasMarkedText())
@@ -149,9 +192,9 @@ struct TextKitEditorTests {
         #expect(textView.textContainerInset == originalInset, "Resize must not change insets during composition.")
         #expect(container.size.width - 2 * container.lineFragmentPadding >= 120,
                 "The retained wide-window inset must still leave usable text width.")
-        TextKitEditor.setFocusLayout(false, in: scrollView)
-        #expect(textView.textContainerInset == originalInset, "A mode toggle must not change insets during composition.")
         TextKitEditor.setFocusLayout(commits, in: scrollView)
+        #expect(textView.textContainerInset == originalInset, "A mode toggle must not change insets during composition.")
+        #expect(textView.font == originalFont, "A mode toggle must not change the font during composition.")
         resizeEditor(scrollView, width: 940)
         #expect(textView.textContainerInset == originalInset)
         #expect(textView.markedRange() == markedRange)
@@ -162,6 +205,9 @@ struct TextKitEditorTests {
         if commits {
             textView.insertText("仮名", replacementRange: implicitRange)
             #expect(events == [.composing(true), .source("# 仮名"), .composing(false)])
+            let committedFont = try #require(textView.font)
+            #expect(committedFont.pointSize > originalFont.pointSize)
+            #expect(textView.textContentStorage?.textStorage?.attribute(.font, at: 2, effectiveRange: nil) as? NSFont == committedFont)
             let actualTextWidth = container.size.width - 2 * container.lineFragmentPadding
             #expect(abs(actualTextWidth - 720) <= 1)
         } else {
@@ -170,6 +216,7 @@ struct TextKitEditorTests {
             #expect(textView.string.utf8.elementsEqual("# ".utf8))
             #expect(events == [.composing(true), .composing(false)])
             #expect(textView.textContainerInset == NSSize(width: 12, height: 12))
+            #expect((textView.font?.pointSize ?? .infinity) < originalFont.pointSize)
         }
         #expect(textView.hasMarkedText() == false)
         #expect(textView.textLayoutManager === layoutManager)
