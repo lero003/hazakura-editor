@@ -124,17 +124,26 @@ case "$mode" in
     probe)
         unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
         suite='HazakuraNextCoreAIRuntimeTests.LocalGemmaRewriteProbeTests'
-        test_names=(rewritesTheFixedFixtureUsingLocalWeights rejectsTheFixedFixtureCutOffAtOneToken)
-        swift test "${swiftpm[@]}" list | awk -v suite="$suite" -v first="${test_names[0]}" -v second="${test_names[1]}" '
-            $0 == suite "/" first "()" { normal++ }
-            $0 == suite "/" second "()" { limited++ }
-            END { if (normal != 1 || limited != 1) { print "Expected both fixed local model probes." > "/dev/stderr"; exit 1 } }
-        '
+        test_names=(
+            rewritesTheFixedFixtureUsingLocalWeights
+            rejectsTheFixedFixtureCutOffAtOneToken
+            endsFixedStreamWithoutMoreTextAfterCancellationRequest
+        )
+        discovered="$(swift test "${swiftpm[@]}" list)"
+        for test_name in "${test_names[@]}"; do
+            if ! awk -v expected="$suite/$test_name()" '
+                $0 == expected { found++ }
+                END { exit found != 1 }
+            ' <<< "$discovered"; then
+                fail "Expected exactly one fixed local model probe: $test_name."
+            fi
+        done
         # Use separate test processes. SDK return or stream termination does
-        # not establish producer quiescence. Keep the assets until both exit.
+        # not establish producer quiescence. Keep assets until all have exited.
+        # The runner's test ID has a source-location suffix after "()/".
         for test_name in "${test_names[@]}"; do
             HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
-                --filter "^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/$test_name"
+                --filter "^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/$test_name"'\(\)/'
         done
         ;;
     build) swift build "${swiftpm[@]}" --target "$runtime" ;;

@@ -38,6 +38,18 @@ import Testing
         #expect(limited == .missingStopToken)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"] != nil),
+          .timeLimit(.minutes(1)))
+    func endsFixedStreamWithoutMoreTextAfterCancellationRequest() async throws {
+        let root = try await verifiedModelRoot()
+        // Keep timer cancellation connected, but self-cancel only the child.
+        let result = await withTaskGroup(of: LocalGemmaRewriteProbe.CancellationOutcome.self) { group in
+            group.addTask { await LocalGemmaRewriteProbe.cancelAfterFirstSnapshot(inVerifiedPrivateRoot: root) }
+            return await group.next()
+        }
+        #expect(result == .cancelled || result == .endedWithoutMoreText)
+    }
+
     private func verifiedModelRoot() async throws -> URL {
         let path = try #require(ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"])
         let root = URL(filePath: path, directoryHint: .isDirectory)
