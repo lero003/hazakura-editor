@@ -27,7 +27,7 @@ Last reviewed: 2026-11-25
 | 手動の受け入れ・外部レビュー | [実機スモーク](smoke-checklist.md)・[外部エージェントレビュー](external-agent-review-workflow.md) |
 | 配布・署名 | [App Storeビルド](app-store-build.md)・[公開前確認](release-pre-check.md)・[ソース公開](source-release-checklist.md)・[DMGプレビュー](dmg-preview-checklist.md) |
 | テーマ候補 | [v3.4.1の変更と確認範囲](releases/3.4.1-edohigan-scene.md)・[v3.4テーマの受け入れ記録](releases/3.4.0-theme-atmosphere.md)。次に行う受け入れは作業キューへ |
-| Local Assist / Core AI | [Assist方針](assist-surface-strategy.md)・[会話とDiff](local-assist-conversational-edit-ux.md)・[実装と残る技術ゲート](v2.9-v3-local-assist-plan.md)・[モデルと配布条件](core-ai-production-models.md)・[外部モデルの設計](core-ai-model-source-abstraction.md) |
+| Local Assist / Core AI | [Assist方針](assist-surface-strategy.md)・[会話とDiff](local-assist-conversational-edit-ux.md)・[実装と残る技術ゲート](v2.9-v3-local-assist-plan.md)・[モデルと配布条件](core-ai-production-models.md)・[外部モデルの設計](core-ai-model-source-abstraction.md)・[第二世代の推論と編集の設計](next-native-local-assist-design.md) |
 | Developer向けCLI連携 | [Agent Workbenchの境界](agent-workbench-boundary.md) |
 | OKF | [pinと更新規則](okf-spec-pin.md)・[点検契約](v1.11-okf-draft-preview-design.md)・[ひな形契約](v1.12-okf-scaffold-design.md)。契約部分を参照し、旧候補の状態を読み替えない |
 | 読み書き・媒体 | [L Mode](l-mode-plan.md)・[e-book / EPUB](ebook-mode-epub-export-plan.md)・[Book Scope](superpowers/specs/2026-07-02-v2-book-scope-design.md)・[画像の同意境界](v1.xx-image-media-boundary-plan.md)。現行仕様の根拠と将来案を区別する |
