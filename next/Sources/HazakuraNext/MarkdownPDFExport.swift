@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import HazakuraNextCore
 import Synchronization
@@ -9,46 +8,25 @@ enum MarkdownPDFExportError: Error, Equatable {
     case documentTooLarge, pdfTooLarge, timedOut, renderingFailed
 }
 
-/// A detached, one-shot WebKit capture of the same inert projection used for HTML export.
-/// Produces one continuous page, not paginated paper output. The session owns admission/cancellation.
+/// Renders the inert HTML projection in a detached WebKit view and assembles paper pages in memory.
+/// The workspace session owns admission and publication.
 @MainActor
 enum MarkdownPDFExport {
-    private nonisolated static let pageWidth: Double = 720
-    private nonisolated static let maximumHeight: Double = 12_000
-
     static func render(source: String) async throws -> Data {
         try await render(source: source, didStartCapture: {})
     }
 
-    /// The test callback observes a started navigation before control returns to the run loop.
-    static func render(source: String, didStartCapture: @MainActor () -> Void) async throws -> Data {
-        let html = try await MarkdownHTMLExport.render(source: source)
-        try Task.checkCancellation()
-        return try await Capture().run(html: html, didStartCapture: didStartCapture)
-    }
-
-    /// Experimental in-memory paper rendering. Not used by the workspace export command.
-    static func renderPaperProbe(
+    /// Integration tests can observe navigation and tile requests and control assembly completion.
+    static func render(
         source: String,
+        didStartCapture: @MainActor () -> Void = {},
         assemblePaper: @escaping MarkdownPDFPaper.Assembly = { try await MarkdownPDFPaper.assemble($0) },
         didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }
     ) async throws -> Data {
         let html = try await MarkdownHTMLExport.render(source: source)
         try Task.checkCancellation()
         return try await Capture(assemblePaper: assemblePaper, didRequestTile: didRequestTile)
-            .run(html: html, didStartCapture: {})
-    }
-
-    nonisolated static func captureRect(width: Double, height: Double) throws -> CGRect {
-        guard width.isFinite, height.isFinite, width > 0, height > 0 else {
-            throw MarkdownPDFExportError.renderingFailed
-        }
-        // Keep a small tail allowance for rounded DOM scrolling metrics. Refuse, don't clamp.
-        let paddedHeight = height.rounded(.up) + 2
-        guard width <= pageWidth, paddedHeight <= maximumHeight else {
-            throw MarkdownPDFExportError.documentTooLarge
-        }
-        return CGRect(x: 0, y: 0, width: pageWidth, height: paddedHeight)
+            .run(html: html, didStartCapture: didStartCapture)
     }
 
     nonisolated static func validateByteEnvelope(_ data: Data) throws {
@@ -64,7 +42,7 @@ enum MarkdownPDFExport {
     private final class Capture: NSObject, WKNavigationDelegate {
         private let clock = ContinuousClock()
         private nonisolated let cancelled = Mutex(false)
-        private let assemblePaper: MarkdownPDFPaper.Assembly?
+        private let assemblePaper: MarkdownPDFPaper.Assembly
         private let didRequestTile: @MainActor (Int) -> Void
         private var paperTask: Task<Void, Never>?
         private var tileCompletion: CheckedContinuation<Data, any Error>?
@@ -75,7 +53,7 @@ enum MarkdownPDFExport {
         private var deadline: ContinuousClock.Instant?
         private var watchdog: Task<Void, Never>?
 
-        init(assemblePaper: MarkdownPDFPaper.Assembly? = nil, didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }) {
+        init(assemblePaper: @escaping MarkdownPDFPaper.Assembly, didRequestTile: @escaping @MainActor (Int) -> Void) {
             self.assemblePaper = assemblePaper
             self.didRequestTile = didRequestTile
         }
@@ -118,8 +96,7 @@ enum MarkdownPDFExport {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-            let frame = assemblePaper != nil ? MarkdownPDFPaper.tile : CGRect(x: 0, y: 0, width: pageWidth, height: 160)
-            let view = WKWebView(frame: frame, configuration: configuration)
+            let view = WKWebView(frame: MarkdownPDFPaper.tile, configuration: configuration)
             self.view = view
             view.navigationDelegate = self
             // No UI delegate, window, user scripts, message handlers or URL loaders.
@@ -147,32 +124,12 @@ enum MarkdownPDFExport {
             guard canAdvance(), let navigation, navigation === self.navigation,
                   webView.url?.absoluteString == "about:blank" else { return }
             self.navigation = nil
-            if let assemblePaper {
-                webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
-                    self?.capturePaper(measurement: result, assemblePaper: assemblePaper)
-                }
-                return
+            webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
+                self?.capturePaper(measurement: result)
             }
-            // macOS WKWebView has no public preflight contentSize API. This bounded DOM
-            // read uses fixed code in an isolated client world, never author JavaScript.
-            // Outside list markers can protrude left without expanding root.scrollWidth.
-            webView.evaluateJavaScript("""
-                (() => {
-                    const root = document.documentElement;
-                    const range = document.createRange();
-                    range.selectNodeContents(document.body);
-                    const content = range.getBoundingClientRect();
-                    const wideMarker = Array.from(document.querySelectorAll('li[value]'))
-                        .some(item => item.value < -99 || item.value > 999);
-                    return [Math.max(root.scrollWidth, content.right),
-                            Math.max(root.scrollHeight, content.bottom), content.left, Number(wideMarker)];
-                })()
-                """, in: nil, in: .defaultClient, completionHandler: { [weak self] result in
-                    self?.capture(measurement: result)
-                })
         }
 
-        private func capturePaper(measurement: Result<Any, any Error>, assemblePaper: @escaping MarkdownPDFPaper.Assembly) {
+        private func capturePaper(measurement: Result<Any, any Error>) {
             guard canAdvance() else { return }
             guard case let .success(value) = measurement, let count = value as? Int else {
                 finish(.failure(MarkdownPDFExportError.renderingFailed))
@@ -182,7 +139,7 @@ enum MarkdownPDFExport {
                 finish(.failure(MarkdownPDFExportError.documentTooLarge))
                 return
             }
-            paperTask = Task { [weak self] in
+            paperTask = Task { [weak self, assemblePaper] in
                 let result: Result<Data, any Error>
                 do {
                     result = .success(try await MarkdownPDFPaper.captureAndAssemble(pageCount: count, assemblePaper: assemblePaper) { [weak self] index in
@@ -214,47 +171,6 @@ enum MarkdownPDFExport {
                     }
                 }
                 if tileCompletion != nil { didRequestTile(index) }
-            }
-        }
-
-        private func capture(measurement: Result<Any, any Error>) {
-            guard canAdvance(), let view else { return }
-            guard case let .success(value) = measurement, let metrics = value as? [Double],
-                  metrics.count == 4, metrics[2].isFinite, metrics[3].isFinite else {
-                finish(.failure(MarkdownPDFExportError.renderingFailed))
-                return
-            }
-            guard metrics[2] >= 0, metrics[3] == 0 else {
-                finish(.failure(MarkdownPDFExportError.documentTooLarge))
-                return
-            }
-            let rect: CGRect
-            do { rect = try captureRect(width: metrics[0], height: metrics[1]) } catch {
-                finish(.failure(error))
-                return
-            }
-            let configuration = WKPDFConfiguration()
-            configuration.rect = rect
-            view.createPDF(configuration: configuration) { [weak self] result in
-                self?.receivePDF(result, rect: rect)
-            }
-        }
-
-        private func receivePDF(_ result: Result<Data, any Error>, rect: CGRect) {
-            guard canAdvance() else { return }
-            guard case let .success(data) = result else {
-                finish(.failure(MarkdownPDFExportError.renderingFailed))
-                return
-            }
-            do {
-                try validateByteEnvelope(data)
-                guard let provider = CGDataProvider(data: data as CFData), let pdf = CGPDFDocument(provider),
-                      pdf.numberOfPages == 1, pdf.page(at: 1)?.getBoxRect(.mediaBox) == rect else {
-                    throw MarkdownPDFExportError.renderingFailed
-                }
-                if canAdvance() { finish(.success(data)) }
-            } catch {
-                finish(.failure(error))
             }
         }
 

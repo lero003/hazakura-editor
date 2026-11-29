@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
@@ -9,8 +10,9 @@ import Testing
 @Suite(.serialized)
 struct MarkdownPDFExportTests {
     // Exercise one detached WKWebView capture at a time, as in the workspace UI.
-    // No app window, file picker, external viewer or output file.
-    @Test func capturesWholeFlowWithoutExportingActiveReferences() async throws {
+    // No app window, file picker or external viewer. The end-to-end test writes
+    // only to a fresh temporary directory, using the default renderer and writer.
+    @Test func exportsPaginatedPaperWithoutPublishingActiveReferences() async throws {
         let source = "# StartMarker\n\n"
             + "[LinkLabel](https://example.invalid/pdf-target) ![ImageLabel](file:///never-read-pdf-fixture)\n\n"
             + "<script>authorScriptMarker</script>\n\n"
@@ -18,11 +20,34 @@ struct MarkdownPDFExportTests {
             + String(repeating: "Body paragraph\n\n", count: 275)
             + "```text\n" + String(repeating: "幅", count: 150) + "\nCodeEndMarker\n```\n\n"
             + "## EndMarker 末尾の日本語"
-        let data = try await MarkdownPDFExport.render(source: source)
-        let document = try #require(PDFDocument(data: data))
-        #expect(document.pageCount == 1)
-        let page = try #require(document.page(at: 0))
-        let text = try #require(page.string)
+        let canonical = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let base = try #require(canonical)
+        defer { free(base) }
+        let folder = URL(fileURLWithPath: String(cString: base), isDirectory: true)
+            .appending(path: "hazakura-paginated-export-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let destination = folder.appending(path: "合成原稿.pdf")
+        let session = WorkspaceSession(source: source)
+        let before = try #require(session.tabs.selectedTab?.document.revision)
+        session.requestExport(.pdf)
+        let request = try #require(session.exportRequest?.id)
+        await session.writeRequestedExport(request, to: destination)
+        #expect(session.fileNotice?.contains("PDFを書き出しました") == true, "\(session.fileNotice ?? "no notice")")
+        #expect(session.tabs.selectedTab?.document.revision == before)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        try #require(FileManager.default.fileExists(atPath: destination.path))
+        let document = try #require(PDFDocument(url: destination))
+        #expect(document.pageCount > 1 && document.pageCount <= 16)
+        let text = try (0..<document.pageCount).map { index in
+            let page = try #require(document.page(at: index))
+            #expect(page.bounds(for: .mediaBox) == CGRect(x: 0, y: 0, width: 595, height: 842))
+            #expect(page.annotations.isEmpty)
+            return try #require(page.string)
+        }.joined(separator: "\n")
         for label in ["StartMarker", "LinkLabel", "ImageLabel", "TableHeaderMarker", "TableCellMarker", "CodeEndMarker", "EndMarker"] {
             #expect(text.contains(label))
         }
@@ -31,13 +56,10 @@ struct MarkdownPDFExportTests {
         for dropped in ["pdf-target", "table-target", "never-read-pdf-fixture", "authorScriptMarker"] {
             #expect(!text.contains(dropped))
         }
-        #expect(page.annotations.isEmpty)
-        let bounds = page.bounds(for: .mediaBox)
-        #expect(bounds.width == 720)
-        #expect(bounds.height > 8_000 && bounds.height <= 12_000)
+        #expect(session.canExport && session.tabs.recoveryDrafts.isEmpty)
     }
 
-    @Test func paperProbePreservesMarkdownAcrossRealWebKitPageBoundaries() async throws {
+    @Test func paperPreservesMarkdownAcrossRealWebKitPageBoundaries() async throws {
         let paragraphs = (0..<24).map { index in
             "Paragraph\(index): " + (0..<11).map { "段落\(index)-\($0):折り返しの日本語。" }.joined()
         }
@@ -48,7 +70,7 @@ struct MarkdownPDFExportTests {
             + paragraphs.joined(separator: "\n\n") + "\n\n7. ParentItem\n   - NestedItem\n8. NextItem\n\n```text\n" + code + "\n```\n\n"
             + "| TableHeader | Other |\n| --- | --- |\n"
             + rows.joined(separator: "\n") + "\n\n## EndMarker 末尾の日本語"
-        let data = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        let data = try await MarkdownPDFExport.render(source: source)
         let document = try #require(PDFDocument(data: data))
         #expect(document.pageCount > 1)
         let pages = try (0..<document.pageCount).map { index in
@@ -75,12 +97,12 @@ struct MarkdownPDFExportTests {
         #expect(!text.contains("never-load") && !text.contains("never-read"))
     }
 
-    @Test func paperProbeLeavesInkClearOfCaptureEdgesOnEveryPage() async throws {
+    @Test func paperLeavesInkClearOfCaptureEdgesOnEveryPage() async throws {
         // Include an italic overhang, a combining mark, and repeated lines that
         // reach the top and bottom of multiple columns.
         let paragraphs = (0..<72).map { "_j_ _f_ か\u{3099} 境界 \($0)" }.joined(separator: "\n\n")
         let source = paragraphs + "\n\n| Header | TableEdgeMarker |\n| --- | --- |\n| 左 | 右 |"
-        let data = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        let data = try await MarkdownPDFExport.render(source: source)
         let document = try #require(PDFDocument(data: data))
         try #require(document.pageCount > 1)
         for index in 0..<document.pageCount {
@@ -123,17 +145,30 @@ struct MarkdownPDFExportTests {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
-    @Test func paperProbeRejectsExcessPagesAndOverflowingElements() async {
+    @Test func paperRejectsExcessPagesAndOverflowingElements() async {
         let oversizedCell = String(repeating: "表の長い本文。", count: 300)
         let tallRow = "| Header | Other |\n| --- | --- |\n| \(oversizedCell) | label |"
         for source in [String(repeating: "Body paragraph\n\n", count: 800), "123456789. Long ordinal", tallRow] {
             await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-                try await MarkdownPDFExport.renderPaperProbe(source: source)
+                try await MarkdownPDFExport.render(source: source)
             }
         }
     }
 
-    @Test func paperProbeCancelledDuringSecondTileDoesNotPublishAndCanRetry() async throws {
+    @Test func workspaceDoesNotPublishWhenPaperExceedsThePageLimit() async throws {
+        let source = String(repeating: "Body paragraph\n\n", count: 800) + "EndMarker"
+        let session = WorkspaceSession(source: source)
+        session.requestExport(.pdf)
+        let request = try #require(session.exportRequest?.id)
+        await session.writeRequestedExport(request, to: URL(fileURLWithPath: "/synthetic/too-many-pages.pdf"), using: .init(
+            writePDF: { _, _ in Issue.record("An oversized PDF must not reach the writer.") }
+        ))
+        #expect(session.fileNotice?.contains("原稿の描画範囲が書き出しの上限を超えています") == true)
+        #expect(session.canExport && session.tabs.recoveryDrafts.isEmpty)
+        #expect(session.tabs.selectedTab?.document.source == source)
+    }
+
+    @Test func paperCancelledDuringSecondTileDoesNotPublishAndCanRetry() async throws {
         let source = (0..<55).map { "Paragraph \($0)" }.joined(separator: "\n\n")
         let session = WorkspaceSession(source: source)
         session.requestExport(.pdf)
@@ -143,7 +178,7 @@ struct MarkdownPDFExportTests {
         await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/cancelled-paper.pdf"), using: .init(
             renderPDF: { source in
                 do {
-                    return try await MarkdownPDFExport.renderPaperProbe(source: source, didRequestTile: { index in
+                    return try await MarkdownPDFExport.render(source: source, didRequestTile: { index in
                         requests.append(index)
                         if index == 1 { session.cancelExportRendering(id) }
                     })
@@ -157,12 +192,12 @@ struct MarkdownPDFExportTests {
         #expect(requests == [0, 1])
         #expect(observedCancellation)
         #expect(!session.isBusy && session.canExport && session.fileNotice == nil)
-        let retry = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        let retry = try await MarkdownPDFExport.render(source: source)
         #expect(try #require(PDFDocument(data: retry)).pageCount > 1)
     }
 
     @Test(arguments: [false, true])
-    func paperProbeStopsWaitingForAssemblyWithoutPublishing(_ expire: Bool) async throws {
+    func paperStopsWaitingForAssemblyWithoutPublishing(_ expire: Bool) async throws {
         let source = "# Assembly cutoff\n\n日本語の合成原稿"
         let session = WorkspaceSession(source: source)
         session.requestExport(.pdf)
@@ -173,7 +208,7 @@ struct MarkdownPDFExportTests {
         await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/assembly-cutoff.pdf"), using: .init(
             renderPDF: { source in
                 do {
-                    return try await MarkdownPDFExport.renderPaperProbe(source: source, assemblePaper: { tiles in
+                    return try await MarkdownPDFExport.render(source: source, assemblePaper: { tiles in
                         let result = try await MarkdownPDFPaper.assemble(tiles)
                         // Hold valid bytes until the caller has returned. Like a native
                         // operation, this wait intentionally ignores cancellation.
@@ -214,49 +249,17 @@ struct MarkdownPDFExportTests {
         } else {
             #expect(session.fileNotice == nil)
         }
-        let retry = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        let retry = try await MarkdownPDFExport.render(source: source)
         #expect(PDFDocument(data: retry)?.pageCount == 1)
     }
 
-    @Test func paperProbeReturnsOneBlankPageForAnEmptyProjection() async throws {
-        let data = try await MarkdownPDFExport.renderPaperProbe(source: "")
+    @Test func paperReturnsOneBlankPageForAnEmptyProjection() async throws {
+        let data = try await MarkdownPDFExport.render(source: "")
         let document = try #require(PDFDocument(data: data))
         #expect(document.pageCount == 1)
         let page = try #require(document.page(at: 0))
         #expect(page.bounds(for: .mediaBox) == CGRect(x: 0, y: 0, width: 595, height: 842))
         #expect(page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
-    }
-
-    @Test func refusesLongFlowRatherThanReturningACroppedPDF() async {
-        let source = String(repeating: "Body paragraph\n\n", count: 500) + "EndMarker"
-        await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try await MarkdownPDFExport.render(source: source)
-        }
-    }
-
-    @Test func refusesOrderedMarkerThatMayOverflowLeftOfThePage() async {
-        await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try await MarkdownPDFExport.render(source: "123456789. Long ordinal")
-        }
-    }
-
-    @Test func rejectsUnusableOrExcessiveLayoutBeforeCapture() throws {
-        for value in [Double.nan, .infinity, -.infinity, -1, 0] {
-            #expect(throws: MarkdownPDFExportError.renderingFailed) {
-                try MarkdownPDFExport.captureRect(width: value, height: 160)
-            }
-            #expect(throws: MarkdownPDFExportError.renderingFailed) {
-                try MarkdownPDFExport.captureRect(width: 720, height: value)
-            }
-        }
-        #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try MarkdownPDFExport.captureRect(width: 720.01, height: 160)
-        }
-        #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try MarkdownPDFExport.captureRect(width: 720, height: 11_999)
-        }
-        let maximum = try MarkdownPDFExport.captureRect(width: 720, height: 11_997.5)
-        #expect(maximum.size == CGSize(width: 720, height: 12_000))
     }
 
     @Test func refusesPDFOverTheWriterBudgetAndMissingNativePDFSignature() throws {
