@@ -403,11 +403,11 @@ struct WorkspaceMarkdownPane: View {
                 }
             }
             Toggle("編集に追随", isOn: Binding(get: { followsEdits }, set: { enabled in
-                guard session.canOfferTabBarActions, !session.hasNativeMarkedText else { return }
+                guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
                 state = WorkspaceMarkdownPaneState()
                 followsEdits = enabled
             }))
-            .disabled(!session.canOfferTabBarActions)
+            .disabled(!canOfferAction)
             .help("入力が確定し、編集が落ち着いてからプレビューを更新する")
             Button("読書表示で開く…") {
                 if let revision { session.requestMarkdownPreview(fromPane: revision) }
@@ -537,7 +537,7 @@ private struct WorkspaceLiveMarkdownPane: View {
     @State private var output: WorkspaceLiveMarkdownPreview?
 
     var body: some View {
-        let mayRender = session.canOfferTabBarActions
+        let mayRender = session.canOfferMarkdownPaneAction(for: revision)
         VStack(alignment: .leading, spacing: 8) {
             if let output, session.markdownPreviewRevision == revision {
                 Text(verbatim: output.title).font(.callout).lineLimit(1)

@@ -145,6 +145,44 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test func aHiddenPreviewLayoutRejectsPaneActionsWithoutDisablingTheMenu() async throws {
+        try await withOriginal { url, baseline, session, documentID in
+            session.workspacePreviewLayoutChanged(width: 800)
+            let offered = try #require(session.markdownPreviewRevision)
+            try #require(session.canOfferPaneOriginalComparison(for: offered))
+            let drafts = session.tabs.recoveryDrafts
+
+            session.workspacePreviewLayoutChanged(width: 799)
+            try #require(session.showsSidePane(.preview) && !session.isZenMode)
+            #expect(!session.canOfferMarkdownPaneAction(for: offered))
+            #expect(session.captureManualMarkdownPanePreview(for: offered) == nil)
+            #expect(session.captureLiveMarkdownPreview(for: offered) == nil)
+            session.requestMarkdownPreview(fromPane: offered)
+            #expect(session.markdownPreview == nil)
+            session.requestOriginalComparison(fromPane: offered)
+            #expect(session.comparisonRequestID == nil && !session.isBusy)
+            #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+
+            session.requestMarkdownPreview()
+            let reader = try #require(session.markdownPreview)
+            session.dismissMarkdownPreview(reader.id)
+            session.requestOriginalComparison()
+            let sheet = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(sheet) { _ in baseline }
+            try #require(session.comparisonReport?.id == sheet)
+            session.dismissOriginalComparison(sheet)
+
+            // A fresh action can start after the view reports that the pane fits again.
+            session.workspacePreviewLayoutChanged(width: 800)
+            session.requestOriginalComparison(fromPane: offered)
+            let reopened = try #require(session.comparisonRequestID)
+            #expect(session.workspacePreviewLayoutChanged(width: nil) == reopened)
+            session.requestOriginalComparison(fromPane: offered)
+            #expect(session.comparisonRequestID == nil && !session.isBusy)
+        }
+    }
+
     @Test func narrowingDiscardsOnlyTheComparisonThatNeedsTheRightPane() async throws {
         try await withOriginal { _, baseline, session, _ in
             let offered = try #require(session.markdownPreviewRevision)
@@ -853,6 +891,7 @@ struct WorkspaceOriginalComparisonTests {
         session.tabs.openReadOnly(baseline)
         session.makeEditableCopy()
         let id = try #require(session.tabs.selectedID)
+        session.workspacePreviewLayoutChanged(width: 900)
         try await body(url, baseline, session, id)
     }
 }

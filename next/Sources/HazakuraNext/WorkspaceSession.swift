@@ -339,6 +339,8 @@ final class WorkspaceSession {
     private(set) var isZenMode = false
     private var hiddenSidePanes: Set<SidePane>
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
+    // The last effective visibility reported by the workspace, not a saved preference.
+    private var workspacePreviewIsVisible = false
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
     private var sourceReveal: SourceReveal?
@@ -752,7 +754,7 @@ final class WorkspaceSession {
 
     // Shared observable conditions for controls or tasks tied to a particular right-pane revision.
     func canOfferMarkdownPaneAction(for revision: MarkdownPreviewRevision) -> Bool {
-        canOfferTabBarActions && !isZenMode && showsSidePane(.preview) &&
+        workspacePreviewIsVisible && canOfferTabBarActions && !isZenMode && showsSidePane(.preview) &&
             paneComparisonReport == nil && markdownPreviewRevision == revision
     }
 
@@ -990,9 +992,10 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func workspacePreviewLayoutChanged(width: CGFloat) -> UUID? {
-        guard workspacePaneLayout(width: width).previewWidth == nil else { return nil }
-        return invalidatePaneComparison()
+    func workspacePreviewLayoutChanged(width: CGFloat?) -> UUID? {
+        let visible = width.map { workspacePaneLayout(width: $0).previewWidth != nil } ?? false
+        if workspacePreviewIsVisible != visible { workspacePreviewIsVisible = visible }
+        return visible ? nil : invalidatePaneComparison()
     }
 
     @discardableResult

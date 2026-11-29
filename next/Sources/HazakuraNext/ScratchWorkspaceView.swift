@@ -143,8 +143,8 @@ struct ScratchWorkspaceView: View {
                         }
                     }
                 }
-                .onChange(of: layout.previewWidth != nil) { _, visible in
-                    if !visible, let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
+                .onChange(of: layout.previewWidth != nil, initial: true) {
+                    if let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
                        let presentation = activeOpenPanel, presentation.comparisonID == id {
                         presentation.panel.cancel(nil)
                     }
@@ -216,7 +216,7 @@ struct ScratchWorkspaceView: View {
             session.clearFolderCatalog()
             if let id = session.comparisonRequestID { session.cancelOriginalComparison(id) }
             if let id = session.comparisonReport?.id { session.dismissOriginalComparison(id) }
-            if let id = session.paneComparisonReport?.id { session.dismissPaneComparison(id) }
+            session.workspacePreviewLayoutChanged(width: nil)
             if let id = session.markdownPreview?.id { session.dismissMarkdownPreview(id) }
             session.cancelSourceNavigation()
             if let id = session.bookPreviewRequest?.id { session.dismissBookPreview(id) }

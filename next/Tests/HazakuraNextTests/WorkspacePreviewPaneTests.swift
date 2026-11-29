@@ -151,8 +151,22 @@ struct WorkspacePreviewPaneTests {
         #expect(session.showsSidePane(.preview))
     }
 
+    @Test func paneActionsWaitForTheFirstLayoutReport() throws {
+        let session = WorkspaceSession(source: "# 確定済み")
+        let revision = try #require(session.markdownPreviewRevision)
+
+        #expect(session.canOfferMarkdownPaneAction(for: revision) == false)
+        #expect(session.captureManualMarkdownPanePreview(for: revision) == nil)
+        session.requestMarkdownPreview(fromPane: revision)
+        #expect(session.markdownPreview == nil)
+
+        session.workspacePreviewLayoutChanged(width: 900)
+        session.requestMarkdownPreview(fromPane: revision)
+        #expect(session.markdownPreview?.source == "# 確定済み")
+    }
+
     @Test func paneOpensTheExistingReaderWithTheCommittedRevisionAndReadingPosition() throws {
-        let session = WorkspaceSession(source: "初稿")
+        let session = sessionWithVisiblePreview(source: "初稿")
         let document = try #require(session.tabs.selectedID)
         let source = "# か\u{3099}\r\n\r\n本文"
         session.applyCommittedSource(source, to: document)
@@ -182,7 +196,7 @@ struct WorkspacePreviewPaneTests {
 
     @Test(arguments: PaneReaderChange.allCases)
     func paneReaderRejectsAnOutdatedAction(_ change: PaneReaderChange) throws {
-        let session = WorkspaceSession(source: "初稿")
+        let session = sessionWithVisiblePreview(source: "初稿")
         let expected = try #require(session.markdownPreviewRevision)
         switch change {
         case .revision: session.applyCommittedSource("次の版", to: expected.documentID)
@@ -197,7 +211,7 @@ struct WorkspacePreviewPaneTests {
 
     @Test(arguments: [false, true])
     func manualRefreshDoesNotCaptureWhenItsPaneWasClosed(_ focused: Bool) throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let offered = try #require(session.markdownPreviewRevision)
         var preview = WorkspaceMarkdownPaneState()
         if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
@@ -209,7 +223,7 @@ struct WorkspacePreviewPaneTests {
 
     @Test(arguments: [false, true])
     func manualRefreshDoesNotRetargetAnOldAction(_ edit: Bool) throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let offered = try #require(session.markdownPreviewRevision)
         var preview = WorkspaceMarkdownPaneState()
         if edit { session.applyCommittedSource("# 次の版", to: offered.documentID) }
@@ -230,7 +244,7 @@ struct WorkspacePreviewPaneTests {
     }
 
     @Test func paneCoalescesRepeatedRefreshAndReleasesAnOutdatedSnapshot() throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let offered = try #require(session.markdownPreviewRevision)
         var preview = WorkspaceMarkdownPaneState()
         #expect(preview.outdatedSnapshotID(in: session) == nil)
@@ -255,7 +269,7 @@ struct WorkspacePreviewPaneTests {
     }
 
     @Test func livePreviewSkipsOldRevisionsBeforeRenderingAndUsesTheLatestCommittedSource() async throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let document = try #require(session.tabs.selectedID)
         let first = try #require(session.markdownPreviewRevision)
         let skipped = await WorkspaceLiveMarkdownPreview.load(for: first, in: session, wait: {
@@ -279,7 +293,7 @@ struct WorkspacePreviewPaneTests {
 
     @Test(arguments: [true, false])
     func livePreviewDropsAResultAfterPaneHidingOrTabChange(hide: Bool) async throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let first = try #require(session.markdownPreviewRevision)
         let output = await WorkspaceLiveMarkdownPreview.load(for: first, in: session, wait: {}, render: { _ in
             if hide { session.toggleSidePane(.preview) } else { session.newTab() }
@@ -288,8 +302,24 @@ struct WorkspacePreviewPaneTests {
         #expect(output == nil)
     }
 
+    @Test(arguments: [false, true])
+    func livePreviewRechecksLayoutAfterWaitingAndRendering(_ duringRender: Bool) async throws {
+        let session = sessionWithVisiblePreview(source: "# 確定済み")
+        let offered = try #require(session.markdownPreviewRevision)
+        let output = await WorkspaceLiveMarkdownPreview.load(for: offered, in: session, wait: {
+            if !duringRender { session.workspacePreviewLayoutChanged(width: 799) }
+        }, render: { source in
+            #expect(duringRender, "A pane hidden during the wait must not reach the renderer.")
+            #expect(source == "# 確定済み")
+            session.workspacePreviewLayoutChanged(width: 799)
+            return .rendered([])
+        })
+        #expect(output == nil)
+        #expect(session.markdownPreviewRevision == offered)
+    }
+
     @Test func livePreviewCancellationBeforeRenderingLeavesNothingToShow() async throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let revision = try #require(session.markdownPreviewRevision)
         let output = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {
             throw CancellationError()
@@ -301,7 +331,7 @@ struct WorkspacePreviewPaneTests {
     }
 
     @Test func livePreviewDropsAResultFromARendererThatReturnsAfterTaskCancellation() async throws {
-        let session = WorkspaceSession(source: "# 初版")
+        let session = sessionWithVisiblePreview(source: "# 初版")
         let revision = try #require(session.markdownPreviewRevision)
         let task = Task { @MainActor in
             await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {}, render: { _ in
@@ -339,7 +369,7 @@ struct WorkspacePreviewPaneTests {
 
     @Test(arguments: [true, false])
     func livePreviewChecksUnannouncedNativeCompositionBeforeAndAfterRendering(beforeRender: Bool) async throws {
-        let session = WorkspaceSession(source: "# 確定済み")
+        let session = sessionWithVisiblePreview(source: "# 確定済み")
         let (window, editor) = try attachNativeEditor(to: session)
         defer { window.close() }
         let revision = try #require(session.markdownPreviewRevision)
@@ -357,7 +387,7 @@ struct WorkspacePreviewPaneTests {
     }
 
     @Test func paneCaptureRefusesUnannouncedNativeComposition() throws {
-        let session = WorkspaceSession(source: "原稿")
+        let session = sessionWithVisiblePreview(source: "原稿")
         let (window, editor) = try attachNativeEditor(to: session)
         defer { window.close() }
         markText(in: editor)
@@ -379,6 +409,12 @@ struct WorkspacePreviewPaneTests {
         manualPreview.refresh(for: revision, in: session)
         #expect(manualPreview.currentSnapshot(in: session)?.source == "原稿")
         #expect(session.canToggleSidePane)
+    }
+
+    private func sessionWithVisiblePreview(source: String) -> WorkspaceSession {
+        let session = WorkspaceSession(source: source)
+        session.workspacePreviewLayoutChanged(width: 900)
+        return session
     }
 
     private func attachNativeEditor(to session: WorkspaceSession) throws -> (NSWindow, NSTextView) {
