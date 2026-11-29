@@ -87,6 +87,31 @@ struct AssistCoreAIManagedPayloadTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func rejectsVersionChangeWithoutChangingAssetNames(replaceFile: Bool) async throws {
+        try await withAssetSet { root, files in
+            let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
+            let body = root.appending(path: "tables/body.bin")
+            let accepted = try inventory.verifyingUnchanged(in: root) { observed in
+                let hash = try SelectedFileBytes.hashLocalFile(from: body, byteLimit: 1)
+                try #require(observed["/tables/body.bin"] == hash.version)
+                if replaceFile {
+                    // The replacement has the same bytes, but it is not the same file.
+                    try Data([42]).write(to: body, options: .atomic)
+                } else {
+                    // No entry changes; only the version of the nested file changes.
+                    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                                          ofItemAtPath: body.path)
+                }
+                return true
+            }
+            #expect(!accepted)
+            // Both the names and the expected contents still match in a fresh verification.
+            let fresh = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(fresh)
+        }
+    }
+
     @Test func assetSetRejectsMissingPinnedFile() async throws {
         try await withAssetSet { root, files in
             try FileManager.default.removeItem(at: root.appending(path: "tables/body.bin"))

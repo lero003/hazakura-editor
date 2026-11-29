@@ -24,8 +24,10 @@ package enum SelectedFileBytes {
         }
     }
 
-    /// Returns a digest and the measured length, never the file's contents.
-    static func hashLocalFile(from url: URL, byteLimit: Int) throws -> (byteCount: Int, digest: SHA256.Digest) {
+    /// Returns a digest, measured length, and observed version, never the file's contents.
+    static func hashLocalFile(from url: URL, byteLimit: Int) throws -> (
+        byteCount: Int, digest: SHA256.Digest, version: SelectedTextFile.Version
+    ) {
         try withSelectedDescriptor(from: url) { fd, before, revalidate in
             try requireLocalVolume(fd)
             let (hasher, byteCount, version) = try consumePinned(
@@ -35,7 +37,7 @@ package enum SelectedFileBytes {
             }
             let digest = hasher.finalize()
             try revalidate(version)
-            return (byteCount, digest)
+            return (byteCount, digest, version)
         }
     }
 

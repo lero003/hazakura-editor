@@ -73,10 +73,8 @@ package enum AssistCoreAIManagedPayload {
         try validateRoot(root)
         guard !files.isEmpty else { return false }
         let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
-        return try AssistCoreAIAssetInventory.withoutMaterialization {
-            guard try inventory.matches(root) else { return false }
-            guard try verifyFiles(files, in: root) else { return false }
-            return try inventory.matches(root)
+        return try inventory.verifyingUnchanged(in: root) { versions in
+            try verifyFiles(files, in: root, expectedVersions: versions)
         }
     }
 
@@ -99,7 +97,9 @@ package enum AssistCoreAIManagedPayload {
         }
     }
 
-    private static func verifyFiles(_ files: [FilePin], in root: URL) throws -> Bool {
+    private static func verifyFiles(
+        _ files: [FilePin], in root: URL, expectedVersions: AssistCoreAIAssetInventory.Versions? = nil
+    ) throws -> Bool {
         guard !files.isEmpty else { return false }
         for file in files {
             let url = try file.pathComponents().reduce(root) {
@@ -107,7 +107,8 @@ package enum AssistCoreAIManagedPayload {
             }
             let result = try SelectedFileBytes.hashLocalFile(from: url, byteLimit: file.byteCount)
             try Task.checkCancellation()
-            guard file.matches(byteCount: result.byteCount, digest: result.digest) else { return false }
+            guard expectedVersions == nil || expectedVersions?["/" + file.path] == result.version,
+                  file.matches(byteCount: result.byteCount, digest: result.digest) else { return false }
         }
         return true
     }
