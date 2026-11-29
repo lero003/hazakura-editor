@@ -22,8 +22,52 @@ struct SelectedFolderCatalogTests {
             let first = try await SelectedFolderCatalog.read(from: selected)
             let second = try await SelectedFolderCatalog.read(from: selected)
             #expect(first.folderName == "原稿")
-            #expect(first.names == ["A.MD", "a.txt", "z.TxT", "原稿.MarkDown"])
+            #expect(first.names == ["A.MD", "a.txt", "fake.md.exe", "no-extension", "other.rtf", "z.TxT", "原稿.MarkDown"])
             #expect(first.names == second.names)
+        }
+    }
+
+    @Test func listsGenericFileNamesButChecksContentsOnlyWhenChosen() async throws {
+        try await withFixture { folder in
+            let text = ["Makefile", "app.swift", "config.json", "events.log", "rows.csv", "text.unknown"]
+            let bytes = Data("value=桜\r\nnext\n".utf8)
+            for name in text { try bytes.write(to: folder.appending(path: name)) }
+            let rejected: [(String, Data, SelectedTextFile.ReadError)] = [
+                ("binary.md", Data([0x41, 0x00, 0x42]), .nonTextControls),
+                ("encoding.unknown", Data([0xFF, 0x41]), .invalidUTF8),
+                ("looks-like-text", Data("%PDF-1.7\n".utf8), .unsupportedFileFormat),
+            ]
+            for (name, payload, _) in rejected { try payload.write(to: folder.appending(path: name)) }
+
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            #expect(Set(catalog.names) == Set(text + rejected.map(\.0)))
+            for name in text {
+                let opened = try await catalog.readEntry(Data(name.utf8), from: folder)
+                #expect(opened.originalBytes == bytes)
+                #expect(opened.name == name)
+            }
+            for (name, _, error) in rejected {
+                await #expect(throws: error) { try await catalog.readEntry(Data(name.utf8), from: folder) }
+            }
+        }
+    }
+
+    @Test func expandingTheListDoesNotExpandTheExistingRenameOperation() async throws {
+        try await withFixture { folder in
+            let bytes = Data("value=1\n".utf8)
+            let source = folder.appending(path: "config.json")
+            try bytes.write(to: source)
+            let catalog = try await SelectedFolderCatalog.read(from: folder, includingSubfolders: true)
+            let entry = try #require(catalog.entries.first)
+            #expect(entry.name == "config.json")
+            await #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                try await catalog.preflightRename(entry.id, to: "changed.json", in: folder)
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                try await catalog.renameEntry(entry.id, to: "changed.json", in: folder)
+            }
+            #expect(try Data(contentsOf: source) == bytes)
+            #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["config.json"])
         }
     }
 
@@ -723,8 +767,14 @@ struct SelectedFolderCatalogTests {
             #expect(empty.names.isEmpty)
             try Data().write(to: folder.appending(path: "visible.md"))
             for number in 1..<512 {
-                let name = number.isMultiple(of: 2) ? ".hidden-\(number).txt" : "other-\(number).bin"
-                try Data().write(to: folder.appending(path: name))
+                if number.isMultiple(of: 2) {
+                    try Data().write(to: folder.appending(path: ".hidden-\(number).txt"))
+                } else {
+                    try FileManager.default.createDirectory(
+                        at: folder.appending(path: "child-\(number)", directoryHint: .isDirectory),
+                        withIntermediateDirectories: false
+                    )
+                }
             }
             let atLimit = try await SelectedFolderCatalog.read(from: folder)
             #expect(atLimit.names == ["visible.md"])

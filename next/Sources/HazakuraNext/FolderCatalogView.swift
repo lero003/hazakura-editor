@@ -13,16 +13,16 @@ struct FolderCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(language.title("フォルダの原稿一覧", "Manuscripts in Folder", "ふぉるだのげんこういちらん"))
+            Text(language.title("フォルダのファイル一覧", "Files in Folder", "ふぉるだのふぁいるいちらん"))
                 .font(.title2)
                 .accessibilityAddTraits(.isHeader)
             Text(verbatim: language.folderLabel(for: catalog.folderName))
                 .font(.headline)
                 .lineLimit(2)
             Text(language.title(
-                "一覧は自動更新されません。原稿を1件選び、続けて同じフォルダを選び直すと、読み取り専用で開けます。",
-                "This list doesn’t update automatically. Choose a manuscript, then select the same folder again to open it read-only.",
-                "いちらんはじどうでこうしんしません。げんこうを1けんえらび、おなじふぉるだをえらびなおすと、よみとりせんようでひらけます。"
+                "一覧は自動更新されません。1件選び、同じフォルダを選び直してください。対応するテキストだけを読み取り専用で開きます。",
+                "This list doesn’t update automatically. Choose a file, then select the same folder again. Only supported text opens read-only.",
+                "いちらんはじどうでこうしんしません。1けんえらび、おなじふぉるだをえらびなおしてください。よめるてきすとだけをよみとりせんようでひらきます。"
             ))
             .foregroundStyle(.secondary)
             Group {
@@ -31,9 +31,9 @@ struct FolderCatalogView: View {
                         language.title("候補がありません", "No Eligible Files", "こうほがありません"),
                         systemImage: "doc.text",
                         description: Text(language.title(
-                            "直下の .md、.markdown、.txt が対象です。",
-                            "Only .md, .markdown, and .txt files directly in this folder are listed.",
-                            "ふぉるだのすぐしたにある .md、.markdown、.txt がたいしょうです。"
+                            "隠し項目やリンクを除き、直下に表示できるファイルがありません。",
+                            "No files directly in this folder can be listed. Hidden items and symbolic links are excluded.",
+                            "かくしこうもくやりんくをのぞき、すぐしたにひょうじできるふぁいるがありません。"
                         ))
                     )
                 } else {
@@ -59,7 +59,7 @@ struct FolderCatalogView: View {
                 Spacer()
                 Button(language.title("閉じる", "Close", "とじる")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(language.title("この原稿を選ぶ", "Choose This Manuscript", "このげんこうをえらぶ")) {
+                Button(language.title("このファイルを選ぶ", "Choose This File", "このふぁいるをえらぶ")) {
                     if let selectedID { choose(selectedID) }
                 }
                 .disabled(!canChoose || selectedID == nil)

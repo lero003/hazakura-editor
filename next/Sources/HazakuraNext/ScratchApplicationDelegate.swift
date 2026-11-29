@@ -236,7 +236,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("UTF-8／BOM付きUTF-16で読み直す…", "Reopen as UTF-8 or UTF-16 with BOM…", "UTF-8／BOMつきUTF-16でよみなおす…"), #selector(reopenUnicode(_:)), "", to: reopenEncodings)
         addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
         addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
-        addCommand(language.title("フォルダの原稿一覧…", "List Manuscripts in Folder…", "ふぉるだのげんこういちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
+        addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {

@@ -104,7 +104,7 @@ public struct SelectedFolderCatalog: Sendable {
 
     package static func isValidNewMarkdownName(_ name: String) -> Bool {
         // For user-entered names, the dot must begin the visible suffix, not be part
-        // of the preceding grapheme. Directory enumeration compares raw extensions.
+        // of the preceding grapheme. Directory enumeration does not filter by suffix.
         isValidNewLeaf(name) && name.lowercased().hasSuffix(".md")
     }
 
@@ -250,9 +250,11 @@ public struct SelectedFolderCatalog: Sendable {
         _ body: (Int32, UnsafeMutablePointer<DIR>, UnsafePointer<CChar>, UnsafePointer<CChar>, stat, RealVolume) throws -> Result
     ) throws -> Result {
         try Task.checkCancellation()
-        guard let entry = entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
-        guard Self.isValidNewLeaf(proposedName),
+        // Listing a filename does not widen the existing metadata-only rename scope.
+        guard let entry = entries.first(where: { $0.id == id }),
               let originalExtension = Self.asciiExtension(of: entry.id),
+              ["md", "markdown", "txt"].contains(originalExtension) else { throw ScanError.entryNotListed }
+        guard Self.isValidNewLeaf(proposedName),
               Self.asciiExtension(of: proposedName.utf8) == originalExtension else {
             throw RenamePreflightError.invalidName
         }
@@ -543,9 +545,7 @@ public struct SelectedFolderCatalog: Sendable {
         var subfolders: [Subfolder] = []
         let volume = includingSubfolders ? realVolume(of: fd) : nil
         _ = try visitDirectory(stream) { bytes, namePointer in
-            let isTextName = hasTextExtension(bytes)
             guard bytes.first != UInt8(ascii: "."), !bytes.contains(0), !bytes.contains(UInt8(ascii: "/")),
-                  includingSubfolders || isTextName,
                   let name = String(validating: bytes, as: UTF8.self), isSafeDisplayName(name) else { return false }
 
             var info = stat()
@@ -555,7 +555,7 @@ public struct SelectedFolderCatalog: Sendable {
             }
             guard info.st_flags & UInt32(UF_HIDDEN) == 0 else { return false }
             switch info.st_mode & S_IFMT {
-            case S_IFREG where isTextName:
+            case S_IFREG:
                 entries.append(Entry(id: Data(bytes), name: name, version: ObservedVersion(info)))
             case S_IFDIR where info.st_flags & UInt32(SF_DATALESS) == 0:
                 if let volume, realVolume(at: namePointer, relativeTo: fd) == volume {
@@ -668,13 +668,6 @@ public struct SelectedFolderCatalog: Sendable {
         let suffix = bytes[bytes.index(after: dot)...]
         guard suffix.allSatisfy({ $0 < 128 }) else { return nil }
         return String(decoding: suffix, as: UTF8.self).lowercased()
-    }
-
-    private static func hasTextExtension(_ bytes: UnsafeRawBufferPointer.SubSequence) -> Bool {
-        switch asciiExtension(of: bytes) {
-        case "md", "markdown", "txt": return true
-        default: return false
-        }
     }
 
     fileprivate struct ObservedVersion: Equatable, Sendable {

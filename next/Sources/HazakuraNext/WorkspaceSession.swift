@@ -1548,9 +1548,9 @@ final class WorkspaceSession {
             let reason: String
             if error is SelectedFolderCatalog.ScanError {
                 reason = language.title(
-                    "同じフォルダと原稿を確認できませんでした。フォルダの原稿一覧を取り直してください。",
-                    "Could not verify the same folder and manuscript. List the folder’s manuscripts again.",
-                    "おなじふぉるだとげんこうをかくにんできませんでした。ふぉるだのげんこういちらんをとりなおしてください。"
+                    "同じフォルダとファイルを確認できませんでした。フォルダのファイル一覧を取り直してください。",
+                    "Could not verify the same folder and file. List the folder’s files again.",
+                    "おなじふぉるだとふぁいるをかくにんできませんでした。ふぉるだのふぁいるいちらんをとりなおしてください。"
                 )
             } else {
                 reason = Self.readFailure(error, language: language)

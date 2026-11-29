@@ -778,11 +778,11 @@ struct ScratchWorkspaceView: View {
         panel.title = language.title("一覧を取得したフォルダを選び直す", "Choose the Folder You Listed Again",
                                     "いちらんをとったふぉるだをえらびなおす")
         panel.message = language.title(
-            "選んだ「\(name)」だけを読み取り専用で開きます。先ほどと同じフォルダを選んでください。",
-            "Only the selected manuscript, “\(name)”, will open read-only. Choose the same folder as before.",
-            "えらんだ「\(name)」だけをよみとりせんようでひらきます。さきほどとおなじふぉるだをえらんでください。"
+            "「\(name)」の内容を確認し、対応するテキストなら読み取り専用で開きます。先ほどと同じフォルダを選んでください。",
+            "Choose the same folder to check “\(name)” and open it read-only if it is supported text.",
+            "「\(name)」のないようをたしかめ、よめるてきすとならよみとりせんようでひらきます。さきほどとおなじふぉるだをえらんでください。"
         )
-        panel.prompt = language.title("原稿を開く", "Open Manuscript", "げんこうをひらく")
+        panel.prompt = language.title("ファイルを開く", "Open File", "ふぁいるをひらく")
         return try await withChosenOpenURL(panel, folderEntryID: opening.id, isCurrent: {
             session.canReadFolderEntry(opening.id) && session.window?.isVisible == true
         }) { folder in

@@ -159,9 +159,9 @@ struct WorkspaceOpenDocumentsPane: View {
                 Label(language.title("フォルダを選ぶ…", "Choose Folder…", "ふぉるだをえらぶ…"), systemImage: "folder")
             }
             .help(language.title(
-                "選んだフォルダの直下にある原稿の名前を表示する",
-                "List the names of manuscripts directly in the selected folder.",
-                "えらんだふぉるだのすぐしたにあるげんこうのなまえをひょうじします。"
+                "選んだフォルダの直下の項目名を表示する。ファイルの内容は開くときに確認します。",
+                "List items directly in the selected folder. File contents are checked when you open a file.",
+                "えらんだふぉるだのすぐしたにあるなまえをひょうじします。ふぁいるのないようは、ひらくときにたしかめます。"
             ))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -309,9 +309,9 @@ struct WorkspaceOpenDocumentsPane: View {
         .buttonStyle(.plain)
         .help(entry.name)
         .accessibilityHint(Text(language.title(
-            "読み取り専用で開くには、続けて同じフォルダを選び直します。",
-            "Choose the same folder again to open this manuscript read-only.",
-            "よみとりせんようでひらくには、つづけておなじふぉるだをえらびなおします。"
+            "同じフォルダを選び直してください。対応するテキストだけを読み取り専用で開きます。",
+            "Choose the same folder again. Only supported text opens read-only.",
+            "おなじふぉるだをえらびなおしてください。よめるてきすとだけをよみとりせんようでひらきます。"
         )))
         .disabled(!session.tabs.canCreateTab)
     }
