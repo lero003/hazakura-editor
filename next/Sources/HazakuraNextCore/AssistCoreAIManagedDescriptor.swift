@@ -22,14 +22,18 @@ package enum AssistCoreAIManagedDescriptor {
             throw SelectedTextFile.ReadError.invalidLocation
         }
         let descriptor = root.appending(path: "hazakura-model.json", directoryHint: .notDirectory)
-        let bytes = try SelectedFileBytes.readLocalFile(from: descriptor, byteLimit: byteCount)
-        let matches = matchesPinnedBytes(bytes)
+        let result = try SelectedFileBytes.hashLocalFile(from: descriptor, byteLimit: byteCount)
+        let matches = result.byteCount == byteCount && matchesPinnedDigest(result.digest)
         try Task.checkCancellation()
         return matches
     }
 
     package static func matchesPinnedBytes(_ bytes: Data) -> Bool {
         guard bytes.count == byteCount else { return false }
-        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() == sha256
+        return matchesPinnedDigest(SHA256.hash(data: bytes))
+    }
+
+    private static func matchesPinnedDigest(_ digest: SHA256.Digest) -> Bool {
+        digest.map { String(format: "%02x", $0) }.joined() == sha256
     }
 }

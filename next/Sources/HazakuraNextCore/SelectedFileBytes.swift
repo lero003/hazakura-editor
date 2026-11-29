@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -16,14 +17,33 @@ package enum SelectedFileBytes {
 
     static func readLocalFile(from url: URL, byteLimit: Int) throws -> Data {
         try withSelectedDescriptor(from: url) { fd, before, revalidate in
-            // A file URL with an empty host can still select a mounted network volume.
-            var volume = statfs()
-            guard fstatfs(fd, &volume) == 0 else { throw ReadError.accessDenied }
-            guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ReadError.invalidLocation }
+            try requireLocalVolume(fd)
             let (bytes, version) = try readPinned(fd, before: before, byteLimit: byteLimit)
             try revalidate(version)
             return bytes
         }
+    }
+
+    /// Returns a digest and the measured length, never the file's contents.
+    static func hashLocalFile(from url: URL, byteLimit: Int) throws -> (byteCount: Int, digest: SHA256.Digest) {
+        try withSelectedDescriptor(from: url) { fd, before, revalidate in
+            try requireLocalVolume(fd)
+            let (hasher, byteCount, version) = try consumePinned(
+                fd, before: before, byteLimit: byteLimit, initial: { SHA256() }
+            ) { hasher, chunk in
+                hasher.update(bufferPointer: chunk)
+            }
+            let digest = hasher.finalize()
+            try revalidate(version)
+            return (byteCount, digest)
+        }
+    }
+
+    private static func requireLocalVolume(_ fd: Int32) throws {
+        // A file URL with an empty host can still select a mounted network volume.
+        var volume = statfs()
+        guard fstatfs(fd, &volume) == 0 else { throw ReadError.accessDenied }
+        guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ReadError.invalidLocation }
     }
 
     static func withSelectedDescriptor<Result>(
@@ -69,34 +89,52 @@ package enum SelectedFileBytes {
 
     /// The caller owns the file descriptor and revalidates the selection before delivery.
     static func readPinned(_ fd: Int32, before: stat, byteLimit: Int) throws -> (Data, SelectedTextFile.Version) {
+        let (bytes, _, version) = try consumePinned(fd, before: before, byteLimit: byteLimit, initial: {
+            var bytes = Data()
+            bytes.reserveCapacity(Int(before.st_size))
+            return bytes
+        }) { bytes, chunk in
+            bytes.append(chunk.assumingMemoryBound(to: UInt8.self))
+        }
+        return (bytes, version)
+    }
+
+    /// Reuses one buffer. A chunk is valid only for the duration of its callback.
+    private static func consumePinned<Output>(
+        _ fd: Int32, before: stat, byteLimit: Int, initial: () -> Output,
+        consume: (inout Output, UnsafeRawBufferPointer) -> Void
+    ) throws -> (Output, Int, Version) {
+        try Task.checkCancellation()
         guard before.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
         try requireDownloaded(before)
         guard before.st_size >= 0, before.st_size <= byteLimit else { throw ReadError.tooLarge }
 
-        var bytes = Data()
-        bytes.reserveCapacity(Int(before.st_size))
+        var output = initial()
+        var byteCount = 0
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
         while true {
             try Task.checkCancellation()
-            let maximum = min(buffer.count, byteLimit - bytes.count + 1)
+            let remaining = byteLimit - byteCount
+            let maximum = remaining < buffer.count ? remaining + 1 : buffer.count
             let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, maximum) }
             if count == 0 { break }
             if count < 0 {
                 if errno == EINTR { continue }
                 throw ReadError.accessDenied
             }
-            bytes.append(contentsOf: buffer.prefix(count))
-            guard bytes.count <= byteLimit else { throw ReadError.tooLarge }
+            guard count <= remaining else { throw ReadError.tooLarge }
+            buffer.withUnsafeBytes { consume(&output, UnsafeRawBufferPointer(rebasing: $0.prefix(count))) }
+            byteCount += count
         }
 
         try Task.checkCancellation()
         var after = stat()
         guard fstat(fd, &after) == 0 else { throw ReadError.accessDenied }
         let version = Version(before)
-        guard after.st_mode & S_IFMT == S_IFREG, bytes.count == after.st_size,
+        guard after.st_mode & S_IFMT == S_IFREG, byteCount == after.st_size,
               Version(after) == version else { throw ReadError.changedWhileReading }
         try Task.checkCancellation()
-        return (bytes, version)
+        return (output, byteCount, version)
     }
 
     private static func requireDownloaded(_ info: stat) throws {
