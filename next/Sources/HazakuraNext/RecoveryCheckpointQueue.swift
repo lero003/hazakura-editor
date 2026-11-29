@@ -119,7 +119,42 @@ final class RecoveryCheckpointQueue {
         }
     }
 
-    private func withPausedCheckpoints(_ backend: Backend, perform cleanup: () async throws -> Void) async throws {
+    /// A save must wait for this exact snapshot, not for a best-effort drain of the edit backlog.
+    /// Ask the store even if the revision was acknowledged: the store compares the bytes too.
+    /// This reserves only the store when called. The workspace must reserve the save synchronously
+    /// before starting its task, then check its state again just before calling the original writer.
+    func checkpointBeforeOriginalSave(_ draft: RecoveryDraft, revalidate: () throws -> Void) async throws {
+        guard let backend else { throw QueueError.storeUnavailable }
+        try await withPausedCheckpoints(backend) {
+            try revalidate()
+            try requireCurrentCheckpoint(draft)
+            // Leave even repeat enqueues in the backlog until this write succeeds. On failure,
+            // the save caller gets the error and the ordinary worker still owns those enqueues.
+            try await backend.checkpoint(draft)
+            // Account for a committed checkpoint even if the save no longer has permission to proceed.
+            acknowledge(draft)
+            pending.removeAll { $0.id == draft.id && ($0.revision < draft.revision || $0 == draft) }
+            if pending.isEmpty { failure = nil }
+            try Task.checkCancellation()
+            try revalidate()
+            try requireCurrentCheckpoint(draft)
+        }
+    }
+
+    private func requireCurrentCheckpoint(_ draft: RecoveryDraft) throws {
+        guard (checkpointedRevisions[draft.id] ?? 0) <= draft.revision,
+              !pending.contains(where: { $0.id == draft.id && $0.revision >= draft.revision && $0 != draft }) else {
+            throw QueueError.newerQueuedDraft
+        }
+    }
+
+    private func acknowledge(_ draft: RecoveryDraft) {
+        if checkpointedRevisions[draft.id] != draft.revision {
+            checkpointedRevisions[draft.id] = draft.revision
+        }
+    }
+
+    private func withPausedCheckpoints(_ backend: Backend, perform operation: () async throws -> Void) async throws {
         guard !isCleaningUp else { throw QueueError.cleanupInProgress }
         try Task.checkCancellation()
         // Reserve before suspension. Edits can still queue without starting another write.
@@ -130,7 +165,7 @@ final class RecoveryCheckpointQueue {
         }
         await worker?.value
         try Task.checkCancellation()
-        try await cleanup()
+        try await operation()
     }
 
     /// The live-tab owner assigns a single byte snapshot to each (ID, revision) pair.
@@ -183,9 +218,7 @@ final class RecoveryCheckpointQueue {
             defer { inFlight = nil }
             do {
                 try await backend.checkpoint(draft)
-                if checkpointedRevisions[draft.id] != draft.revision {
-                    checkpointedRevisions[draft.id] = draft.revision
-                }
+                acknowledge(draft)
             } catch {
                 failedRevisions[draft.id] = draft.revision
                 // Let a newer pending snapshot win. Otherwise, retain the failed one.

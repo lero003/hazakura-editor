@@ -325,6 +325,131 @@ struct RecoveryCheckpointQueueTests {
         #expect(await store.history == [.checkpoint(live), .checkpoint(queued)])
     }
 
+    @Test func originalSaveCheckpointWaitsForTheWorkerAndChecksTheExactBytesBeforeReturning() async throws {
+        let firstWrite = Gate()
+        defer { firstWrite.release() }
+        let store = ControlledStore(firstCheckpointGate: firstWrite)
+        let queue = makeQueue(store)
+        var calls = store.calls.makeAsyncIterator()
+        let unrelated = draft(1)
+        let target = RecoveryDraft(id: UUID(), revision: 2, source: "\u{FEFF}か\u{3099}\r\n本文\n")
+        let otherPending = draft(1)
+        queue.enqueue(unrelated)
+        try #require(await calls.next() == .checkpoint(unrelated))
+        queue.enqueue(otherPending)
+        queue.enqueue(target)
+
+        let preparation = Task.immediate { @MainActor in
+            try await queue.checkpointBeforeOriginalSave(target) {}
+        }
+        #expect(await store.history == [.checkpoint(unrelated)])
+        firstWrite.release()
+        try await preparation.value
+        #expect(queue.hasCheckpointed(target))
+        #expect(await store.candidates().contains(target))
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(unrelated), .checkpoint(target), .checkpoint(otherPending)])
+        #expect(await store.overlappingMutations == false)
+    }
+
+    @Test func originalSaveCheckpointDoesNotAcknowledgeAFailedWrite() async throws {
+        let store = ControlledStore(failsFirstCheckpoint: true)
+        let queue = makeQueue(store)
+        let target = draft(1)
+        await #expect(throws: TestError.io) {
+            try await queue.checkpointBeforeOriginalSave(target) {}
+        }
+        #expect(queue.hasCheckpointed(target) == false)
+        #expect(await store.candidates().isEmpty)
+        #expect(queue.failure == nil) // The explicit save caller, not the edit backlog, reports this failure.
+    }
+
+    @Test func failedSaveCheckpointKeepsTheSameVersionEnqueuedDuringItsWrite() async throws {
+        let firstWrite = Gate()
+        defer { firstWrite.release() }
+        let store = ControlledStore(firstCheckpointGate: firstWrite, failsFirstCheckpoint: true)
+        let queue = makeQueue(store)
+        var calls = store.calls.makeAsyncIterator()
+        let target = draft(1)
+        let preparation = Task.immediate { @MainActor in
+            try await queue.checkpointBeforeOriginalSave(target) {}
+        }
+        try #require(await calls.next() == .checkpoint(target))
+        queue.enqueue(target)
+        firstWrite.release()
+        await #expect(throws: TestError.io) { try await preparation.value }
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(target), .checkpoint(target)])
+        #expect(await store.candidates() == [target])
+        #expect(queue.failure == nil)
+    }
+
+    @Test func newerEditQueuedDuringSaveCheckpointPreventsReturningSuccess() async throws {
+        let firstWrite = Gate()
+        defer { firstWrite.release() }
+        let store = ControlledStore(firstCheckpointGate: firstWrite)
+        let queue = makeQueue(store)
+        let target = draft(1)
+        let newer = draft(2, id: target.id)
+        let unrelated = draft(1)
+        var calls = store.calls.makeAsyncIterator()
+        let preparation = Task.immediate { @MainActor in
+            try await queue.checkpointBeforeOriginalSave(target) {}
+        }
+        try #require(await calls.next() == .checkpoint(target))
+        queue.enqueue(newer)
+        queue.enqueue(unrelated)
+        firstWrite.release()
+        await #expect(throws: RecoveryCheckpointQueue.QueueError.newerQueuedDraft) { try await preparation.value }
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(target), .checkpoint(newer), .checkpoint(unrelated)])
+        #expect(queue.hasCheckpointed(newer))
+        #expect(queue.hasCheckpointed(unrelated))
+    }
+
+    @Test(arguments: [true, false])
+    func originalSaveCheckpointRejectsADifferentQueuedSnapshot(isNewer: Bool) async throws {
+        let firstWrite = Gate()
+        defer { firstWrite.release() }
+        let store = ControlledStore(firstCheckpointGate: firstWrite)
+        let queue = makeQueue(store)
+        let unrelated = draft(1)
+        let target = RecoveryDraft(id: UUID(), revision: 2, source: "が")
+        let queued = RecoveryDraft(id: target.id, revision: isNewer ? 3 : 2, source: "か\u{3099}")
+        var calls = store.calls.makeAsyncIterator()
+        queue.enqueue(unrelated)
+        try #require(await calls.next() == .checkpoint(unrelated))
+        let preparation = Task.immediate { @MainActor in
+            try await queue.checkpointBeforeOriginalSave(target) {}
+        }
+        queue.enqueue(queued)
+        firstWrite.release()
+        await #expect(throws: RecoveryCheckpointQueue.QueueError.newerQueuedDraft) { try await preparation.value }
+        await queue.waitForCurrentWorker()
+        #expect(await store.history == [.checkpoint(unrelated), .checkpoint(queued)])
+    }
+
+    @Test func originalSaveCheckpointRechecksCallerAfterPersistenceWithoutUndoingTheCheckpoint() async throws {
+        let firstWrite = Gate()
+        defer { firstWrite.release() }
+        let store = ControlledStore(firstCheckpointGate: firstWrite)
+        let queue = makeQueue(store)
+        let target = draft(1)
+        var isCurrent = true
+        var calls = store.calls.makeAsyncIterator()
+        let preparation = Task.immediate { @MainActor in
+            try await queue.checkpointBeforeOriginalSave(target) {
+                guard isCurrent else { throw CancellationError() }
+            }
+        }
+        try #require(await calls.next() == .checkpoint(target))
+        isCurrent = false
+        firstWrite.release()
+        await #expect(throws: CancellationError.self) { try await preparation.value }
+        #expect(queue.hasCheckpointed(target))
+        #expect(await store.candidates() == [target])
+    }
+
     @Test func unavailableStoreWarnsOnEnqueueAndDoesNotSilentlyConfirmCleanup() async {
         let queue = RecoveryCheckpointQueue(store: nil)
         let confirmed = draft(1)

@@ -9,6 +9,45 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceRecoveryTests {
+    @Test func originalSaveRequiresAnExactStoredSnapshotEvenWhenItsRevisionWasAcknowledged() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let directory = folder.appending(path: "recovery", directoryHint: .isDirectory)
+        let store = DraftRecoveryStore(directory: directory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let url = folder.appending(path: "原本.md")
+        let initialBytes = Data("\u{FEFF}原本\r\n次の行\n".utf8)
+        try initialBytes.write(to: url, options: .withoutOverwriting)
+        let file = try await SelectedTextFile.read(from: url)
+        var tabs = ScratchTabs(source: "")
+        let opened = tabs.openEditable(file)
+        let id = try #require(opened)
+        let committed = tabs.applyCommittedSource("が\r\n次の行\n", to: id)
+        let target = try #require(committed)
+        let attempt = try #require(tabs.prepareOriginalSave(for: id))
+        queue.enqueue(target)
+        await queue.waitForCurrentWorker()
+        try #require(queue.hasCheckpointed(target))
+
+        let differentBytes = RecoveryDraft(id: target.id, revision: target.revision, source: "か\u{3099}\r\n次の行\n")
+        await #expect(throws: DraftRecoveryStore.StoreError.revisionConflict) {
+            try await queue.checkpointBeforeOriginalSave(differentBytes) {}
+        }
+        #expect(try Data(contentsOf: url) == initialBytes)
+        #expect(try await store.drafts() == [target])
+
+        try await queue.checkpointBeforeOriginalSave(attempt.draft) {}
+        #expect(queue.failure == nil)
+        let receipt = try await OriginalFileWriter.save(attempt, at: url)
+        guard case .saved = receipt.outcome else { Issue.record("Expected a verified original replacement"); return }
+        #expect(try Data(contentsOf: url) == Data("\u{FEFF}が\r\n次の行\n".utf8))
+        let reopened = DraftRecoveryStore(directory: directory)
+        #expect(try await reopened.drafts() == [target])
+    }
+
     @Test func retryAfterRecoveryLockContentionPreservesBothDraftsUntilTheNewRevisionIsWritten() async throws {
         let folder = try makeRecoveryFixtureFolder()
         defer {
