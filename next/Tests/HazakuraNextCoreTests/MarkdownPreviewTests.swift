@@ -59,6 +59,32 @@ struct MarkdownPreviewTests {
         #expect(markers == ["##", "##", "----", "###", "#"])
     }
 
+    @Test(arguments: ["\n", "\r\n", "\r"])
+    func headingBodyOffsetsExcludeIndentAndMarkers(_ newline: String) async throws {
+        let title = "か\u{3099}と👩‍💻"
+        let lines = ["前書き🎉", "", "  ## \(title) ## \t", "", "\(title) \t", "---"]
+        let source = lines.joined(separator: newline)
+        let headings = try await render(source).filter { $0.headingLocation != nil }
+        try #require(headings.count == 2)
+
+        for (index, prefix) in [(2, "  ## "), (4, "")] {
+            let offset = (lines.prefix(index).joined(separator: newline) + newline + prefix).utf16.count
+            let heading = headings[index == 2 ? 0 : 1]
+            let range = try #require(heading.headingLocation?.plainBodyRange)
+            #expect(range == NSRange(location: offset, length: title.utf16.count))
+            let sourceRange = try #require(Range(range, in: source))
+            #expect(source[sourceRange].utf8.elementsEqual(title.utf8))
+        }
+    }
+
+    @Test(arguments: ["# **題**", "# [題](./章.md)", "# 1 &amp; 2", "# \u{0301}題", "> # 題", "一行目\n二行目\n===", "`題`\n===", "[題](\n    ===\n)\n==="])
+    func ambiguousOrNonPlainHeadingBodiesKeepExistingNavigation(_ source: String) async throws {
+        let block = try #require(try await render(source).first)
+        let location = try #require(block.headingLocation)
+        #expect(location.line == 1)
+        #expect(location.plainBodyRange == nil)
+    }
+
     @Test(arguments: ["## a##", "## a \\##", "## a\u{00A0}##", "## a ##\u{00A0}", "## a ## b", "## `a ##`"])
     func doesNotStyleLiteralHashesInATXBody(_ source: String) async throws {
         let block = try #require(try await render(source).first)

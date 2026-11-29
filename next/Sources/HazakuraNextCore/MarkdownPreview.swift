@@ -41,6 +41,9 @@ package enum MarkdownPreview {
         package let line: Int
         /// Verified ATX hashes or Setext underline, in physical source order and original UTF-16 coordinates.
         package let markerRanges: [NSRange]
+        /// Original UTF-16 range of a top-level, single-line heading body whose projected text is byte-identical.
+        /// This is a text-range check, not a guarantee that the parser assigned no inline attributes.
+        package let plainBodyRange: NSRange?
     }
 
     package struct Block: Sendable, Equatable {
@@ -348,15 +351,16 @@ package enum MarkdownPreview {
                 let start = lines[firstLine - 1]
                 let lastHeadingLine: Int
                 var markerRanges: [NSRange]
+                let body: ArraySlice<UInt8>?
                 if !hashes.isEmpty, afterOpening.first.map(Self.isIndent) == true {
                     guard hashes.count == level, span.endLine == firstLine else { continue }
                     lastHeadingLine = firstLine
                     markerRanges = [markerRange(hashes, in: start)]
                     // Columns have inclusive ends, so this byte index is just past the last parser span.
                     let parserEnd = start.bytes.lowerBound + span.endColumn
-                    if let closing = closingATXHashes(in: afterOpening, after: parserEnd) {
-                        markerRanges.append(markerRange(closing, in: start))
-                    }
+                    let closing = closingATXHashes(in: afterOpening, after: parserEnd)
+                    if let closing { markerRanges.append(markerRange(closing, in: start)) }
+                    body = afterOpening[..<(closing?.startIndex ?? afterOpening.endIndex)].drop(while: Self.isIndent)
                 } else {
                     // A leading link reference definition can shift a Setext heading's
                     // inline positions onto the definition. Never use that line as an anchor.
@@ -373,9 +377,13 @@ package enum MarkdownPreview {
                     let parserEnd = lastBody.lowerBound + span.endColumn
                     markerRanges = bytes[parserEnd..<lastBody.upperBound].allSatisfy(Self.isIndent)
                         ? [markerRange(marker, in: lines[lastHeadingLine - 1])] : []
+                    let startsAfterBlank = firstLine == 1 || bytes[lines[firstLine - 2].bytes].allSatisfy(Self.isIndent)
+                    body = startsAfterBlank && !markerRanges.isEmpty ? first : nil
                 }
+                let plainBodyRange = containers.isEmpty && span.endLine == firstLine
+                    ? body.flatMap { plainHeadingBody($0, span: span, in: start, runs: blocks[index].runs) } : nil
                 blocks[index].headingLocation = HeadingLocation(utf16Offset: start.utf16Offset, line: firstLine,
-                                                               markerRanges: markerRanges)
+                                                               markerRanges: markerRanges, plainBodyRange: plainBodyRange)
                 // Keep the existing heading location for editor jumps. A Setext fingerprint
                 // additionally needs a boundary that rules out omitted preceding content.
                 if includesReadingAnchors, lastHeadingLine == firstLine || (
@@ -385,6 +393,31 @@ package enum MarkdownPreview {
                     blocks[index].readingAnchor = MarkdownReadingAnchor(sourceBytes: bytes[extent], level: level)
                 }
             }
+        }
+
+        private func plainHeadingBody(_ candidate: ArraySlice<UInt8>, span: HeadingSpan, in line: Line,
+                                      runs: [Run]) -> NSRange? {
+            var end = candidate.endIndex
+            while end > candidate.startIndex, Self.isIndent(bytes[end - 1]) { end -= 1 }
+            let start = candidate.startIndex
+            guard start < end,
+                  start - line.bytes.lowerBound == span.first.startColumn - 1,
+                  end - line.bytes.lowerBound == span.endColumn,
+                  bytes[start..<end].elementsEqual(runs.lazy.flatMap { $0.text.utf8 }) else { return nil }
+
+            let offset = utf16Count(line.bytes.lowerBound..<start)
+            let length = utf16Count(start..<end)
+            let localRange = NSRange(location: offset, length: length)
+            // Also reject a boundary inside a grapheme, e.g. a combining mark joined to the opening space.
+            let sourceLine = String(decoding: bytes[line.bytes], as: UTF8.self)
+            guard let range = Range(localRange, in: sourceLine),
+                  sourceLine.indices.contains(range.lowerBound),
+                  range.upperBound == sourceLine.endIndex || sourceLine.indices.contains(range.upperBound) else { return nil }
+            return NSRange(location: line.utf16Offset + offset, length: length)
+        }
+
+        private func utf16Count(_ range: Range<Int>) -> Int {
+            bytes[range].reduce(0) { $0 + Self.utf16Units(startingWith: $1) }
         }
 
         // Corroborate syntax only at the parser-provided lines; never discover headings
