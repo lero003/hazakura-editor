@@ -116,11 +116,13 @@ final class WorkspaceSession {
     private struct FolderCatalogRequest {
         let id = UUID()
         let presentation: FolderCatalogPresentation
+        let language: WorkspaceMenuLanguage
     }
 
     struct FolderCatalogReport: Identifiable {
         let id: UUID
         let catalog: SelectedFolderCatalog
+        let language: WorkspaceMenuLanguage
     }
 
     struct FolderEntryOpening: Identifiable {
@@ -128,6 +130,7 @@ final class WorkspaceSession {
         let catalog: SelectedFolderCatalog
         let entry: SelectedFolderCatalog.Entry
         let sidebarPresentationID: UUID?
+        let language: WorkspaceMenuLanguage
         var isFromSidebar: Bool { sidebarPresentationID != nil }
         fileprivate(set) var hasStarted = false
     }
@@ -1285,7 +1288,12 @@ final class WorkspaceSession {
     private func enqueueFolderCatalog(_ presentation: FolderCatalogPresentation) {
         fileNotice = nil
         exitNotice = nil
-        pendingFolderCatalog = FolderCatalogRequest(presentation: presentation)
+        pendingFolderCatalog = FolderCatalogRequest(presentation: presentation, language: savedMenuLanguage)
+    }
+
+    func folderCatalogLanguage(for id: UUID) -> WorkspaceMenuLanguage? {
+        guard let request = pendingFolderCatalog, request.id == id else { return nil }
+        return request.language
     }
 
     func folderCatalogPresentation(for id: UUID) -> FolderCatalogPresentation? {
@@ -1363,7 +1371,7 @@ final class WorkspaceSession {
             guard folderCatalogPresentation(for: id) != nil else { return }
             var didRefresh = false
             if let refreshed, !Task.isCancelled, folderInputIsCommitted {
-                let report = FolderCatalogReport(id: id, catalog: refreshed)
+                let report = FolderCatalogReport(id: id, catalog: refreshed, language: folder.language)
                 if let parent {
                     didRefresh = replaceSidebarChildReport(report, replacing: folder, in: parent)
                 } else {
@@ -1425,7 +1433,10 @@ final class WorkspaceSession {
         guard let report, report.id == reportID,
               folderEntryOpening == nil, activeFolderReadID == nil, canOpenFolderEntry,
               let entry = report.catalog.entries.first(where: { $0.id == entryID }) else { return false }
-        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry, sidebarPresentationID: sidebarPresentationID)
+        // A modal list and its reselection are one flow. Sidebar rows can outlive a settings change.
+        let language = sidebarPresentationID == nil ? report.language : savedMenuLanguage
+        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry,
+                                               sidebarPresentationID: sidebarPresentationID, language: language)
         return true
     }
 
@@ -1468,13 +1479,20 @@ final class WorkspaceSession {
             // A cancelled picker/read never creates a tab or a failure notice.
         } catch {
             guard !Task.isCancelled, canReadFolderEntry(id) else { return }
+            let language = opening.language
             let reason: String
             if error is SelectedFolderCatalog.ScanError {
-                reason = "同じフォルダと原稿を確認できませんでした。フォルダの原稿一覧を取り直してください。"
+                reason = language.title(
+                    "同じフォルダと原稿を確認できませんでした。フォルダの原稿一覧を取り直してください。",
+                    "Could not verify the same folder and manuscript. List the folder’s manuscripts again.",
+                    "おなじふぉるだとげんこうをかくにんできませんでした。ふぉるだのげんこういちらんをとりなおしてください。"
+                )
             } else {
-                reason = Self.readFailure(error)
+                reason = Self.readFailure(error, language: language)
             }
-            fileNotice = "一覧から原稿を開けませんでした。\(reason)"
+            let prefix = language.title("一覧から原稿を開けませんでした。", "Could not open the manuscript from the list. ",
+                                        "いちらんからげんこうをひらけませんでした。")
+            fileNotice = prefix + reason
         }
     }
 
@@ -1491,7 +1509,7 @@ final class WorkspaceSession {
         do {
             guard let snapshot = try await read(), !Task.isCancelled, folderInputIsCommitted,
                   folderCatalogPresentation(for: id) != nil else { return }
-            let report = FolderCatalogReport(id: id, catalog: snapshot)
+            let report = FolderCatalogReport(id: id, catalog: snapshot, language: request.language)
             switch request.presentation {
             case .sheet: folderCatalogReport = report
             case .sidebar, .sidebarRootRefresh: sidebarFolderTrail = [report]
@@ -1506,12 +1524,25 @@ final class WorkspaceSession {
             // Cancellation has no result or failure notice.
         } catch {
             guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
+            let language = request.language
+            let limit = SelectedFolderCatalog.entryLimit
             let reason: String = switch error as? SelectedFolderCatalog.ScanError {
-            case .tooManyEntries: "直下に\(SelectedFolderCatalog.entryLimit)件以下の項目があるフォルダを選んでください。"
-            case .changedWhileScanning, .selectionChanged, .entryNotListed: "一覧の取得中にフォルダが変わりました。選び直してください。"
-            case .invalidLocation, .accessDenied, nil: "リンクを含まないローカルフォルダを選び、アクセス権を確認してください。"
+            case .tooManyEntries:
+                language.title("直下に\(limit)件以下の項目があるフォルダを選んでください。",
+                               "Choose a folder with at most \(limit) items directly inside it.",
+                               "すぐしたにあるこうもくが\(limit)けんまでのふぉるだをえらんでください。")
+            case .changedWhileScanning, .selectionChanged, .entryNotListed:
+                language.title("一覧の取得中にフォルダが変わりました。選び直してください。",
+                               "The folder changed while listing manuscripts. Select it again.",
+                               "いちらんをつくるあいだにふぉるだがかわりました。えらびなおしてください。")
+            case .invalidLocation, .accessDenied, nil:
+                language.title("リンクを含まないローカルフォルダを選び、アクセス権を確認してください。",
+                               "Choose a local folder without links in its path and check your access permissions.",
+                               "りんくをとおらずにえらべる、このMacのふぉるだをえらび、よみとるけんげんをかくにんしてください。")
             }
-            fileNotice = "フォルダの一覧を取得できませんでした。\(reason)"
+            let prefix = language.title("フォルダの一覧を取得できませんでした。", "Could not list manuscripts in the folder. ",
+                                        "ふぉるだのいちらんをつくれませんでした。")
+            fileNotice = prefix + reason
         }
     }
 
@@ -1520,7 +1551,7 @@ final class WorkspaceSession {
     ) -> Bool {
         guard sidebarFolderCatalog?.id == child.id, sidebarFolderTrail.dropLast().last?.id == parent.id,
               let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: updated.catalog) else { return false }
-        let parentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent)
+        let parentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent, language: parent.language)
         sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [parentReport, updated])
         return true
     }

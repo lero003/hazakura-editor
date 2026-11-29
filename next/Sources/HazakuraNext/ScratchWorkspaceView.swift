@@ -38,6 +38,11 @@ struct ScratchWorkspaceView: View {
 
     private var openLanguage: WorkspaceMenuLanguage { session.openOperationLanguage ?? .japanese }
 
+    private func folderCatalogDisplayLanguage(for id: UUID) -> WorkspaceMenuLanguage? {
+        guard !session.hasSidebarMarkdownCreationRequest else { return nil }
+        return session.folderCatalogLanguage(for: id)
+    }
+
     var body: some View {
         attachingSheets(to: workspaceContent)
     }
@@ -61,21 +66,25 @@ struct ScratchWorkspaceView: View {
                             session.cancelOpenRead(readID)
                         }
                     } else if let folderID, !session.isCreatingSidebarMarkdown {
-                        Button("中止") {
+                        let language = folderCatalogDisplayLanguage(for: folderID) ?? .japanese
+                        Button(language.title("中止", "Cancel", "ちゅうし")) {
                             guard session.folderCatalogRequest == folderID else { return }
                             session.cancelFolderCatalog(folderID)
                             openPanel?.cancel(nil)
                         }
                     } else if let folderOpening {
+                        let language = folderOpening.language
                         if !folderOpening.hasStarted {
-                            Button("同じフォルダを選び直す…") {
+                            let title = language.title("同じフォルダを選び直す…", "Choose the Same Folder Again…",
+                                                       "おなじふぉるだをえらびなおす…")
+                            Button(title) {
                                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                                       window.attachedSheet == nil else { return }
                                 session.startOpeningFolderEntry(folderOpening.id)
                             }
                             .disabled(!session.canOpenFolderEntry)
                         }
-                        Button("中止") {
+                        Button(language.title("中止", "Cancel", "ちゅうし")) {
                             guard session.folderEntryOpening?.id == folderOpening.id else { return }
                             session.cancelFolderEntry(folderOpening.id)
                             openPanel?.cancel(nil)
@@ -265,9 +274,19 @@ struct ScratchWorkspaceView: View {
         }
     }
 
+    private func attachingFolderCatalogSheet<Content: View>(to content: Content) -> some View {
+        let folderReportID = session.folderCatalogReport?.id
+        return content.sheet(item: Binding(get: { session.folderCatalogReport }, set: { report in
+            if report == nil, let folderReportID { session.dismissFolderCatalogReport(folderReportID) }
+        })) { report in
+            FolderCatalogView(catalog: report.catalog, language: report.language, canChoose: session.canOpenFolderEntry) { entryID in
+                session.prepareFolderEntry(reportID: report.id, entryID: entryID)
+            }
+        }
+    }
+
     // Keep the modal modifier chain out of the editor expression's type-checking scope.
     private func attachingSheets<Content: View>(to content: Content) -> some View {
-        let folderReportID = session.folderCatalogReport?.id
         let reportID = session.comparisonReport?.id
         let sourceSearchID = session.sourceSearchRequest?.id
         let lineJumpID = session.lineJumpRequest?.id
@@ -278,14 +297,7 @@ struct ScratchWorkspaceView: View {
         let assistSampleID = session.assistReviewSample?.id
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
-        return content.sheet(item: Binding(get: { session.folderCatalogReport }, set: { report in
-            if report == nil, let folderReportID { session.dismissFolderCatalogReport(folderReportID) }
-        })) { report in
-            FolderCatalogView(catalog: report.catalog, canChoose: session.canOpenFolderEntry) { entryID in
-                session.prepareFolderEntry(reportID: report.id, entryID: entryID)
-            }
-        }
-        .sheet(item: Binding(get: { session.comparisonReport }, set: { report in
+        return attachingFolderCatalogSheet(to: content).sheet(item: Binding(get: { session.comparisonReport }, set: { report in
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in
             OriginalFileComparisonView(session: session, report: report)
@@ -357,7 +369,10 @@ struct ScratchWorkspaceView: View {
         let isComposing = session.tabs.isComposing
         let exportRequest = session.exportRequest
         let comparisonLanguage = session.comparisonOperationLanguage
-        let compositionLanguage = exportRequest?.language ?? comparisonLanguage ?? openLanguage
+        let folderID = session.folderCatalogRequest
+        let folderLanguage = folderID.flatMap { folderCatalogDisplayLanguage(for: $0) }
+        let opening = session.folderEntryOpening
+        let compositionLanguage = exportRequest?.language ?? comparisonLanguage ?? folderLanguage ?? opening?.language ?? openLanguage
         let compositionNotice = compositionLanguage.title(
             "タブ操作や終了の前に、変換を確定またはキャンセルしてください。",
             "Confirm or cancel text composition before using tabs or quitting.",
@@ -392,9 +407,25 @@ struct ScratchWorkspaceView: View {
         if session.hasSidebarMarkdownCreationRequest {
             return session.isCreatingSidebarMarkdown ? "空の原稿を作成しています…" : "フォルダを選び直して作成先を確認してください。"
         }
-        if session.folderCatalogRequest != nil { return "フォルダの直下を確認しています…" }
-        if let opening = session.folderEntryOpening {
-            return opening.hasStarted ? "選んだ原稿を確認しています…" : "「\(opening.entry.name)」を開くには、一覧を取得したフォルダを選び直してください。"
+        if folderID != nil {
+            return (folderLanguage ?? .japanese).title(
+                "フォルダの直下を確認しています…",
+                "Checking the folder’s immediate contents…",
+                "ふぉるだのすぐしたをかくにんしています…"
+            )
+        }
+        if let opening {
+            let language = opening.language
+            if opening.hasStarted {
+                return language.title("選んだ原稿を確認しています…", "Checking the selected manuscript…",
+                                      "えらんだげんこうをかくにんしています…")
+            }
+            let name = opening.entry.name
+            return language.title(
+                "「\(name)」を開くには、一覧を取得したフォルダを選び直してください。",
+                "To open “\(name)”, select the same folder you chose for the list.",
+                "「\(name)」をひらくには、いちらんをとったふぉるだをえらびなおしてください。"
+            )
         }
         if let request = session.saveCopyRequest {
             return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
@@ -601,32 +632,55 @@ struct ScratchWorkspaceView: View {
 
     private func pickFolderCatalog(_ id: UUID) async throws -> SelectedFolderCatalog? {
         guard let presentation = session.folderCatalogPresentation(for: id) else { return nil }
+        let language = session.folderCatalogLanguage(for: id) ?? .japanese
         let panel: NSOpenPanel
         switch presentation {
         case let .sidebarChild(parent, child):
             // A listed directory can be a Finder package. Its identity is still
             // checked by readSubfolder after the user explicitly reselects it.
             panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
-            panel.title = "親フォルダを選び直す"
-            panel.message = "「\(child.name)」の一覧を表示するには、子ではなく親の「\(parent.catalog.folderName)」を選び直してください。"
-            panel.prompt = "子フォルダの一覧を表示"
+            let name = child.name
+            let parentName = parent.catalog.folderName
+            panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
+            panel.message = language.title(
+                "「\(name)」の一覧を表示するには、子ではなく親の「\(parentName)」を選び直してください。",
+                "To list the contents of “\(name)”, select its parent folder “\(parentName)” again, not the subfolder.",
+                "「\(name)」のいちらんをみるには、こではなく、おやの「\(parentName)」をえらびなおしてください。"
+            )
+            panel.prompt = language.title("子フォルダの一覧を表示", "List Subfolder Contents", "こふぉるだのいちらんをみる")
         case let .sidebarChildRefresh(parent, child):
             panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
-            panel.title = "親フォルダを選び直す"
-            panel.message = "「\(child.catalog.folderName)」の一覧を更新するには、親の「\(parent.catalog.folderName)」を選び直してください。本文は開きません。"
-            panel.prompt = "一覧を更新"
+            let name = child.catalog.folderName
+            let parentName = parent.catalog.folderName
+            panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
+            panel.message = language.title(
+                "「\(name)」の一覧を更新するには、親の「\(parentName)」を選び直してください。本文は開きません。",
+                "To refresh the list for “\(name)”, select its parent folder “\(parentName)” again. No file contents will be read.",
+                "「\(name)」のいちらんをこうしんするには、おやの「\(parentName)」をえらびなおしてください。ほんぶんはひらきません。"
+            )
+            panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
         case let .sidebarRootRefresh(root):
             panel = Self.makeFolderPanel()
-            panel.title = "更新するフォルダを選び直す"
-            panel.message = "同じ「\(root.catalog.folderName)」を選ぶと、直下の一覧を更新します。原稿の本文は開きません。"
-            panel.prompt = "一覧を更新"
+            let name = root.catalog.folderName
+            panel.title = language.title("更新するフォルダを選び直す", "Reselect the Folder to Refresh",
+                                        "こうしんするふぉるだをえらびなおす")
+            panel.message = language.title(
+                "同じ「\(name)」を選ぶと、直下の一覧を更新します。原稿の本文は開きません。",
+                "Select the same folder, “\(name)”, to refresh the list of items directly in it. No file contents will be read.",
+                "おなじ「\(name)」をえらぶと、ふぉるだのすぐしたのいちらんをこうしんします。げんこうのほんぶんはひらきません。"
+            )
+            panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
         case .sidebarCreate:
             return nil
         case .sheet, .sidebar:
             panel = Self.makeFolderPanel()
-            panel.title = "一覧を確認するフォルダを選ぶ"
-            panel.message = "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。"
-            panel.prompt = "一覧を確認"
+            panel.title = language.title("一覧を確認するフォルダを選ぶ", "Choose a Folder to List", "いちらんをみるふぉるだをえらぶ")
+            panel.message = language.title(
+                "選んだフォルダの直下にある候補名だけを確認します。本文は開きません。",
+                "Only the names of eligible items directly in the selected folder will be listed. No file contents will be read.",
+                "えらんだふぉるだのすぐしたにあるこうほのなまえだけをかくにんします。ほんぶんはひらきません。"
+            )
+            panel.prompt = language.title("一覧を確認", "Show List", "いちらんをみる")
         }
         return try await withChosenOpenURL(panel, isCurrent: {
             session.folderCatalogPresentation(for: id) != nil && session.folderInputIsCommitted
@@ -663,9 +717,16 @@ struct ScratchWorkspaceView: View {
 
     private func pickFolderForEntry(_ opening: WorkspaceSession.FolderEntryOpening) async throws -> SelectedTextFile? {
         let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: opening.isFromSidebar)
-        panel.title = "一覧を取得したフォルダを選び直す"
-        panel.message = "選んだ「\(opening.entry.name)」だけを読み取り専用で開きます。先ほどと同じフォルダを選んでください。"
-        panel.prompt = "原稿を開く"
+        let language = opening.language
+        let name = opening.entry.name
+        panel.title = language.title("一覧を取得したフォルダを選び直す", "Choose the Folder You Listed Again",
+                                    "いちらんをとったふぉるだをえらびなおす")
+        panel.message = language.title(
+            "選んだ「\(name)」だけを読み取り専用で開きます。先ほどと同じフォルダを選んでください。",
+            "Only the selected manuscript, “\(name)”, will open read-only. Choose the same folder as before.",
+            "えらんだ「\(name)」だけをよみとりせんようでひらきます。さきほどとおなじふぉるだをえらんでください。"
+        )
+        panel.prompt = language.title("原稿を開く", "Open Manuscript", "げんこうをひらく")
         return try await withChosenOpenURL(panel, folderEntryID: opening.id, isCurrent: {
             session.canReadFolderEntry(opening.id) && session.window?.isVisible == true
         }) { folder in

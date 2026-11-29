@@ -47,6 +47,71 @@ struct WorkspaceFolderCatalogTests {
         #expect(session.canEditSource)
     }
 
+    @Test(arguments: [false, true])
+    func folderReadFailureKeepsTheLanguageOfItsOperation(_ opensEntry: Bool) async throws {
+        let domain = "dev.hazakura.folder-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        let session = WorkspaceSession(source: "原稿", appearanceStore: store)
+        let draftID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存の原稿\r\n", to: draftID)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestFolderCatalog()
+        let id = try #require(session.folderCatalogRequest)
+        store.saveMenuLanguage(.kana)
+        #expect(session.folderCatalogLanguage(for: id) == .english)
+        #expect(session.folderCatalogLanguage(for: UUID()) == nil)
+
+        if opensEntry {
+            let catalog = try await fixtureCatalog()
+            await session.readFolderCatalog(id) { catalog }
+            #expect(session.folderCatalogReport?.language == .english)
+            let entry = try #require(catalog.entries.first)
+            try #require(session.prepareFolderEntry(reportID: id, entryID: entry.id))
+            let openingID = try #require(session.folderEntryOpening?.id)
+            session.startOpeningFolderEntry(openingID)
+            await session.readPreparedFolderEntry(openingID) { _ in
+                throw SelectedTextFile.ReadError.changedWhileReading
+            }
+            #expect(session.fileNotice == "Could not open the manuscript from the list. The file changed while it was being read. Select it again.")
+        } else {
+            await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.tooManyEntries }
+            #expect(session.fileNotice == "Could not list manuscripts in the folder. Choose a folder with at most \(SelectedFolderCatalog.entryLimit) items directly inside it.")
+        }
+        #expect(!session.isBusy)
+        #expect(session.tabs.tabs.map(\.id) == [draftID])
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
+    @Test func sidebarEntryUsesTheLanguageSavedWhenItsRowIsChosen() async throws {
+        let domain = "dev.hazakura.sidebar-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.japanese)
+        let session = WorkspaceSession(source: "原稿", appearanceStore: store)
+        session.workspaceDocumentsLayoutChanged(width: 900)
+        let presentationID = try #require(session.workspaceDocumentsPresentationID)
+        session.requestFolderCatalog(in: .sidebar)
+        let reportID = try #require(session.folderCatalogRequest)
+        let catalog = try await fixtureCatalog()
+        await session.readFolderCatalog(reportID) { catalog }
+        let entry = try #require(catalog.entries.first)
+
+        store.saveMenuLanguage(.kana)
+        try #require(session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id))
+        let opening = try #require(session.folderEntryOpening)
+        #expect(opening.language == .kana)
+        store.saveMenuLanguage(.english)
+        session.startOpeningFolderEntry(opening.id)
+        await session.readPreparedFolderEntry(opening.id) { _ in throw SelectedFolderCatalog.ScanError.selectionChanged }
+        #expect(session.fileNotice?.hasPrefix("いちらんからげんこうをひらけませんでした。") == true)
+        #expect(session.sidebarFolderCatalog?.id == reportID)
+        #expect(!session.isBusy)
+    }
+
     @Test func sidebarCatalogRemainsUsableAfterOpeningAnEntryWithoutChangingTheDraft() async throws {
         try await withFixture { folder, catalog in
             let session = WorkspaceSession(source: "原稿")
