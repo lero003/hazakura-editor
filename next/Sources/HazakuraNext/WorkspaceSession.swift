@@ -149,9 +149,26 @@ final class WorkspaceSession {
         let changedNotice: String
     }
 
-    @ObservationIgnored weak var window: NSWindow?
+    @ObservationIgnored weak var window: NSWindow? {
+        didSet {
+            if oldValue !== window { activeAssistReview?.cancel() }
+        }
+    }
+    @ObservationIgnored private weak var activeAssistReview: AssistReviewHandoff?
+
+    func registerAssistReview(_ handoff: AssistReviewHandoff) {
+        activeAssistReview?.cancel()
+        activeAssistReview = handoff
+    }
+
+    func releaseAssistReview(_ handoff: AssistReviewHandoff) {
+        if activeAssistReview === handoff { activeAssistReview = nil }
+    }
+
     var tabs: ScratchTabs {
         didSet {
+            // Check each mutation, so a round trip to another tab cannot revive the request.
+            activeAssistReview?.invalidateIfTargetChanged(in: tabs)
             // Covers all tab mutation paths, including native commits and confirmed discard.
             for id in markdownReadingPositions.keys {
                 if !tabs.tabs.contains(where: { $0.id == id }) {

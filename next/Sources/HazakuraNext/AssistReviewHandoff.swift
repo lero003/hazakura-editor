@@ -2,7 +2,7 @@ import AppKit
 import HazakuraNextCore
 import HazakuraNextEditor
 
-/// Synthetic-only prototype for a native sheet's begin/approve/end lifecycle. No UI caller yet.
+/// Native sheet lifecycle for the isolated synthetic review demo.
 @MainActor
 final class AssistReviewHandoff {
     enum HandoffError: Error, Equatable { case editorUnavailable, inactive }
@@ -48,15 +48,25 @@ final class AssistReviewHandoff {
         }
         let flow = AssistProposalFlow()
         let request = try flow.begin(tabs: session.tabs, editorSource: snapshot.source, selection: snapshot.range)
-        return AssistReviewHandoff(flow: flow, request: request, session: session, window: window,
-                                   editor: snapshot.editor, documentID: tab.id, revision: tab.document.revision)
+        let handoff = AssistReviewHandoff(flow: flow, request: request, session: session, window: window,
+                                          editor: snapshot.editor, documentID: tab.id, revision: tab.document.revision)
+        session.registerAssistReview(handoff)
+        return handoff
+    }
+
+    func invalidateIfTargetChanged(in tabs: ScratchTabs) {
+        if tabs.isComposing || tabs.selectedID != documentID || tabs.selectedTab?.document.revision != revision {
+            cancel()
+        }
     }
 
     /// The caller owns the Task and calls cancel on abandonment. A late result cannot publish after cancel.
     func prepare(candidate: String) async throws -> AssistProposalFlow.Review {
         guard case .preparing(let request) = phase else { throw HandoffError.inactive }
         let job = try request.generationRequest()
-        return try await request.prepareReview(response: .init(requestID: job.requestID, result: .success(candidate)))
+        let review = try await request.prepareReview(response: .init(requestID: job.requestID, result: .success(candidate)))
+        guard case .preparing = phase else { throw HandoffError.inactive }
+        return review
     }
 
     func present(_ review: AssistProposalFlow.Review) throws {
@@ -106,6 +116,7 @@ final class AssistReviewHandoff {
         guard window?.attachedSheet !== sheet, sheet.sheetParent == nil else { return nil }
         phase = .finished
         reviewSheet = nil
+        session?.releaseAssistReview(self)
         defer { flow.discardReview(id: reviewID) }
         guard case .approved = decision, response == .OK else { return nil }
         guard let session, let window, let editor, isCurrent(session, in: window, editor: editor) else {
@@ -116,6 +127,7 @@ final class AssistReviewHandoff {
     }
 
     func cancel() {
+        session?.releaseAssistReview(self)
         switch phase {
         case .preparing(let request): flow.discard(requestID: request.id)
         case .ready(let id): flow.discardReview(id: id)

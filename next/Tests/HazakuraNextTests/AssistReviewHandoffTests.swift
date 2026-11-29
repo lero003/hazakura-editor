@@ -90,6 +90,78 @@ struct AssistReviewHandoffTests {
         fixture.expectUnchanged()
     }
 
+    @Test func preparedReviewCannotPublishAfterSwitchingTabsAndBack() async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        fixture.session.newTab()
+        let otherID = try #require(fixture.session.tabs.selectedID)
+        try #require(otherID != fixture.documentID)
+        fixture.session.selectTab(fixture.documentID)
+        try #require(fixture.session.tabs.selectedID == fixture.documentID)
+
+        let handoff = try AssistReviewHandoff.begin(in: fixture.session)
+        let review = try await handoff.prepare(candidate: "新しい文")
+        fixture.session.selectTab(otherID)
+        try #require(fixture.session.tabs.selectedID == otherID)
+        fixture.session.selectTab(fixture.documentID)
+        try #require(fixture.session.tabs.selectedID == fixture.documentID)
+        try #require(fixture.window.firstResponder === fixture.editor)
+        try #require(fixture.editor.window === fixture.window)
+        #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try handoff.present(review) }
+        fixture.expectUnchanged()
+    }
+
+    @Test func preparedReviewCannotPublishAfterDetachingAndReattachingItsWindow() async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        let handoff = try AssistReviewHandoff.begin(in: fixture.session)
+        let review = try await handoff.prepare(candidate: "新しい文")
+        fixture.session.window = nil
+        fixture.session.window = fixture.window
+        try #require(fixture.window.firstResponder === fixture.editor)
+        try #require(fixture.editor.window === fixture.window)
+        #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try handoff.present(review) }
+        fixture.expectUnchanged()
+    }
+
+    @Test func successfulNewBeginSupersedesTheOldReviewAndSurvivesItsCancellation() async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        let oldHandoff = try AssistReviewHandoff.begin(in: fixture.session)
+        let oldReview = try await oldHandoff.prepare(candidate: "古い候補")
+        let newHandoff = try AssistReviewHandoff.begin(in: fixture.session)
+
+        #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try oldHandoff.present(oldReview) }
+        oldHandoff.cancel()
+        let newReview = try await newHandoff.prepare(candidate: "新しい候補")
+        try newHandoff.present(newReview)
+
+        // The old cancellation must not unregister the new review from target observation.
+        fixture.session.window = nil
+        fixture.session.window = fixture.window
+        let sheet = fixture.makeSheet()
+        fixture.window.simulatedSheet = sheet
+        defer { fixture.window.simulatedSheet = nil }
+        #expect(!newHandoff.bindSheet(sheet, reviewID: newReview.id))
+        fixture.expectUnchanged()
+    }
+
+    @Test func compositionWhileTheSheetIsAttachedRevokesApprovalEvenAfterItEnds() async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        let (handoff, review, sheet) = try await fixture.openReview()
+        try #require(handoff.approve(reviewID: review.id, in: sheet))
+
+        fixture.session.tabs.setComposing(true, in: fixture.documentID)
+        try #require(fixture.session.tabs.isComposing)
+        fixture.session.tabs.setComposing(false, in: fixture.documentID)
+        try #require(fixture.session.tabs.isComposing == false)
+        try #require(fixture.window.attachedSheet === sheet)
+        fixture.endSimulatedSheet()
+        #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
+        fixture.expectUnchanged()
+    }
+
     @Test(arguments: ["noKey", "noFocus", "busy", "composition", "otherWindow", "staleVersion", "sameIDNewEditor"])
     func approvalFailsClosedWhenTheEditorIsNotIntactAtDismissal(change: String) async throws {
         let fixture = try Fixture()
@@ -115,8 +187,13 @@ struct AssistReviewHandoffTests {
             try #require(fixture.window.makeFirstResponder(replacementEditor))
             #expect(TextKitEditor.captureReviewedEdit(in: fixture.window, documentID: fixture.documentID) == Fixture.source)
         }
-        #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
-            _ = try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK)
+        switch change {
+        case "composition", "otherWindow", "staleVersion":
+            #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
+        default:
+            #expect(throws: AssistReviewHandoff.HandoffError.editorUnavailable) {
+                _ = try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK)
+            }
         }
         #expect(fixture.editor.string.utf8.elementsEqual(Fixture.source.utf8))
         #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
