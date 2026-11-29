@@ -55,6 +55,16 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func createEmptyMarkdownRejectsADotJoinedToThePrecedingGrapheme() async throws {
+        try await withFixture { root in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            await #expect(throws: SelectedFolderCatalog.CreateError.invalidName) {
+                try await catalog.createEmptyMarkdown(named: "原稿\u{0600}.md", in: root)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        }
+    }
+
     @Test func createEmptyMarkdownDoesNotReplaceAnExistingEntryOfAnyKind() async throws {
         try await withFixture { root in
             let file = root.appending(path: "既存.md")

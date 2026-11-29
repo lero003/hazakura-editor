@@ -102,7 +102,9 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     package static func isValidNewMarkdownName(_ name: String) -> Bool {
-        isValidNewLeaf(name) && asciiExtension(of: name.utf8) == "md"
+        // For user-entered names, the dot must begin the visible suffix, not be part
+        // of the preceding grapheme. Directory enumeration compares raw extensions.
+        isValidNewLeaf(name) && name.lowercased().hasSuffix(".md")
     }
 
     private static func isValidNewLeaf(_ name: String) -> Bool {
