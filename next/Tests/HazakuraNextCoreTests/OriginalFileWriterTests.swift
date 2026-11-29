@@ -1,0 +1,176 @@
+import Darwin
+import Foundation
+@testable import HazakuraNextCore
+import Testing
+
+struct OriginalFileWriterTests {
+    @Test func replacesOnlyTheSelectedVersionAndReturnsTheNewBaseline() async throws {
+        try await withOriginal { url, baseline in
+            let source = "新しい原稿\r\n二行目\n"
+            let proposed = Data(("\u{FEFF}" + source).utf8)
+            let originalAttributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let outcome = try await OriginalFileWriter.save(source: source, baseline: baseline, at: url)
+            guard case let .saved(saved) = outcome else { Issue.record("Expected a verified save"); return }
+            #expect(saved.originalBytes == proposed)
+            #expect(saved.source == source)
+            #expect(saved.format.encoding == .utf8BOM)
+            #expect(saved.format.lineEndings == .mixed)
+            #expect(saved.version != baseline.version)
+            #expect(try Data(contentsOf: url) == proposed)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o640)
+            #expect(attributes[.creationDate] as? Date == originalAttributes[.creationDate] as? Date)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+            let second = try await OriginalFileWriter.save(source: source + "続き", baseline: saved, at: url)
+            guard case .saved = second else { Issue.record("The returned baseline did not support the next save"); return }
+            #expect(try Data(contentsOf: url) == Data(("\u{FEFF}" + source + "続き").utf8))
+        }
+    }
+
+    @Test func rejectsDiskChangesBeforeCommitAndDoesNotLeaveStage() async throws {
+        try await withOriginal { url, baseline in
+            let external = Data("別の原稿\r\n".utf8)
+            try external.write(to: url)
+            let result = try await OriginalFileWriter.save(source: "上書きしない", baseline: baseline, at: url)
+            guard case .conflict = result else { Issue.record("Expected a conflict"); return }
+            #expect(try Data(contentsOf: url) == external)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func doesNotReplaceASecondNameForTheSameInode() async throws {
+        try await withOriginal { url, _ in
+            let alias = url.deletingLastPathComponent().appendingPathComponent("alias.md")
+            try FileManager.default.linkItem(at: url, to: alias)
+            let baseline = try await SelectedTextFile.read(from: url)
+            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
+                try await OriginalFileWriter.save(source: "リンクを切らない", baseline: baseline, at: url)
+            }
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Data(contentsOf: alias) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url).count == 2)
+        }
+    }
+
+    @Test func identicalBytesStillCheckTheOriginalAndDoNotReplaceIt() async throws {
+        try await withOriginal { url, baseline in
+            let result = try await OriginalFileWriter.save(source: baseline.source, baseline: baseline, at: url)
+            guard case .unchanged = result else { Issue.record("Expected unchanged without a replacement"); return }
+            let current = try await SelectedTextFile.read(from: url)
+            #expect(current.version == baseline.version)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func changesDuringStagingAreNotPublishedOver() async throws {
+        try await withOriginal { url, baseline in
+            let external = Data("別の編集\r\n".utf8)
+            let result = try OriginalFileWriter.save(source: "保存しない", baseline: baseline, at: url, beforeFinalCheck: {
+                // Deterministic second edit while a save is preparing, before its final check.
+                try external.write(to: url)
+            }, afterReplacement: {
+                Issue.record("The final check must reject this save")
+            })
+            guard case .conflict = result else { Issue.record("Expected a conflict"); return }
+            #expect(try Data(contentsOf: url) == external)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func retainsTheDisplacedVersionIfPostReplacementVerificationCannotRun() async throws {
+        try await withOriginal { url, baseline in
+            let source = "確定稿\r\n"
+            let result = try OriginalFileWriter.save(source: source, baseline: baseline, at: url,
+                                                     beforeFinalCheck: {}, afterReplacement: { throw FixtureError.verificationUnavailable })
+            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                Issue.record("Expected an unverified replacement"); return
+            }
+            #expect(try Data(contentsOf: url) == Data(("\u{FEFF}" + source).utf8))
+            #expect(try Data(contentsOf: retainedDirectory.appendingPathComponent("contents")) == baseline.originalBytes)
+            let attributes = try FileManager.default.attributesOfItem(atPath: retainedDirectory.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o700)
+        }
+    }
+
+    @Test func aDifferentObservedModificationDateAfterExchangeIsNotConfirmed() async throws {
+        try await withOriginal { url, baseline in
+            let result = try OriginalFileWriter.save(source: "確定稿\n", baseline: baseline, at: url, beforeFinalCheck: {}, afterReplacement: {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                                      ofItemAtPath: url.path)
+            })
+            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                Issue.record("An unverified version must not become the new baseline"); return
+            }
+            #expect(try Data(contentsOf: retainedDirectory.appendingPathComponent("contents")) == baseline.originalBytes)
+        }
+    }
+
+    @Test func readOnlyOriginalFailsWithoutTryingToReplaceIt() async throws {
+        try await withOriginal { url, _ in
+            try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: url.path)
+            let baseline = try await SelectedTextFile.read(from: url)
+            await #expect(throws: OriginalFileWriter.SaveError.accessDenied) {
+                try await OriginalFileWriter.save(source: "編集内容", baseline: baseline, at: url)
+            }
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func cancelsAfterStagingWithoutChangingTheOriginal() async throws {
+        try await withOriginal { url, baseline in
+            let save = Task {
+                try OriginalFileWriter.save(source: "取消する編集", baseline: baseline, at: url, beforeFinalCheck: {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }, afterReplacement: {
+                    Issue.record("Cancelled save must not replace the original")
+                })
+            }
+            await #expect(throws: CancellationError.self) { try await save.value }
+            let current = try await SelectedTextFile.read(from: url)
+            #expect(current.version == baseline.version)
+            #expect(current.originalBytes == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func unsupportedExtendedAttributesAreNotSilentlyDropped() async throws {
+        try await withOriginal { url, _ in
+            let name = "com.example.hazakura-synthetic"
+            let content = Data("残す属性".utf8)
+            let status = content.withUnsafeBytes { setxattr(url.path, name, $0.baseAddress, $0.count, 0, 0) }
+            try #require(status == 0)
+            let baseline = try await SelectedTextFile.read(from: url)
+            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
+                try await OriginalFileWriter.save(source: "属性を失わない", baseline: baseline, at: url)
+            }
+            var observed = Data(count: content.count)
+            let count = observed.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, $0.count, 0, 0) }
+            #expect(count == content.count)
+            #expect(observed == content)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    private enum FixtureError: Error { case verificationUnavailable }
+
+    private static func names(nextTo url: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+    }
+
+    private func withOriginal(_ run: (URL, SelectedTextFile) async throws -> Void) async throws {
+        let resolvedPath = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let path = try #require(resolvedPath)
+        defer { free(path) }
+        let root = URL(filePath: String(cString: path), directoryHint: .isDirectory)
+            .appendingPathComponent("next-original-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("original.md")
+        try Data("\u{FEFF}原稿\r\n".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: url.path)
+        try await run(url, SelectedTextFile.read(from: url))
+    }
+}

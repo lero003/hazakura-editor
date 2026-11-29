@@ -114,7 +114,7 @@ public enum SelectedTextCopyWriter {
         (try? Destination(url)) != nil
     }
 
-    private struct Destination {
+    struct Destination {
         let parentPath: String
         let leaf: String
 
@@ -177,7 +177,7 @@ public enum SelectedTextCopyWriter {
         return mark.isEmpty ? body : Data(mark) + body
     }
 
-    private static func openParent(_ path: String) throws -> Int32 {
+    static func openParent(_ path: String) throws -> Int32 {
         let fd = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else {
             switch errno {
@@ -262,7 +262,7 @@ public enum SelectedTextCopyWriter {
         guard errno == ENOENT else { throw WriteError.accessDenied }
     }
 
-    private static func writeAll(_ bytes: Data, to fd: Int32) throws {
+    static func writeAll(_ bytes: Data, to fd: Int32) throws {
         try bytes.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress else { return }
             var offset = 0
@@ -276,7 +276,7 @@ public enum SelectedTextCopyWriter {
         }
     }
 
-    private static func sync(_ fd: Int32) throws {
+    static func sync(_ fd: Int32) throws {
         while true {
             try Task.checkCancellation()
             if fsync(fd) == 0 { return }
