@@ -111,6 +111,78 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func focusLayoutDimsOnlyTheQuoteMarkerAndRestoresItAfterUndo() async throws {
+        let prefix = "前書き👩‍💻 e\u{0301} > 本文中の記号\r\n\r\n"
+        let body = "引用の本文 👩‍💻"
+        let quote = "> " + body
+        let suffix = "\r\n\r\n```\r\n> コード内の記号\r\n```"
+        let source = prefix + quote + suffix
+        let marker = NSRange(location: prefix.utf16.count, length: 1)
+        let bodyRange = NSRange(location: marker.upperBound + 1, length: body.utf16.count)
+        var changes: [[UInt8]] = []
+        let coordinator = TextKitEditor.Coordinator { changes.append(Array($0.utf8)) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let manager = try #require(view.textLayoutManager)
+        let storage = try #require(view.textContentStorage?.textStorage)
+        let undo = try #require(view.undoManager)
+
+        func dimmedRanges() -> [NSRange] {
+            var ranges: [NSRange] = []
+            let start = manager.documentRange.location
+            manager.enumerateRenderingAttributes(from: start, reverse: false) { manager, attributes, range in
+                if attributes[.foregroundColor] as? NSColor == .secondaryLabelColor {
+                    ranges.append(NSRange(location: manager.offset(from: start, to: range.location),
+                                          length: manager.offset(from: range.location, to: range.endLocation)))
+                }
+                return true
+            }
+            return ranges
+        }
+
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(dimmedRanges().isEmpty)
+
+        TextKitEditor.setFocusLayout(true, in: scrollView)
+        let focusFont = try #require(view.font)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(dimmedRanges() == [marker], "Only the quote prefix, not the body or the other > characters, is dimmed.")
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(changes.isEmpty)
+        #expect(storage.attribute(.foregroundColor, at: marker.location, effectiveRange: nil) as? NSColor != .secondaryLabelColor)
+        storage.enumerateAttributes(in: bodyRange, options: []) { attributes, _, _ in
+            #expect(attributes[.font] as? NSFont == focusFont)
+            #expect(attributes[.foregroundColor] as? NSColor != .secondaryLabelColor)
+        }
+
+        // Make the same > an ordinary inline character without deleting it.
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        view.insertText("x", replacementRange: NSRange(location: marker.location, length: 0))
+        view.breakUndoCoalescing()
+        undo.endUndoGrouping()
+        let edited = prefix + "x" + quote + suffix
+        #expect(dimmedRanges().isEmpty)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(dimmedRanges().isEmpty)
+        #expect(view.string.utf8.elementsEqual(edited.utf8))
+
+        try #require(undo.canUndo)
+        undo.undo()
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(dimmedRanges() == [marker])
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+
+        TextKitEditor.setFocusLayout(false, in: scrollView)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(dimmedRanges().isEmpty)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(changes == [Array(edited.utf8), Array(source.utf8)])
+    }
+
+    @Test
     func focusLayoutStylesTheSetextTitleAndUnderlineButNotAThematicBreak() async throws {
         let title = "題名👩‍💻"
         let prefix = title + "\r\n"

@@ -60,6 +60,29 @@ struct MarkdownPreviewTests {
     }
 
     @Test(arguments: ["\n", "\r\n", "\r"])
+    func quoteMarkerProjectionRequiresBothTheParserAndTheExactSourceLine(_ newline: String) async throws {
+        let quoted = "引用は👩‍💻とe\u{0301} > そのまま"
+        // Join the real quote to unrelated examples by blank lines, never by a lazy continuation.
+        let groups = ["前書き🌸", "  > \(quoted) \t", "```md\n> \(quoted)\n```", "    > \(quoted)",
+                      "<!--\n> \(quoted)\n-->", "\\> \(quoted)", "> > \(quoted)", "> - 項目",
+                      "> **強調**", "> こだま\n続き", "> 前半\n> 後半", ">\u{0301}単独", "> &gt;"]
+        let source = groups.joined(separator: "\n\n").replacingOccurrences(of: "\n", with: newline)
+        let projection = try await MarkdownPreview.render(source, includesQuoteMarkers: true)
+        guard case let .rendered(blocks) = projection else {
+            Issue.record("Quote samples should still render.")
+            return
+        }
+        let ranges = blocks.compactMap(\.quoteMarkerRange)
+        let prefix = groups[0] + newline + newline + "  "
+        #expect(ranges == [NSRange(location: prefix.utf16.count, length: 1)])
+        let quote = try #require(blocks.first { $0.quoteMarkerRange != nil })
+        #expect(text(quote).utf8.elementsEqual(quoted.utf8))
+        let regular = try await render(source)
+        #expect(regular.allSatisfy { $0.quoteMarkerRange == nil })
+        #expect(regular.map(text) == blocks.map(text))
+    }
+
+    @Test(arguments: ["\n", "\r\n", "\r"])
     func headingBodyOffsetsExcludeIndentAndMarkers(_ newline: String) async throws {
         let title = "か\u{3099}と👩‍💻"
         let lines = ["前書き🎉", "", "  ## \(title) ## \t", "", "\(title) \t", "---"]

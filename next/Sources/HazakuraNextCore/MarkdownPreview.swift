@@ -56,6 +56,8 @@ package enum MarkdownPreview {
         package let containers: [Container]
         package fileprivate(set) var runs: [Run]
         package fileprivate(set) var headingLocation: HeadingLocation?
+        /// Original UTF-16 range of the leading `>` in a verified simple quote, for editor presentation only.
+        package fileprivate(set) var quoteMarkerRange: NSRange?
         fileprivate var readingAnchor: MarkdownReadingAnchor?
         package let table: Table?
     }
@@ -83,7 +85,9 @@ package enum MarkdownPreview {
     private static let projectionWorkLimit = 8_192
 
     @concurrent
-    package static func render(_ source: String, includesReadingAnchors: Bool = false) async throws -> Result {
+    package static func render(
+        _ source: String, includesReadingAnchors: Bool = false, includesQuoteMarkers: Bool = false
+    ) async throws -> Result {
         try Task.checkCancellation()
         guard source.utf8.prefix(byteLimit + 1).count <= byteLimit else {
             try Task.checkCancellation()
@@ -175,7 +179,19 @@ package enum MarkdownPreview {
                         headingSpans[blockIndex] = nil
                     }
                 }
-                blocks[blockIndex].runs.append(displayRun(run, in: parsed, inline: inline))
+                let projected = displayRun(run, in: parsed, inline: inline)
+                if includesQuoteMarkers, kind == .paragraph, components.count == 2,
+                   case .blockQuote = components[1].kind {
+                    // A second run, including a synthetic line break, disqualifies the paragraph.
+                    if blocks[blockIndex].runs.isEmpty, inline.isEmpty, run.link == nil, run.imageURL == nil,
+                       let position = run[AttributeScopes.FoundationAttributes.MarkdownSourcePositionAttribute.self] {
+                        if sourceLines == nil { sourceLines = SourceLines(source) }
+                        blocks[blockIndex].quoteMarkerRange = sourceLines?.quoteMarker(at: position, text: projected.text)
+                    } else {
+                        blocks[blockIndex].quoteMarkerRange = nil
+                    }
+                }
+                blocks[blockIndex].runs.append(projected)
             }
         }
         guard finishTable(currentTable, in: &blocks, remainingWork: &remainingWork) else {
@@ -393,6 +409,31 @@ package enum MarkdownPreview {
                     blocks[index].readingAnchor = MarkdownReadingAnchor(sourceBytes: bytes[extent], level: level)
                 }
             }
+        }
+
+        func quoteMarker(at position: SourcePosition, text: String) -> NSRange? {
+            let number = position.startLine
+            guard number == position.endLine, contains(position),
+                  number == 1 || bytes[lines[number - 2].bytes].allSatisfy(Self.isIndent),
+                  number == lines.count || bytes[lines[number].bytes].allSatisfy(Self.isIndent) else { return nil }
+            let line = lines[number - 1]
+            let raw = bytes[line.bytes]
+            let indent = raw.prefix { $0 == 0x20 }.count
+            let marker = raw.dropFirst(indent).prefix(1)
+            guard indent <= 3, marker.first == 0x3E else { return nil }
+            let body = raw.dropFirst(indent + 1).drop(while: Self.isIndent)
+            let end = line.bytes.lowerBound + position.endColumn
+            guard body.startIndex == line.bytes.lowerBound + position.startColumn - 1,
+                  body.startIndex < end,
+                  bytes[end..<line.bytes.upperBound].allSatisfy(Self.isIndent),
+                  bytes[body.startIndex..<end].elementsEqual(text.utf8) else { return nil }
+            // A combining scalar can join directly to the marker; do not color part of a grapheme.
+            let localMarker = NSRange(location: indent, length: 1)
+            let sourceLine = String(decoding: raw, as: UTF8.self)
+            guard let range = Range(localMarker, in: sourceLine),
+                  sourceLine.indices.contains(range.lowerBound),
+                  sourceLine.indices.contains(range.upperBound) else { return nil }
+            return markerRange(marker, in: line)
         }
 
         private func plainHeadingBody(_ candidate: ArraySlice<UInt8>, span: HeadingSpan, in line: Line,

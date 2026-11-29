@@ -1,7 +1,7 @@
 import AppKit
 import HazakuraNextCore
 
-/// Presents verified headings without modifying the Markdown characters.
+/// Presents verified headings and simple quote markers without modifying the Markdown characters.
 @MainActor
 final class FocusHeadingMarkers {
     private static let ownedMarker = NSAttributedString.Key("HazakuraNext.FocusHeadingMarker")
@@ -114,7 +114,7 @@ final class FocusHeadingMarkers {
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard !Task.isCancelled else { return }
             guard view?.window != nil, view?.hasMarkedText() == false, let source = view?.string else { return }
-            let result = try? await MarkdownPreview.render(source)
+            let result = try? await MarkdownPreview.render(source, includesQuoteMarkers: true)
             guard !Task.isCancelled, let self else { return }
             guard enabled, let view, view.window != nil, !view.isProcessingEdit, !view.hasMarkedText(),
                   SourceEquality.matches(view.string, source) else { return }
@@ -127,7 +127,11 @@ final class FocusHeadingMarkers {
                 return
             }
             let origin = manager.documentRange.location
-            markers = blocks.lazy.flatMap { $0.headingLocation?.markerRanges ?? [] }.compactMap { marker in
+            let syntaxRanges = blocks.flatMap { block in
+                if let quote = block.quoteMarkerRange { return [quote] }
+                return block.headingLocation?.markerRanges ?? []
+            }.sorted { $0.location < $1.location }
+            markers = syntaxRanges.compactMap { marker in
                 guard let start = manager.location(origin, offsetBy: marker.location),
                       let end = manager.location(start, offsetBy: marker.length),
                       let range = NSTextRange(location: start, end: end) else { return nil }
