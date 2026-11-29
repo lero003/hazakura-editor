@@ -17,6 +17,7 @@ final class WorkspaceSession {
         fileprivate let basis: Basis
         let source: String
         let encoding: SelectedTextFile.Encoding
+        let language: WorkspaceMenuLanguage
 
         var isAssistRescue: Bool {
             if case .assistRescue = basis { return true }
@@ -1526,7 +1527,8 @@ final class WorkspaceSession {
         fileNotice = nil
         saveCopyRequest = SaveCopyRequest(documentID: selected.id, basis: .document(revision: selected.document.revision),
                                           source: selected.document.source,
-                                          encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8)
+                                          encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8,
+                                          language: savedMenuLanguage)
     }
 
     private func canReadAssistRescueSource(_ commit: AssistCommit) -> Bool {
@@ -1577,7 +1579,7 @@ final class WorkspaceSession {
         fileNotice = nil
         // A separate BOM preserves a leading U+FEFF as part of the rescued body.
         saveCopyRequest = SaveCopyRequest(documentID: commit.documentID, basis: .assistRescue(commitID: commit.id),
-                                          source: commit.editor.string, encoding: .utf8BOM)
+                                          source: commit.editor.string, encoding: .utf8BOM, language: .japanese)
     }
 
     func prepareSaveCopyDestination(_ requestID: UUID) -> Bool {
@@ -1616,10 +1618,17 @@ final class WorkspaceSession {
         } catch is CancellationError {
             // The writer only reports cancellation before publishing the new file.
         } catch {
+            let language = request.language
             if case .legacyJapanese = request.encoding, error as? SelectedTextCopyWriter.WriteError == .invalidText {
-                fileNotice = "\(request.encoding.displayName)で表せない文字、またはテキストとして扱えない文字が含まれています。原稿は変更していません。"
+                let encoding = request.encoding.displayName(in: language)
+                fileNotice = language.title(
+                    "\(encoding)で表せない文字、またはテキストとして扱えない文字が含まれています。原稿は変更していません。",
+                    "The draft contains characters that cannot be represented in \(encoding) or are not supported as text. The draft is unchanged.",
+                    "\(encoding)であらわせないもじか、てきすととしてあつかえないもじがあります。げんこうはそのままです。"
+                )
             } else {
-                fileNotice = "コピーを保存できませんでした。\(Self.copyWriteFailure(error))"
+                let prefix = language.title("コピーを保存できませんでした。", "Could not save a copy. ", "こぴーをほぞんできませんでした。")
+                fileNotice = prefix + Self.copyWriteFailure(error, language: language)
             }
         }
     }
@@ -1640,29 +1649,57 @@ final class WorkspaceSession {
 
     private func validateDocumentCopy(_ request: SaveCopyRequest, revision: UInt64) -> Bool {
         guard assistCommit?.documentID != request.documentID else {
-            fileNotice = "候補を反映した本文をまだ確認できないため、コピーを保存していません。"
+            fileNotice = request.language.title(
+                "候補を反映した本文をまだ確認できないため、コピーを保存していません。",
+                "No copy was saved because the text after applying the suggestion is not yet confirmed.",
+                "ていあんをはんえいしたほんぶんをまだかくにんできないため、こぴーはほぞんしていません。"
+            )
             return false
         }
         guard !tabs.isComposing, !hasNativeMarkedText else {
-            fileNotice = "変換を確定またはキャンセルしてから、もう一度コピーを保存してください。"
+            fileNotice = request.language.title(
+                "変換を確定またはキャンセルしてから、もう一度コピーを保存してください。",
+                "Confirm or cancel text composition, then try saving a copy again.",
+                "へんかんをかくていするか、とりけしてから、もういちどこぴーをほぞんしてください。"
+            )
             return false
         }
         guard let selected = tabs.selectedTab, selected.id == request.documentID,
               selected.document.revision == revision else {
-            fileNotice = "原稿が変わったため、コピーを保存していません。もう一度お試しください。"
+            fileNotice = request.language.title(
+                "原稿が変わったため、コピーを保存していません。もう一度お試しください。",
+                "The draft changed, so no copy was saved. Please try again.",
+                "げんこうがかわったため、こぴーはほぞんしていません。もういちどおためしください。"
+            )
             return false
         }
         return true
     }
 
-    private static func copyWriteFailure(_ error: Error) -> String {
+    private static func copyWriteFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese) -> String {
         switch error as? SelectedTextCopyWriter.WriteError {
-        case .alreadyExists: "同じ名前の項目が既にあります。別の名前を選んでください。"
-        case .tooLarge: "保存時の文字コードで、BOMを含めて2 MiB以下の原稿だけ保存できます。"
-        case .invalidText: "テキストとして扱えない文字が含まれています。"
-        case .ambiguousLeadingBOM: "先頭の不可視文字（U+FEFF）がBOMと区別できないため、BOMなしのUTF-8では保存できません。原稿は変更していません。"
-        case .invalidLocation: "ローカルの保存先を選んでください。"
-        default: "リンクを含まず、自分だけが書き込めるローカルフォルダを選んでください。"
+        case .alreadyExists:
+            language.title("同じ名前の項目が既にあります。別の名前を選んでください。",
+                           "An item with that name already exists. Choose a different name.",
+                           "おなじなまえのものがすでにあります。べつのなまえをえらんでください。")
+        case .tooLarge:
+            language.title("保存時の文字コードで、BOMを含めて2 MiB以下の原稿だけ保存できます。",
+                           "The draft must be 2 MiB or less in the selected encoding, including the BOM.",
+                           "ほぞんするもじこーどで、BOMもふくめて2 MiBまでのげんこうをほぞんできます。")
+        case .invalidText:
+            language.title("テキストとして扱えない文字が含まれています。",
+                           "The draft contains characters that are not supported as text.",
+                           "てきすととしてあつかえないもじがあります。")
+        case .ambiguousLeadingBOM:
+            language.title("先頭の不可視文字（U+FEFF）がBOMと区別できないため、BOMなしのUTF-8では保存できません。原稿は変更していません。",
+                           "The leading invisible character (U+FEFF) would be read as a BOM, so the draft cannot be saved as UTF-8 without a BOM. The draft is unchanged.",
+                           "さいしょのめにみえないもじ（U+FEFF）がBOMとみわけられないため、BOMなしのUTF-8ではほぞんできません。げんこうはそのままです。")
+        case .invalidLocation:
+            language.title("ローカルの保存先を選んでください。", "Choose a location on this Mac.", "このMacにあるほぞんさきをえらんでください。")
+        default:
+            language.title("リンクを含まず、自分だけが書き込めるローカルフォルダを選んでください。",
+                           "Choose a local folder with no links in its path, where only you can write.",
+                           "ほぞんさきまでにりんくがなく、じぶんだけがかきこめる、このMacのふぉるだをえらんでください。")
         }
     }
 

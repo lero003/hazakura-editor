@@ -33,6 +33,43 @@ struct WorkspaceCopySaveTests {
         #expect(session.tabs.recoveryDrafts.count == 1)
     }
 
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
+    func copyCollisionUsesTheSavedRequestLanguageAndKeepsBothVersions(_ language: WorkspaceMenuLanguage) async throws {
+        let domain = "dev.hazakura.copy-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let folder = try makeCopyFixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let destination = folder.appending(path: "existing.md")
+        let existing = Data("既存\r\n".utf8)
+        try existing.write(to: destination)
+        let session = WorkspaceSession(source: "サンプル", appearanceStore: store)
+        let documentID = try #require(session.tabs.selectedID)
+        let edited = "新しい原稿👩‍💻\n"
+        session.applyCommittedSource(edited, to: documentID)
+        let recoveryBefore = session.tabs.recoveryDrafts
+        session.requestSaveCopy()
+        let request = try #require(session.saveCopyRequest)
+        #expect(request.language == language)
+        store.saveMenuLanguage(.japanese)
+
+        await session.writeRequestedCopy(request.id, to: destination)
+
+        let expected = language == .english
+            ? "Could not save a copy. An item with that name already exists. Choose a different name."
+            : "こぴーをほぞんできませんでした。おなじなまえのものがすでにあります。べつのなまえをえらんでください。"
+        #expect(session.fileNotice == expected)
+        #expect(try Data(contentsOf: destination) == existing)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(edited.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == recoveryBefore)
+        #expect(session.selectedCopySaveStatus == nil)
+        #expect(!session.isBusy)
+        session.requestSaveCopy()
+        #expect(session.saveCopyRequest?.language == .japanese)
+    }
+
     @Test(arguments: [SelectedTextFile.Encoding.utf8, .utf8BOM, .utf16LE, .utf16BE, .legacyJapanese(.shiftJIS), .legacyJapanese(.eucJP)])
     func explicitCopyEncodingWritesExactBytesWithoutChangingTheDefault(_ encoding: SelectedTextFile.Encoding) async throws {
         let folder = try makeCopyFixtureFolder()

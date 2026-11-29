@@ -25,7 +25,8 @@ struct ScratchWorkspaceView: View {
     }
 
     private enum SavePurpose {
-        case copy(SelectedTextFile.Encoding), assistRescue, bookEPUB, export(WorkspaceSession.ExportFormat)
+        case copy(SelectedTextFile.Encoding, WorkspaceMenuLanguage)
+        case assistRescue, bookEPUB, export(WorkspaceSession.ExportFormat)
     }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?)
@@ -98,9 +99,16 @@ struct ScratchWorkspaceView: View {
                     assistRescueActions
                 }
                 if let status = session.selectedCopySaveStatus {
-                    Label(status == .currentRevision ? "この版のコピーを作成済み" : "以前の版のコピーを作成済み",
-                          systemImage: "doc.on.doc")
-                        .help("コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。")
+                    let language = session.savedMenuLanguage
+                    let title = status == .currentRevision
+                        ? language.title("この版のコピーを作成済み", "Copy saved for this version", "このばんのこぴーをほぞんずみ")
+                        : language.title("以前の版のコピーを作成済み", "Copy saved for an earlier version", "まえのばんのこぴーをほぞんずみ")
+                    Label(title, systemImage: "doc.on.doc")
+                        .help(language.title(
+                            "コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。",
+                            "This records which version was copied. It does not check the saved file.",
+                            "こぴーをつくったときのきろくです。いまのふぁいるはかくにんしません。"
+                        ))
                 }
                 if let status = session.selectedRecoveryStatus {
                     switch status {
@@ -193,7 +201,7 @@ struct ScratchWorkspaceView: View {
             if let saveID {
                 defer { session.cancelSaveCopy(saveID) }
                 guard session.prepareSaveCopyDestination(saveID), let request = session.saveCopyRequest else { return }
-                let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request.encoding)
+                let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request.encoding, request.language)
                 await withSelectedDestination(for: purpose) { destination in
                     await session.writeRequestedCopy(saveID, to: destination)
                 }
@@ -355,7 +363,10 @@ struct ScratchWorkspaceView: View {
         if let opening = session.folderEntryOpening {
             return opening.hasStarted ? "選んだ原稿を確認しています…" : "「\(opening.entry.name)」を開くには、一覧を取得したフォルダを選び直してください。"
         }
-        if session.saveCopyRequest != nil { return "新しいファイルにコピーを保存しています…" }
+        if let request = session.saveCopyRequest {
+            return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
+                                          "あたらしいふぁいるにこぴーをほぞんしています…")
+        }
         if let request = session.exportRequest {
             if request.waitsForBookMetadata, let count = request.bookCount {
                 return "選んだ\(count)件の原稿を1冊のEPUBにまとめます。"
@@ -625,10 +636,15 @@ struct ScratchWorkspaceView: View {
               let window = session.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
         let panel = NSSavePanel()
         switch purpose {
-        case let .copy(encoding):
-            panel.title = "原稿のコピーを保存"
-            panel.message = "\(encoding.displayName)で保存します。既存のファイルは置き換えません。新しいファイル名を選んでください。"
-            panel.prompt = "コピーを保存"
+        case let .copy(encoding, language):
+            let encodingName = encoding.displayName(in: language)
+            panel.title = language.title("原稿のコピーを保存", "Save a Copy", "げんこうのこぴーをほぞん")
+            panel.message = language.title(
+                "\(encodingName)で保存します。既存のファイルは置き換えません。新しいファイル名を選んでください。",
+                "Save as \(encodingName). Choose a new filename. Existing files won’t be replaced.",
+                "\(encodingName)でほぞんします。あたらしいふぁいるめいをえらんでください。いまあるふぁいるはおきかえません。"
+            )
+            panel.prompt = language.title("コピーを保存", "Save Copy", "こぴーをほぞん")
             panel.nameFieldStringValue = "原稿-コピー.md"
             panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
         case .assistRescue:
@@ -725,12 +741,18 @@ struct ScratchWorkspaceView: View {
                 .help("元のファイルを変更せず、別のタブで編集する")
                 .disabled(!session.tabs.canCreateTab)
             } else {
+                let language = session.savedMenuLanguage
                 Button {
                     session.requestSaveCopy()
                 } label: {
-                    Label("コピーを保存", systemImage: "square.and.arrow.down").labelStyle(.iconOnly)
+                    Label(language.title("コピーを保存", "Save a Copy", "こぴーをほぞん"), systemImage: "square.and.arrow.down")
+                        .labelStyle(.iconOnly)
                 }
-                .help("原稿を新しいファイルに保存（⌘⇧S）")
+                .help(language.title(
+                    "原稿を新しいファイルに保存（⌘⇧S）",
+                    "Save the draft as a new file (⌘⇧S)",
+                    "げんこうをあたらしいふぁいるにほぞん（⌘⇧S）"
+                ))
                 .disabled(session.tabs.selectedTab?.isReadOnly != false)
                 if session.tabs.selectedTab?.copyOrigin != nil {
                     Button {
