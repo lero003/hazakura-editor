@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+runtime=HazakuraNextCoreAIRuntime
+mode=build
+usage() {
+    printf 'Usage: %s [--target %s | --test]\n' "$0" "$runtime"
+}
+fail() {
+    printf 'error: %s\n' "$1" >&2
+    exit 1
+}
+case "$#:${1:-}" in
+    0:) ;;
+    1:--help|1:-h) usage; exit 0 ;;
+    1:--test) mode=test ;;
+    2:--target)
+        if [[ "$2" != "$runtime" ]]; then
+            usage >&2
+            exit 2
+        fi
+        ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+version_at_least() {
+    local actual="$1" major="$2" minor="$3" patch="$4"
+    [[ "$actual" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || return 1
+    local actual_major=$((10#${BASH_REMATCH[1]}))
+    local actual_minor=$((10#${BASH_REMATCH[2]}))
+    local actual_patch=$((10#${BASH_REMATCH[4]:-0}))
+    (( actual_major > major ||
+        (actual_major == major && (actual_minor > minor ||
+            (actual_minor == minor && actual_patch >= patch))) ))
+}
+
+if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
+    fail 'Core AI runtime validation requires Apple Silicon macOS.'
+fi
+sdk="$(xcrun --sdk macosx --show-sdk-version)"
+if ! version_at_least "$sdk" 27 2 0; then
+    fail 'Core AI runtime validation requires the macOS 27.2 SDK or newer.'
+fi
+if [[ "$mode" == test ]] && ! version_at_least "$(sw_vers -productVersion)" 27 2 0; then
+    fail 'Running Core AI runtime tests requires macOS 27.2 or newer.'
+fi
+
+project="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo="${project%/*}"
+lock="$repo/src-helpers/apple-assist/CoreAIProduction.Package.resolved"
+tokenizer_patch="$project/scripts/patches/core-ai-kit-local-gemma-tokenizer.patch"
+build_root="$project/.build"
+
+if [[ ! -f "$tokenizer_patch" || -L "$tokenizer_patch" ||
+    "$(CDPATH= cd -- "${tokenizer_patch%/*}" && pwd -P)" != "${tokenizer_patch%/*}" ]]; then
+    fail 'Expected the local Gemma tokenizer patch in next/scripts/patches.'
+fi
+
+# Keep the copied lockfile, checkouts, configuration and patched sources out of
+# both the editor workspace and the first-generation helper. Never reuse a run.
+umask 077
+[[ ! -L "$build_root" ]] || fail 'next/.build must not be a symbolic link.'
+mkdir -p "$build_root"
+run="$(mktemp -d "$build_root/core-ai-runtime.XXXXXX")"
+printf 'Core AI runtime build workspace: %s\n' "$run" >&2
+
+# An older compiler can silently compile out the managed staged SDK path.
+swift_version="$(CDPATH= cd -- "$run" && swift --version)" || fail 'Could not determine the Swift compiler version.'
+if [[ ! "$swift_version" =~ ^Apple\ Swift\ version\ ([0-9.]+)[[:space:]] ]] ||
+    ! version_at_least "${BASH_REMATCH[1]}" 6 4 2; then
+    fail 'Core AI runtime validation requires Apple Swift 6.4.2 or newer.'
+fi
+
+package="$run/package"
+scratch="$run/scratch"
+mkdir -p "$package/Sources" "$package/Tests"
+cp "$project/Package.swift" "$package/Package.swift"
+cp "$lock" "$package/Package.resolved"
+cp -RP "$project/Sources/HazakuraNextCore" "$project/Sources/$runtime" "$package/Sources/"
+cp -RP "$project/Tests/${runtime}Tests" "$package/Tests/"
+
+export HAZAKURA_NEXT_CORE_AI_RUNTIME_BUILD=1
+export CLANG_MODULE_CACHE_PATH="$run/clang-module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$run/swiftpm-module-cache"
+swiftpm=(
+    --package-path "$package"
+    --scratch-path "$scratch"
+    --cache-path "$run/cache"
+    --config-path "$run/config"
+    --security-path "$run/security"
+    --manifest-cache local
+    --disable-dependency-cache
+    --force-resolved-versions
+)
+
+swift package "${swiftpm[@]}" resolve
+checkout="$scratch/checkouts/coreai-kit"
+if [[ ! -d "$checkout/.git" || "$(CDPATH= cd -- "$checkout" && pwd -P)" != "$checkout" ]]; then
+    fail 'Expected the resolved CoreAIKit checkout inside the isolated scratch directory.'
+fi
+"$repo/scripts/apply-core-ai-kit-provider-patch.sh" "$checkout"
+git -C "$checkout" apply --check "$tokenizer_patch"
+git -C "$checkout" apply "$tokenizer_patch"
+
+if [[ "$mode" == test ]]; then
+    # The opt-in manifest contains no editor or System test targets.
+    swift test "${swiftpm[@]}"
+else
+    swift build "${swiftpm[@]}" --target "$runtime"
+fi

@@ -1,7 +1,36 @@
 // swift-tools-version: 6.2
+import Foundation
 import PackageDescription
 
-let package = Package(
+// Build the runtime with scripts/build-core-ai-runtime.sh so the locked,
+// patched checkout and its macOS 27.2 deployment target stay out of the editor graph.
+let coreAIRuntimeBuild = ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_RUNTIME_BUILD"] == "1"
+let package = coreAIRuntimeBuild ? Package(
+    name: "HazakuraNextCoreAIRuntime",
+    platforms: [.macOS("27.2")],
+    products: [.library(name: "HazakuraNextCoreAIRuntime", targets: ["HazakuraNextCoreAIRuntime"])],
+    dependencies: [
+        .package(
+            url: "https://github.com/john-rocky/coreai-kit",
+            revision: "bebe09a050c144034c169af2074fda47fb7ba326"
+        ),
+    ],
+    targets: [
+        .target(name: "HazakuraNextCore"),
+        .target(
+            name: "HazakuraNextCoreAIRuntime",
+            dependencies: ["HazakuraNextCore", .product(name: "CoreAIKit", package: "coreai-kit")]
+        ),
+        .testTarget(
+            name: "HazakuraNextCoreAIRuntimeTests",
+            dependencies: [
+                "HazakuraNextCoreAIRuntime",
+                "HazakuraNextCore",
+                .product(name: "CoreAIKit", package: "coreai-kit"),
+            ]
+        ),
+    ]
+) : Package(
     name: "HazakuraNext",
     platforms: [.macOS(.v26)],
     products: [

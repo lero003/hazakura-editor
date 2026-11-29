@@ -4,7 +4,7 @@ import System
 
 /// Managed-pack operations for one allowlisted model. Download status and version
 /// observations do not attest the bytes or grant permission to load them.
-enum AssistCoreAIManagedPack {
+package enum AssistCoreAIManagedPack {
     private static let packID = "hazakura-coreai-gemma4-e4b-v2"
 
     enum LocalStatus: Equatable, Sendable {
@@ -160,7 +160,7 @@ enum AssistCoreAIManagedPack {
     /// manager. `use` must finish all loader work before returning; do not retain
     /// the staged URL. This path does not request acquisition or updates.
     @concurrent
-    static func withStagedLocalPayload<Result: Sendable>(
+    package static func withStagedLocalPayload<Result: Sendable>(
         using configuredManager: AssetPackManager, expectedVersion: Int?, in parent: URL,
         use: @escaping @Sendable (URL) async throws -> Result
     ) async throws -> Result {

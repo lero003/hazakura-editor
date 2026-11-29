@@ -67,6 +67,16 @@ bash next/scripts/build-core-ai-xpc-probe.sh
 
 CIは `bash next/scripts/test-core-ai-xpc-probe-bundle.sh` で正常品に加え、同梱サービスに余分な権限を付けた複製と、サービスのスコープを `Application` から変更した複製も検査します。複製は再署名して署名自体の整合性を確認し、その上で想定した理由で拒否されることを検証します。複製は起動せず、実機の相互認証には使いません。
 
+### Core AI ローダーの隔離ビルド
+
+Apple Silicon、macOS 27.2 SDK、Apple Swift 6.4.2以降を使います。合成テストの実行にはホストもmacOS 27.2以降が必要です。
+
+```bash
+bash next/scripts/build-core-ai-runtime.sh --test
+```
+
+通常版・System・XPCの確認用バンドルとは別の開発経路です。固定された依存ソースを解決し、毎回 `next/.build/` 内の独立した作業領域で、既存のPLEパッチとGemmaのtokenizer取得を無効にするパッチを適用します。モデル資産は取得しません。合成テストでは借用したパスの使い方、取消、埋め込みtokenizerがない場合の拒否を確認します。実パックのロード・推論・署名済みサービスの起動は行いません。
+
 ## 長文レイアウトの補助計測
 
 ```bash
