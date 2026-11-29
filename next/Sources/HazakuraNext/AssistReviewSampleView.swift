@@ -65,6 +65,28 @@ struct AssistReviewSampleView: View {
     }
 }
 
+struct AppliedAssistReviewView: View {
+    let receipt: AssistNativeReview.Receipt
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("直近の採用差分")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            AssistReviewDiff(rows: receipt.rows, before: receipt.before, after: receipt.after,
+                             boundaryNote: "この原稿で候補を反映した時点の記録です。現在の本文、Undo後の状態、保存状態を示すものではありません。再適用はできません。")
+            HStack {
+                Spacer()
+                Button("閉じる") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 520, idealWidth: 640, minHeight: 380, idealHeight: 480)
+    }
+}
+
 /// A read-only projection; the containing surface owns any actions and their authorization.
 struct AssistReviewDiff: View {
     private let rows: [LineDiff.Row]

@@ -67,6 +67,7 @@ struct AssistReviewHandoffTests {
         let undo = try #require(fixture.editor.undoManager)
         let (handoff, review, sheet) = try await fixture.openSystemReview()
         fixture.expectUnchanged()
+        #expect(!fixture.session.canShowAppliedAssistReview)
         try #require(handoff.approve(reviewID: review.id, in: sheet))
         try #require(fixture.window.attachedSheet === sheet)
         #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
@@ -86,6 +87,18 @@ struct AssistReviewHandoffTests {
         #expect(receipt.documentID == fixture.documentID)
         #expect(receipt.selection == Fixture.selection)
         #expect(receipt.appliedRevision == 1)
+        try #require(fixture.session.canShowAppliedAssistReview)
+        fixture.session.requestAppliedAssistReview()
+        let record = try #require(fixture.session.appliedAssistReview)
+        #expect(record.receipt.reviewID == review.id)
+        #expect(record.receipt.before.utf8.elementsEqual("古い文".utf8))
+        #expect(record.receipt.after.utf8.elementsEqual(candidate.utf8))
+        #expect(!fixture.session.canShowAppliedAssistReview)
+        #expect(!fixture.session.canSaveCopy)
+        fixture.session.dismissAppliedAssistReview(UUID())
+        #expect(fixture.session.appliedAssistReview?.id == record.id)
+        fixture.session.dismissAppliedAssistReview(record.id)
+        #expect(fixture.session.appliedAssistReview == nil)
         #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
         #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
         #expect(fixture.session.tabs.selectedTab?.document.revision == 1)
@@ -107,6 +120,22 @@ struct AssistReviewHandoffTests {
         await recovery.waitForCurrentWorker()
         #expect(await checkpoints.writes == [applied, restored])
         #expect(recovery.hasCheckpointed(restored))
+
+        // A historical receipt survives Undo, but is never shown from a different tab or window.
+        fixture.session.requestAppliedAssistReview()
+        let reopened = try #require(fixture.session.appliedAssistReview)
+        #expect(reopened.receipt.reviewID == record.receipt.reviewID)
+        #expect(reopened.id != record.id)
+        fixture.session.dismissAppliedAssistReview(record.id)
+        #expect(fixture.session.appliedAssistReview?.id == reopened.id)
+        try #require(fixture.session.tabs.newTab() != nil)
+        #expect(fixture.session.appliedAssistReview == nil)
+        #expect(!fixture.session.canShowAppliedAssistReview)
+        fixture.session.tabs.select(fixture.documentID)
+        #expect(fixture.session.canShowAppliedAssistReview)
+        fixture.session.window = nil
+        fixture.session.window = fixture.window
+        #expect(!fixture.session.canShowAppliedAssistReview)
     }
 
     enum NonAdoptingWorkspaceDismissal: CaseIterable, Sendable {
@@ -132,6 +161,7 @@ struct AssistReviewHandoffTests {
         fixture.endSimulatedSheet()
         try #require(fixture.window.attachedSheet == nil && fixture.window.firstResponder === fixture.editor)
         #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: response) == nil)
+        #expect(!fixture.session.canShowAppliedAssistReview)
         // A subsequent .OK cannot replay a consumed dismissal.
         #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
         fixture.expectUnchanged()
@@ -167,7 +197,9 @@ struct AssistReviewHandoffTests {
         let approve = try #require(buttons.first { $0 !== close })
         try #require(approve.isEnabled && !approve.isHidden)
 
+        #expect(!controller.canPresentAppliedReview)
         try sendButtonAction(approve)
+        #expect(!controller.canPresentAppliedReview)
         await drainControllerCompletion()
         #expect(host.endSheetResponses == [.OK])
         try #require(host.attachedSheet === sheet)
@@ -194,6 +226,38 @@ struct AssistReviewHandoffTests {
         fixture.expectUnchanged()
         await recovery.waitForCurrentWorker()
         #expect(await checkpoints.writes.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceControllerDefersRecordedReviewUntilApprovalCompletes() async throws {
+        let fixture = try Fixture(recovery: CheckpointRecorder().makeQueue(), systemCandidate: "新しい文")
+        let host = fixture.window
+        let controller = WorkspaceAssistController(session: fixture.session)
+        let presentations = AsyncStream<Void>.makeStream()
+        defer {
+            presentations.continuation.finish()
+            controller.abandon()
+            host.contentView = nil
+        }
+        host.reportsVisible = true
+        host.onSimulatedSheetBegin = { presentations.continuation.yield(()) }
+        try #require(controller.canRequest)
+        controller.request()
+        for await _ in presentations.stream { break }
+        let sheet = try #require(host.attachedSheet)
+        let layout = try #require(sheet.contentView as? NSStackView)
+        let buttons = layout.arrangedSubviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+        let approve = try #require(buttons.compactMap { $0 as? NSButton }.first { $0.title == "選択範囲に反映" })
+        try sendButtonAction(approve)
+        fixture.endSimulatedSheet()
+        try #require(host.attachedSheet == nil)
+        #expect(!controller.canPresentAppliedReview)
+        fixture.expectUnchanged()
+
+        await drainControllerCompletion()
+        #expect(controller.canPresentAppliedReview)
+        #expect(fixture.session.canShowAppliedAssistReview)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 1)
     }
 
     private func sendButtonAction(_ button: NSButton) throws {

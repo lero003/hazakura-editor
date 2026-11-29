@@ -268,6 +268,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             edit.addItem(.separator())
             addCommand("選択範囲を自然な文に整える（オンデバイス）", #selector(requestSystemAssist(_:)), "", to: edit)
             addCommand("候補の生成を中止", #selector(stopSystemAssist(_:)), "", to: edit)
+            addCommand("直近の採用差分…", #selector(showAppliedAssistReview(_:)), "", to: edit)
         }
         let view = addMenu("表示", to: bar)
         addCommand("原文の行へ移動…", #selector(jumpToSourceLine(_:)), "l", to: view)
@@ -369,6 +370,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         guard menuSession != nil else { return }
         workspaceAssist?.request()
     }
+    @objc private func showAppliedAssistReview(_ sender: Any?) {
+        guard workspaceAssist?.canPresentAppliedReview == true else { return }
+        menuSession?.requestAppliedAssistReview()
+    }
     @objc private func stopSystemAssist(_ sender: Any?) {
         guard menuSession != nil else { return }
         workspaceAssist?.stop()
@@ -424,6 +429,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
         case #selector(requestSystemAssist(_:)): menuSession != nil && workspaceAssist?.canRequest == true
         case #selector(stopSystemAssist(_:)): menuSession != nil && workspaceAssist?.canStop == true
+        case #selector(showAppliedAssistReview(_:)): workspaceAssist?.canPresentAppliedReview == true && menuSession?.canShowAppliedAssistReview == true
         case #selector(undo(_:)): activeUndoManager?.canUndo == true
         case #selector(redo(_:)): activeUndoManager?.canRedo == true
         default: true

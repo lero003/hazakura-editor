@@ -43,6 +43,7 @@ struct ScratchWorkspaceView: View {
         let bookID = session.bookPreviewRequest?.id
         let appearanceSettingsID = session.appearanceSettingsRequest?.id
         let assistSampleID = session.assistReviewSample?.id
+        let appliedAssistReviewID = session.appliedAssistReview?.id
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -215,6 +216,7 @@ struct ScratchWorkspaceView: View {
             if let id = session.bookPreviewRequest?.id { session.dismissBookPreview(id) }
             if let id = session.appearanceSettingsRequest?.id { session.dismissAppearanceSettings(id) }
             if let id = session.assistReviewSample?.id { session.dismissAssistReviewSample(id) }
+            if let id = session.appliedAssistReview?.id { session.dismissAppliedAssistReview(id) }
             if let id = session.exportRequest?.id { session.cancelExport(id) }
             let alertWindow = rescueCloseAlert?.window
             rescueClosePrompt = nil
@@ -286,6 +288,11 @@ struct ScratchWorkspaceView: View {
             if sample == nil, let assistSampleID { session.dismissAssistReviewSample(assistSampleID) }
         })) { _ in
             AssistReviewSampleView()
+        }
+        .sheet(item: Binding(get: { session.appliedAssistReview }, set: { review in
+            if review == nil, let appliedAssistReviewID { session.dismissAppliedAssistReview(appliedAssistReviewID) }
+        })) { review in
+            AppliedAssistReviewView(receipt: review.receipt)
         }
         .sheet(isPresented: Binding(get: { session.showsRecovery }, set: { session.showsRecovery = $0 })) {
             DraftRecoveryView(session: session)

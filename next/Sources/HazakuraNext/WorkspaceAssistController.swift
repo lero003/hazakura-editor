@@ -46,6 +46,7 @@ final class WorkspaceAssistController: NSObject {
     }
 
     var canStop: Bool { run?.task != nil }
+    var canPresentAppliedReview: Bool { run == nil || canRetireDiscardedRun }
 
     func request() {
         guard canRequest, let session, let host = session.window, host.isKeyWindow, host.isVisible,

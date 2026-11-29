@@ -102,6 +102,7 @@ enum AssistNativeReview {
                               selection: edit.selection, before: review.before, after: review.after, rows: review.rows)
         }
         guard let receipt else { throw ApplyError.commitNotConfirmed }
+        if origin == .workspace { session.recordAppliedAssist(receipt) }
         return receipt
     }
 }

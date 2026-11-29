@@ -37,11 +37,14 @@ struct HazakuraNextLaunchTests {
             let edit = try #require(delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
             let request = edit.item(withTitle: "選択範囲を自然な文に整える（オンデバイス）")
             let stop = edit.item(withTitle: "候補の生成を中止")
+            let applied = edit.item(withTitle: "直近の採用差分…")
             #expect((request != nil) == expected)
             #expect((stop != nil) == expected)
-            if let request, let stop {
+            #expect((applied != nil) == expected)
+            if let request, let stop, let applied {
                 #expect(!delegate.validateMenuItem(request))
                 #expect(!delegate.validateMenuItem(stop))
+                #expect(!delegate.validateMenuItem(applied))
             }
         }
     }

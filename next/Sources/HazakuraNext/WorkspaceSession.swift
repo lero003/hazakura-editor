@@ -168,7 +168,11 @@ final class WorkspaceSession {
 
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
-            if oldValue !== window { activeAssistReview?.cancel() }
+            if oldValue !== window {
+                activeAssistReview?.cancel()
+                latestAppliedAssist = nil
+                appliedAssistReview = nil
+            }
         }
     }
     @ObservationIgnored private weak var activeAssistReview: AssistReviewHandoff?
@@ -241,6 +245,13 @@ final class WorkspaceSession {
         didSet {
             // Check each mutation, so a round trip to another tab cannot revive the request.
             activeAssistReview?.invalidateIfTargetChanged(in: tabs)
+            if let latestAppliedAssist, !tabs.tabs.contains(where: { $0.id == latestAppliedAssist.documentID }) {
+                self.latestAppliedAssist = nil
+            }
+            if let appliedAssistReview,
+               tabs.selectedID != appliedAssistReview.receipt.documentID || tabs.isComposing {
+                self.appliedAssistReview = nil
+            }
             // Covers all tab mutation paths, including native commits and confirmed discard.
             for id in markdownReadingPositions.keys {
                 if !tabs.tabs.contains(where: { $0.id == id }) {
@@ -314,6 +325,15 @@ final class WorkspaceSession {
     private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
     private var confirmedBookInput: BookExportInput?
     private(set) var assistReviewSample: AssistReviewSample?
+
+    struct AppliedAssistReview: Identifiable {
+        let id = UUID()
+        let receipt: AssistNativeReview.Receipt
+    }
+
+    // One confirmed receipt for this window. Not a replay token, journal, or saved baseline.
+    private var latestAppliedAssist: AssistNativeReview.Receipt?
+    private(set) var appliedAssistReview: AppliedAssistReview?
     // Window-local presentation, independent of the selected document and its recovery state.
     private(set) var isLMode = false
     private(set) var isZenMode = false
@@ -360,7 +380,7 @@ final class WorkspaceSession {
     private var hasOperationBesidesComparisonReport: Bool {
         openRequest != nil || openPhase != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparisonID != nil || markdownPreview != nil || bookPreviewRequest != nil ||
-            assistReviewSample != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
+            assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             showsRecovery || isDiscarding
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }
@@ -431,13 +451,34 @@ final class WorkspaceSession {
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparisonID == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
-            assistReviewSample == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil
+            assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil
     }
     private var canStartPresentationAction: Bool {
         !isBusy && window?.attachedSheet == nil && !tabs.isComposing && !hasNativeMarkedText
     }
     var canPreviewMarkdown: Bool { canStartPresentationAction && tabs.selectedTab != nil }
     var canOpenAssistReviewSample: Bool { canStartPresentationAction }
+    var canShowAppliedAssistReview: Bool {
+        guard let latestAppliedAssist, window != nil, !hasUnconfirmedAssistEdit else { return false }
+        return latestAppliedAssist.documentID == tabs.selectedID && canStartPresentationAction
+    }
+
+    func recordAppliedAssist(_ receipt: AssistNativeReview.Receipt) {
+        guard receipt.origin == .workspace, receipt.confirmation == .nativeCallback,
+              window != nil, let document = tabs.selectedTab?.document,
+              receipt.documentID == document.id, receipt.appliedRevision == document.revision else { return }
+        latestAppliedAssist = receipt
+    }
+
+    func requestAppliedAssistReview() {
+        guard canShowAppliedAssistReview, let latestAppliedAssist else { return }
+        appliedAssistReview = AppliedAssistReview(receipt: latestAppliedAssist)
+    }
+
+    func dismissAppliedAssistReview(_ id: UUID) {
+        guard appliedAssistReview?.id == id else { return }
+        appliedAssistReview = nil
+    }
     var canExport: Bool {
         canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil
     }
