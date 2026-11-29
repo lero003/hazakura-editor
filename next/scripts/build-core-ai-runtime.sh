@@ -54,13 +54,18 @@ fi
 project="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 repo="${project%/*}"
 lock="$repo/src-helpers/apple-assist/CoreAIProduction.Package.resolved"
-tokenizer_patch="$project/scripts/patches/core-ai-kit-local-gemma-tokenizer.patch"
+patches=(
+    "$project/scripts/patches/core-ai-kit-local-gemma-tokenizer.patch"
+    "$project/scripts/patches/core-ai-kit-gemma-stop-token.patch"
+)
 build_root="$project/.build"
 
-if [[ ! -f "$tokenizer_patch" || -L "$tokenizer_patch" ||
-    "$(CDPATH= cd -- "${tokenizer_patch%/*}" && pwd -P)" != "${tokenizer_patch%/*}" ]]; then
-    fail 'Expected the local Gemma tokenizer patch in next/scripts/patches.'
-fi
+for patch in "${patches[@]}"; do
+    if [[ ! -f "$patch" || -L "$patch" ||
+        "$(CDPATH= cd -- "${patch%/*}" && pwd -P)" != "${patch%/*}" ]]; then
+        fail 'Expected the fixed Gemma patches in next/scripts/patches.'
+    fi
+done
 
 # Keep the copied lockfile, checkouts, configuration and patched sources out of
 # both the editor workspace and the first-generation helper. Never reuse a run.
@@ -105,8 +110,10 @@ if [[ ! -d "$checkout/.git" || "$(CDPATH= cd -- "$checkout" && pwd -P)" != "$che
     fail 'Expected the resolved CoreAIKit checkout inside the isolated scratch directory.'
 fi
 "$repo/scripts/apply-core-ai-kit-provider-patch.sh" "$checkout"
-git -C "$checkout" apply --check "$tokenizer_patch"
-git -C "$checkout" apply "$tokenizer_patch"
+for patch in "${patches[@]}"; do
+    git -C "$checkout" apply --check "$patch"
+    git -C "$checkout" apply "$patch"
+done
 
 case "$mode" in
     test)
@@ -116,15 +123,19 @@ case "$mode" in
         ;;
     probe)
         unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
-        test_name='HazakuraNextCoreAIRuntimeTests.LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights'
-        swift test "${swiftpm[@]}" list | awk -v name="$test_name" '
-            index($0, name) == 1 { count++; if ($0 == name "()") exact++ }
-            END { if (count != 1 || exact != 1) { print "Expected exactly one local model probe." > "/dev/stderr"; exit 1 } }
+        suite='HazakuraNextCoreAIRuntimeTests.LocalGemmaRewriteProbeTests'
+        test_names=(rewritesTheFixedFixtureUsingLocalWeights rejectsTheFixedFixtureCutOffAtOneToken)
+        swift test "${swiftpm[@]}" list | awk -v suite="$suite" -v first="${test_names[0]}" -v second="${test_names[1]}" '
+            $0 == suite "/" first "()" { normal++ }
+            $0 == suite "/" second "()" { limited++ }
+            END { if (normal != 1 || limited != 1) { print "Expected both fixed local model probes." > "/dev/stderr"; exit 1 } }
         '
-        # The caller owns these disposable assets; keep them until this command
-        # exits, not merely until the SDK has returned its response.
-        HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
-            --filter '^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights'
+        # Use separate test processes. SDK return or stream termination does
+        # not establish producer quiescence. Keep the assets until both exit.
+        for test_name in "${test_names[@]}"; do
+            HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
+                --filter "^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/$test_name"
+        done
         ;;
     build) swift build "${swiftpm[@]}" --target "$runtime" ;;
 esac

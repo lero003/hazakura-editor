@@ -1,0 +1,56 @@
+diff --git a/Sources/CoreAIKit/Gemma/KitGemmaExecutor.swift b/Sources/CoreAIKit/Gemma/KitGemmaExecutor.swift
+--- a/Sources/CoreAIKit/Gemma/KitGemmaExecutor.swift
++++ b/Sources/CoreAIKit/Gemma/KitGemmaExecutor.swift
+@@ -14,6 +14,11 @@
+ import FoundationModels
+ import Tokenizers
+
++/// A stream that ended without EOS or end-of-turn is not a complete rewrite.
++public enum KitGemmaTerminationError: Error {
++    case missingStopToken
++}
++
+ public struct KitGemmaExecutor: LanguageModelExecutor {
+     public typealias Model = KitGemmaModel
+
+@@ -111,6 +116,7 @@
+             }
+         }
+
++        var sawStopToken = false
+         do {
+             let stream = try await engine.generate(
+                 with: rendered.tokens,
+@@ -118,8 +124,10 @@
+                 inferenceOptions: InferenceOptions(maxTokens: maxTokens))
+             for try await output in stream {
+                 let tokenId = output.tokenId
+-                if let eos = eosTokenId, Int(tokenId) == eos { break }
+-                if let eot = endOfTurnID, Int(tokenId) == eot { break }
++                if Int(tokenId) == eosTokenId || Int(tokenId) == endOfTurnID {
++                    sawStopToken = true
++                    break
++                }
+                 generatedCount += 1
+
+                 let delta = detok.consume(Int(tokenId))
+@@ -127,12 +135,19 @@
+                     await dispatch(parser.consume(delta))
+                 }
+             }
++            // The pipelined producer can report cancellation as nonthrowing EOF.
++            if stream.stopReason == .cancelled {
++                throw CancellationError()
++            }
+         } catch InferenceRuntimeError.contextLengthExceeded(let position, let maxContext) {
+             throw LanguageModelError.contextSizeExceeded(
+                 .init(
+                     contextSize: maxContext, tokenCount: position,
+                     debugDescription: "Transcript no longer fits the model context."))
+         }
++        try Task.checkCancellation()
++        guard sawStopToken else { throw KitGemmaTerminationError.missingStopToken }
++        // The stop token proves a boundary in the output, not producer quiescence.
+         await dispatch(parser.flush())
+
+         // 4) Metadata + usage once, attached to the kind this turn produced.

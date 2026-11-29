@@ -15,19 +15,34 @@ import Testing
         #expect(!LocalGemmaRewriteProbe.matchesFixture(expected, inputTokens: Int.max, outputTokens: 10))
     }
 
+    @Test func cancellationBeforeLoadingIsNotReportedAsATerminationFailure() async {
+        let root = URL(filePath: "/", directoryHint: .isDirectory)
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await LocalGemmaRewriteProbe.run(inVerifiedPrivateRoot: root)
+        }.value
+        #expect(cancelled == .cancelled)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"] != nil))
     func rewritesTheFixedFixtureUsingLocalWeights() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"])
-        let root = URL(filePath: path, directoryHint: .isDirectory)
-        let verified: Bool
-        do {
-            verified = try await AssistCoreAIManagedPayload.verifyMaterializedFiles(in: root)
-        } catch {
-            Issue.record("Local probe asset verification failed.")
-            return
-        }
-        try #require(verified, "The expanded local assets did not match the fixed E4B v2 pins.")
+        let root = try await verifiedModelRoot()
         let result = await LocalGemmaRewriteProbe.run(inVerifiedPrivateRoot: root)
         #expect(result == .matchedFixture)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"] != nil))
+    func rejectsTheFixedFixtureCutOffAtOneToken() async throws {
+        let root = try await verifiedModelRoot()
+        let limited = await LocalGemmaRewriteProbe.run(inVerifiedPrivateRoot: root, tokenLimit: 1)
+        #expect(limited == .missingStopToken)
+    }
+
+    private func verifiedModelRoot() async throws -> URL {
+        let path = try #require(ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE_AI_PROBE_ROOT"])
+        let root = URL(filePath: path, directoryHint: .isDirectory)
+        let verified = (try? await AssistCoreAIManagedPayload.verifyMaterializedFiles(in: root)) == true
+        try #require(verified, "The expanded local assets could not be verified against the fixed E4B v2 pins.")
+        return root
     }
 }
