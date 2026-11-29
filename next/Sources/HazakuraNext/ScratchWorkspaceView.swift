@@ -29,10 +29,12 @@ struct ScratchWorkspaceView: View {
         case assistRescue, bookEPUB, export(WorkspaceSession.ExportFormat)
     }
     private enum OpenPurpose {
-        case open(SelectedTextFile.LegacyJapaneseEncoding?)
-        case reopen(SelectedTextFile.LegacyJapaneseEncoding?)
+        case open(SelectedTextFile.LegacyJapaneseEncoding?, WorkspaceMenuLanguage)
+        case reopen(SelectedTextFile.LegacyJapaneseEncoding?, WorkspaceMenuLanguage)
         case compare(SelectedTextFile.LegacyJapaneseEncoding?)
     }
+
+    private var openLanguage: WorkspaceMenuLanguage { session.openOperationLanguage ?? .japanese }
 
     var body: some View {
         attachingSheets(to: workspaceContent)
@@ -51,7 +53,7 @@ struct ScratchWorkspaceView: View {
                 HStack {
                     Text(banner)
                     if let readID = session.cancellableOpenReadID {
-                        Button("読込みを中止") {
+                        Button(openLanguage.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
                             guard let window = session.window, window.isVisible, window.isKeyWindow,
                                   window.attachedSheet == nil else { return }
                             session.cancelOpenRead(readID)
@@ -175,7 +177,9 @@ struct ScratchWorkspaceView: View {
         .task(id: openID) {
             if let openID {
                 await session.openSelectedFile(openID) { encoding in
-                    let purpose: OpenPurpose = session.isReopeningFile(openID) ? .reopen(encoding) : .open(encoding)
+                    let language = openLanguage
+                    let purpose: OpenPurpose = session.isReopeningFile(openID)
+                        ? .reopen(encoding, language) : .open(encoding, language)
                     return try await readThroughOpenPanel(for: purpose, beforeRead: {
                         session.beginOpenRead(openID)
                     }) { session.openRequest == openID }
@@ -347,15 +351,27 @@ struct ScratchWorkspaceView: View {
 
     private var banner: String {
         let isComposing = session.tabs.isComposing
-        let compositionNotice = "タブ操作や終了の前に、変換を確定またはキャンセルしてください。"
-        if session.isFinishingCancelledOpen || session.isFinishingCancelledExport {
-            let waitingNotice = session.isFinishingCancelledOpen
-                ? "読込みを中止しました。処理の終了を待っています…"
-                : "書き出しを中止しました。生成処理の終了を待っています…"
+        let compositionNotice = openLanguage.title(
+            "タブ操作や終了の前に、変換を確定またはキャンセルしてください。",
+            "Confirm or cancel text composition before using tabs or quitting.",
+            "たぶのそうさやしゅうりょうのまえに、へんかんをかくていするか、とりけしてください。"
+        )
+        if session.isFinishingCancelledOpen {
+            let waitingNotice = openLanguage.title(
+                "読込みを中止しました。処理の終了を待っています…",
+                "Reading canceled. Waiting for the operation to finish…",
+                "よみこみをちゅうししました。しょりがおわるのをまっています…"
+            )
+            return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
+        }
+        if session.isFinishingCancelledExport {
+            let waitingNotice = "書き出しを中止しました。生成処理の終了を待っています…"
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if isComposing { return compositionNotice }
-        if session.openRequest != nil { return "ファイルを開いています…" }
+        if session.openRequest != nil {
+            return openLanguage.title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
+        }
         if session.hasSidebarMarkdownCreationRequest {
             return session.isCreatingSidebarMarkdown ? "空の原稿を作成しています…" : "フォルダを選び直して作成先を確認してください。"
         }
@@ -500,18 +516,38 @@ struct ScratchWorkspaceView: View {
                                                "ひらいたときのげんこうとくらべるふぁいるをえらびなおしてください。ふぁいるはよみとるだけです。")
             }
             panel.prompt = language.title("比較", "Compare", "くらべる")
-        case let .reopen(encoding):
+        case let .reopen(encoding, language):
             legacyEncoding = encoding
-            let name = encoding.map { $0 == .shiftJIS ? "Shift-JIS" : "EUC-JP" } ?? "UTF-8／BOM付きUTF-16"
-            panel.title = "読み直す原本を選ぶ"
-            panel.message = "開いたときと同じ版のファイルを選び直してください。\(name)で読み取ります。"
-            panel.prompt = "読み直す"
-        case let .open(encoding):
+            let name = encoding.map { $0 == .shiftJIS ? "Shift-JIS" : "EUC-JP" }
+                ?? language.title("UTF-8／BOM付きUTF-16", "UTF-8 or UTF-16 with a BOM", "UTF-8／BOMつきUTF-16")
+            panel.title = language.title(
+                "読み直す原本を選ぶ", "Choose the Original to Reopen", "よみなおすもとのげんこうをえらぶ"
+            )
+            panel.message = language.title(
+                "開いたときと同じ版のファイルを選び直してください。\(name)で読み取ります。",
+                "Select the same version of the original file again. It will be read using \(name).",
+                "ひらいたときとおなじばんのふぁいるをえらびなおしてください。\(name) でよみとります。"
+            )
+            panel.prompt = language.title("読み直す", "Reopen", "よみなおす")
+        case let .open(encoding, language):
             legacyEncoding = encoding
             if let encoding {
                 let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
-                panel.title = "\(name)で開く原稿を選ぶ"
-                panel.message = "今回選ぶファイルだけを\(name)として読み取り専用で開きます。"
+                panel.title = language.title(
+                    "\(name)で開く原稿を選ぶ", "Choose a File to Open with \(name)", "\(name) でひらくげんこうをえらぶ"
+                )
+                panel.message = language.title(
+                    "今回選ぶファイルだけを\(name)として読み取り専用で開きます。",
+                    "Only the file you select now will be opened read-only using \(name).",
+                    "こんかいえらぶふぁいるだけを \(name) でよみとりせんようでひらきます。"
+                )
+            } else {
+                panel.title = language.title("読み取り専用で開く原稿を選ぶ", "Choose a File to Open Read-Only", "よみとりせんようでひらくげんこうをえらぶ")
+                panel.message = language.title(
+                    "選んだファイルを読み取り専用で開きます。元のファイルには書き込みません。",
+                    "The selected file will open read-only. The original file won’t be modified.",
+                    "えらんだふぁいるをよみとりせんようでひらきます。もとのふぁいるにはかきこみません。"
+                )
             }
         }
         return try await withChosenOpenURL(panel, comparisonID: comparisonID, isCurrent: isCurrent) { url in
@@ -726,10 +762,14 @@ struct ScratchWorkspaceView: View {
             Button {
                 session.requestOpen()
             } label: {
-                Label("ファイルを開く", systemImage: "folder")
+                Label(session.savedMenuLanguage.openFile, systemImage: "folder")
                     .labelStyle(.iconOnly)
             }
-            .help("テキストを読み取り専用で開く（⌘O）")
+            .help(session.savedMenuLanguage.title(
+                "テキストを読み取り専用で開く（⌘O）",
+                "Open a text file as read-only (⌘O)",
+                "てきすとをよみとりせんようでひらく（⌘O）"
+            ))
             .disabled(!session.tabs.canCreateTab)
 
             if session.tabs.selectedTab?.isReadOnly == true {

@@ -209,6 +209,50 @@ struct WorkspaceTabNavigationTests {
         #expect(try Data(contentsOf: url) == bytes)
     }
 
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana], [false, true])
+    func fileReadFailureUsesTheLanguageAtRequestTime(_ language: WorkspaceMenuLanguage, reopening: Bool) async throws {
+        let domain = "dev.hazakura.open-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let url = try makeOpenFixtureURL()
+        let bytes = Data("原文\r\n".utf8)
+        try bytes.write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = WorkspaceSession(source: "原稿", appearanceStore: store)
+        session.applyCommittedSource("未保存", to: try #require(session.tabs.selectedID))
+        if reopening {
+            session.tabs.openReadOnly(try await SelectedTextFile.read(from: url))
+            session.requestReopenSelectedFile(legacyEncoding: .shiftJIS)
+        } else {
+            session.requestOpen()
+        }
+        let id = try #require(session.openRequest)
+        let selected = session.tabs.selectedID
+        let tabs = session.tabs.tabs.map(\.id)
+        let drafts = session.tabs.recoveryDrafts
+        store.saveMenuLanguage(.japanese)
+        await session.openSelectedFile(id) { encoding in
+            #expect(encoding == (reopening ? .shiftJIS : nil))
+            #expect(session.openOperationLanguage == language)
+            try #require(session.beginOpenRead(id))
+            throw SelectedTextFile.ReadError.changedWhileReading
+        }
+        let expected = switch (language, reopening) {
+        case (.english, false): "Could not open the file. The file changed while it was being read. Select it again."
+        case (.english, true): "Could not reopen the file. The file changed while it was being read. Select it again."
+        case (.kana, false): "ひらけませんでした。よみこみちゅうにふぁいるがかわりました。もういちどえらんでください。"
+        case (.kana, true): "よみなおせませんでした。よみこみちゅうにふぁいるがかわりました。もういちどえらんでください。"
+        case (.japanese, _): ""
+        }
+        #expect(session.fileNotice == expected)
+        #expect(session.openOperationLanguage == nil && !session.isBusy)
+        #expect(session.tabs.tabs.map(\.id) == tabs && session.tabs.selectedID == selected)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
     @Test func reopeningAnUnchangedReadOnlyFileReplacesOnlyThatTabEvenAtCapacity() async throws {
         let url = try makeOpenFixtureURL()
         let bytes = Data([0xC2, 0xB6]) // UTF-8 ¶, Shift-JIS ﾂｶ
@@ -370,11 +414,16 @@ struct WorkspaceTabNavigationTests {
 
     @Test(arguments: [false, true])
     func cancellingASelectedReadKeepsTheOriginalTabUntilTheReaderReturns(_ returnsFile: Bool) async throws {
+        let domain = "dev.hazakura.open-cancel-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
         let url = try makeOpenFixtureURL()
         try Data("選択した原稿\r\n".utf8).write(to: url, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: url) }
         let snapshot = try await SelectedTextFile.read(from: url)
-        let session = WorkspaceSession(source: "原稿")
+        let session = WorkspaceSession(source: "原稿", appearanceStore: store)
         let selected = try #require(session.tabs.selectedID)
         session.applyCommittedSource("未保存の確定原稿", to: selected)
         let drafts = session.tabs.recoveryDrafts
@@ -391,7 +440,9 @@ struct WorkspaceTabNavigationTests {
             #expect(session.cancellableOpenReadID == id)
             session.cancelOpenRead(UUID())
             #expect(session.cancellableOpenReadID == id)
+            store.saveMenuLanguage(.kana)
             session.cancelOpenRead(id)
+            #expect(session.openOperationLanguage == .english)
             #expect(session.cancellableOpenReadID == nil)
             #expect(session.openRequest == nil)
             #expect(session.isFinishingCancelledOpen)
@@ -407,7 +458,7 @@ struct WorkspaceTabNavigationTests {
             throw SelectedTextFile.ReadError.changedWhileReading
         }
 
-        #expect(!session.isBusy && !session.isFinishingCancelledOpen)
+        #expect(!session.isBusy && !session.isFinishingCancelledOpen && session.openOperationLanguage == nil)
         #expect(session.fileNotice == nil)
         #expect(session.tabs.tabs.map(\.id) == [selected])
         #expect(session.tabs.selectedID == selected)
@@ -416,6 +467,7 @@ struct WorkspaceTabNavigationTests {
         let retry = try #require(session.openRequest)
         try #require(retry != id)
         await session.openSelectedFile(retry) { _ in
+            #expect(session.openOperationLanguage == .kana)
             try #require(session.beginOpenRead(retry))
             session.cancelOpenRead(id)
             #expect(session.cancellableOpenReadID == retry)

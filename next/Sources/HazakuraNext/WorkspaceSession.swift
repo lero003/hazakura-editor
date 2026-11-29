@@ -293,13 +293,15 @@ final class WorkspaceSession {
         let id = UUID()
         let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
         let replacingTabID: UUID?
+        let language: WorkspaceMenuLanguage
     }
 
     private var pendingOpen: OpenRequest?
     var openRequest: UUID? { pendingOpen?.id }
     private enum OpenPhase { case choosing, reading }
-    // Cancellation invalidates the request but keeps the slot until the picker/read returns.
-    private var openPhase: OpenPhase?
+    // Cancellation invalidates the request but keeps its slot and display language until the picker/read returns.
+    private var activeOpen: (phase: OpenPhase, language: WorkspaceMenuLanguage)?
+    var openOperationLanguage: WorkspaceMenuLanguage? { pendingOpen?.language ?? activeOpen?.language }
     private var pendingFolderCatalog: FolderCatalogRequest?
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
@@ -390,7 +392,7 @@ final class WorkspaceSession {
     var isBusy: Bool { pendingDiscard != nil || hasExclusiveOperation }
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
     private var hasOperationBesidesComparisonReport: Bool {
-        openRequest != nil || openPhase != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
+        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparisonID != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             showsRecovery || isDiscarding
@@ -1486,17 +1488,40 @@ final class WorkspaceSession {
         return true
     }
 
-    static func readFailure(_ error: Error) -> String {
+    static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese) -> String {
         switch error as? SelectedTextFile.ReadError {
-        case .tooLarge: "2 MiB以下のテキストを選んでください。"
-        case .invalidUTF8, .invalidUTF16: "文字コードが不正です。UTF-8またはBOM付きUTF-16のテキストを選んでください。"
-        case .invalidLegacyEncoding: "指定した文字コードで原稿のバイト列を保ったまま読み込めません。"
-        case .unsupportedEncoding: "対応する文字コードはUTF-8とBOM付きUTF-16です。"
-        case .nonTextControls: "テキストとして扱えない制御文字が含まれています。"
-        case .changedWhileReading: "読み込み中にファイルが更新されました。もう一度選んでください。"
-        case .notDownloaded: "このファイルの本文はまだダウンロードされていません。Mac上にあるファイルを選んでください。"
-        case .notRegularFile, .invalidLocation: "通常のテキストファイルを選んでください。"
-        case .accessDenied, nil: "ファイルを読み取れません。リンク先ではなくファイルそのものを選び、アクセス権も確認してください。"
+        case .tooLarge:
+            language.title("2 MiB以下のテキストを選んでください。", "Choose a text file of 2 MiB or less.", "2 MiBまでのてきすとをえらんでください。")
+        case .invalidUTF8, .invalidUTF16:
+            language.title("文字コードが不正です。UTF-8またはBOM付きUTF-16のテキストを選んでください。",
+                           "The file has an invalid encoding. Choose UTF-8 text or UTF-16 text with a BOM.",
+                           "もじこーどがただしくありません。UTF-8かBOMつきUTF-16のてきすとをえらんでください。")
+        case .invalidLegacyEncoding:
+            language.title("指定した文字コードで原稿のバイト列を保ったまま読み込めません。",
+                           "The file cannot be read with the selected encoding without losing its original bytes.",
+                           "えらんだもじこーどでは、もとのばいとをたもったままよみこめません。")
+        case .unsupportedEncoding:
+            language.title("対応する文字コードはUTF-8とBOM付きUTF-16です。",
+                           "This option supports UTF-8 and UTF-16 with a BOM.",
+                           "このひらきかたではUTF-8とBOMつきUTF-16がつかえます。")
+        case .nonTextControls:
+            language.title("テキストとして扱えない制御文字が含まれています。",
+                           "The file contains control characters that are not supported as text.",
+                           "てきすととしてあつかえないせいぎょもじがはいっています。")
+        case .changedWhileReading:
+            language.title("読み込み中にファイルが更新されました。もう一度選んでください。",
+                           "The file changed while it was being read. Select it again.",
+                           "よみこみちゅうにふぁいるがかわりました。もういちどえらんでください。")
+        case .notDownloaded:
+            language.title("このファイルの本文はまだダウンロードされていません。Mac上にあるファイルを選んでください。",
+                           "The file’s contents have not been downloaded. Choose a file that is available on this Mac.",
+                           "このふぁいるのほんぶんはまだだうんろーどされていません。このMacにあるふぁいるをえらんでください。")
+        case .notRegularFile, .invalidLocation:
+            language.title("通常のテキストファイルを選んでください。", "Choose a regular text file.", "ふつうのてきすとふぁいるをえらんでください。")
+        case .accessDenied, nil:
+            language.title("ファイルを読み取れません。リンク先ではなくファイルそのものを選び、アクセス権も確認してください。",
+                           "Choose the file itself rather than a link, and check that you have permission to read it.",
+                           "りんくではなくふぁいるそのものをえらび、よみとるけんげんがあるかたしかめてください。")
         }
     }
     var canMakeEditableCopy: Bool { canAddTab && tabs.selectedTab?.isReadOnly == true }
@@ -2088,7 +2113,7 @@ final class WorkspaceSession {
 
     func requestOpen(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {
         guard canAddTab else { return }
-        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: nil))
+        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: nil, language: savedMenuLanguage))
     }
 
     var canReopenSelectedFile: Bool {
@@ -2098,7 +2123,7 @@ final class WorkspaceSession {
 
     func requestReopenSelectedFile(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?) {
         guard canReopenSelectedFile, let id = tabs.selectedID else { return }
-        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: id))
+        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: id, language: savedMenuLanguage))
     }
 
     func isReopeningFile(_ id: UUID) -> Bool {
@@ -2111,13 +2136,13 @@ final class WorkspaceSession {
         pendingOpen = request
     }
 
-    var cancellableOpenReadID: UUID? { openPhase == .reading ? openRequest : nil }
-    var isFinishingCancelledOpen: Bool { openRequest == nil && openPhase != nil }
+    var cancellableOpenReadID: UUID? { activeOpen?.phase == .reading ? openRequest : nil }
+    var isFinishingCancelledOpen: Bool { openRequest == nil && activeOpen != nil }
 
     /// Called only after the picker has returned a selection, before reading its contents.
     func beginOpenRead(_ request: UUID) -> Bool {
-        guard openPhase == .choosing, canContinueOpen(request) else { return false }
-        openPhase = .reading
+        guard activeOpen?.phase == .choosing, canContinueOpen(request) else { return false }
+        activeOpen?.phase = .reading
         return true
     }
 
@@ -2133,10 +2158,11 @@ final class WorkspaceSession {
     func openSelectedFile(
         _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
     ) async {
-        guard let pendingOpen, pendingOpen.id == request, openPhase == nil else { return }
-        openPhase = .choosing
+        guard let pendingOpen, pendingOpen.id == request, activeOpen == nil else { return }
+        let language = pendingOpen.language
+        activeOpen = (.choosing, language)
         defer {
-            openPhase = nil
+            activeOpen = nil
             cancelOpen(request)
         }
         guard canContinueOpen(request) else { return }
@@ -2150,33 +2176,47 @@ final class WorkspaceSession {
                 case (.none, .utf8), (.none, .utf8BOM), (.none, .utf16LE), (.none, .utf16BE):
                     break
                 default:
-                    fileNotice = "指定した文字コードで読み直せませんでした。元のタブはそのままです。"
+                    fileNotice = language.title("指定した文字コードで読み直せませんでした。元のタブはそのままです。",
+                                                "Could not reopen with the selected encoding. The original tab is unchanged.",
+                                                "えらんだもじこーどでよみなおせませんでした。もとのたぶはそのままです。")
                     return
                 }
                 guard tabs.reopenReadOnly(file, replacing: replacingID) else {
-                    fileNotice = "開いたときと同じ版のファイルではないため、読み直しませんでした。別のタブで開いて確認してください。"
+                    fileNotice = language.title(
+                        "開いたときと同じ版のファイルではないため、読み直しませんでした。別のタブで開いて確認してください。",
+                        "The selected file does not match the version you opened. Open it in a separate tab to review it.",
+                        "ひらいたときとおなじばんではないため、よみなおしませんでした。べつのたぶでひらいてかくにんしてください。"
+                    )
                     return
                 }
             } else if tabs.openReadOnly(file) == nil {
-                fileNotice = "開けませんでした。別のタブを閉じてから、もう一度お試しください。"
+                fileNotice = language.title("開けませんでした。別のタブを閉じてから、もう一度お試しください。",
+                                            "Could not open the file. Close another tab and try again.",
+                                            "ひらけませんでした。べつのたぶをとじてから、もういちどおためしください。")
             }
         } catch is CancellationError {
             return
         } catch {
             guard canContinueOpen(request) else { return }
-            let failure = pendingOpen.replacingTabID == nil ? "開けませんでした。" : "読み直せませんでした。"
-            fileNotice = "\(failure)\(Self.readFailure(error))"
+            let failure = pendingOpen.replacingTabID == nil
+                ? language.title("開けませんでした。", "Could not open the file. ", "ひらけませんでした。")
+                : language.title("読み直せませんでした。", "Could not reopen the file. ", "よみなおせませんでした。")
+            fileNotice = failure + Self.readFailure(error, language: language)
         }
     }
 
     private func canContinueOpen(_ request: UUID) -> Bool {
         guard !Task.isCancelled, let pendingOpen, pendingOpen.id == request else { return false }
         if let replacingID = pendingOpen.replacingTabID, tabs.selectedID != replacingID {
-            fileNotice = "選択中のタブが変わったため、読み直しませんでした。"
+            fileNotice = pendingOpen.language.title("選択中のタブが変わったため、読み直しませんでした。",
+                                                    "The selected tab changed, so the file was not reopened.",
+                                                    "えらんだたぶがかわったため、よみなおしませんでした。")
             return false
         }
         guard !tabs.isComposing, !hasNativeMarkedText else {
-            fileNotice = "変換を確定またはキャンセルしてから、もう一度ファイルを開いてください。"
+            fileNotice = pendingOpen.language.title("変換を確定またはキャンセルしてから、もう一度ファイルを開いてください。",
+                                                    "Confirm or cancel text composition, then try opening the file again.",
+                                                    "へんかんをかくていするか、とりけしてから、もういちどふぁいるをひらいてください。")
             return false
         }
         return true
