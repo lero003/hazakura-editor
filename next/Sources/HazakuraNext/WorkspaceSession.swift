@@ -728,11 +728,16 @@ final class WorkspaceSession {
         return true
     }
 
-    static func title(for tab: ScratchTabs.Tab) -> String {
+    static func title(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage = .japanese) -> String {
         if let file = tab.selectedFile {
-            return tab.isComparisonSnapshot ? "比較時：\(file.name)" : file.name
+            return tab.isComparisonSnapshot
+                ? language.title("比較時：\(file.name)", "Disk snapshot: \(file.name)", "くらべたとき：\(file.name)")
+                : file.name
         }
-        return tab.copyOrigin.map { "\($0.name) のコピー" } ?? "原稿 \(tab.number)"
+        if let origin = tab.copyOrigin {
+            return language.title("\(origin.name) のコピー", "Copy of \(origin.name)", "\(origin.name) のこぴー")
+        }
+        return language.title("原稿 \(tab.number)", "Manuscript \(tab.number)", "げんこう \(tab.number)")
     }
 
     var canPreviewBook: Bool { canStartPresentationAction && tabs.tabs.count >= 2 }
@@ -1330,7 +1335,7 @@ final class WorkspaceSession {
     func createSidebarMarkdown(
         _ id: UUID, selecting: @MainActor (_ useSelection: @MainActor (URL) async -> Void) async -> Void
     ) async {
-        guard activeFolderReadID == nil,
+        guard activeFolderReadID == nil, let language = folderCatalogLanguage(for: id),
               case let .sidebarCreate(folder, parent, name, _)? = folderCatalogPresentation(for: id) else { return }
         activeFolderReadID = id
         defer {
@@ -1353,12 +1358,24 @@ final class WorkspaceSession {
             } catch {
                 guard folderCatalogRequest == id else { return }
                 let reason: String = switch error {
-                case SelectedFolderCatalog.CreateError.alreadyExists: "同じ名前の項目が既にあります。"
-                case SelectedFolderCatalog.CreateError.invalidName: "有効な .md ファイル名を指定してください。"
-                case SelectedFolderCatalog.ScanError.selectionChanged: "同じフォルダの現在の版を確認できませんでした。一覧を更新してからお試しください。"
-                default: "選び直したローカルフォルダへの書き込み権限を確認してください。"
+                case SelectedFolderCatalog.CreateError.alreadyExists:
+                    language.title("同じ名前の項目が既にあります。", "An item with that name already exists.",
+                                   "おなじなまえのこうもくがすでにあります。")
+                case SelectedFolderCatalog.CreateError.invalidName:
+                    language.title("有効な .md ファイル名を指定してください。", "Enter a valid .md filename.",
+                                   "つかえる .md ふぁいるめいをいれてください。")
+                case SelectedFolderCatalog.ScanError.selectionChanged:
+                    language.title("同じフォルダの現在の版を確認できませんでした。一覧を更新してからお試しください。",
+                                   "Could not verify the current version of the same folder. Refresh the list and try again.",
+                                   "おなじふぉるだのいまのばんをかくにんできませんでした。いちらんをこうしんしてからおためしください。")
+                default:
+                    language.title("選び直したローカルフォルダへの書き込み権限を確認してください。",
+                                   "Check that you have permission to write to the local folder you selected again.",
+                                   "えらびなおした、このMacのふぉるだにかきこむけんげんをかくにんしてください。")
                 }
-                fileNotice = "原稿を作成できませんでした。\(reason)"
+                let prefix = language.title("原稿を作成できませんでした。", "Could not create the manuscript. ",
+                                            "げんこうをつくれませんでした。")
+                fileNotice = prefix + reason
                 return
             }
             // Exclusive creation already succeeded. Refresh failure or cancellation
@@ -1379,7 +1396,11 @@ final class WorkspaceSession {
                     didRefresh = true
                 }
             }
-            fileNotice = didRefresh ? "「\(name)」を作成しました。" : "「\(name)」を作成しましたが、一覧を更新できませんでした。"
+            fileNotice = didRefresh
+                ? language.title("「\(name)」を作成しました。", "Created “\(name)”.", "「\(name)」をつくりました。")
+                : language.title("「\(name)」を作成しましたが、一覧を更新できませんでした。",
+                                 "Created “\(name)”, but could not refresh the list.",
+                                 "「\(name)」をつくりましたが、いちらんをこうしんできませんでした。")
         }
     }
 

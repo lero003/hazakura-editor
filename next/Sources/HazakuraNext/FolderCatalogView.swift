@@ -16,7 +16,7 @@ struct FolderCatalogView: View {
             Text(language.title("フォルダの原稿一覧", "Manuscripts in Folder", "ふぉるだのげんこういちらん"))
                 .font(.title2)
                 .accessibilityAddTraits(.isHeader)
-            Text(verbatim: catalog.folderName)
+            Text(verbatim: language.folderLabel(for: catalog.folderName))
                 .font(.headline)
                 .lineLimit(2)
             Text(language.title(

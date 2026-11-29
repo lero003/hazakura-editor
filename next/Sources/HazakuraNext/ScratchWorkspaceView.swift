@@ -38,11 +38,6 @@ struct ScratchWorkspaceView: View {
 
     private var openLanguage: WorkspaceMenuLanguage { session.openOperationLanguage ?? .japanese }
 
-    private func folderCatalogDisplayLanguage(for id: UUID) -> WorkspaceMenuLanguage? {
-        guard !session.hasSidebarMarkdownCreationRequest else { return nil }
-        return session.folderCatalogLanguage(for: id)
-    }
-
     var body: some View {
         attachingSheets(to: workspaceContent)
     }
@@ -66,7 +61,7 @@ struct ScratchWorkspaceView: View {
                             session.cancelOpenRead(readID)
                         }
                     } else if let folderID, !session.isCreatingSidebarMarkdown {
-                        let language = folderCatalogDisplayLanguage(for: folderID) ?? .japanese
+                        let language = session.folderCatalogLanguage(for: folderID) ?? .japanese
                         Button(language.title("中止", "Cancel", "ちゅうし")) {
                             guard session.folderCatalogRequest == folderID else { return }
                             session.cancelFolderCatalog(folderID)
@@ -200,8 +195,7 @@ struct ScratchWorkspaceView: View {
         .task(id: folderID) {
             if let folderID {
                 if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
-                    await pickFolderForMarkdownCreation(folderID, folderName: folder.catalog.folderName,
-                                                        parentName: parent?.catalog.folderName, name: name)
+                    await pickFolderForMarkdownCreation(folderID, folder: folder.catalog, parent: parent?.catalog, name: name)
                 } else {
                     await session.readFolderCatalog(folderID) { try await pickFolderCatalog(folderID) }
                 }
@@ -370,7 +364,7 @@ struct ScratchWorkspaceView: View {
         let exportRequest = session.exportRequest
         let comparisonLanguage = session.comparisonOperationLanguage
         let folderID = session.folderCatalogRequest
-        let folderLanguage = folderID.flatMap { folderCatalogDisplayLanguage(for: $0) }
+        let folderLanguage = folderID.flatMap { session.folderCatalogLanguage(for: $0) }
         let opening = session.folderEntryOpening
         let compositionLanguage = exportRequest?.language ?? comparisonLanguage ?? folderLanguage ?? opening?.language ?? openLanguage
         let compositionNotice = compositionLanguage.title(
@@ -404,8 +398,12 @@ struct ScratchWorkspaceView: View {
         if session.openRequest != nil {
             return openLanguage.title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
         }
-        if session.hasSidebarMarkdownCreationRequest {
-            return session.isCreatingSidebarMarkdown ? "空の原稿を作成しています…" : "フォルダを選び直して作成先を確認してください。"
+        if session.hasSidebarMarkdownCreationRequest, let language = folderLanguage {
+            return session.isCreatingSidebarMarkdown
+                ? language.title("空の原稿を作成しています…", "Creating an empty manuscript…", "からのげんこうをつくっています…")
+                : language.title("フォルダを選び直して作成先を確認してください。",
+                                 "Choose the folder again to confirm where to create the manuscript.",
+                                 "ふぉるだをえらびなおして、つくるばしょをかくにんしてください。")
         }
         if folderID != nil {
             return (folderLanguage ?? .japanese).title(
@@ -640,7 +638,7 @@ struct ScratchWorkspaceView: View {
             // checked by readSubfolder after the user explicitly reselects it.
             panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
             let name = child.name
-            let parentName = parent.catalog.folderName
+            let parentName = language.folderLabel(for: parent.catalog.folderName)
             panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
             panel.message = language.title(
                 "「\(name)」の一覧を表示するには、子ではなく親の「\(parentName)」を選び直してください。",
@@ -650,8 +648,8 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("子フォルダの一覧を表示", "List Subfolder Contents", "こふぉるだのいちらんをみる")
         case let .sidebarChildRefresh(parent, child):
             panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
-            let name = child.catalog.folderName
-            let parentName = parent.catalog.folderName
+            let name = language.folderLabel(for: child.catalog.folderName)
+            let parentName = language.folderLabel(for: parent.catalog.folderName)
             panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
             panel.message = language.title(
                 "「\(name)」の一覧を更新するには、親の「\(parentName)」を選び直してください。本文は開きません。",
@@ -661,7 +659,7 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
         case let .sidebarRootRefresh(root):
             panel = Self.makeFolderPanel()
-            let name = root.catalog.folderName
+            let name = language.folderLabel(for: root.catalog.folderName)
             panel.title = language.title("更新するフォルダを選び直す", "Reselect the Folder to Refresh",
                                         "こうしんするふぉるだをえらびなおす")
             panel.message = language.title(
@@ -696,17 +694,30 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func pickFolderForMarkdownCreation(_ id: UUID, folderName: String, parentName: String?, name: String) async {
+    private func pickFolderForMarkdownCreation(
+        _ id: UUID, folder: SelectedFolderCatalog, parent: SelectedFolderCatalog?, name: String
+    ) async {
+        guard let language = session.folderCatalogLanguage(for: id) else { return }
+        let folderName = language.folderLabel(for: folder.folderName)
         await session.createSidebarMarkdown(id) { useSelection in
-            let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: parentName != nil)
-            if let parentName {
-                panel.title = "親フォルダを選び直す"
-                panel.message = "親の「\(parentName)」を選び直すと、子の「\(folderName)」の直下に空の「\(name)」を作成します。既存の項目は置き換えません。"
+            let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: parent != nil)
+            if let parent {
+                let parentName = language.folderLabel(for: parent.folderName)
+                panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
+                panel.message = language.title(
+                    "親の「\(parentName)」を選び直すと、子の「\(folderName)」の直下に空の「\(name)」を作成します。既存の項目は置き換えません。",
+                    "Select the parent folder “\(parentName)” again to create an empty “\(name)” in its subfolder “\(folderName)”. Existing items won’t be replaced.",
+                    "おやの「\(parentName)」をえらびなおすと、こふぉるだ「\(folderName)」のすぐしたに、からの「\(name)」をつくります。すでにあるこうもくはおきかえません。"
+                )
             } else {
-                panel.title = "作成先のフォルダを選び直す"
-                panel.message = "「\(folderName)」を選び直すと、空の「\(name)」を作成します。既存の項目は置き換えません。"
+                panel.title = language.title("作成先のフォルダを選び直す", "Choose the Destination Folder Again", "つくるばしょのふぉるだをえらびなおす")
+                panel.message = language.title(
+                    "「\(folderName)」を選び直すと、空の「\(name)」を作成します。既存の項目は置き換えません。",
+                    "Select “\(folderName)” again to create an empty “\(name)”. Existing items won’t be replaced.",
+                    "「\(folderName)」をえらびなおすと、からの「\(name)」をつくります。すでにあるこうもくはおきかえません。"
+                )
             }
-            panel.prompt = "空の原稿を作成"
+            panel.prompt = language.title("空の原稿を作成", "Create Empty Manuscript", "からのげんこうをつくる")
             // The session records publication separately; a cancelled or stale picker
             // result must not undo or reinterpret a completed write.
             let _: Void? = try? await withChosenOpenURL(panel, isCurrent: {

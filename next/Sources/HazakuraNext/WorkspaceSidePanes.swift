@@ -76,9 +76,12 @@ struct WorkspacePaneDivider: View {
     }
 
     private var direction: CGFloat { pane == .documents ? 1 : -1 }
-    private var label: String { pane == .documents ? "原稿一覧の幅" : "プレビューの幅" }
-
     var body: some View {
+        let language = pane == .documents ? session.savedMenuLanguage : .japanese
+        let label = pane == .documents
+            ? language.title("原稿一覧の幅", "Manuscript List Width", "げんこういちらんのはば")
+            : "プレビューの幅"
+        let points = Int(width.rounded())
         Rectangle()
             .fill(Color.clear)
             .overlay {
@@ -105,7 +108,7 @@ struct WorkspacePaneDivider: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue("\(Int(width.rounded())) ポイント")
+            .accessibilityValue(language.title("\(points) ポイント", "\(points) points", "\(points) ぽいんと"))
             .accessibilityAdjustableAction { adjustment in
                 switch adjustment {
                 case .increment: adjustWidth(by: 16)
@@ -113,7 +116,9 @@ struct WorkspacePaneDivider: View {
                 @unknown default: break
                 }
             }
-            .help("ドラッグまたは左右キーで\(label)を調整")
+            .help(language.title("ドラッグまたは左右キーで\(label)を調整",
+                                 "Drag or use the Left and Right Arrow keys to adjust the manuscript list width.",
+                                 "どらっぐするか、ひだり・みぎきーでげんこういちらんのはばをかえます。"))
             .disabled(!session.canOfferTabBarActions)
     }
 
@@ -137,44 +142,57 @@ struct WorkspaceOpenDocumentsPane: View {
     let session: WorkspaceSession
 
     var body: some View {
+        let language = session.savedMenuLanguage
+        let workspaceTitle = language.title("ワークスペース", "Workspace", "わーくすぺーす")
         VStack(alignment: .leading, spacing: 8) {
-            Text("ワークスペース")
+            Text(workspaceTitle)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Button {
                 session.requestFolderCatalog(in: .sidebar)
             } label: {
-                Label("フォルダを選ぶ…", systemImage: "folder")
+                Label(language.title("フォルダを選ぶ…", "Choose Folder…", "ふぉるだをえらぶ…"), systemImage: "folder")
             }
-            .help("選んだフォルダの直下にある原稿の名前を表示する")
+            .help(language.title(
+                "選んだフォルダの直下にある原稿の名前を表示する",
+                "List the names of manuscripts directly in the selected folder.",
+                "えらんだふぉるだのすぐしたにあるげんこうのなまえをひょうじします。"
+            ))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    Text("開いている原稿")
+                    Text(language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"))
                         .font(.subheadline.weight(.medium))
                         .accessibilityAddTraits(.isHeader)
                     if session.tabs.tabs.isEmpty {
-                        Text("原稿がありません").foregroundStyle(.secondary)
+                        Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(session.tabs.tabs) { tab in
-                        documentButton(for: tab)
+                        documentButton(for: tab, language: language)
                     }
                     if let report = session.sidebarFolderCatalog {
                         Divider().padding(.vertical, 4)
-                        folderHeader(report)
+                        folderHeader(report, language: language)
                         Button {
                             session.requestSidebarRefresh(reportID: report.id)
                         } label: {
-                            Label("一覧を更新…", systemImage: "arrow.clockwise")
+                            Label(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…"),
+                                  systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(.plain)
                         .help(session.canReturnToSidebarParent
-                              ? "親フォルダを選び直し、表示中の一覧だけを更新する"
-                              : "同じフォルダを選び直し、直下の一覧だけを更新する")
+                              ? language.title("親フォルダを選び直し、表示中の一覧だけを更新する",
+                                               "Choose the parent folder again to refresh only this list.",
+                                               "おやのふぉるだをえらびなおし、ひょうじちゅうのいちらんだけをこうしんします。")
+                              : language.title("同じフォルダを選び直し、直下の一覧だけを更新する",
+                                               "Choose the same folder again to refresh only the items directly in it.",
+                                               "おなじふぉるだをえらびなおし、すぐしたのいちらんだけをこうしんします。"))
                         if session.canReturnToSidebarParent {
                             Button {
                                 session.returnToSidebarParent(from: report.id)
                             } label: {
-                                Label("親フォルダに戻る", systemImage: "arrow.up")
+                                Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
+                                      systemImage: "arrow.up")
                             }
                             .buttonStyle(.plain)
                         }
@@ -183,19 +201,27 @@ struct WorkspaceOpenDocumentsPane: View {
                                 .id([report.id, presentationID])
                         }
                         if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
-                            Text("ここより深い階層を見るには、フォルダを選び直してください。")
-                                .font(.callout).foregroundStyle(.secondary)
+                            Text(language.title(
+                                "ここより深い階層を見るには、フォルダを選び直してください。",
+                                "To go deeper, choose a folder again.",
+                                "これよりふかいばしょをみるには、ふぉるだをえらびなおしてください。"
+                            ))
+                            .font(.callout).foregroundStyle(.secondary)
                         }
                         ForEach(report.catalog.subfolders) { child in
-                            subfolderButton(child, reportID: report.id)
+                            subfolderButton(child, reportID: report.id, language: language)
                         }
                         if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
-                            Text("直下に原稿や子フォルダの候補がありません。")
-                                .font(.callout).foregroundStyle(.secondary)
+                            Text(language.title(
+                                "直下に原稿や子フォルダの候補がありません。",
+                                "No eligible manuscripts or subfolders directly in this folder.",
+                                "このふぉるだのすぐしたに、げんこうやこふぉるだのこうほがありません。"
+                            ))
+                            .font(.callout).foregroundStyle(.secondary)
                         }
                         if let presentationID = session.workspaceDocumentsPresentationID {
                             ForEach(report.catalog.entries) { entry in
-                                folderEntryButton(entry, reportID: report.id, presentationID: presentationID)
+                                folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
                             }
                         }
                     }
@@ -207,29 +233,36 @@ struct WorkspaceOpenDocumentsPane: View {
         .background(.quaternary.opacity(0.25))
         .disabled(!session.canOfferTabBarActions)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("ワークスペース")
+        .accessibilityLabel(Text(workspaceTitle))
     }
 
-    private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: report.catalog.folderName)
+    private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
+        let folderLabel = language.folderLabel(for: report.catalog.folderName)
+        return HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: folderLabel)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
-                .help(report.catalog.folderName)
+                .help(folderLabel)
             Spacer(minLength: 4)
             Button {
                 session.dismissSidebarFolderCatalog(report.id)
             } label: {
-                Label("フォルダの一覧を閉じる", systemImage: "xmark").labelStyle(.iconOnly)
+                Label(language.title("フォルダの一覧を閉じる", "Close Folder List", "ふぉるだのいちらんをとじる"),
+                      systemImage: "xmark").labelStyle(.iconOnly)
             }
             .buttonStyle(.borderless)
-            .help("フォルダの一覧を閉じる（原稿は閉じません）")
+            .help(language.title(
+                "フォルダの一覧を閉じる（原稿は閉じません）",
+                "Close the folder list without closing any manuscripts.",
+                "ふぉるだのいちらんをとじます。げんこうはとじません。"
+            ))
         }
     }
 
-    private func subfolderButton(_ child: SelectedFolderCatalog.Subfolder, reportID: UUID) -> some View {
+    private func subfolderButton(_ child: SelectedFolderCatalog.Subfolder, reportID: UUID,
+                                 language: WorkspaceMenuLanguage) -> some View {
         Button {
             session.requestSidebarSubfolder(reportID: reportID, childID: child.id)
         } label: {
@@ -245,11 +278,16 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(child.name)
-        .accessibilityHint("一覧を表示するには、続けて親フォルダを選び直します。")
+        .accessibilityHint(Text(language.title(
+            "一覧を表示するには、続けて親フォルダを選び直します。",
+            "Choose the parent folder again to list this subfolder’s contents.",
+            "いちらんをみるには、つづけておやのふぉるだをえらびなおします。"
+        )))
         .disabled(session.sidebarFolderDepthLimitReached)
     }
 
-    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID) -> some View {
+    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID,
+                                   language: WorkspaceMenuLanguage) -> some View {
         Button {
             session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
         } label: {
@@ -265,13 +303,17 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(entry.name)
-        .accessibilityHint("読み取り専用で開くには、続けて同じフォルダを選び直します。")
+        .accessibilityHint(Text(language.title(
+            "読み取り専用で開くには、続けて同じフォルダを選び直します。",
+            "Choose the same folder again to open this manuscript read-only.",
+            "よみとりせんようでひらくには、つづけておなじふぉるだをえらびなおします。"
+        )))
         .disabled(!session.tabs.canCreateTab)
     }
 
-    private func documentButton(for tab: ScratchTabs.Tab) -> some View {
+    private func documentButton(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage) -> some View {
         let selected = session.tabs.selectedID == tab.id
-        let title = WorkspaceSession.title(for: tab)
+        let title = WorkspaceSession.title(for: tab, language: language)
         return Button {
             session.selectTab(tab.id)
         } label: {
@@ -290,7 +332,7 @@ struct WorkspaceOpenDocumentsPane: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityValue(tab.isReadOnly ? "読み取り専用" : "")
+        .accessibilityValue(Text(tab.isReadOnly ? language.title("読み取り専用", "Read-only", "よみとりせんよう") : ""))
         .disabled(selected)
     }
 }
@@ -304,21 +346,24 @@ private struct SidebarMarkdownCreation: View {
     @FocusState private var nameIsFocused: Bool
 
     var body: some View {
+        let language = session.savedMenuLanguage
         if isNaming {
             VStack(alignment: .leading, spacing: 4) {
-                TextField("ファイル名（例：原稿.md）", text: $name)
-                    .accessibilityLabel("作成するMarkdownのファイル名")
+                TextField(language.title("ファイル名（例：原稿.md）", "Name (e.g. draft.md)", "ふぁいるめい（れい：げんこう.md）"),
+                          text: $name)
+                    .accessibilityLabel(Text(language.title("作成するMarkdownのファイル名", "New Markdown File Name",
+                                                           "つくる Markdown のふぁいるめい")))
                     .focused($nameIsFocused)
                     .onExitCommand {
                         guard nameIsFocused, !session.hasNativeMarkedText else { return }
                         closeNameField()
                     }
-                Button("作成先を確認…") {
+                Button(language.title("作成先を確認…", "Confirm Folder…", "つくるばしょをかくにん…")) {
                     guard session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: name) else { return }
                     closeNameField()
                 }
                 .disabled(!SelectedFolderCatalog.isValidNewMarkdownName(name))
-                Button("キャンセル", action: closeNameField)
+                Button(language.title("キャンセル", "Cancel", "とりけす"), action: closeNameField)
             }
             .onAppear { nameIsFocused = true }
         } else {
@@ -326,10 +371,15 @@ private struct SidebarMarkdownCreation: View {
                 guard session.canRequestFolderCatalog else { return }
                 isNaming = true
             } label: {
-                Label("空の原稿を作成…", systemImage: "doc.badge.plus")
+                Label(language.title("空の原稿を作成…", "Create Empty Manuscript…", "からのげんこうをつくる…"),
+                      systemImage: "doc.badge.plus")
             }
             .buttonStyle(.plain)
-            .help("このフォルダに空のMarkdownファイルを作成する")
+            .help(language.title(
+                "このフォルダに空のMarkdownファイルを作成する",
+                "Create an empty Markdown file in this folder.",
+                "このふぉるだに、からの Markdown ふぁいるをつくります。"
+            ))
         }
     }
 

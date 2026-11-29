@@ -11,6 +11,10 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
     var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 
+    func folderLabel(for name: String?) -> String {
+        name ?? title("選択したフォルダ", "Selected folder", "えらんだふぉるだ")
+    }
+
     func title(_ japanese: String, _ english: String, _ kana: String) -> String {
         switch self {
         case .japanese: japanese

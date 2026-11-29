@@ -564,7 +564,7 @@ struct SelectedFolderCatalogTests {
             try Data().write(to: selected.appending(path: "安全.txt"))
 
             let catalog = try await SelectedFolderCatalog.read(from: selected)
-            #expect(catalog.folderName == "選択したフォルダ")
+            #expect(catalog.folderName == nil)
             #expect(catalog.names == ["安全.txt"])
         }
     }

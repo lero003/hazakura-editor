@@ -16,7 +16,8 @@ public struct SelectedFolderCatalog: Sendable {
         fileprivate let version: ObservedVersion
     }
 
-    public let folderName: String
+    /// The validated name for display, or nil when the selection has no safe leaf name.
+    public let folderName: String?
     public let entries: [Entry]
     public let subfolders: [Subfolder]
     public var names: [String] { entries.map(\.name) }
@@ -60,7 +61,7 @@ public struct SelectedFolderCatalog: Sendable {
         try Task.checkCancellation()
         return try withFolderPath(url) { pathname, leaf in
             let folderName = leaf.flatMap { String(validating: $0, as: UTF8.self) }
-                .flatMap { isSafeDisplayName($0) ? $0 : nil } ?? "選択したフォルダ"
+                .flatMap { isSafeDisplayName($0) ? $0 : nil }
             return try withOpenedFolder(at: pathname, invalid: previous == nil ? .invalidLocation : .selectionChanged) {
                 fd, stream, before in
                 let version = ObservedVersion(before)
@@ -471,7 +472,7 @@ public struct SelectedFolderCatalog: Sendable {
         return try body(fd, opened, before)
     }
 
-    private static func scan(folderName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
+    private static func scan(folderName: String?, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
                              version: ObservedVersion, includingSubfolders: Bool, listedLeafID: Data? = nil) throws -> Self {
         var entries: [Entry] = []
         var subfolders: [Subfolder] = []

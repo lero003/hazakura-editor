@@ -18,6 +18,21 @@ struct WorkspaceFolderCatalogTests {
         #expect(reselection.canDownloadUbiquitousContents == false)
     }
 
+    @Test func localizesOnlyTheFallbackForAnUnsafeFolderName() async throws {
+        try await withFixture { root, _ in
+            let unsafe = root.appending(path: "selected\nfolder", directoryHint: .isDirectory)
+            let literal = root.appending(path: "選択したフォルダ", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: unsafe, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: literal, withIntermediateDirectories: false)
+            let hiddenName = try await SelectedFolderCatalog.read(from: unsafe).folderName
+            let realName = try await SelectedFolderCatalog.read(from: literal).folderName
+            #expect(hiddenName == nil)
+            #expect(WorkspaceMenuLanguage.english.folderLabel(for: hiddenName) == "Selected folder")
+            #expect(WorkspaceMenuLanguage.kana.folderLabel(for: hiddenName) == "えらんだふぉるだ")
+            #expect(WorkspaceMenuLanguage.english.folderLabel(for: realName) == "選択したフォルダ")
+        }
+    }
+
     @Test func reservesOnlyOneRequestAndShowsNamesWithoutChangingTheDraft() async throws {
         let session = WorkspaceSession(source: "サンプル")
         let selected = try #require(session.tabs.selectedID)
@@ -299,6 +314,11 @@ struct WorkspaceFolderCatalogTests {
 
     @Test(arguments: [false, true])
     func sidebarMarkdownCreationSeparatesCreationFromTheListRefresh(_ exceedsLimit: Bool) async throws {
+        let domain = "dev.hazakura.sidebar-creation-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(exceedsLimit ? .kana : .english)
         try await withFixture { root, initialCatalog in
             if exceedsLimit {
                 let existingCount = try FileManager.default.contentsOfDirectory(atPath: root.path).count
@@ -307,7 +327,7 @@ struct WorkspaceFolderCatalogTests {
                 }
             }
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
-            let session = WorkspaceSession(source: "初稿")
+            let session = WorkspaceSession(source: "初稿", appearanceStore: store)
             session.workspaceDocumentsLayoutChanged(width: 900)
             let presentationID = try #require(session.workspaceDocumentsPresentationID)
             let draft = try #require(session.tabs.selectedID)
@@ -317,8 +337,16 @@ struct WorkspaceFolderCatalogTests {
             let initialID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(initialID) { catalog }
 
+            store.saveMenuLanguage(exceedsLimit ? .english : .kana)
             try #require(session.requestSidebarMarkdownCreation(reportID: initialID, presentationID: presentationID, name: "新規.md"))
             let id = try #require(session.folderCatalogRequest)
+            store.saveMenuLanguage(.japanese)
+            let banner = ScratchWorkspaceView(session: session).banner
+            if exceedsLimit {
+                #expect(banner == "Choose the folder again to confirm where to create the manuscript.")
+            } else {
+                #expect(banner == "ふぉるだをえらびなおして、つくるばしょをかくにんしてください。")
+            }
             await session.createSidebarMarkdown(id) { useSelection in await useSelection(root) }
 
             #expect(try Data(contentsOf: root.appending(path: "新規.md")).isEmpty)
@@ -326,14 +354,41 @@ struct WorkspaceFolderCatalogTests {
             #expect(session.folderCatalogRequest == nil && !session.isBusy)
             if exceedsLimit {
                 #expect(session.sidebarFolderCatalog?.id == initialID)
-                #expect(session.fileNotice?.contains("作成しましたが、一覧を更新できませんでした") == true)
+                #expect(session.fileNotice == "Created “新規.md”, but could not refresh the list.")
             } else {
                 #expect(session.sidebarFolderCatalog?.id != initialID)
                 #expect(session.sidebarFolderCatalog?.catalog.names.contains("新規.md") == true)
-                #expect(session.fileNotice?.contains("作成しました") == true)
+                #expect(session.fileNotice == "「新規.md」をつくりました。")
             }
             let visibleNames = try #require(session.sidebarFolderCatalog?.catalog.names)
             #expect(Set(initialCatalog.names).isSubset(of: Set(visibleNames)))
+        }
+    }
+
+    @Test func sidebarMarkdownCreationReportsAnExistingNameWithoutReplacingIt() async throws {
+        let domain = "dev.hazakura.sidebar-creation-conflict-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        try await withFixture { root, _ in
+            let existing = root.appending(path: "原稿.md")
+            let original = try Data(contentsOf: existing)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "未保存", appearanceStore: store)
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reportID) { catalog }
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: "原稿.md"))
+            let id = try #require(session.folderCatalogRequest)
+            store.saveMenuLanguage(.kana)
+            await session.createSidebarMarkdown(id) { useSelection in await useSelection(root) }
+            #expect(session.fileNotice == "Could not create the manuscript. An item with that name already exists.")
+            #expect(try Data(contentsOf: existing) == original)
+            #expect(session.sidebarFolderCatalog?.id == reportID)
+            #expect(!session.isBusy)
         }
     }
 
