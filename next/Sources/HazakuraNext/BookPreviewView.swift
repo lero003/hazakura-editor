@@ -5,6 +5,7 @@ import SwiftUI
 struct BookPreviewView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.BookPreviewRequest
+    let initialTextSize: MarkdownReaderTextSize
     @State private var orderedTabIDs: [UUID] = []
     @State private var phase = Phase.choosing
     @State private var exportRejected = false
@@ -79,7 +80,8 @@ struct BookPreviewView: View {
             ProgressView("読書用の表示を作成しています…")
                 .task(priority: .userInitiated) { await render(sources) }
         case .ready(let sections):
-            BookReadingPane(sections: sections, readerIsCurrent: { session.bookPreviewRequest?.id == request.id })
+            BookReadingPane(sections: sections, initialTextSize: initialTextSize,
+                            readerIsCurrent: { session.bookPreviewRequest?.id == request.id })
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 8) {
                 Label {
@@ -272,13 +274,20 @@ private struct BookReadingPane: View {
     @State private var showsPages = false
     @State private var modeID = UUID()
     @State private var prefersSpread = false
-    @State private var textSize = MarkdownReaderTextSize.standard
+    @State private var textSize: MarkdownReaderTextSize
     @State private var showsSearch = false
     @State private var searchQuery = ""
     @State private var searchRequest: MarkdownReaderSearch.Request?
     @State private var searchResult: MarkdownReaderSearch.BookResult?
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
+
+    init(sections: [MarkdownBookPreview.Section], initialTextSize: MarkdownReaderTextSize,
+         readerIsCurrent: @escaping () -> Bool) {
+        self.sections = sections
+        self.readerIsCurrent = readerIsCurrent
+        _textSize = State(initialValue: initialTextSize)
+    }
 
     var body: some View {
         let submitted = searchRequest

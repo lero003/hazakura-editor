@@ -229,7 +229,7 @@ struct ScratchWorkspaceView: View {
         })) { preview in
             MarkdownPreviewView(
                 title: preview.title, source: preview.source, readingResume: preview.readingResume,
-                isCurrent: { session.markdownPreview?.id == preview.id },
+                initialTextSize: session.readerTextSizeDefault, isCurrent: { session.markdownPreview?.id == preview.id },
                 rememberReadingBlock: { index, anchor in
                     session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
                 }
@@ -245,7 +245,7 @@ struct ScratchWorkspaceView: View {
         .sheet(item: Binding(get: { session.bookPreviewRequest }, set: { book in
             if book == nil, let bookID { session.dismissBookPreview(bookID) }
         })) { request in
-            BookPreviewView(session: session, request: request)
+            BookPreviewView(session: session, request: request, initialTextSize: session.readerTextSizeDefault)
         }
         .sheet(item: Binding(get: {
             session.epubMetadataRequestID == nil ? nil : session.exportRequest

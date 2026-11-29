@@ -10,6 +10,7 @@ struct MarkdownPreviewView: View {
     private let title: String
     private let source: String
     private let readingResume: MarkdownReadingResume
+    private let initialTextSize: MarkdownReaderTextSize
     private let isCurrent: () -> Bool
     private let rememberReadingBlock: (Int, MarkdownReadingAnchor?) -> Void
     private let reveal: (MarkdownPreview.HeadingLocation) -> Bool
@@ -23,13 +24,15 @@ struct MarkdownPreviewView: View {
     }
 
     init(
-        title: String, source: String, readingResume: MarkdownReadingResume, isCurrent: @escaping () -> Bool,
+        title: String, source: String, readingResume: MarkdownReadingResume, initialTextSize: MarkdownReaderTextSize,
+        isCurrent: @escaping () -> Bool,
         rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
         reveal: @escaping (MarkdownPreview.HeadingLocation) -> Bool
     ) {
         self.title = title
         self.source = source
         self.readingResume = readingResume
+        self.initialTextSize = initialTextSize
         self.isCurrent = isCurrent
         self.rememberReadingBlock = rememberReadingBlock
         self.reveal = reveal
@@ -102,7 +105,7 @@ struct MarkdownPreviewView: View {
             } else {
                 MarkdownPreviewReadingPane(
                     blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: resume.blockIndex,
-                    rememberReadingBlock: { index in
+                    initialTextSize: initialTextSize, rememberReadingBlock: { index in
                         rememberReadingBlock(index, MarkdownReadingAnchor.capture(blockIndex: index, in: blocks))
                     },
                     readerIsCurrent: { !isClosing && isCurrent() }
@@ -163,7 +166,7 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var readingBlock: Int
     @State private var pageJumpID = UUID()
     @State private var prefersSpread = false
-    @State private var textSize = MarkdownReaderTextSize.standard
+    @State private var textSize: MarkdownReaderTextSize
     @State private var position: ScrollPosition
     @State private var showsSearch = false
     @State private var searchQuery = ""
@@ -188,7 +191,7 @@ private struct MarkdownPreviewReadingPane: View {
 
     init(
         blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
-        readingBlockIndex: Int?, rememberReadingBlock: @escaping (Int) -> Void,
+        readingBlockIndex: Int?, initialTextSize: MarkdownReaderTextSize, rememberReadingBlock: @escaping (Int) -> Void,
         readerIsCurrent: @escaping () -> Bool, reveal: @escaping (MarkdownPreview.HeadingLocation) -> Void
     ) {
         self.blocks = blocks
@@ -197,6 +200,7 @@ private struct MarkdownPreviewReadingPane: View {
         self.rememberReadingBlock = rememberReadingBlock
         self.readerIsCurrent = readerIsCurrent
         self.reveal = reveal
+        _textSize = State(initialValue: initialTextSize)
         if let readingBlockIndex, blocks.indices.contains(readingBlockIndex) {
             _readingBlock = State(initialValue: readingBlockIndex)
             _position = State(initialValue: ScrollPosition(id: readingBlockIndex, anchor: .top))

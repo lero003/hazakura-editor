@@ -432,14 +432,17 @@ final class WorkspaceSession {
     struct AppearanceSettingsRequest: Identifiable {
         let id = UUID()
         let initialChoice: Appearance
+        let initialReaderTextSize: MarkdownReaderTextSize
     }
+
+    var readerTextSizeDefault: MarkdownReaderTextSize { appearanceStore?.loadReaderTextSize() ?? .standard }
 
     var canSetAppearance: Bool { window != nil && canStartPresentationAction }
     var canRequestAppearanceSettings: Bool { appearanceStore != nil && canSetAppearance }
 
     func requestAppearanceSettings() {
         guard canRequestAppearanceSettings else { return }
-        appearanceSettingsRequest = AppearanceSettingsRequest(initialChoice: appearance)
+        appearanceSettingsRequest = AppearanceSettingsRequest(initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault)
     }
 
     func dismissAppearanceSettings(_ id: UUID) {
@@ -447,10 +450,12 @@ final class WorkspaceSession {
         appearanceSettingsRequest = nil
     }
 
-    func confirmAppearanceSettings(_ id: UUID, choice: Appearance) -> Bool {
-        guard appearanceSettingsRequest?.id == id, appearanceStore != nil, let window,
-              !tabs.isComposing, !hasNativeMarkedText,
-              applyAndSaveAppearance(choice, to: window) else { return false }
+    func confirmAppearanceSettings(_ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize) -> Bool {
+        guard let request = appearanceSettingsRequest, request.id == id, let appearanceStore, let window,
+              !tabs.isComposing, !hasNativeMarkedText else { return false }
+        // A fallback shown for an unrecognized record isn't itself a request to overwrite that record.
+        if choice != request.initialChoice, !applyAndSaveAppearance(choice, to: window) { return false }
+        if readerTextSize != request.initialReaderTextSize { appearanceStore.saveReaderTextSize(readerTextSize) }
         dismissAppearanceSettings(id)
         return true
     }

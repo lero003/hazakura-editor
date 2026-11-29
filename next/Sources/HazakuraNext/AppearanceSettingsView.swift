@@ -4,12 +4,14 @@ struct AppearanceSettingsView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.AppearanceSettingsRequest
     @State private var choice: WorkspaceSession.Appearance
+    @State private var readerTextSize: MarkdownReaderTextSize
     @State private var saveRejected = false
 
     init(session: WorkspaceSession, request: WorkspaceSession.AppearanceSettingsRequest) {
         self.session = session
         self.request = request
         _choice = State(initialValue: request.initialChoice)
+        _readerTextSize = State(initialValue: request.initialReaderTextSize)
     }
 
     var body: some View {
@@ -23,19 +25,22 @@ struct AppearanceSettingsView: View {
                 }
             }
             .pickerStyle(.menu)
-            Text("外観は第二世代の通常開発版だけに保存します。第一世代の設定や原稿には影響しません。")
+            MarkdownReaderTextSizePicker(title: "読書を開くときの文字サイズ", selection: $readerTextSize)
+            Text("文字サイズは次に開く読書画面に適用します。編集画面、右ペイン、書き出しには反映しません。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if saveRejected {
-                Label("外観を保存できませんでした。変換を確定するか、設定を開き直してください。", systemImage: "info.circle")
+                Label("設定を保存できませんでした。変換を確定するか、設定を開き直してください。", systemImage: "info.circle")
                     .font(.callout)
             }
             HStack {
                 Spacer()
                 Button("キャンセル") { session.dismissAppearanceSettings(request.id) }
                     .keyboardShortcut(.cancelAction)
-                Button("保存") { saveRejected = !session.confirmAppearanceSettings(request.id, choice: choice) }
+                Button("保存") {
+                    saveRejected = !session.confirmAppearanceSettings(request.id, choice: choice, readerTextSize: readerTextSize)
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(session.tabs.isComposing)
             }

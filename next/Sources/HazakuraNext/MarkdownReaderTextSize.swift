@@ -30,10 +30,11 @@ enum MarkdownReaderTextSize: CaseIterable, Hashable {
 }
 
 struct MarkdownReaderTextSizePicker: View {
+    var title: LocalizedStringKey = "本文の文字サイズ"
     @Binding var selection: MarkdownReaderTextSize
 
     var body: some View {
-        Picker("本文の文字サイズ", selection: $selection) {
+        Picker(title, selection: $selection) {
             ForEach(MarkdownReaderTextSize.allCases, id: \.self) { size in
                 Text(size.title).tag(size)
             }
