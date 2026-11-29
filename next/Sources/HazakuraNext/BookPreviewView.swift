@@ -26,9 +26,11 @@ struct BookPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("開いている原稿を続けて読む")
-                .font(.title2)
-                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: request.language.title(
+                "開いている原稿を続けて読む", "Read Open Manuscripts Together", "ひらいているげんこうをつづけてよむ"
+            ))
+            .font(.title2)
+            .accessibilityAddTraits(.isHeader)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
@@ -56,7 +58,7 @@ struct BookPreviewView: View {
                     )))
                 }
                 Spacer()
-                Button("閉じる") { session.dismissBookPreview(request.id) }
+                Button(request.language.title("閉じる", "Close", "とじる")) { session.dismissBookPreview(request.id) }
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -68,25 +70,7 @@ struct BookPreviewView: View {
     private var content: some View {
         switch phase {
         case .choosing, .selectionChanged:
-            VStack(alignment: .leading, spacing: 8) {
-                Text("原稿を\(MarkdownBookPreview.chapterCount.lowerBound)〜\(MarkdownBookPreview.chapterCount.upperBound)件選び、読む順番を決めてください。確定済みの本文を使い、ファイルは再読込みしません。")
-                    .font(.callout)
-                chapterSelection
-                if case .selectionChanged = phase {
-                    Label("選んだ原稿を確認できませんでした。開いているタブと変換状態を確認してください。", systemImage: "info.circle")
-                        .font(.callout)
-                }
-                if session.supportsBookComposition { compositionControls }
-                Button("選んだ原稿を読む") {
-                    guard canChangeChapterSelection else { return }
-                    guard let sources = session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs) else {
-                        phase = .selectionChanged
-                        return
-                    }
-                    phase = .loading(sources)
-                }
-                .disabled(!canChangeChapterSelection || !MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count))
-            }
+            chapterSelectionContent
         case .loading(let sources):
             ProgressView("読書用の表示を作成しています…")
                 .task(priority: .userInitiated) { await render(sources) }
@@ -110,26 +94,55 @@ struct BookPreviewView: View {
         }
     }
 
+    private var chapterSelectionContent: some View {
+        let language = request.language
+        let count = MarkdownBookPreview.chapterCount
+        let instructions = language.title(
+            "原稿を\(count.lowerBound)〜\(count.upperBound)件選び、読む順番を決めてください。確定済みの本文を使い、ファイルは再読込みしません。",
+            "Choose \(count.lowerBound)–\(count.upperBound) manuscripts and set their reading order. Only committed text is used; files aren’t read again.",
+            "げんこうを\(count.lowerBound)〜\(count.upperBound)けんえらび、よむじゅんばんをきめてください。かくていしたほんぶんをつかい、ふぁいるはよみこみなおしません。"
+        )
+        let selectionChanged = language.title(
+            "選んだ原稿を確認できませんでした。開いているタブと変換状態を確認してください。",
+            "Could not verify the selected manuscripts. Check the open tabs and whether text input is still in progress.",
+            "えらんだげんこうをかくにんできませんでした。ひらいているたぶとへんかんのじょうたいをかくにんしてください。"
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: instructions)
+                .font(.callout)
+            chapterSelection
+            if case .selectionChanged = phase {
+                Label(selectionChanged, systemImage: "info.circle")
+                    .font(.callout)
+            }
+            if session.supportsBookComposition { compositionControls }
+            Button(language.title("選んだ原稿を読む", "Read Selected Manuscripts", "えらんだげんこうをよむ"),
+                   action: confirmSelection)
+                .disabled(!canChangeChapterSelection || !count.contains(orderedTabIDs.count))
+        }
+    }
+
+    private func confirmSelection() {
+        guard canChangeChapterSelection else { return }
+        guard let sources = session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs) else {
+            phase = .selectionChanged
+            return
+        }
+        phase = .loading(sources)
+    }
+
     @ViewBuilder
     private var compositionControls: some View {
+        let language = request.language
         if let pendingReplacement {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("保存済みの章順を、今の選択で置き換えますか？")
-                HStack {
-                    Button("置き換える") {
-                        self.pendingReplacement = nil
-                        saveComposition(pendingReplacement.proposedOrder, replacing: pendingReplacement.expected)
-                    }
-                    .disabled(session.tabs.isComposing)
-                    Button("置き換えない") { self.pendingReplacement = nil }
-                }
-            }
-            .font(.callout)
+            replacementControls(pendingReplacement)
         } else {
             HStack {
-                Button("保存した章順を読み込む", action: loadComposition)
+                Button(language.title("保存した章順を読み込む", "Load Saved Chapter Order", "ほぞんしたしょうのじゅんばんをよみこむ"),
+                       action: loadComposition)
                     .disabled(!canChangeChapterSelection)
-                Button("章順を保存", action: requestCompositionSave)
+                Button(language.title("章順を保存", "Save Chapter Order", "しょうのじゅんばんをほぞん"),
+                       action: requestCompositionSave)
                     .disabled(!canChangeChapterSelection || !MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count))
             }
         }
@@ -139,24 +152,67 @@ struct BookPreviewView: View {
         }
     }
 
+    private func replacementControls(_ replacement: CompositionReplacement) -> some View {
+        let language = request.language
+        let question = language.title(
+            "保存済みの章順を、今の選択で置き換えますか？",
+            "Replace the saved chapter order with the current selection?",
+            "ほぞんしたしょうのじゅんばんを、いまのせんたくでおきかえますか？"
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: question)
+            HStack {
+                Button(language.title("置き換える", "Replace", "おきかえる")) {
+                    pendingReplacement = nil
+                    saveComposition(replacement.proposedOrder, replacing: replacement.expected)
+                }
+                .disabled(session.tabs.isComposing)
+                Button(language.title("置き換えない", "Keep Saved Order", "おきかえない")) { pendingReplacement = nil }
+            }
+        }
+        .font(.callout)
+    }
+
     private func loadComposition() {
         guard canChangeChapterSelection else { return }
+        let language = request.language
         do {
             switch try session.loadBookCompositionOrder(request.id) {
             case .none:
-                compositionNotice = "保存した章順はありません。"
+                compositionNotice = language.title("保存した章順はありません。", "There is no saved chapter order.",
+                                                   "ほぞんしたしょうのじゅんばんはありません。")
             case .ready(let order):
                 orderedTabIDs = order
                 phase = .choosing
-                compositionNotice = "章順を読み込みました。原稿と順番を確認してから「選んだ原稿を読む」を押してください。"
+                compositionNotice = language.title(
+                    "章順を読み込みました。原稿と順番を確認してから「選んだ原稿を読む」を押してください。",
+                    "Chapter order loaded. Check the manuscripts and their order, then choose “Read Selected Manuscripts.”",
+                    "しょうのじゅんばんをよみこみました。げんこうとじゅんばんをかくにんしてから「えらんだげんこうをよむ」をおしてください。"
+                )
             case .unavailable(let missing, let ambiguous):
-                let chapterList: ([Int]) -> String = { $0.map { String($0 + 1) }.joined(separator: "、") }
-                var details: [String] = []
-                if !missing.isEmpty { details.append("未照合：\(chapterList(missing))章目") }
-                if !ambiguous.isEmpty { details.append("重複：\(chapterList(ambiguous))章目") }
-                compositionNotice = "全章を確認できませんでした（\(details.joined(separator: "／"))）。元のファイルを開き、重複するタブを閉じてからやり直してください。"
+                compositionNotice = unavailableCompositionNotice(missing: missing, ambiguous: ambiguous)
             }
         } catch { compositionNotice = compositionFailure(error) }
+    }
+
+    private func unavailableCompositionNotice(missing: [Int], ambiguous: [Int]) -> String {
+        let language = request.language
+        let separator = language.title("、", ", ", "、")
+        var details: [String] = []
+        if !missing.isEmpty {
+            let numbers = missing.map { String($0 + 1) }.joined(separator: separator)
+            details.append(language.title("未照合：\(numbers)章目", "Chapter numbers with no match: \(numbers)", "みつからない：\(numbers)しょうめ"))
+        }
+        if !ambiguous.isEmpty {
+            let numbers = ambiguous.map { String($0 + 1) }.joined(separator: separator)
+            details.append(language.title("重複：\(numbers)章目", "Chapter numbers with multiple matches: \(numbers)", "かさなっている：\(numbers)しょうめ"))
+        }
+        let summary = details.joined(separator: language.title("／", "; ", "／"))
+        return language.title(
+            "全章を確認できませんでした（\(summary)）。元のファイルを開き、重複するタブを閉じてからやり直してください。",
+            "Could not match every chapter (\(summary)). Open the original files, close duplicate tabs, and try again.",
+            "すべてのしょうをかくにんできませんでした（\(summary)）。もとのふぁいるをひらき、おなじふぁいるのたぶをひとつにしてからやりなおしてください。"
+        )
     }
 
     private func requestCompositionSave() {
@@ -174,20 +230,35 @@ struct BookPreviewView: View {
     private func saveComposition(_ order: [UUID], replacing expected: BookComposition?) {
         do {
             try session.saveBookComposition(request.id, orderedTabIDs: order, replacing: expected)
-            compositionNotice = "章順を保存しました。原稿とファイルのアクセス権は保存していません。"
+            compositionNotice = request.language.title(
+                "章順を保存しました。原稿とファイルのアクセス権は保存していません。",
+                "Chapter order saved. No manuscripts or file access permissions were saved.",
+                "しょうのじゅんばんをほぞんしました。げんこうとふぁいるをひらくけんげんはほぞんしていません。"
+            )
         } catch { compositionNotice = compositionFailure(error) }
     }
 
     private func compositionFailure(_ error: Error) -> String {
+        let language = request.language
         switch error {
         case WorkspaceSession.BookCompositionActionError.invalidChapters:
-            "章順を保存するには、別々のファイルを読み取り専用で開き、同じファイルを開いたタブは1つだけにしてください。"
+            return language.title(
+                "章順を保存するには、別々のファイルを読み取り専用で開き、同じファイルを開いたタブは1つだけにしてください。",
+                "To save the chapter order, open distinct files in read-only mode and keep only one tab per file.",
+                "しょうのじゅんばんをほぞんするには、べつべつのふぁいるをよみとりせんようでひらき、ひとつのふぁいるにつきたぶをひとつだけにしてください。"
+            )
         case BookCompositionStore.Failure.changed:
-            "保存済みの章順が変わりました。操作をやり直してください。"
+            return language.title("保存済みの章順が変わりました。操作をやり直してください。",
+                                  "The saved chapter order changed. Try again.",
+                                  "ほぞんしたしょうのじゅんばんがかわりました。やりなおしてください。")
         case BookCompositionStore.Failure.corruptRecord, BookCompositionStore.Failure.unsupportedVersion:
-            "保存済みの章順を読み取れません。記録は変更していません。"
+            return language.title("保存済みの章順を読み取れません。記録は変更していません。",
+                                  "Could not read the saved chapter order. The record was not changed.",
+                                  "ほぞんしたしょうのじゅんばんをよみとれません。きろくはかえていません。")
         default:
-            "章順を操作できませんでした。変換状態を確認し、読書画面を開き直してください。"
+            return language.title("章順を操作できませんでした。変換状態を確認し、読書画面を開き直してください。",
+                                  "Could not work with the chapter order. Finish any text input and reopen this view.",
+                                  "しょうのじゅんばんをそうさできませんでした。へんかんのじょうたいをかくにんし、このがめんをひらきなおしてください。")
         }
     }
 
@@ -205,33 +276,66 @@ struct BookPreviewView: View {
             !orderedTabIDs.contains($0.id)
         }
         return List(displayedChoices) { choice in
-            let index = orderedTabIDs.firstIndex(of: choice.id)
-            HStack(spacing: 8) {
-                Toggle(isOn: Binding(get: { orderedTabIDs.contains(choice.id) }, set: { included in
+            ChapterSelectionRow(
+                choice: choice,
+                language: request.language,
+                index: orderedTabIDs.firstIndex(of: choice.id),
+                selectedCount: orderedTabIDs.count,
+                isIncluded: Binding(get: { orderedTabIDs.contains(choice.id) }, set: { included in
                     setIncluded(included, for: choice.id)
-                })) {
-                    Text("タブ \(choice.number)：\(Text(verbatim: choice.title))")
+                }),
+                move: { step in moveChapter(choice.id, by: step) }
+            )
+        }
+        .disabled(!canChangeChapterSelection)
+    }
+
+    private struct ChapterSelectionRow: View {
+        let choice: WorkspaceSession.BookPreviewRequest.Choice
+        let language: WorkspaceMenuLanguage
+        let index: Int?
+        let selectedCount: Int
+        @Binding var isIncluded: Bool
+        let move: (Int) -> Void
+
+        var body: some View {
+            HStack(spacing: 8) {
+                Toggle(isOn: $isIncluded) {
+                    choiceLabel
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 .toggleStyle(.checkbox)
-                .disabled(index == nil && orderedTabIDs.count == MarkdownBookPreview.chapterCount.upperBound)
+                .disabled(index == nil && selectedCount == MarkdownBookPreview.chapterCount.upperBound)
                 Spacer(minLength: 4)
-                if let index {
-                    Text("\(index + 1)番")
-                        .monospacedDigit()
-                        .accessibilityLabel("読書順：\(index + 1)番")
-                    Button { moveChapter(choice.id, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .accessibilityLabel("タブ \(choice.number)を前へ")
-                        .disabled(index == orderedTabIDs.startIndex)
-                    Button { moveChapter(choice.id, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .accessibilityLabel("タブ \(choice.number)を後ろへ")
-                        .disabled(index + 1 == orderedTabIDs.endIndex)
-                }
+                if let index { orderControls(at: index) }
             }
             .buttonStyle(.borderless)
         }
-        .disabled(!canChangeChapterSelection)
+
+        private var choiceLabel: Text {
+            let number = choice.number
+            let prefix = language.title("タブ \(number)：", "Tab \(number): ", "たぶ \(number)：")
+            return Text(verbatim: "\(prefix)\(choice.title)")
+        }
+
+        @ViewBuilder
+        private func orderControls(at index: Int) -> some View {
+            let position = index + 1
+            let tab = choice.number
+            let orderLabel = language.title("読書順：\(position)番", "Reading order: \(position)", "よむじゅんばん：\(position)ばん")
+            let moveEarlier = language.title("タブ \(tab)を前へ", "Move tab \(tab) earlier", "たぶ \(tab)をまえへ")
+            let moveLater = language.title("タブ \(tab)を後ろへ", "Move tab \(tab) later", "たぶ \(tab)をうしろへ")
+            Text(verbatim: language.title("\(position)番", "#\(position)", "\(position)ばん"))
+                .monospacedDigit()
+                .accessibilityLabel(Text(verbatim: orderLabel))
+            Button { move(-1) } label: { Image(systemName: "chevron.up") }
+                .accessibilityLabel(Text(verbatim: moveEarlier))
+                .disabled(index == 0)
+            Button { move(1) } label: { Image(systemName: "chevron.down") }
+                .accessibilityLabel(Text(verbatim: moveLater))
+                .disabled(position == selectedCount)
+        }
     }
 
     private func setIncluded(_ included: Bool, for id: UUID) {

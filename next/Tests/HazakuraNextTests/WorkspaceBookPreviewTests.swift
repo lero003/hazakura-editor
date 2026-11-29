@@ -5,6 +5,38 @@ import Testing
 
 @MainActor
 struct WorkspaceBookPreviewTests {
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
+    func chapterSelectionKeepsItsOpeningLanguageWithoutChangingBookInput(_ language: WorkspaceMenuLanguage) throws {
+        let domain = "dev.hazakura.chapter-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let firstText = "# 最初\r\nか\u{3099}"
+        let secondText = "# 二番目"
+        let session = WorkspaceSession(source: firstText, appearanceStore: store)
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(secondText, to: second)
+        let drafts = session.tabs.recoveryDrafts
+
+        session.requestBookPreview()
+        let request = try #require(session.bookPreviewRequest)
+        let exportLanguage: WorkspaceMenuLanguage = language == .english ? .kana : .english
+        store.saveMenuLanguage(exportLanguage)
+        let expectedLabels = language == .english ? ["Manuscript 1", "Manuscript 2"] : ["げんこう 1", "げんこう 2"]
+        #expect(session.bookPreviewRequest?.language == language)
+        #expect(session.bookPreviewRequest?.choices.map(\.title) == expectedLabels)
+        let sources = try #require(session.confirmBookPreview(request.id, orderedTabIDs: [second, first]))
+        #expect(sources.map(\.id) == [second, first])
+        #expect(sources.map(\.title) == ["原稿 2", "原稿 1"])
+        #expect(sources.map { Data($0.text.utf8) } == [Data(secondText.utf8), Data(firstText.utf8)])
+        #expect(session.tabs.recoveryDrafts == drafts)
+        try #require(session.prepareBookEPUB(request.id))
+        #expect(session.exportRequest?.language == exportLanguage)
+    }
+
     @Test func revealsAHeadingInItsOwnChapterWithoutChangingTheDrafts() async throws {
         let source = "はじめに\r\n\r\n## 春のしおり\r\n"
         let session = WorkspaceSession(source: source)

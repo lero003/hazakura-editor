@@ -143,6 +143,7 @@ final class WorkspaceSession {
         }
         let id = UUID()
         let choices: [Choice]
+        let language: WorkspaceMenuLanguage
     }
 
     struct MarkdownPreviewRevision: Hashable {
@@ -746,9 +747,11 @@ final class WorkspaceSession {
         guard canPreviewBook else { return }
         sourceReveal = nil
         confirmedBookInput = nil
-        bookPreviewRequest = BookPreviewRequest(choices: tabs.tabs.map { tab in
-            .init(id: tab.id, number: tab.number, title: Self.title(for: tab))
-        })
+        let language = savedMenuLanguage
+        let choices = tabs.tabs.map { tab in
+            BookPreviewRequest.Choice(id: tab.id, number: tab.number, title: Self.title(for: tab, language: language))
+        }
+        bookPreviewRequest = BookPreviewRequest(choices: choices, language: language)
     }
 
     enum BookCompositionActionError: Error, Equatable {
