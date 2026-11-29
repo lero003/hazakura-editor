@@ -427,25 +427,7 @@ private struct MarkdownPreviewReadingPane: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 // Keep global block IDs even when only one chapter is visible.
                 ForEach(range, id: \.self) { index in
-                    let block = blocks[index]
-                    VStack(alignment: .leading, spacing: 6) {
-                        MarkdownPreviewBlockView(block: block)
-                            .accessibilityAddTraits(index == activeSearchBlock ? [.isSelected] : [])
-                        if let location = block.headingLocation {
-                            Button("原文の\(location.line)行目へ") { reveal(location) }
-                                .font(.callout)
-                                .accessibilityHint("プレビューを閉じて、この見出しの原文を表示します。")
-                        }
-                    }
-                    .overlay {
-                        if index == activeSearchBlock {
-                            RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(Color.accentColor, lineWidth: 2)
-                                .padding(-4)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                    MarkdownReaderBlockRow(block: blocks[index], isSearchResult: index == activeSearchBlock, reveal: reveal)
                 }
             }
             .scrollTargetLayout()
@@ -468,6 +450,34 @@ private struct MarkdownPreviewReadingPane: View {
         .clipShape(.rect(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("プレビュー本文")
+    }
+}
+
+/// The whole reader row, including actions whose height contributes to pagination.
+struct MarkdownReaderBlockRow: View {
+    let block: MarkdownPreview.Block
+    let isSearchResult: Bool
+    let reveal: (MarkdownPreview.HeadingLocation) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MarkdownPreviewBlockView(block: block)
+                .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
+            if let location = block.headingLocation {
+                Button("原文の\(location.line)行目へ") { reveal(location) }
+                    .font(.callout)
+                    .accessibilityHint("プレビューを閉じて、この見出しの原文を表示します。")
+            }
+        }
+        .overlay {
+            if isSearchResult {
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(-4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 
