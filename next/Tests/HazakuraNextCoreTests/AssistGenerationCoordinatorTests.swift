@@ -96,10 +96,57 @@ struct AssistGenerationCoordinatorTests {
         #expect(!coordinator.isBusy)
     }
 
-    private func makeRequest(source: String) throws -> AssistGenerationRequest {
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func changingBackendCannotBypassTheOccupiedExecutionSlot(_ systemFirst: Bool) async throws {
+        let system = try makeRequest(source: "System選択", backend: .systemDefault)
+        let coreAI = try makeRequest(source: "Core AI選択", backend: .coreAI(.gemma4E4BProviderV2))
+        let (initial, other) = systemFirst ? (system, coreAI) : (coreAI, system)
+        let held = GatedBackend(heldRequestID: initial.requestID)
+        let routes = AssistGenerationBackends(system: { await held.generate($0) }, coreAI: { job in
+            await held.generate(requestID: job.requestID, selectedSource: job.selectedSource)
+        })
+        let coordinator = AssistGenerationCoordinator(backend: { await routes.generate($0) })
+        let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+        let first = launch(coordinator, request: initial, deadline: deadline)
+        defer {
+            first.task.cancel()
+            held.release()
+        }
+        _ = try await next(from: held.started.stream)
+        first.task.cancel()
+        let stopped = try await next(from: first.response).get()
+        #expect(stopped.result == .failure(.cancelled))
+        let cancelled = try await next(from: held.cancelled.stream)
+        #expect(cancelled.id == initial.requestID)
+
+        let concurrent = launch(coordinator, request: other, deadline: deadline)
+        defer { concurrent.task.cancel() }
+        let rejected = try await next(from: concurrent.response)
+        #expect(throws: AssistGenerationSlot.StartError.busy) { try rejected.get() }
+        #expect(held.received == [initial.requestID])
+
+        let drained = AsyncStream<Void>.makeStream()
+        let observer = Task {
+            await coordinator.waitForCurrentExecutionToEnd()
+            drained.continuation.yield(())
+            drained.continuation.finish()
+        }
+        defer { observer.cancel() }
+        held.release()
+        _ = try await next(from: drained.stream)
+        let retry = launch(coordinator, request: other, deadline: deadline)
+        defer { retry.task.cancel() }
+        let reply = try await next(from: retry.response).get()
+        #expect(reply.requestID == other.requestID)
+        #expect(reply.result == .success("候補：\(other.selectedSource)"))
+        #expect(held.received == [initial.requestID, other.requestID])
+    }
+
+    private func makeRequest(source: String, backend: AssistGenerationRequest.Backend = .syntheticFixture) throws -> AssistGenerationRequest {
         let tabs = ScratchTabs(source: source)
         let selection = NSRange(location: 0, length: source.utf16.count)
-        return try AssistProposalFlow().begin(tabs: tabs, editorSource: source, selection: selection).generationRequest()
+        return try AssistProposalFlow().begin(tabs: tabs, editorSource: source, selection: selection)
+            .generationRequest(backend: backend)
     }
 
     // Event-stream waits respect the watchdog, unlike waiting on a stuck task's value.
@@ -141,8 +188,12 @@ private final class GatedBackend {
     }
 
     func generate(_ request: AssistGenerationRequest) async -> AssistGenerationResponse? {
-        received.append(request.requestID)
-        if request.requestID == heldRequestID {
+        await generate(requestID: request.requestID, selectedSource: request.selectedSource)
+    }
+
+    func generate(requestID: UUID, selectedSource: String) async -> AssistGenerationResponse? {
+        received.append(requestID)
+        if requestID == heldRequestID {
             let cancellation = cancelled.continuation
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
@@ -151,14 +202,14 @@ private final class GatedBackend {
                         continuation.resume()
                     } else {
                         waiters.append(continuation)
-                        started.continuation.yield(request.requestID)
+                        started.continuation.yield(requestID)
                     }
                 }
             } onCancel: {
-                cancellation.yield((request.requestID, Thread.isMainThread))
+                cancellation.yield((requestID, Thread.isMainThread))
             }
         }
-        return AssistGenerationResponse(requestID: request.requestID, result: .success("候補：\(request.selectedSource)"))
+        return AssistGenerationResponse(requestID: requestID, result: .success("候補：\(selectedSource)"))
     }
 
     func release() {

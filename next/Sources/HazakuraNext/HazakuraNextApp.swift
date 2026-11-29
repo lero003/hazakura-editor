@@ -58,8 +58,9 @@ struct HazakuraNextApp {
             let isNormalBundle = Bundle.main.bundleIdentifier == "dev.hazakura.editor.next.dev"
             let bookStore = isNormalBundle ? BookCompositionStore.development() : nil
             let appearanceStore = isNormalBundle ? AppearancePreferenceStore.development() : nil
+            let backends = AssistGenerationBackends(system: { await AssistSystemBackend.generate($0) })
             let assistCoordinator = isNormalBundle ? AssistGenerationCoordinator(backend: { request in
-                await AssistSystemBackend.generate(request)
+                await backends.generate(request)
             }) : nil
             withExtendedLifetime(lease) {
                 run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,

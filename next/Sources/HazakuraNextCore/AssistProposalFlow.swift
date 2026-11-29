@@ -2,7 +2,11 @@ import Foundation
 
 /// The model-side payload. The pinned document, revision and range never cross this boundary.
 package struct AssistGenerationRequest: Sendable {
-    package enum Backend: Sendable { case syntheticFixture, systemDefault }
+    package enum Backend: Equatable, Sendable {
+        case syntheticFixture
+        case systemDefault
+        case coreAI(AssistCoreAIJob.Model)
+    }
     package enum Operation: Sendable { case rewrite }
 
     package let requestID: UUID
