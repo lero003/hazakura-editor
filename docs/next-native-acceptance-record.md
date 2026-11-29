@@ -61,7 +61,7 @@
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
 | [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 設定のメニューとショートカット、取消と明示保存、再起動後の復元とシステム設定への追従、IME・VoiceOver・フォーカス、章順・退避の不変、権限検証版との分離。 |
 | [R3（表示設定の初期化）](next-native-acceptance.md#r3-presentation-reset) | 未測定 | フォームだけの変更とEsc取消、明示保存、現ウィンドウのペイン表示・幅、再起動後の三つの初期値、原稿・章順・復旧記録の不変。 |
-| [R3（左右ペインの既定値）](next-native-acceptance.md#r3-side-pane-defaults) | 未測定 | 左右別の保存と取消、現ウィンドウ・幅の不変、再起動後の表示、中間幅での左優先と右の単独表示、縮幅・集中表示からの復帰、権限検証版との分離。 |
+| [R3（左右ペインの既定値）](next-native-acceptance.md#r3-side-pane-defaults) | 未測定 | 左右別の保存と取消、現ウィンドウ・幅の不変、再起動後の表示、中間幅での左優先と右の単独表示、縮幅後の手動モードと旧プレビューの非復活、集中表示からの復帰、権限検証版との分離。 |
 | [A1（通常版Systemの安全確認）](next-native-acceptance.md#a1-workspace-system) | 未測定 | 開始条件・別バンドル、Returnのみ／Esc／明示採用、範囲外の原文、フォーカスとVoiceOver、Undo、採用差分の再表示とタブ・終了時の分離、採用後と取消後それぞれの復元本文、合成原本の前後ハッシュ、中止・対象変更・再依頼を別々に記録。 |
 
 | ID・第二世代の別実行対象 | 結果 | 観測結果・再現手順 |

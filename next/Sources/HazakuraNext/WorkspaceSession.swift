@@ -132,6 +132,7 @@ final class WorkspaceSession {
     }
 
     struct MarkdownPreviewRevision: Hashable {
+        let presentationID: UUID
         let documentID: UUID
         let revision: UInt64
     }
@@ -339,8 +340,8 @@ final class WorkspaceSession {
     private(set) var isZenMode = false
     private var hiddenSidePanes: Set<SidePane>
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
-    // The last effective visibility reported by the workspace, not a saved preference.
-    private var workspacePreviewIsVisible = false
+    // One identity per right-pane presentation; nil until the layout reports it visible.
+    private(set) var workspacePreviewPresentationID: UUID?
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
     private var sourceReveal: SourceReveal?
@@ -508,7 +509,7 @@ final class WorkspaceSession {
     func toggleZenMode() {
         guard canToggleZenMode else { return }
         isZenMode.toggle()
-        if isZenMode { invalidatePaneComparison() }
+        if isZenMode { retireMarkdownPanePresentation() }
     }
 
     enum SidePane: Int, CaseIterable {
@@ -530,7 +531,7 @@ final class WorkspaceSession {
         guard canToggleSidePane else { return }
         if hiddenSidePanes.remove(pane) == nil {
             hiddenSidePanes.insert(pane)
-            if pane == .preview { invalidatePaneComparison() }
+            if pane == .preview { retireMarkdownPanePresentation() }
         }
     }
 
@@ -748,14 +749,15 @@ final class WorkspaceSession {
     }
 
     var markdownPreviewRevision: MarkdownPreviewRevision? {
-        guard let selected = tabs.selectedTab else { return nil }
-        return MarkdownPreviewRevision(documentID: selected.id, revision: selected.document.revision)
+        guard !isZenMode, showsSidePane(.preview), let presentationID = workspacePreviewPresentationID,
+              let selected = tabs.selectedTab else { return nil }
+        return MarkdownPreviewRevision(presentationID: presentationID, documentID: selected.id,
+                                       revision: selected.document.revision)
     }
 
     // Shared observable conditions for controls or tasks tied to a particular right-pane revision.
     func canOfferMarkdownPaneAction(for revision: MarkdownPreviewRevision) -> Bool {
-        workspacePreviewIsVisible && canOfferTabBarActions && !isZenMode && showsSidePane(.preview) &&
-            paneComparisonReport == nil && markdownPreviewRevision == revision
+        canOfferTabBarActions && paneComparisonReport == nil && markdownPreviewRevision == revision
     }
 
     func canRenderLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> Bool {
@@ -993,9 +995,18 @@ final class WorkspaceSession {
 
     @discardableResult
     func workspacePreviewLayoutChanged(width: CGFloat?) -> UUID? {
-        let visible = width.map { workspacePaneLayout(width: $0).previewWidth != nil } ?? false
-        if workspacePreviewIsVisible != visible { workspacePreviewIsVisible = visible }
-        return visible ? nil : invalidatePaneComparison()
+        if let width, workspacePaneLayout(width: width).previewWidth != nil {
+            if workspacePreviewPresentationID == nil { workspacePreviewPresentationID = UUID() }
+            return nil
+        }
+        workspacePreviewPresentationID = nil
+        return invalidatePaneComparison()
+    }
+
+    private func retireMarkdownPanePresentation() {
+        // An explicit close/reopen can happen before SwiftUI reports a layout change.
+        if workspacePreviewPresentationID != nil { workspacePreviewPresentationID = UUID() }
+        invalidatePaneComparison()
     }
 
     @discardableResult

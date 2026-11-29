@@ -139,7 +139,9 @@ struct ScratchWorkspaceView: View {
                         if let width = layout.previewWidth {
                             WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
                                                  session: session)
-                            WorkspaceMarkdownPane(session: session).frame(width: width)
+                            WorkspaceMarkdownPane(session: session)
+                                .id(session.workspacePreviewPresentationID)
+                                .frame(width: width)
                         }
                     }
                 }

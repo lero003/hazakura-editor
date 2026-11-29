@@ -139,7 +139,10 @@ struct WorkspaceOriginalComparisonTests {
             #expect(session.paneComparisonReport == nil)
             if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
             #expect(session.paneComparisonReport == nil)
-            #expect(session.canOfferPaneOriginalComparison(for: offered))
+            // Explicit hide/reopen must retire the old controls even before a layout callback.
+            #expect(!session.canOfferPaneOriginalComparison(for: offered))
+            let fresh = try #require(session.markdownPreviewRevision)
+            #expect(session.canOfferPaneOriginalComparison(for: fresh))
             #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == drafts)
             #expect(try Data(contentsOf: url) == baseline.originalBytes)
         }
@@ -175,7 +178,16 @@ struct WorkspaceOriginalComparisonTests {
 
             // A fresh action can start after the view reports that the pane fits again.
             session.workspacePreviewLayoutChanged(width: 800)
+            let fresh = try #require(session.markdownPreviewRevision)
+            #expect(fresh.documentID == offered.documentID && fresh.revision == offered.revision)
+            #expect(session.captureManualMarkdownPanePreview(for: offered) == nil)
+            session.requestMarkdownPreview(fromPane: offered)
+            #expect(session.markdownPreview == nil)
+            if let reader = session.markdownPreview { session.dismissMarkdownPreview(reader.id) }
             session.requestOriginalComparison(fromPane: offered)
+            #expect(session.comparisonRequestID == nil)
+            if let request = session.comparisonRequestID { session.cancelOriginalComparison(request) }
+            session.requestOriginalComparison(fromPane: fresh)
             let reopened = try #require(session.comparisonRequestID)
             #expect(session.workspacePreviewLayoutChanged(width: nil) == reopened)
             session.requestOriginalComparison(fromPane: offered)
@@ -232,7 +244,8 @@ struct WorkspaceOriginalComparisonTests {
             })
             #expect(session.paneComparisonReport == nil && session.comparisonReport == nil)
             #expect(!session.isBusy && session.canEditSource)
-            #expect(session.markdownPreviewRevision == offered && session.tabs.recoveryDrafts == drafts)
+            #expect(session.markdownPreviewRevision == nil && session.tabs.recoveryDrafts == drafts)
+            #expect(session.tabs.selectedTab?.document.revision == offered.revision)
 
             session.requestOriginalComparison()
             let sheetID = try #require(session.comparisonRequestID)

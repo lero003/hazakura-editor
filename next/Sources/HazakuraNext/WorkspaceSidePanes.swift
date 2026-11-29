@@ -337,18 +337,20 @@ private struct SidebarMarkdownCreation: View {
 
 @MainActor
 struct WorkspaceMarkdownPaneState {
-    private(set) var snapshot: WorkspaceSession.MarkdownPreviewSnapshot?
+    private var captured: (snapshot: WorkspaceSession.MarkdownPreviewSnapshot, revision: WorkspaceSession.MarkdownPreviewRevision)?
     private(set) var needsRefresh = false
 
+    var snapshot: WorkspaceSession.MarkdownPreviewSnapshot? { captured?.snapshot }
+
     func currentSnapshot(in session: WorkspaceSession) -> WorkspaceSession.MarkdownPreviewSnapshot? {
-        guard let snapshot, session.isMarkdownPreviewCurrent(snapshot) else { return nil }
-        return snapshot
+        guard let captured, session.markdownPreviewRevision == captured.revision else { return nil }
+        return captured.snapshot
     }
 
     mutating func refresh(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) {
         guard currentSnapshot(in: session) == nil,
-              let captured = session.captureManualMarkdownPanePreview(for: revision) else { return }
-        snapshot = captured
+              let snapshot = session.captureManualMarkdownPanePreview(for: revision) else { return }
+        captured = (snapshot, revision)
         needsRefresh = false
     }
 
@@ -358,7 +360,7 @@ struct WorkspaceMarkdownPaneState {
 
     mutating func removeOutdatedSnapshot(in session: WorkspaceSession) {
         guard outdatedSnapshotID(in: session) != nil else { return }
-        snapshot = nil
+        captured = nil
         needsRefresh = true
     }
 }
@@ -426,9 +428,9 @@ struct WorkspaceMarkdownPane: View {
             } else if followsEdits {
                 Text("表示する原稿がありません。")
                     .font(.callout).foregroundStyle(.secondary)
-            } else if let snapshot = current {
+            } else if let snapshot = current, let revision {
                 Text(verbatim: snapshot.title).font(.callout).lineLimit(1)
-                WorkspaceMarkdownPaneBody(snapshot: snapshot, session: session)
+                WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session)
                     .id(snapshot.id)
             } else {
                 Text(state.needsRefresh || state.snapshot != nil
@@ -558,6 +560,7 @@ private struct WorkspaceLiveMarkdownPane: View {
 
 private struct WorkspaceMarkdownPaneBody: View {
     let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
+    let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     @State private var result: MarkdownPreview.Result?
 
@@ -571,13 +574,14 @@ private struct WorkspaceMarkdownPaneBody: View {
         }
         .task(priority: .userInitiated) {
             do {
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 let rendered = try await MarkdownPreview.render(snapshot.source)
-                guard !Task.isCancelled, session.isMarkdownPreviewCurrent(snapshot) else { return }
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 result = rendered
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, session.isMarkdownPreviewCurrent(snapshot) else { return }
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 result = .unavailable(.parseFailed)
             }
         }

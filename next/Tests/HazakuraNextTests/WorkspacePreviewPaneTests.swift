@@ -153,14 +153,10 @@ struct WorkspacePreviewPaneTests {
 
     @Test func paneActionsWaitForTheFirstLayoutReport() throws {
         let session = WorkspaceSession(source: "# 確定済み")
-        let revision = try #require(session.markdownPreviewRevision)
-
-        #expect(session.canOfferMarkdownPaneAction(for: revision) == false)
-        #expect(session.captureManualMarkdownPanePreview(for: revision) == nil)
-        session.requestMarkdownPreview(fromPane: revision)
-        #expect(session.markdownPreview == nil)
+        #expect(session.markdownPreviewRevision == nil)
 
         session.workspacePreviewLayoutChanged(width: 900)
+        let revision = try #require(session.markdownPreviewRevision)
         session.requestMarkdownPreview(fromPane: revision)
         #expect(session.markdownPreview?.source == "# 確定済み")
     }
@@ -302,20 +298,50 @@ struct WorkspacePreviewPaneTests {
         #expect(output == nil)
     }
 
-    @Test(arguments: [false, true])
-    func livePreviewRechecksLayoutAfterWaitingAndRendering(_ duringRender: Bool) async throws {
+    @Test func aReopenedPaneCannotReuseItsPreviousManualSnapshot() throws {
+        let session = sessionWithVisiblePreview(source: "# 確定済み")
+        let old = try #require(session.markdownPreviewRevision)
+        var preview = WorkspaceMarkdownPaneState()
+        preview.refresh(for: old, in: session)
+        let original = try #require(preview.currentSnapshot(in: session))
+        session.workspacePreviewLayoutChanged(width: 850)
+        #expect(preview.currentSnapshot(in: session)?.id == original.id)
+
+        session.workspacePreviewLayoutChanged(width: 799)
+        session.workspacePreviewLayoutChanged(width: 850)
+        #expect(preview.currentSnapshot(in: session) == nil)
+        preview.removeOutdatedSnapshot(in: session)
+        preview.refresh(for: old, in: session)
+        #expect(preview.snapshot == nil)
+        let fresh = try #require(session.markdownPreviewRevision)
+        preview.refresh(for: fresh, in: session)
+        #expect(preview.currentSnapshot(in: session)?.source == "# 確定済み")
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func livePreviewRechecksLayoutAfterWaitingAndRendering(_ duringRender: Bool, reopened: Bool) async throws {
         let session = sessionWithVisiblePreview(source: "# 確定済み")
         let offered = try #require(session.markdownPreviewRevision)
+        @MainActor func hidePane() {
+            session.workspacePreviewLayoutChanged(width: 799)
+            if reopened { session.workspacePreviewLayoutChanged(width: 800) }
+        }
         let output = await WorkspaceLiveMarkdownPreview.load(for: offered, in: session, wait: {
-            if !duringRender { session.workspacePreviewLayoutChanged(width: 799) }
+            if !duringRender { hidePane() }
         }, render: { source in
             #expect(duringRender, "A pane hidden during the wait must not reach the renderer.")
             #expect(source == "# 確定済み")
-            session.workspacePreviewLayoutChanged(width: 799)
+            hidePane()
             return .rendered([])
         })
         #expect(output == nil)
-        #expect(session.markdownPreviewRevision == offered)
+        #expect(session.markdownPreviewRevision != offered)
+        if reopened {
+            let fresh = try #require(session.markdownPreviewRevision)
+            #expect(fresh.documentID == offered.documentID && fresh.revision == offered.revision)
+        } else {
+            #expect(session.markdownPreviewRevision == nil)
+        }
     }
 
     @Test func livePreviewCancellationBeforeRenderingLeavesNothingToShow() async throws {
