@@ -6,6 +6,7 @@ struct AppearancePreferenceStore {
     private static let developmentDomain = "dev.hazakura.editor.next.dev.presentation"
     private static let key = "appearance"
     private static let readerTextSizeKey = "readerTextSize"
+    private static let menuLanguageKey = "menuLanguage"
     private let domain: String
     private let defaults: UserDefaults
 
@@ -44,6 +45,18 @@ struct AppearancePreferenceStore {
         case .standard: defaults.removeObject(forKey: Self.readerTextSizeKey)
         case .large: defaults.set("large", forKey: Self.readerTextSizeKey)
         }
+    }
+
+    func loadMenuLanguage() -> WorkspaceMenuLanguage {
+        guard let value = defaults.persistentDomain(forName: domain)?[Self.menuLanguageKey] as? String else {
+            return .japanese
+        }
+        return WorkspaceMenuLanguage(rawValue: value) ?? .japanese
+    }
+
+    func saveMenuLanguage(_ language: WorkspaceMenuLanguage) {
+        if language == .japanese { defaults.removeObject(forKey: Self.menuLanguageKey) }
+        else { defaults.set(language.rawValue, forKey: Self.menuLanguageKey) }
     }
 
     func loadHiddenSidePanes() -> Set<WorkspaceSession.SidePane> {

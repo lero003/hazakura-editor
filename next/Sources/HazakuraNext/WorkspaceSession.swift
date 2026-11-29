@@ -363,16 +363,19 @@ final class WorkspaceSession {
     let assistSystemCoordinator: AssistGenerationCoordinator?
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
+    private let onMenuLanguageChange: @MainActor () -> Void
 
     init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
          bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
-         assistSystemCoordinator: AssistGenerationCoordinator? = nil) {
+         assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+         onMenuLanguageChange: @escaping @MainActor () -> Void = {}) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
         self.assistSystemCoordinator = assistSystemCoordinator
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        self.onMenuLanguageChange = onMenuLanguageChange
         hiddenSidePanes = appearanceStore?.loadHiddenSidePanes() ?? []
     }
 
@@ -521,10 +524,12 @@ final class WorkspaceSession {
     enum SidePane: Int, CaseIterable {
         case documents, preview
 
-        var title: String {
+        var title: String { menuTitle(in: .japanese) }
+
+        func menuTitle(in language: WorkspaceMenuLanguage) -> String {
             switch self {
-            case .documents: "原稿一覧ペインを自動表示"
-            case .preview: "プレビューペインを自動表示"
+            case .documents: language.title("原稿一覧ペインを自動表示", "Automatically Show Manuscripts Pane", "げんこういちらんをじどうでひょうじ")
+            case .preview: language.title("プレビューペインを自動表示", "Automatically Show Preview Pane", "ぷれびゅーをじどうでひょうじ")
             }
         }
     }
@@ -588,11 +593,13 @@ final class WorkspaceSession {
     enum Appearance: Int, CaseIterable {
         case system, light, dark
 
-        var title: String {
+        var title: String { menuTitle(in: .japanese) }
+
+        func menuTitle(in language: WorkspaceMenuLanguage) -> String {
             switch self {
-            case .system: "システム設定に従う"
-            case .light: "ライト"
-            case .dark: "ダーク"
+            case .system: language.title("システム設定に従う", "Follow System Settings", "しすてむのせっていにしたがう")
+            case .light: language.title("ライト", "Light", "らいと")
+            case .dark: language.title("ダーク", "Dark", "だーく")
             }
         }
     }
@@ -611,6 +618,7 @@ final class WorkspaceSession {
         let initialChoice: Appearance
         let initialReaderTextSize: MarkdownReaderTextSize
         let initialHiddenSidePanes: Set<SidePane>
+        let initialMenuLanguage: WorkspaceMenuLanguage
     }
 
     var readerTextSizeDefault: MarkdownReaderTextSize { appearanceStore?.loadReaderTextSize() ?? .standard }
@@ -622,7 +630,8 @@ final class WorkspaceSession {
         guard canRequestAppearanceSettings, let appearanceStore else { return }
         appearanceSettingsRequest = AppearanceSettingsRequest(
             initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
-            initialHiddenSidePanes: appearanceStore.loadHiddenSidePanes()
+            initialHiddenSidePanes: appearanceStore.loadHiddenSidePanes(),
+            initialMenuLanguage: appearanceStore.loadMenuLanguage()
         )
     }
 
@@ -633,7 +642,7 @@ final class WorkspaceSession {
 
     func confirmAppearanceSettings(
         _ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize, hiddenSidePanes: Set<SidePane>,
-        resettingPreferences: Bool = false
+        menuLanguage: WorkspaceMenuLanguage? = nil, resettingPreferences: Bool = false
     ) -> Bool {
         guard let request = appearanceSettingsRequest, request.id == id, let appearanceStore, let window,
               !tabs.isComposing, !hasNativeMarkedText else { return false }
@@ -651,7 +660,12 @@ final class WorkspaceSession {
                 appearanceStore.saveSidePane(pane, hidden: hidden)
             }
         }
+        let language = menuLanguage ?? (resettingPreferences ? .japanese : request.initialMenuLanguage)
+        if resettingPreferences || language != request.initialMenuLanguage {
+            appearanceStore.saveMenuLanguage(language)
+        }
         dismissAppearanceSettings(id)
+        if language != request.initialMenuLanguage { onMenuLanguageChange() }
         return true
     }
 

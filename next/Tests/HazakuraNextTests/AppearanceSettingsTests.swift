@@ -47,6 +47,101 @@ struct AppearanceSettingsTests {
         #expect(fixture.record == record)
     }
 
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
+    func menuLanguageRequiresCurrentSettingsApprovalAndSurvivesReopening(_ language: WorkspaceMenuLanguage) throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        session.requestAppearanceSettings()
+        let cancelled = try #require(session.appearanceSettingsRequest)
+        #expect(cancelled.initialMenuLanguage == .japanese)
+        session.dismissAppearanceSettings(cancelled.id)
+        session.requestAppearanceSettings()
+        let current = try #require(session.appearanceSettingsRequest)
+        #expect(!session.confirmAppearanceSettings(cancelled.id, choice: .dark, readerTextSize: .large,
+                                                   hiddenSidePanes: [], menuLanguage: language))
+        #expect(fixture.record == Fixture.initialRecord)
+        #expect(session.confirmAppearanceSettings(current.id, choice: current.initialChoice,
+                                                  readerTextSize: current.initialReaderTextSize,
+                                                  hiddenSidePanes: current.initialHiddenSidePanes, menuLanguage: language))
+        var expected = Fixture.initialRecord
+        expected["menuLanguage"] = language.rawValue
+        #expect(fixture.record == expected)
+
+        let reopened = WorkspaceSession(source: "別の原稿", appearanceStore: store)
+        reopened.window = fixture.window
+        reopened.requestAppearanceSettings()
+        let reset = try #require(reopened.appearanceSettingsRequest)
+        #expect(reset.initialMenuLanguage == language)
+        #expect(reopened.confirmAppearanceSettings(reset.id, choice: .system, readerTextSize: .standard,
+                                                   hiddenSidePanes: [], menuLanguage: .japanese, resettingPreferences: true))
+        #expect(fixture.record == ["unrelated": "keep"])
+    }
+
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
+    func nativeMenuUsesSavedLabelsWithoutChangingCommandBindings(_ language: WorkspaceMenuLanguage) throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        let delegate = ScratchApplicationDelegate(source: "原稿", appearanceStore: store)
+        let original = delegate.makeMainMenu()
+        var refreshedMenus: [NSMenu] = []
+        let session = WorkspaceSession(source: "原稿", appearanceStore: store,
+                                       onMenuLanguageChange: { refreshedMenus.append(delegate.makeMainMenu()) })
+        session.window = fixture.window
+        session.requestAppearanceSettings()
+        let cancelled = try #require(session.appearanceSettingsRequest)
+        session.dismissAppearanceSettings(cancelled.id)
+        #expect(refreshedMenus.isEmpty)
+        session.requestAppearanceSettings()
+        let request = try #require(session.appearanceSettingsRequest)
+        try #require(session.confirmAppearanceSettings(request.id, choice: request.initialChoice,
+            readerTextSize: request.initialReaderTextSize, hiddenSidePanes: request.initialHiddenSidePanes,
+            menuLanguage: language))
+        try #require(refreshedMenus.count == 1)
+        let localized = try #require(refreshedMenus.first)
+        let file = try #require(localized.item(withTitle: language == .english ? "File" : "ふぁいる")?.submenu)
+        let open = try #require(file.item(withTitle: language == .english ? "Open Read-Only…" : "よみとりせんようでひらく…"))
+        #expect(open.keyEquivalent == "o")
+
+        func expectSameBindings(_ before: NSMenu, _ after: NSMenu) throws {
+            try #require(before.items.count == after.items.count)
+            for (lhs, rhs) in zip(before.items, after.items) {
+                #expect(lhs.isSeparatorItem == rhs.isSeparatorItem)
+                #expect(lhs.action == rhs.action)
+                // AppKit can assign separate internal targets to submenu containers.
+                if lhs.submenu == nil && !lhs.isSeparatorItem {
+                    #expect(lhs.target === rhs.target, "\(lhs.title) / \(rhs.title)")
+                }
+                #expect(lhs.tag == rhs.tag)
+                #expect(lhs.keyEquivalent == rhs.keyEquivalent)
+                #expect(lhs.keyEquivalentModifierMask == rhs.keyEquivalentModifierMask)
+                if let submenu = lhs.submenu {
+                    try expectSameBindings(submenu, #require(rhs.submenu))
+                } else {
+                    #expect(rhs.submenu == nil)
+                }
+            }
+        }
+        try expectSameBindings(original, localized)
+    }
+
+    @Test func unknownMenuLanguageFallsBackWithoutChangingStoredValue() throws {
+        var record = Fixture.initialRecord
+        record["menuLanguage"] = "future-language"
+        let fixture = try Fixture(initialRecord: record)
+        defer { fixture.close() }
+        let session = fixture.session
+        session.requestAppearanceSettings()
+        let request = try #require(session.appearanceSettingsRequest)
+        #expect(request.initialMenuLanguage == .japanese)
+        #expect(session.confirmAppearanceSettings(request.id, choice: .dark, readerTextSize: .standard,
+                                                  hiddenSidePanes: [], menuLanguage: .japanese))
+        record["appearance"] = "dark"
+        #expect(fixture.record == record)
+    }
+
     @Test func readerTextSizePersistsAcrossSessionsAndResetPreservesOtherPreferences() throws {
         var record = Fixture.initialRecord
         record["previewPaneVisibility"] = "hidden"

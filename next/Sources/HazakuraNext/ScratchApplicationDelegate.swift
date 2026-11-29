@@ -69,7 +69,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         if let window { return window }
         let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                        bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
-                                       assistSystemCoordinator: assistSystemCoordinator)
+                                       assistSystemCoordinator: assistSystemCoordinator,
+                                       onMenuLanguageChange: { [weak self] in self?.installMenus() })
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -216,83 +217,88 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     func makeMainMenu() -> NSMenu {
+        let language = appearanceStore?.loadMenuLanguage() ?? .japanese
         let bar = NSMenu()
         let app = addMenu("Hazakura Editor Next", to: bar)
         if appearanceStore != nil {
-            addCommand("設定…", #selector(openAppearanceSettings(_:)), ",", to: app)
+            addCommand(language.title("設定…", "Settings…", "せってい…"), #selector(openAppearanceSettings(_:)), ",", to: app)
             app.addItem(.separator())
         }
-        app.addItem(withTitle: "Hazakura Editor Next を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: language.title("Hazakura Editor Next を隠す", "Hide Hazakura Editor Next", "Hazakura Editor Next をかくす"),
+                    action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())
-        app.addItem(withTitle: "Hazakura Editor Next を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: language.title("Hazakura Editor Next を終了", "Quit Hazakura Editor Next", "Hazakura Editor Next をおわる"),
+                    action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        let file = addMenu("ファイル", to: bar)
-        addCommand("新規タブ", #selector(newTab(_:)), "t", to: file)
-        addCommand("読み取り専用で開く…", #selector(openFile(_:)), "o", to: file)
-        let openEncodings = addMenu("文字コードを指定して開く", to: file)
-        addCommand("Shift-JISで開く…", #selector(openShiftJIS(_:)), "", to: openEncodings)
-        addCommand("EUC-JPで開く…", #selector(openEUCJP(_:)), "", to: openEncodings)
-        let reopenEncodings = addMenu("選択中の原稿を文字コード指定で読み直す", to: file)
-        addCommand("UTF-8／BOM付きUTF-16で読み直す…", #selector(reopenUnicode(_:)), "", to: reopenEncodings)
-        addCommand("Shift-JISで読み直す…", #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
-        addCommand("EUC-JPで読み直す…", #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
-        addCommand("フォルダの原稿一覧…", #selector(showFolderCatalog(_:)), "", to: file)
-        addCommand("編集用コピーを開く", #selector(makeEditableCopy(_:)), "", to: file)
-        addCommand("原本の版を比較…", #selector(compareOriginal(_:)), "", to: file)
-        addCommand("コピーを保存…", #selector(saveCopy(_:)), "S", to: file)
-        let copyEncodings = addMenu("文字コードを指定してコピーを保存", to: file)
+        let file = addMenu(language.fileMenu, to: bar)
+        addCommand(language.title("新規タブ", "New Tab", "あたらしいたぶ"), #selector(newTab(_:)), "t", to: file)
+        addCommand(language.openFile, #selector(openFile(_:)), "o", to: file)
+        let openEncodings = addMenu(language.openWithEncoding, to: file)
+        addCommand(language.title("Shift-JISで開く…", "Open as Shift-JIS…", "Shift-JISでひらく…"), #selector(openShiftJIS(_:)), "", to: openEncodings)
+        addCommand(language.title("EUC-JPで開く…", "Open as EUC-JP…", "EUC-JPでひらく…"), #selector(openEUCJP(_:)), "", to: openEncodings)
+        let reopenEncodings = addMenu(language.title("選択中の原稿を文字コード指定で読み直す", "Reopen Current Manuscript with Encoding", "えらんだげんこうをもじこーどをえらんでよみなおす"), to: file)
+        addCommand(language.title("UTF-8／BOM付きUTF-16で読み直す…", "Reopen as UTF-8 or UTF-16 with BOM…", "UTF-8／BOMつきUTF-16でよみなおす…"), #selector(reopenUnicode(_:)), "", to: reopenEncodings)
+        addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
+        addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
+        addCommand(language.title("フォルダの原稿一覧…", "List Manuscripts in Folder…", "ふぉるだのげんこういちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
+        addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
+        addCommand(language.title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…"), #selector(compareOriginal(_:)), "", to: file)
+        addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
+        let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
-            let item = copyEncodings.addItem(withTitle: "\(encoding.displayName)で保存…",
-                                             action: #selector(saveEncodedCopy(_:)), keyEquivalent: "")
+            let name = encoding.displayName(in: language)
+            let title = language.title("\(name)で保存…", "Save as \(name)…", "\(name)でほぞん…")
+            let item = copyEncodings.addItem(withTitle: title, action: #selector(saveEncodedCopy(_:)), keyEquivalent: "")
             item.tag = index
             item.target = self
         }
-        addCommand("HTMLを書き出す…", #selector(exportHTML(_:)), "", to: file)
-        addCommand("PDFを書き出す…", #selector(exportPDF(_:)), "", to: file)
-        addCommand("EPUBを書き出す…", #selector(exportEPUB(_:)), "", to: file)
+        addCommand(language.title("HTMLを書き出す…", "Export HTML…", "HTMLにかきだす…"), #selector(exportHTML(_:)), "", to: file)
+        addCommand(language.title("PDFを書き出す…", "Export PDF…", "PDFにかきだす…"), #selector(exportPDF(_:)), "", to: file)
+        addCommand(language.title("EPUBを書き出す…", "Export EPUB…", "EPUBにかきだす…"), #selector(exportEPUB(_:)), "", to: file)
         file.addItem(.separator())
-        addCommand("選択中のタブを閉じる", #selector(closeTab(_:)), "", to: file)
-        file.addItem(withTitle: "ウィンドウを閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        addCommand(language.title("選択中のタブを閉じる", "Close Current Tab", "えらんだたぶをとじる"), #selector(closeTab(_:)), "", to: file)
+        file.addItem(withTitle: language.title("ウィンドウを閉じる", "Close Window", "うぃんどうをとじる"),
+                     action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
-        let edit = addMenu("編集", to: bar)
-        addCommand("取り消す", #selector(undo(_:)), "z", to: edit)
-        addCommand("やり直す", #selector(redo(_:)), "Z", to: edit)
+        let edit = addMenu(language.title("編集", "Edit", "へんしゅう"), to: bar)
+        addCommand(language.title("取り消す", "Undo", "とりけす"), #selector(undo(_:)), "z", to: edit)
+        addCommand(language.title("やり直す", "Redo", "やりなおす"), #selector(redo(_:)), "Z", to: edit)
         edit.addItem(.separator())
-        edit.addItem(withTitle: "カット", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "コピー", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "ペースト", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: language.title("カット", "Cut", "きりとる"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: language.title("コピー", "Copy", "こぴー"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: language.title("ペースト", "Paste", "はりつける"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        addCommand("原文を検索…", #selector(searchSource(_:)), "f", to: edit)
+        addCommand(language.title("原文を検索…", "Find in Source…", "げんぶんをさがす…"), #selector(searchSource(_:)), "f", to: edit)
         if supportsSystemAssist {
             edit.addItem(.separator())
-            addCommand("選択範囲を自然な文に整える（オンデバイス）", #selector(requestSystemAssist(_:)), "", to: edit)
-            addCommand("候補の生成を中止", #selector(stopSystemAssist(_:)), "", to: edit)
-            addCommand("直近の採用差分…", #selector(showAppliedAssistReview(_:)), "", to: edit)
+            addCommand(language.title("選択範囲を自然な文に整える（オンデバイス）", "Refine Selection (On Device)", "えらんだぶんをしぜんにととのえる（おんでばいす）"), #selector(requestSystemAssist(_:)), "", to: edit)
+            addCommand(language.title("候補の生成を中止", "Stop Generating Suggestion", "こうほをつくるのをやめる"), #selector(stopSystemAssist(_:)), "", to: edit)
+            addCommand(language.title("直近の採用差分…", "Last Applied Diff…", "さいごにさいようしたさぶん…"), #selector(showAppliedAssistReview(_:)), "", to: edit)
         }
-        let view = addMenu("表示", to: bar)
-        addCommand("原文の行へ移動…", #selector(jumpToSourceLine(_:)), "l", to: view)
-        addCommand("Markdownプレビュー…", #selector(previewMarkdown(_:)), "", to: view)
-        addCommand("開いている原稿を続けて読む…", #selector(previewBook(_:)), "", to: view)
-        addCommand("えるモード", #selector(toggleLMode(_:)), "", to: view)
-        addCommand("集中表示", #selector(toggleZenMode(_:)), "j", to: view, modifiers: [.command, .shift])
+        let view = addMenu(language.title("表示", "View", "ひょうじ"), to: bar)
+        addCommand(language.title("原文の行へ移動…", "Go to Source Line…", "げんぶんのぎょうへいどう…"), #selector(jumpToSourceLine(_:)), "l", to: view)
+        addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
+        addCommand(language.title("開いている原稿を続けて読む…", "Read Open Manuscripts Together…", "ひらいているげんこうをつづけてよむ…"), #selector(previewBook(_:)), "", to: view)
+        addCommand(language.title("えるモード", "L Mode", "えるもーど"), #selector(toggleLMode(_:)), "", to: view)
+        addCommand(language.title("集中表示", "Focus View", "しゅうちゅうひょうじ"), #selector(toggleZenMode(_:)), "j", to: view, modifiers: [.command, .shift])
         for pane in WorkspaceSession.SidePane.allCases {
-            let item = view.addItem(withTitle: pane.title, action: #selector(toggleSidePane(_:)), keyEquivalent: "")
+            let item = view.addItem(withTitle: pane.menuTitle(in: language), action: #selector(toggleSidePane(_:)), keyEquivalent: "")
             item.target = self
             item.tag = pane.rawValue
         }
-        let appearanceMenu = addMenu("外観", to: view)
+        let appearanceMenu = addMenu(language.title("外観", "Appearance", "がいかん"), to: view)
         for choice in WorkspaceSession.Appearance.allCases {
-            let item = appearanceMenu.addItem(withTitle: choice.title, action: #selector(chooseAppearance(_:)), keyEquivalent: "")
+            let item = appearanceMenu.addItem(withTitle: choice.menuTitle(in: language), action: #selector(chooseAppearance(_:)), keyEquivalent: "")
             item.target = self
             item.tag = choice.rawValue
         }
         view.addItem(.separator())
         // AppKit delivers Shift-Tab as NSBackTabCharacter, not a plain Tab with Shift.
-        addCommand("前のタブ", #selector(selectPreviousTab(_:)), "\u{19}", to: view, modifiers: [.control, .shift])
-        addCommand("次のタブ", #selector(selectNextTab(_:)), "\t", to: view, modifiers: .control)
-        let development = addMenu("開発用", to: bar)
-        addCommand("提案差分の表示サンプル…", #selector(showAssistReviewSample(_:)), "", to: development)
+        addCommand(language.title("前のタブ", "Previous Tab", "まえのたぶ"), #selector(selectPreviousTab(_:)), "\u{19}", to: view, modifiers: [.control, .shift])
+        addCommand(language.title("次のタブ", "Next Tab", "つぎのたぶ"), #selector(selectNextTab(_:)), "\t", to: view, modifiers: .control)
+        let development = addMenu(language.title("開発用", "Development", "かいはつよう"), to: bar)
+        addCommand(language.title("提案差分の表示サンプル…", "Suggestion Diff Sample…", "ていあんさぶんのひょうじさんぷる…"), #selector(showAssistReviewSample(_:)), "", to: development)
         return bar
     }
 

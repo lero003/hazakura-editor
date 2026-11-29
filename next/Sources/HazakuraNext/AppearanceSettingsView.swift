@@ -6,6 +6,7 @@ struct AppearanceSettingsView: View {
     @State private var choice: WorkspaceSession.Appearance
     @State private var readerTextSize: MarkdownReaderTextSize
     @State private var hiddenSidePanes: Set<WorkspaceSession.SidePane>
+    @State private var menuLanguage: WorkspaceMenuLanguage
     @State private var resettingPreferences = false
     @State private var saveRejected = false
 
@@ -15,6 +16,7 @@ struct AppearanceSettingsView: View {
         _choice = State(initialValue: request.initialChoice)
         _readerTextSize = State(initialValue: request.initialReaderTextSize)
         _hiddenSidePanes = State(initialValue: request.initialHiddenSidePanes)
+        _menuLanguage = State(initialValue: request.initialMenuLanguage)
     }
 
     var body: some View {
@@ -28,6 +30,16 @@ struct AppearanceSettingsView: View {
                 }
             }
             .pickerStyle(.menu)
+            Picker("メニューの言語 / Menu Language", selection: $menuLanguage) {
+                ForEach(WorkspaceMenuLanguage.allCases, id: \.self) { language in
+                    Text(verbatim: language.optionTitle).tag(language)
+                }
+            }
+            .pickerStyle(.menu)
+            Text("この設定はメニューバーに適用します。本文の言語や文字コードは変わりません。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             MarkdownReaderTextSizePicker(title: "読書を開くときの文字サイズ", selection: $readerTextSize)
             Text("文字サイズは次に開く読書画面に適用します。編集画面、右ペイン、書き出しには反映しません。")
                 .font(.callout)
@@ -53,7 +65,7 @@ struct AppearanceSettingsView: View {
             }
             Text(resettingPreferences
                  ? "初期化はまだ保存していません。「保存」で現在の選択を反映します。"
-                 : "「初期値に戻す」で外観・読書の文字サイズ・ペインの選択を戻します。変更は「保存」まで反映されません。")
+                 : "「初期値に戻す」でこの画面の設定を初期値に戻します。変更は「保存」まで反映されません。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -63,6 +75,7 @@ struct AppearanceSettingsView: View {
                     choice = .system
                     readerTextSize = .standard
                     hiddenSidePanes = []
+                    menuLanguage = .japanese
                     resettingPreferences = true
                     saveRejected = false
                 }
@@ -72,7 +85,7 @@ struct AppearanceSettingsView: View {
                 Button("保存") {
                     saveRejected = !session.confirmAppearanceSettings(
                         request.id, choice: choice, readerTextSize: readerTextSize, hiddenSidePanes: hiddenSidePanes,
-                        resettingPreferences: resettingPreferences
+                        menuLanguage: menuLanguage, resettingPreferences: resettingPreferences
                     )
                 }
                 .keyboardShortcut(.defaultAction)
@@ -84,12 +97,17 @@ struct AppearanceSettingsView: View {
     }
 
     private var manuscriptTransferGuide: some View {
-        DisclosureGroup("第一世代から原稿を引き継ぐ") {
+        // The menu still uses the saved language while this settings draft is open.
+        let language = request.initialMenuLanguage
+        return DisclosureGroup("第一世代から原稿を引き継ぐ") {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("設定、章順、読書位置、復旧記録は引き継ぎません。必要な原稿だけをファイルとして開き直します。")
                     Text("1. 第一世代の「別名で保存…」で、元ファイルを上書きせず、未使用の名前でMarkdownまたはテキストとして保存します。下書きを復元して引き継ぐ場合、第一世代の復元や保存で元の復旧記録が変わることがあります。")
-                    Text("2. 保存を確認し、第二世代の設定を閉じます。案内を読んだだけなら「キャンセル」を選びます。UTF-8またはBOM付きUTF-16の原稿は「ファイル」→「読み取り専用で開く…」で、Shift-JISまたはEUC-JPの原稿は「ファイル」→「文字コードを指定して開く」で選びます。")
+                    Text("2. 保存を確認し、第二世代の設定を閉じます。案内を読んだだけなら「キャンセル」を選びます。UTF-8またはBOM付きUTF-16の原稿は「\(language.fileMenu)」→「\(language.openFile)」で、Shift-JISまたはEUC-JPの原稿は「\(language.fileMenu)」→「\(language.openWithEncoding)」で選びます。")
+                    if menuLanguage != language {
+                        Text("上のメニュー名は、言語の変更を取り消した場合の表記です。言語を変更して保存する場合は、⌘, で設定を開き直すと新しいメニュー名を確認できます。")
+                    }
                     Text("保存を取り消した場合や保存できなかった場合は、第一世代の編集タブを閉じずに原稿を残してください。第二世代で開けない場合も、別名保存したファイルと第一世代の原稿は残してください。")
                 }
                 .font(.callout)
