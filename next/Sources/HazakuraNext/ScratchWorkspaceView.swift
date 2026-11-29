@@ -350,7 +350,8 @@ struct ScratchWorkspaceView: View {
     private func markdownPreviewSheet(_ preview: WorkspaceSession.MarkdownPreviewSnapshot) -> MarkdownPreviewView {
         MarkdownPreviewView(
             title: preview.title, source: preview.source, readingResume: preview.readingResume,
-            initialTextSize: session.readerTextSizeDefault, isCurrent: { session.markdownPreview?.id == preview.id },
+            initialTextSize: session.readerTextSizeDefault, language: preview.language,
+            isCurrent: { session.markdownPreview?.id == preview.id },
             rememberReadingBlock: { index, anchor in
                 session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
             }

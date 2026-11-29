@@ -159,6 +159,7 @@ final class WorkspaceSession {
         let title: String
         let source: String
         let readingResume: MarkdownReadingResume
+        let language: WorkspaceMenuLanguage
     }
 
     struct SourceNavigationRequest: Identifiable {
@@ -856,15 +857,15 @@ final class WorkspaceSession {
 
     func captureLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> MarkdownPreviewSnapshot? {
         guard canRenderLiveMarkdownPreview(for: revision) else { return nil }
-        return captureSelectedMarkdownPreview()
+        return captureSelectedMarkdownPreview(language: .japanese)
     }
 
-    func captureMarkdownPreview() -> MarkdownPreviewSnapshot? {
+    func captureMarkdownPreview(language: WorkspaceMenuLanguage = .japanese) -> MarkdownPreviewSnapshot? {
         guard canPreviewMarkdown else { return nil }
-        return captureSelectedMarkdownPreview()
+        return captureSelectedMarkdownPreview(language: language)
     }
 
-    private func captureSelectedMarkdownPreview() -> MarkdownPreviewSnapshot? {
+    private func captureSelectedMarkdownPreview(language: WorkspaceMenuLanguage) -> MarkdownPreviewSnapshot? {
         guard let selected = tabs.selectedTab else { return nil }
         let revision = selected.document.revision
         let resume: MarkdownReadingResume
@@ -874,8 +875,8 @@ final class WorkspaceSession {
             resume = .start
         }
         return MarkdownPreviewSnapshot(
-            documentID: selected.id, revision: revision, title: Self.title(for: selected), source: selected.document.source,
-            readingResume: resume
+            documentID: selected.id, revision: revision, title: Self.title(for: selected, language: language),
+            source: selected.document.source, readingResume: resume, language: language
         )
     }
 
@@ -891,7 +892,7 @@ final class WorkspaceSession {
     }
 
     func requestMarkdownPreview() {
-        guard let snapshot = captureMarkdownPreview() else { return }
+        guard let snapshot = captureMarkdownPreview(language: savedMenuLanguage) else { return }
         sourceReveal = nil
         markdownPreview = snapshot
     }

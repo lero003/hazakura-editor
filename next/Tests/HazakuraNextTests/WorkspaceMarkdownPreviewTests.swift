@@ -6,6 +6,45 @@ import Testing
 
 @MainActor
 struct WorkspaceMarkdownPreviewTests {
+    @Test(arguments: [false, true])
+    func readerFreezesLanguageAndSourceWhenOpened(fromPane: Bool) throws {
+        let domain = "dev.hazakura.single-reader-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        let session = WorkspaceSession(source: "", appearanceStore: store)
+        let documentID = try #require(session.tabs.selectedID)
+        let source = "# か\u{3099}\r\n\r\n本文"
+        session.applyCommittedSource(source, to: documentID)
+        let drafts = session.tabs.recoveryDrafts
+        session.workspacePreviewLayoutChanged(width: 900)
+
+        if fromPane {
+            let revision = try #require(session.markdownPreviewRevision)
+            let inline = try #require(session.captureManualMarkdownPanePreview(for: revision))
+            #expect(inline.title == "原稿 1")
+            session.requestMarkdownPreview(fromPane: revision)
+        } else {
+            session.requestMarkdownPreview()
+        }
+        let first = try #require(session.markdownPreview)
+        store.saveMenuLanguage(.kana)
+        #expect(session.markdownPreview?.language == .english)
+        #expect(first.title == "Manuscript 1")
+        #expect(first.source.utf8.elementsEqual(source.utf8))
+
+        session.dismissMarkdownPreview(first.id)
+        session.requestMarkdownPreview()
+        let reopened = try #require(session.markdownPreview)
+        #expect(reopened.language == .kana)
+        #expect(reopened.title == "げんこう 1")
+        #expect(reopened.source.utf8.elementsEqual(source.utf8))
+        #expect(reopened.revision == first.revision)
+        #expect(session.tabs.selectedID == documentID)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func previewCapturesOnlyTheSelectedCommittedSourceAndDoesNotModifyIt() throws {
         let session = WorkspaceSession(source: "# サンプル")
         session.newTab()
@@ -168,12 +207,18 @@ struct WorkspaceMarkdownPreviewTests {
         let changed = Data("# ディスクで変更".utf8)
         try changed.write(to: url)
 
-        let session = WorkspaceSession(source: "初稿")
+        let domain = "dev.hazakura.read-only-reader-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        let session = WorkspaceSession(source: "初稿", appearanceStore: store)
         let opened = session.tabs.openReadOnly(snapshot)
         let id = try #require(opened)
         session.requestMarkdownPreview()
         let preview = try #require(session.markdownPreview)
-        #expect(preview.title == "原稿.md")
+        #expect(preview.language == .english)
+        #expect(preview.title.utf8.elementsEqual(url.lastPathComponent.utf8))
         #expect(preview.source.utf8.elementsEqual(source.utf8))
         let output = try await MarkdownPreview.render(preview.source)
         guard case .rendered(let blocks) = output else {
