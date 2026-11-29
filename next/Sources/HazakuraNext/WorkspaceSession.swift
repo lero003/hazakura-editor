@@ -453,12 +453,14 @@ final class WorkspaceSession {
         })
     }
 
-    func confirmBookPreview(_ id: UUID, selected: Set<UUID>) -> [MarkdownBookPreview.Source]? {
+    func confirmBookPreview(_ id: UUID, orderedTabIDs: [UUID]) -> [MarkdownBookPreview.Source]? {
         guard let request = bookPreviewRequest, request.id == id, confirmedBookInput == nil,
-              !tabs.isComposing, !hasNativeMarkedText, selected.count >= 2,
+              !tabs.isComposing, !hasNativeMarkedText, MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count) else { return nil }
+        let selected = Set(orderedTabIDs)
+        guard selected.count == orderedTabIDs.count,
               selected.isSubset(of: Set(request.choices.map(\.id))) else { return nil }
-        let chosen = tabs.tabs.filter { selected.contains($0.id) }
-        guard chosen.count == selected.count else { return nil }
+        let chosen = orderedTabIDs.compactMap { id in tabs.tabs.first { $0.id == id } }
+        guard chosen.count == orderedTabIDs.count else { return nil }
         let sources = chosen.map { tab in
             MarkdownBookPreview.Source(id: tab.id, title: Self.title(for: tab), text: tab.document.source)
         }

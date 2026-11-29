@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct WorkspaceBookPreviewTests {
-    @Test func confirmationCapturesOnlyChosenTabsInTabOrderAndDoesNotChangeTheWorkspace() throws {
+    @Test func confirmationFreezesOnlyChosenTabsInExplicitOrderWithoutReorderingTheWorkspace() throws {
         let session = WorkspaceSession(source: "# 最初")
         let first = try #require(session.tabs.selectedID)
         session.newTab()
@@ -26,15 +26,16 @@ struct WorkspaceBookPreviewTests {
         let committed = "# 確定 か\u{3099}\r\n"
         session.applyCommittedSource(committed, to: last)
         let drafts = session.tabs.recoveryDrafts
-        let sources = try #require(session.confirmBookPreview(request.id, selected: [last, first]))
-        #expect(sources.map(\.id) == [first, last])
-        #expect(sources.map(\.title) == ["原稿 1", "原稿 3"])
-        #expect(sources[1].text.utf8.elementsEqual(committed.utf8))
-        #expect(session.confirmBookPreview(request.id, selected: [first, last]) == nil)
+        let sources = try #require(session.confirmBookPreview(request.id, orderedTabIDs: [last, first]))
+        #expect(sources.map(\.id) == [last, first])
+        #expect(sources.map(\.title) == ["原稿 3", "原稿 1"])
+        #expect(sources.map { Data($0.text.utf8) } == [Data(committed.utf8), Data("# 最初".utf8)])
+        #expect(session.confirmBookPreview(request.id, orderedTabIDs: [first, last]) == nil)
         #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(session.tabs.tabs.map(\.id) == [first, excluded, last])
         #expect(session.tabs.selectedID == last)
         session.applyCommittedSource("確定後の変更", to: last)
-        #expect(sources[1].text.utf8.elementsEqual(committed.utf8))
+        #expect(sources.first?.text.utf8.elementsEqual(committed.utf8) == true)
         session.dismissBookPreview(request.id)
         #expect(session.canEditSource)
     }
@@ -50,13 +51,14 @@ struct WorkspaceBookPreviewTests {
         session.applyCommittedSource("初めに\n\n風見鶏", to: last)
         session.requestBookPreview()
         let requestID = try #require(session.bookPreviewRequest?.id)
-        let sources = try #require(session.confirmBookPreview(requestID, selected: [last, first]))
+        let sources = try #require(session.confirmBookPreview(requestID, orderedTabIDs: [last, first]))
         session.applyCommittedSource("確定後に別の本文へ変更", to: last)
         let drafts = session.tabs.recoveryDrafts
 
         let sections = try await MarkdownBookPreview.render(sources)
+        #expect(sections.map(\.id) == [last, first])
         let result = try await MarkdownReaderSearch.searchBook("風見鶏", in: sections)
-        #expect(result == .matches([.init(sectionID: first, blockIndex: 0), .init(sectionID: last, blockIndex: 1)]))
+        #expect(result == .matches([.init(sectionID: last, blockIndex: 1), .init(sectionID: first, blockIndex: 0)]))
         #expect(try await MarkdownReaderSearch.searchBook("確定後", in: sections) == .matches([]))
         #expect(session.tabs.selectedID == last)
         #expect(session.tabs.recoveryDrafts == drafts)
@@ -80,13 +82,41 @@ struct WorkspaceBookPreviewTests {
         let current = try #require(session.bookPreviewRequest?.id)
         session.dismissBookPreview(stale)
         #expect(session.bookPreviewRequest?.id == current)
-        #expect(session.confirmBookPreview(stale, selected: [first, second]) == nil)
-        #expect(session.confirmBookPreview(current, selected: [first]) == nil)
-        #expect(session.confirmBookPreview(current, selected: [first, UUID()]) == nil)
+        #expect(session.confirmBookPreview(stale, orderedTabIDs: [second, first]) == nil)
+        #expect(session.confirmBookPreview(current, orderedTabIDs: [first]) == nil)
+        #expect(session.confirmBookPreview(current, orderedTabIDs: [first, UUID()]) == nil)
         session.tabs.setComposing(true, in: second)
-        #expect(session.confirmBookPreview(current, selected: [first, second]) == nil)
+        #expect(session.confirmBookPreview(current, orderedTabIDs: [second, first]) == nil)
         session.tabs.setComposing(false, in: second)
-        #expect(session.confirmBookPreview(current, selected: [first, second]) != nil)
+        let sources = try #require(session.confirmBookPreview(current, orderedTabIDs: [second, first]))
+        #expect(sources.map(\.id) == [second, first])
+    }
+
+    @Test func duplicateChoicesAreRejectedWithoutConsumingTheRequest() throws {
+        let session = WorkspaceSession(source: "最初")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.requestBookPreview()
+        let request = try #require(session.bookPreviewRequest)
+
+        #expect(session.confirmBookPreview(request.id, orderedTabIDs: [second, first, second]) == nil)
+        let sources = try #require(session.confirmBookPreview(request.id, orderedTabIDs: [second, first]))
+        #expect(sources.map(\.id) == [second, first])
+    }
+
+    @Test func acceptsEightLiveChoicesInExplicitOrderButRejectsAnOverLimitList() throws {
+        let session = WorkspaceSession(source: "最初")
+        for _ in 1..<8 { session.newTab() }
+        session.requestBookPreview()
+        let request = try #require(session.bookPreviewRequest)
+        let orderedTabIDs = Array(request.choices.map(\.id).reversed())
+        try #require(orderedTabIDs.count == 8)
+
+        // The workspace itself offers at most eight tabs, so a ninth ID cannot be a live choice.
+        #expect(session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs + [UUID()]) == nil)
+        let sources = try #require(session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs))
+        #expect(sources.map(\.id) == orderedTabIDs)
     }
 
     @Test func aLateDiscardConfirmationCannotRunDuringBookSelection() throws {
@@ -118,7 +148,8 @@ struct WorkspaceBookPreviewTests {
         let id = try #require(session.bookPreviewRequest?.id)
         let closed = session.tabs.requestCloseSelected()
         try #require(closed == .closed)
-        #expect(session.confirmBookPreview(id, selected: [first, second, third]) == nil)
-        #expect(session.confirmBookPreview(id, selected: [first, second]) != nil)
+        #expect(session.confirmBookPreview(id, orderedTabIDs: [second, third, first]) == nil)
+        let sources = try #require(session.confirmBookPreview(id, orderedTabIDs: [second, first]))
+        #expect(sources.map(\.id) == [second, first])
     }
 }

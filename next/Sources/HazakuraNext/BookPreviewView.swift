@@ -5,7 +5,7 @@ import SwiftUI
 struct BookPreviewView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.BookPreviewRequest
-    @State private var selected: Set<UUID> = []
+    @State private var orderedTabIDs: [UUID] = []
     @State private var phase = Phase.choosing
     @State private var exportRejected = false
 
@@ -50,17 +50,9 @@ struct BookPreviewView: View {
         switch phase {
         case .choosing, .selectionChanged:
             VStack(alignment: .leading, spacing: 8) {
-                Text("2件以上選んでください。選んだ原稿の確定済みの本文をタブ順に読みます。ファイルは再読込みしません。")
+                Text("原稿を\(MarkdownBookPreview.chapterCount.lowerBound)〜\(MarkdownBookPreview.chapterCount.upperBound)件選び、読む順番を決めてください。確定済みの本文を使い、ファイルは再読込みしません。")
                     .font(.callout)
-                List(request.choices) { choice in
-                    Toggle(isOn: Binding(get: { selected.contains(choice.id) }, set: { included in
-                        if included { selected.insert(choice.id) }
-                        else { selected.remove(choice.id) }
-                    })) {
-                        Text("タブ \(choice.number)：\(Text(verbatim: choice.title))")
-                    }
-                    .toggleStyle(.checkbox)
-                }
+                chapterSelection
                 if case .selectionChanged = phase {
                     Label("選んだ原稿を確認できませんでした。開いているタブと変換状態を確認してください。", systemImage: "info.circle")
                         .font(.callout)
@@ -70,13 +62,13 @@ struct BookPreviewView: View {
                     case .choosing, .selectionChanged: break
                     default: return
                     }
-                    guard let sources = session.confirmBookPreview(request.id, selected: selected) else {
+                    guard let sources = session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs) else {
                         phase = .selectionChanged
                         return
                     }
                     phase = .loading(sources)
                 }
-                .disabled(selected.count < 2 || session.tabs.isComposing)
+                .disabled(!canChangeChapterSelection || !MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count))
             }
         case .loading(let sources):
             ProgressView("読書用の表示を作成しています…")
@@ -95,6 +87,65 @@ struct BookPreviewView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var canChangeChapterSelection: Bool {
+        guard session.bookPreviewRequest?.id == request.id, !session.tabs.isComposing else { return false }
+        switch phase {
+        case .choosing, .selectionChanged: return true
+        default: return false
+        }
+    }
+
+    private var chapterSelection: some View {
+        let choicesByID = Dictionary(uniqueKeysWithValues: request.choices.map { ($0.id, $0) })
+        let displayedChoices = orderedTabIDs.compactMap { choicesByID[$0] } + request.choices.filter {
+            !orderedTabIDs.contains($0.id)
+        }
+        return List(displayedChoices) { choice in
+            let index = orderedTabIDs.firstIndex(of: choice.id)
+            HStack(spacing: 8) {
+                Toggle(isOn: Binding(get: { orderedTabIDs.contains(choice.id) }, set: { included in
+                    setIncluded(included, for: choice.id)
+                })) {
+                    Text("タブ \(choice.number)：\(Text(verbatim: choice.title))")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .toggleStyle(.checkbox)
+                .disabled(index == nil && orderedTabIDs.count == MarkdownBookPreview.chapterCount.upperBound)
+                Spacer(minLength: 4)
+                if let index {
+                    Text("\(index + 1)番")
+                        .monospacedDigit()
+                        .accessibilityLabel("読書順：\(index + 1)番")
+                    Button { moveChapter(choice.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .accessibilityLabel("タブ \(choice.number)を前へ")
+                        .disabled(index == orderedTabIDs.startIndex)
+                    Button { moveChapter(choice.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .accessibilityLabel("タブ \(choice.number)を後ろへ")
+                        .disabled(index + 1 == orderedTabIDs.endIndex)
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+        .disabled(!canChangeChapterSelection)
+    }
+
+    private func setIncluded(_ included: Bool, for id: UUID) {
+        guard canChangeChapterSelection else { return }
+        if included {
+            guard !orderedTabIDs.contains(id), orderedTabIDs.count < MarkdownBookPreview.chapterCount.upperBound else { return }
+            orderedTabIDs.append(id)
+        } else {
+            orderedTabIDs.removeAll { $0 == id }
+        }
+    }
+
+    private func moveChapter(_ id: UUID, by step: Int) {
+        guard canChangeChapterSelection, let index = orderedTabIDs.firstIndex(of: id),
+              orderedTabIDs.indices.contains(index + step) else { return }
+        orderedTabIDs.swapAt(index, index + step)
     }
 
     private func render(_ sources: [MarkdownBookPreview.Source]) async {

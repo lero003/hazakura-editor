@@ -122,16 +122,16 @@ struct WorkspaceMarkdownPreviewTests {
         let request = try #require(session.bookPreviewRequest)
         markText(in: editor)
         try #require(editor.hasMarkedText() && !session.tabs.isComposing)
-        #expect(session.confirmBookPreview(request.id, selected: [second, first]) == nil)
+        #expect(session.confirmBookPreview(request.id, orderedTabIDs: [second, first]) == nil)
         #expect(session.bookPreviewRequest?.id == request.id)
         #expect(session.tabs.selectedID == second)
         #expect(session.tabs.recoveryDrafts == drafts)
         #expect(editor.hasMarkedText())
 
         editor.unmarkText()
-        let sources = try #require(session.confirmBookPreview(request.id, selected: [second, first]))
-        #expect(sources.map(\.id) == [first, second])
-        #expect(sources[1].text.utf8.elementsEqual(source.utf8))
+        let sources = try #require(session.confirmBookPreview(request.id, orderedTabIDs: [second, first]))
+        #expect(sources.map(\.id) == [second, first])
+        #expect(sources.first?.text.utf8.elementsEqual(source.utf8) == true)
     }
 
     private func attachNativeEditor(to session: WorkspaceSession) throws -> (NSWindow, NSTextView) {

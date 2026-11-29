@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct WorkspaceBookEPUBTests {
-    @Test func writesOnlyTheConfirmedBookInOrderAndNeverReplacesAnExistingName() async throws {
+    @Test func writesTheConfirmedChaptersInExplicitOrderAndNeverReplacesAnExistingName() async throws {
         let session = WorkspaceSession(source: "# 最初の原稿")
         let first = try #require(session.tabs.selectedID)
         session.newTab()
@@ -21,7 +21,7 @@ struct WorkspaceBookEPUBTests {
         let destination = folder.appending(path: "本.epub")
 
         let metadata = try MarkdownEPUBExport.Metadata(title: "Dawn & Dusk", author: "A. Writer", language: .english)
-        let requestID = try stage(session, selected: [last, first])
+        let requestID = try stage(session, orderedTabIDs: [last, first])
         #expect(session.bookPreviewRequest == nil)
         #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
@@ -53,13 +53,17 @@ struct WorkspaceBookEPUBTests {
         #expect(stored.contains("xml:lang=\"en\" lang=\"en\""))
         #expect(stored.contains("properties=\"cover-image\""))
         #expect(data.range(of: cover.jpeg) != nil)
-        let opening = try #require(stored.range(of: "最初の原稿"))
-        let ending = try #require(stored.range(of: "最後の原稿"))
-        #expect(opening.lowerBound < ending.lowerBound)
+        let chapterOne = try #require(stored.range(of: "<title>原稿 1</title>"))
+        let chapterTwo = try #require(stored.range(of: "<title>原稿 2</title>"))
+        let opening = try #require(stored.range(of: "<h1>最後の原稿</h1>"))
+        let ending = try #require(stored.range(of: "<h1>最初の原稿</h1>"))
+        #expect(chapterOne.upperBound <= opening.lowerBound)
+        #expect(opening.upperBound <= chapterTwo.lowerBound)
+        #expect(chapterTwo.upperBound <= ending.lowerBound)
         #expect(stored.contains("選択外の原稿") == false)
         #expect(session.fileNotice?.contains("書き出しました") == true)
 
-        let retry = try stage(session, selected: [first, last])
+        let retry = try stage(session, orderedTabIDs: [first, last])
         try confirmAndPick(retry, in: session)
         await session.writeRequestedExport(retry, to: destination)
         #expect(session.fileNotice?.contains("既に") == true)
@@ -74,9 +78,9 @@ struct WorkspaceBookEPUBTests {
         let first = try #require(session.tabs.selectedID)
         session.newTab()
         let second = try #require(session.tabs.selectedID)
-        let stale = try stage(session, selected: [first, second])
+        let stale = try stage(session, orderedTabIDs: [first, second])
         session.cancelExport(stale)
-        let current = try stage(session, selected: [first, second])
+        let current = try stage(session, orderedTabIDs: [first, second])
         session.startBookExportMetadata(stale)
         #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
@@ -103,7 +107,7 @@ struct WorkspaceBookEPUBTests {
         let first = try #require(session.tabs.selectedID)
         session.newTab()
         let second = try #require(session.tabs.selectedID)
-        let id = try stage(session, selected: [first, second])
+        let id = try stage(session, orderedTabIDs: [second, first])
         try confirmAndPick(id, in: session)
         let suspension = ExportSuspension()
         await withTaskGroup(of: Void.self) { group in
@@ -111,7 +115,7 @@ struct WorkspaceBookEPUBTests {
                 await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
                     writeEPUB: { _, _ in Issue.record("An expired request cannot publish the archive.") },
                     renderBookEPUB: { sources, _, _ in
-                        #expect(sources.map(\.id) == [first, second])
+                        #expect(sources.map(\.id) == [second, first])
                         await suspension.pause()
                         return Data()
                     }
@@ -137,7 +141,7 @@ struct WorkspaceBookEPUBTests {
         let second = try #require(session.tabs.selectedID)
         session.requestBookPreview()
         let book = try #require(session.bookPreviewRequest)
-        let sources = session.confirmBookPreview(book.id, selected: [first, second])
+        let sources = session.confirmBookPreview(book.id, orderedTabIDs: [first, second])
         try #require(sources != nil)
         session.applyCommittedSource("新しい版", to: first)
         #expect(session.prepareBookEPUB(book.id) == false)
@@ -151,7 +155,7 @@ struct WorkspaceBookEPUBTests {
         let first = try #require(session.tabs.selectedID)
         session.newTab()
         let second = try #require(session.tabs.selectedID)
-        let request = try stage(session, selected: [first, second])
+        let request = try stage(session, orderedTabIDs: [first, second])
         session.startBookExportMetadata(request)
         try #require(session.epubMetadataRequestID == request)
         if afterConfirmation {
@@ -172,10 +176,10 @@ struct WorkspaceBookEPUBTests {
         #expect(session.tabs.recoveryDrafts == drafts)
     }
 
-    private func stage(_ session: WorkspaceSession, selected: Set<UUID>, sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
+    private func stage(_ session: WorkspaceSession, orderedTabIDs: [UUID], sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
         session.requestBookPreview()
         let book = try #require(session.bookPreviewRequest, sourceLocation: sourceLocation)
-        let sources = session.confirmBookPreview(book.id, selected: selected)
+        let sources = session.confirmBookPreview(book.id, orderedTabIDs: orderedTabIDs)
         try #require(sources != nil, sourceLocation: sourceLocation)
         let prepared = session.prepareBookEPUB(book.id)
         try #require(prepared, sourceLocation: sourceLocation)

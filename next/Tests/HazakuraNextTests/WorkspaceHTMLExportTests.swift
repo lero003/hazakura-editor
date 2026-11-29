@@ -172,7 +172,7 @@ struct WorkspaceHTMLExportTests {
         let second = try #require(session.tabs.selectedID)
         session.requestBookPreview()
         let preview = try #require(session.bookPreviewRequest?.id)
-        try #require(session.confirmBookPreview(preview, selected: [first, second]) != nil)
+        try #require(session.confirmBookPreview(preview, orderedTabIDs: [first, second]) != nil)
 
         markText(in: view)
         try #require(view.hasMarkedText() && !session.tabs.isComposing)

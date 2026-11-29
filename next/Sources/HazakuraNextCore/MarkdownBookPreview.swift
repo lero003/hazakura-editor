@@ -26,12 +26,13 @@ package enum MarkdownBookPreview {
         case unavailable(sectionID: UUID, MarkdownPreview.Limit)
     }
 
+    package static let chapterCount = 2...8
     private static let totalByteLimit = 256 * 1_024
 
     @concurrent
     package static func render(_ sources: [Source]) async throws -> [Section] {
         try Task.checkCancellation()
-        guard (2...8).contains(sources.count), Set(sources.map(\.id)).count == sources.count else {
+        guard chapterCount.contains(sources.count), Set(sources.map(\.id)).count == sources.count else {
             throw Failure.invalidSelection
         }
 
