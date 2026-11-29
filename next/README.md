@@ -75,7 +75,7 @@ Apple Silicon、macOS 27.2 SDK、Apple Swift 6.4.2以降を使います。合成
 bash next/scripts/build-core-ai-runtime.sh --test
 ```
 
-通常版・System・XPCの確認用バンドルとは別の開発経路です。固定された依存ソースを解決し、毎回 `next/.build/` 内の独立した作業領域で、既存のPLEパッチに加え、Gemmaの外部tokenizer取得を無効にし、EOSまたはターン終了トークンを観測しない応答を拒否するパッチを適用します。モデル資産は取得しません。`--test` は合成テストだけを実行し、実パックは読み込みません。
+通常版・System・XPCの確認用バンドルとは別の開発経路です。固定された依存ソースを解決し、毎回 `next/.build/` 内の独立した作業領域で、既存のPLEパッチに加え、Gemmaの外部tokenizer取得を無効にし、EOSまたはターン終了トークンを観測しない応答を拒否するパッチを適用します。Gemma executorは自身が成否・取消を返す前に、固定エンジンのSwift生成タスクの終了を待ちます。モデル資産は取得しません。`--test` は合成テストだけを実行し、実パックは読み込みません。
 
 ローカルに固定 E4B v2 の開発用 `.aar` がある場合は、[記録済みのサイズと SHA-256](../docs/core-ai-production-models.md#reproducible-preparation) を照合し、自分だけがアクセスできる新しい作業ディレクトリへ展開します。`model_root` には、展開した `Contents/CoreAIModels/gemma-4-e4b-it-int4-provider-v2` の絶対パスを設定してください。
 
@@ -83,7 +83,7 @@ bash next/scripts/build-core-ai-runtime.sh --test
 bash next/scripts/build-core-ai-runtime.sh --test-local-model "$model_root"
 ```
 
-固定14ファイルを照合してから、日本語の合成1文を実モデルで処理します。終了コードに加え、通常上限で終端トークンを観測し期待本文と一致する `rewritesTheFixedFixtureUsingLocalWeights()` と、1トークンで打ち切った応答を拒否する `rejectsTheFixedFixtureCutOffAtOneToken()` が、別々のテストプロセスで各1件成功したことを確認してください。応答本文は出力しません。照合後にSDKが同じパスを開くため、第一世代や配布キャッシュが使う元のモデル領域を指定せず、両プロセスが終了するまで展開先を変更・削除しないでください。EOS／ターン終了の観測は裏側の生成処理の終了を証明しません。取消時の実停止、通常版への組み込み、署名済みXPC、Apple-hosted取得は対象外です。
+固定14ファイルを照合してから、日本語の合成1文を実モデルで処理します。終了コードに加え、通常上限で終端トークンを観測し期待本文と一致する `rewritesTheFixedFixtureUsingLocalWeights()` と、1トークンで打ち切った応答を拒否する `rejectsTheFixedFixtureCutOffAtOneToken()` が、別々のテストプロセスで各1件成功したことを確認してください。応答本文は出力しません。照合後にSDKが同じパスを開くため、第一世代や配布キャッシュが使う元のモデル領域を指定せず、両プロセスが終了するまで展開先を変更・削除しないでください。EOS／ターン終了の観測と、固定エンジンのSwift生成タスクの終了待ちは別です。終了待ちはGPUの静止やモデル資源の解放を保証しません。実モデルの取消・実停止、通常版への組み込み、署名済みXPC、Apple-hosted取得は対象外です。
 
 ## 長文レイアウトの補助計測
 

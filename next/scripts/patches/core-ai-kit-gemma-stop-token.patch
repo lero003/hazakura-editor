@@ -13,44 +13,86 @@ diff --git a/Sources/CoreAIKit/Gemma/KitGemmaExecutor.swift b/Sources/CoreAIKit/
  public struct KitGemmaExecutor: LanguageModelExecutor {
      public typealias Model = KitGemmaModel
 
-@@ -111,6 +116,7 @@
+@@ -52,6 +57,24 @@
+             }
+         }
+         semaphore.wait()
++    }
++
++    /// The fixed pipelined engine's cancel joins its producer. Only this serial
++    /// owner may invoke it; a second cancel could return while the first joins.
++    /// Capture the stream result before requesting stop, then wait even on error
++    /// or caller cancellation. Do not read the stop reason after our own stop.
++    static nonisolated(nonsending) func consumeAndJoinGeneration(
++        consume: () async throws -> Bool, stopAndWait: () async throws -> Void
++    ) async throws -> Bool {
++        let result: Result<Bool, any Error>
++        do {
++            result = .success(try await consume())
++        } catch {
++            result = .failure(error)
++        }
++        try await stopAndWait()
++        try Task.checkCancellation()
++        return try result.get()
+     }
+
+     // MARK: - respond
+@@ -111,21 +134,34 @@
              }
          }
 
-+        var sawStopToken = false
++        let sawStopToken: Bool
          do {
-             let stream = try await engine.generate(
-                 with: rendered.tokens,
-@@ -118,8 +124,10 @@
-                 inferenceOptions: InferenceOptions(maxTokens: maxTokens))
-             for try await output in stream {
-                 let tokenId = output.tokenId
+-            let stream = try await engine.generate(
+-                with: rendered.tokens,
+-                samplingConfiguration: sampling,
+-                inferenceOptions: InferenceOptions(maxTokens: maxTokens))
+-            for try await output in stream {
+-                let tokenId = output.tokenId
 -                if let eos = eosTokenId, Int(tokenId) == eos { break }
 -                if let eot = endOfTurnID, Int(tokenId) == eot { break }
-+                if Int(tokenId) == eosTokenId || Int(tokenId) == endOfTurnID {
-+                    sawStopToken = true
-+                    break
-+                }
-                 generatedCount += 1
-
-                 let delta = detok.consume(Int(tokenId))
-@@ -127,12 +135,19 @@
-                     await dispatch(parser.consume(delta))
+-                generatedCount += 1
+-
+-                let delta = detok.consume(Int(tokenId))
+-                if !delta.isEmpty {
+-                    await dispatch(parser.consume(delta))
++            sawStopToken = try await Self.consumeAndJoinGeneration {
++                var sawStopToken = false
++                let stream = try await engine.generate(
++                    with: rendered.tokens,
++                    samplingConfiguration: sampling,
++                    inferenceOptions: InferenceOptions(maxTokens: maxTokens))
++                for try await output in stream {
++                    let tokenId = output.tokenId
++                    if Int(tokenId) == eosTokenId || Int(tokenId) == endOfTurnID {
++                        sawStopToken = true
++                        break
++                    }
++                    generatedCount += 1
++
++                    let delta = detok.consume(Int(tokenId))
++                    if !delta.isEmpty {
++                        await dispatch(parser.consume(delta))
++                    }
                  }
++                // The pipelined producer can report cancellation as nonthrowing EOF.
++                if stream.stopReason == .cancelled {
++                    throw CancellationError()
++                }
++                return sawStopToken
++            } stopAndWait: {
++                try await engine.cancel()
              }
-+            // The pipelined producer can report cancellation as nonthrowing EOF.
-+            if stream.stopReason == .cancelled {
-+                throw CancellationError()
-+            }
          } catch InferenceRuntimeError.contextLengthExceeded(let position, let maxContext) {
              throw LanguageModelError.contextSizeExceeded(
-                 .init(
+@@ -133,6 +169,9 @@
                      contextSize: maxContext, tokenCount: position,
                      debugDescription: "Transcript no longer fits the model context."))
          }
 +        try Task.checkCancellation()
 +        guard sawStopToken else { throw KitGemmaTerminationError.missingStopToken }
-+        // The stop token proves a boundary in the output, not producer quiescence.
++        // A joined Swift producer does not prove GPU or model resource release.
          await dispatch(parser.flush())
 
          // 4) Metadata + usage once, attached to the kind this turn produced.
