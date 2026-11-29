@@ -57,6 +57,7 @@ struct AppearanceSettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            manuscriptTransferGuide
             HStack {
                 Button("初期値に戻す") {
                     choice = .system
@@ -80,5 +81,24 @@ struct AppearanceSettingsView: View {
         }
         .padding(20)
         .frame(width: 400)
+    }
+
+    private var manuscriptTransferGuide: some View {
+        DisclosureGroup("第一世代から原稿を引き継ぐ") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("設定、章順、読書位置、復旧記録は引き継ぎません。必要な原稿だけをファイルとして開き直します。")
+                    Text("1. 第一世代の「別名で保存…」で、元ファイルを上書きせず、未使用の名前でMarkdownまたはテキストとして保存します。下書きを復元して引き継ぐ場合、第一世代の復元や保存で元の復旧記録が変わることがあります。")
+                    Text("2. 保存を確認し、第二世代の設定を閉じます。案内を読んだだけなら「キャンセル」を選びます。UTF-8またはBOM付きUTF-16の原稿は「ファイル」→「読み取り専用で開く…」で、Shift-JISまたはEUC-JPの原稿は「ファイル」→「文字コードを指定して開く」で選びます。")
+                    Text("保存を取り消した場合や保存できなかった場合は、第一世代の編集タブを閉じずに原稿を残してください。第二世代で開けない場合も、別名保存したファイルと第一世代の原稿は残してください。")
+                }
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 8)
+            }
+            .frame(height: 152)
+            .padding(.top, 4)
+        }
     }
 }
