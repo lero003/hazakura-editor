@@ -35,33 +35,67 @@ struct MarkdownPreviewTests {
     }
 
     @Test(arguments: ["\n", "\r\n", "\r"])
-    func verifiedATXMarkersUseExactSourceOffsets(_ newline: String) async throws {
+    func verifiedHeadingMarkersUseExactSourceOffsets(_ newline: String) async throws {
         let lines = ["前書き👩‍💻", "", "```md", "## 同じ🎉", "```", "", "    ## 同じ🎉", "",
-                     "  ## 同じ🎉 ##", "", "同じ🎉", "----", "", "> - ### 引用"]
+                     "  ## **同じ🎉** ## \t", "", "同じ🎉", "  ---- \t", "", "> - ### 引用\t#", "", "---"]
         let source = lines.joined(separator: newline)
         let blocks = try await render(source)
         func offset(lineIndex: Int, prefix: String) -> Int {
             (lines.prefix(lineIndex).joined(separator: newline) + newline + prefix).utf16.count
         }
-        let ranges = blocks.compactMap { $0.headingLocation?.atxMarkerRange }
-        #expect(ranges == [NSRange(location: offset(lineIndex: 8, prefix: "  "), length: 2),
-                           NSRange(location: offset(lineIndex: 13, prefix: "> - "), length: 3)])
-        #expect(ranges.compactMap { Range($0, in: source).map { String(source[$0]) } } == ["##", "###"])
-        let underlined = try #require(blocks.first { $0.headingLocation?.line == 11 })
-        #expect(underlined.headingLocation?.atxMarkerRange == nil)
+        let ranges = blocks.map { $0.headingLocation?.markerRanges ?? [] }
+        #expect(ranges == [[], [], [],
+                           [NSRange(location: offset(lineIndex: 8, prefix: "  "), length: 2),
+                            NSRange(location: offset(lineIndex: 8, prefix: "  ## **同じ🎉** "), length: 2)],
+                           [NSRange(location: offset(lineIndex: 11, prefix: "  "), length: 4)],
+                           [NSRange(location: offset(lineIndex: 13, prefix: "> - "), length: 3),
+                            NSRange(location: offset(lineIndex: 13, prefix: "> - ### 引用\t"), length: 1)],
+                           []])
+        #expect(ranges.flatMap { $0 }.compactMap { Range($0, in: source).map { String(source[$0]) } }
+                == ["##", "##", "----", "###", "#"])
+    }
+
+    @Test(arguments: ["## a##", "## a \\##", "## a\u{00A0}##", "## a ##\u{00A0}", "## a ## b", "## `a ##`"])
+    func doesNotStyleLiteralHashesInATXBody(_ source: String) async throws {
+        let block = try #require(try await render(source).first)
+        let location = try #require(block.headingLocation)
+        #expect(location.markerRanges == [NSRange(location: 0, length: 2)])
+    }
+
+    @Test func onlyTheLastHashRunClosesAnATXHeading() async throws {
+        let body = "## [題](./章.md) ###"
+        let block = try #require(try await render(body + " #").first)
+        let location = try #require(block.headingLocation)
+        #expect(text(block) == "題 ###")
+        #expect(location.markerRanges == [NSRange(location: 0, length: 2),
+                                          NSRange(location: body.utf16.count + 1, length: 1)])
+    }
+
+    @Test(arguments: ["===", "---"])
+    func doesNotStyleASetextMarkerInsideAMultilineLinkDestination(_ marker: String) async throws {
+        // Foundation locates the link label, not the rest of the inline syntax.
+        let source = "[title](\n    \(marker)\n)\n\(marker)"
+        let blocks = try await render(source)
+        let location = try #require(blocks.first?.headingLocation)
+        #expect(text(blocks[0]) == "title")
+        #expect(location.markerRanges.isEmpty)
     }
 
     @Test func locatesFirstSourceLineOfMultilineAndNestedHeadings() async throws {
         let prefix = "👩‍💻 と日本語\r\n\n"
         let first = "> - # *引用の見出し*\r\r"
-        let second = "> **一行目**\n> 二行目\r\n> ======\n\n"
-        let blocks = try await render(prefix + first + second + "末尾")
+        let secondBeforeUnderline = "> **一行目**\n> 二行目\r\n> "
+        let blocks = try await render(prefix + first + secondBeforeUnderline + "======\n\n末尾")
 
         #expect(blocks.map(\.kind) == [.paragraph, .heading(level: 1), .heading(level: 1), .paragraph])
         #expect(blocks.map(containerMarkers) == [[], [">", "•"], [">"], []])
         #expect(blocks.map { $0.headingLocation?.line } == [nil, 3, 5, nil])
         #expect(blocks.map { $0.headingLocation?.utf16Offset } == [nil, prefix.utf16.count,
                                                                 (prefix + first).utf16.count, nil])
+        #expect(blocks.map { $0.headingLocation?.markerRanges } == [
+            nil, [NSRange(location: prefix.utf16.count + "> - ".utf16.count, length: 1)],
+            [NSRange(location: (prefix + first + secondBeforeUnderline).utf16.count, length: 6)], nil,
+        ])
     }
 
     @Test func leavesMissingOrUnreliableSourcePositionsUnmapped() async throws {
@@ -73,6 +107,9 @@ struct MarkdownPreviewTests {
         #expect(blocks.map(text) == ["［画像］", "見出し", "a�b", "最後"])
         #expect(blocks.map { $0.headingLocation?.line } == [nil, nil, nil, 9])
         #expect(blocks.map { $0.headingLocation?.utf16Offset } == [nil, nil, nil, prefix.utf16.count])
+        #expect(blocks.map { $0.headingLocation?.markerRanges } == [
+            nil, nil, nil, [NSRange(location: prefix.utf16.count, length: 1)],
+        ])
     }
 
     @Test func preservesQuoteAndListNestingAndMarksEachItemOnce() async throws {

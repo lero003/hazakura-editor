@@ -39,8 +39,8 @@ package enum MarkdownPreview {
         package let utf16Offset: Int
         /// The 1-based source line, counting CRLF as one line break.
         package let line: Int
-        /// Leading `#` characters only, in the original UTF-16 coordinate space. Nil for Setext headings.
-        package let atxMarkerRange: NSRange?
+        /// Verified ATX hashes or Setext underline, in physical source order and original UTF-16 coordinates.
+        package let markerRanges: [NSRange]
     }
 
     package struct Block: Sendable, Equatable {
@@ -153,11 +153,16 @@ package enum MarkdownPreview {
                     let position = run[AttributeScopes.FoundationAttributes.MarkdownSourcePositionAttribute.self]
                     if let position, sourceLines?.contains(position) == true {
                         if blocks[blockIndex].runs.isEmpty {
-                            headingSpans[blockIndex] = HeadingSpan(first: position, last: position, endLine: position.endLine)
+                            headingSpans[blockIndex] = HeadingSpan(first: position, last: position,
+                                                                   endLine: position.endLine, endColumn: position.endColumn)
                         } else if let span = headingSpans[blockIndex],
                                   (position.startLine, position.startColumn) >= (span.last.startLine, span.last.startColumn) {
                             headingSpans[blockIndex]?.last = position
-                            headingSpans[blockIndex]?.endLine = max(span.endLine, position.endLine)
+                            // The last run by start position need not extend as far as an earlier inline run.
+                            if (position.endLine, position.endColumn) > (span.endLine, span.endColumn) {
+                                headingSpans[blockIndex]?.endLine = position.endLine
+                                headingSpans[blockIndex]?.endColumn = position.endColumn
+                            }
                         } else {
                             headingSpans[blockIndex] = nil
                         }
@@ -269,6 +274,7 @@ package enum MarkdownPreview {
         let first: SourcePosition
         var last: SourcePosition
         var endLine: Int
+        var endColumn: Int
     }
 
     private struct SourceLines {
@@ -338,28 +344,38 @@ package enum MarkdownPreview {
                 guard let first = content(of: firstLine, containers: containers, mayStartListItem: true),
                       first.startIndex < lines[firstLine - 1].bytes.lowerBound + span.first.startColumn else { continue }
                 let hashes = first.prefix { $0 == 0x23 }
+                let afterOpening = first.dropFirst(hashes.count)
                 let start = lines[firstLine - 1]
                 let lastHeadingLine: Int
-                let atxMarkerRange: NSRange?
-                if !hashes.isEmpty, first.dropFirst(hashes.count).first.map(Self.isIndent) == true {
+                var markerRanges: [NSRange]
+                if !hashes.isEmpty, afterOpening.first.map(Self.isIndent) == true {
                     guard hashes.count == level, span.endLine == firstLine else { continue }
                     lastHeadingLine = firstLine
-                    let prefixUnits = bytes[start.bytes.lowerBound..<hashes.startIndex].reduce(0) {
-                        $0 + Self.utf16Units(startingWith: $1)
+                    markerRanges = [markerRange(hashes, in: start)]
+                    // Columns have inclusive ends, so this byte index is just past the last parser span.
+                    let parserEnd = start.bytes.lowerBound + span.endColumn
+                    if let closing = closingATXHashes(in: afterOpening, after: parserEnd) {
+                        markerRanges.append(markerRange(closing, in: start))
                     }
-                    atxMarkerRange = NSRange(location: start.utf16Offset + prefixUnits, length: hashes.count)
                 } else {
                     // A leading link reference definition can shift a Setext heading's
                     // inline positions onto the definition. Never use that line as an anchor.
                     guard first.first != 0x5B || !zip(first, first.dropFirst()).contains(where: { $0 == 0x5D && $1 == 0x3A }),
                           span.endLine < lines.count,
                           let underline = content(of: span.endLine + 1, containers: containers, mayStartListItem: false),
-                          isSetextUnderline(underline, level: level) else { continue }
+                          let marker = setextUnderline(underline, level: level) else { continue }
                     lastHeadingLine = span.endLine + 1
-                    atxMarkerRange = nil
+                    // Foundation can locate only the visible text of an inline construct.
+                    // If raw syntax remains after the final run, the next line could still
+                    // be inside a link destination, not the actual underline. Leave it unstyled.
+                    // This stricter presentation check does not change navigation anchors.
+                    let lastBody = lines[span.endLine - 1].bytes
+                    let parserEnd = lastBody.lowerBound + span.endColumn
+                    markerRanges = bytes[parserEnd..<lastBody.upperBound].allSatisfy(Self.isIndent)
+                        ? [markerRange(marker, in: lines[lastHeadingLine - 1])] : []
                 }
                 blocks[index].headingLocation = HeadingLocation(utf16Offset: start.utf16Offset, line: firstLine,
-                                                               atxMarkerRange: atxMarkerRange)
+                                                               markerRanges: markerRanges)
                 // Keep the existing heading location for editor jumps. A Setext fingerprint
                 // additionally needs a boundary that rules out omitted preceding content.
                 if includesReadingAnchors, lastHeadingLine == firstLine || (
@@ -395,11 +411,32 @@ package enum MarkdownPreview {
             return text.drop(while: Self.isIndent)
         }
 
-        private func isSetextUnderline(_ text: ArraySlice<UInt8>, level: Int) -> Bool {
-            guard level == 1 || level == 2 else { return false }
+        private func closingATXHashes(in text: ArraySlice<UInt8>, after parserEnd: Int) -> ArraySlice<UInt8>? {
+            var end = text.endIndex
+            while end > text.startIndex, Self.isIndent(text[end - 1]) { end -= 1 }
+            var start = end
+            while start > text.startIndex, text[start - 1] == 0x23 { start -= 1 }
+            // Require SP/HT immediately before the hash run: a backslash or any other
+            // preceding content character makes these hashes literal, not a closer.
+            guard start < end, start > text.startIndex, Self.isIndent(text[start - 1]),
+                  start >= parserEnd else { return nil }
+            return text[start..<end]
+        }
+
+        private func setextUnderline(_ text: ArraySlice<UInt8>, level: Int) -> ArraySlice<UInt8>? {
+            guard level == 1 || level == 2 else { return nil }
             let marker: UInt8 = level == 1 ? 0x3D : 0x2D
-            guard text.first == marker else { return false }
-            return text.drop(while: { $0 == marker }).allSatisfy(Self.isIndent)
+            let underline = text.prefix { $0 == marker }
+            guard !underline.isEmpty, text[underline.endIndex...].allSatisfy(Self.isIndent) else { return nil }
+            return underline
+        }
+
+        private func markerRange(_ marker: ArraySlice<UInt8>, in line: Line) -> NSRange {
+            let prefixUnits = bytes[line.bytes.lowerBound..<marker.startIndex].reduce(0) {
+                $0 + Self.utf16Units(startingWith: $1)
+            }
+            // Each verified marker byte is also one UTF-16 code unit.
+            return NSRange(location: line.utf16Offset + prefixUnits, length: marker.count)
         }
 
         private static func utf16Units(startingWith byte: UInt8) -> Int {

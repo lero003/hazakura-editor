@@ -1,7 +1,7 @@
 import AppKit
 import HazakuraNextCore
 
-/// Draws only verified heading prefixes without changing the backing text storage.
+/// Draws only verified heading syntax without changing the backing text storage.
 @MainActor
 final class FocusHeadingMarkers {
     private static let ownedMarker = NSAttributedString.Key("HazakuraNext.FocusHeadingMarker")
@@ -84,9 +84,8 @@ final class FocusHeadingMarkers {
             needsProjection = false
             guard case let .rendered(blocks) = result, let manager = view.textLayoutManager else { return }
             let origin = manager.documentRange.location
-            markers = blocks.compactMap { block in
-                guard let marker = block.headingLocation?.atxMarkerRange,
-                      let start = manager.location(origin, offsetBy: marker.location),
+            markers = blocks.lazy.flatMap { $0.headingLocation?.markerRanges ?? [] }.compactMap { marker in
+                guard let start = manager.location(origin, offsetBy: marker.location),
                       let end = manager.location(start, offsetBy: marker.length),
                       let range = NSTextRange(location: start, end: end) else { return nil }
                 return (marker, range)

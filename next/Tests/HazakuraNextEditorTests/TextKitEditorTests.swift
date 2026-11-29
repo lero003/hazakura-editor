@@ -30,6 +30,8 @@ struct TextKitEditorTests {
         let heading = String(repeating: "見出し", count: 15)
         let source = "前書き👩‍💻\r\n\r\n## \(heading) ##\r\n\r\n```\r\n# コード\r\n```"
         let marker = NSRange(location: "前書き👩‍💻\r\n\r\n".utf16.count, length: 2)
+        let closingMarker = NSRange(location: marker.upperBound + " \(heading) ".utf16.count, length: 2)
+        let expectedMarkers = [marker, closingMarker]
         var changes: [String] = []
         let coordinator = TextKitEditor.Coordinator { changes.append($0) }
         let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
@@ -55,7 +57,7 @@ struct TextKitEditorTests {
             return ranges
         }
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(coloredRanges() == [marker])
+        #expect(coloredRanges() == expectedMarkers)
         #expect(storage.attribute(.foregroundColor, at: marker.location, effectiveRange: nil) as? NSColor != .secondaryLabelColor)
         #expect(view.selectedRange() == selection)
         #expect(view.string.utf8.elementsEqual(source.utf8))
@@ -73,7 +75,7 @@ struct TextKitEditorTests {
         let wideLines = try laidOutHeadingLines()
         resizeEditor(scrollView, width: 180)
         #expect(try laidOutHeadingLines() > wideLines)
-        #expect(coloredRanges() == [marker])
+        #expect(coloredRanges() == expectedMarkers)
 
         view.insertText("a", replacementRange: NSRange(location: marker.location, length: 0))
         #expect(coloredRanges().isEmpty)
@@ -81,7 +83,7 @@ struct TextKitEditorTests {
         #expect(coloredRanges().isEmpty)
         undo.undo()
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(coloredRanges() == [marker])
+        #expect(coloredRanges() == expectedMarkers)
         #expect(view.string.utf8.elementsEqual(source.utf8))
 
         view.setSelectedRange(NSRange(location: marker.location, length: 0))
@@ -93,19 +95,47 @@ struct TextKitEditorTests {
         setMarkedText("", in: view)
         view.unmarkText()
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(coloredRanges() == [marker])
+        #expect(coloredRanges() == expectedMarkers)
 
         // An approved native preflight need not be followed by an edit.
         let preflight = view.shouldChangeText(inRanges: [NSValue(range: selection)], replacementStrings: ["未使用"])
         try #require(preflight)
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(coloredRanges() == [marker])
+        #expect(coloredRanges() == expectedMarkers)
 
         TextKitEditor.setFocusLayout(false, in: scrollView)
         #expect(coloredRanges().isEmpty)
         #expect(view.textLayoutManager === manager)
         #expect(view.undoManager === undo)
         #expect(changes.count == 2)
+    }
+
+    @Test
+    func focusLayoutDrawsASetextUnderlineButNotAThematicBreak() async throws {
+        let prefix = "題名👩‍💻\r\n"
+        let source = prefix + "====\r\n\r\n----"
+        let expected = NSRange(location: prefix.utf16.count, length: 4)
+        let coordinator = TextKitEditor.Coordinator { _ in Issue.record("Coloring must not commit an edit.") }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let manager = try #require(view.textLayoutManager)
+        let storage = try #require(view.textContentStorage?.textStorage)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+
+        var colored: [NSRange] = []
+        let origin = manager.documentRange.location
+        manager.enumerateRenderingAttributes(from: origin, reverse: false) { manager, attributes, range in
+            if attributes[.foregroundColor] as? NSColor == .secondaryLabelColor {
+                colored.append(NSRange(location: manager.offset(from: origin, to: range.location),
+                                       length: manager.offset(from: range.location, to: range.endLocation)))
+            }
+            return true
+        }
+        #expect(colored == [expected])
+        #expect(storage.attribute(.foregroundColor, at: expected.location, effectiveRange: nil) as? NSColor != .secondaryLabelColor)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
     }
 
     @Test
