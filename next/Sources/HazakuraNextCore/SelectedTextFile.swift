@@ -109,44 +109,11 @@ public struct SelectedTextFile: Sendable {
     // Per-read, module-internal test seam. The selected descriptor is still pinned here.
     static func read(from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil,
                      beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
-        try Task.checkCancellation()
-        let host = url.host(percentEncoded: false) ?? ""
-        let path = url.path(percentEncoded: false)
-        guard SelectedFileURL.hasNoExtraComponents(url), host.isEmpty || host == "localhost",
-              path.hasPrefix("/"), !path.utf8.contains(0) else { throw ReadError.invalidLocation }
-
-        let fd = try url.withUnsafeFileSystemRepresentation { pathname in
-            guard let pathname else { return -1 as Int32 }
-            var named = stat()
-            guard fstatat(AT_FDCWD, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
-                throw ReadError.accessDenied
+        try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+            try readPinned(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding) { version in
+                try beforePathRevalidation()
+                try revalidate(version)
             }
-            // Avoid opening known placeholders, and never follow a leaf symlink.
-            guard named.st_mode & S_IFMT != S_IFLNK else { throw ReadError.accessDenied }
-            guard named.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
-            try requireDownloaded(named)
-            try Task.checkCancellation()
-            // The name can change after the metadata check. Recheck the pinned descriptor;
-            // use NOFOLLOW_ANY for the whole path and NONBLOCK in case of a raced FIFO.
-            return Darwin.open(pathname, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
-        }
-        guard fd >= 0 else { throw ReadError.accessDenied }
-        defer { _ = Darwin.close(fd) }
-
-        var before = stat()
-        guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
-        return try readPinned(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding) { version in
-            try beforePathRevalidation()
-            try Task.checkCancellation()
-            // The pinned fd alone cannot tell if the selected path was removed or redirected.
-            let pathMatches = url.withUnsafeFileSystemRepresentation { pathname in
-                guard let pathname else { return false }
-                var named = stat()
-                return fstatat(AT_FDCWD, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0
-                    && named.st_mode & S_IFMT == S_IFREG && Version(named) == version
-            }
-            try Task.checkCancellation()
-            guard pathMatches else { throw ReadError.changedWhileReading }
         }
     }
 
@@ -156,33 +123,7 @@ public struct SelectedTextFile: Sendable {
         _ fd: Int32, name: String, before: stat, legacyEncoding: LegacyJapaneseEncoding? = nil,
         revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
-        guard before.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
-        try requireDownloaded(before)
-        guard before.st_size >= 0, before.st_size <= byteLimit else { throw ReadError.tooLarge }
-
-        var bytes = Data()
-        bytes.reserveCapacity(Int(before.st_size))
-        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
-        while true {
-            try Task.checkCancellation()
-            let maximum = min(buffer.count, byteLimit - bytes.count + 1)
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, maximum) }
-            if count == 0 { break }
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw ReadError.accessDenied
-            }
-            bytes.append(contentsOf: buffer.prefix(count))
-            guard bytes.count <= byteLimit else { throw ReadError.tooLarge }
-        }
-
-        try Task.checkCancellation()
-        var after = stat()
-        guard fstat(fd, &after) == 0 else { throw ReadError.accessDenied }
-        let version = Version(before)
-        guard after.st_mode & S_IFMT == S_IFREG, bytes.count == after.st_size,
-              Version(after) == version else { throw ReadError.changedWhileReading }
-        try Task.checkCancellation()
+        let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: byteLimit)
         let source: String
         let encoding: Encoding
         if let legacyEncoding {
@@ -204,10 +145,6 @@ public struct SelectedTextFile: Sendable {
         try revalidate(version)
         try Task.checkCancellation()
         return SelectedTextFile(name: name, source: source, format: format, originalBytes: bytes, version: version)
-    }
-
-    private static func requireDownloaded(_ info: stat) throws {
-        guard info.st_flags & UInt32(SF_DATALESS) == 0 else { throw ReadError.notDownloaded }
     }
 
     private static func hasUTF32Mark(_ bytes: Data) -> Bool {

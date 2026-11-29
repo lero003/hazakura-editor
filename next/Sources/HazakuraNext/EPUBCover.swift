@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import HazakuraNextCore
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -9,7 +10,7 @@ struct EPUBCover: Sendable {
         case inputTooLarge, unsupportedImage, invalidImage, dimensionsTooLarge, outputTooLarge
     }
 
-    static let maximumInputBytes = 4 * 1024 * 1024
+    static let maximumInputBytes = SelectedFileBytes.coverByteLimit
     private static let maximumOutputBytes = 4 * 1024 * 1024
     private static let maximumInputSide = 4096
     private static let maximumInputPixels = 12_000_000
@@ -19,6 +20,14 @@ struct EPUBCover: Sendable {
 
     private init(jpeg: Data) {
         self.jpeg = jpeg
+    }
+
+    /// Accept only the URL from the explicit cover picker; no path or original bytes
+    /// are retained in the result. The caller owns any temporary file access.
+    @concurrent
+    static func read(from url: URL) async throws -> Self {
+        let bytes = try await SelectedFileBytes.readCover(from: url)
+        return try await prepare(bytes)
     }
 
     @concurrent
