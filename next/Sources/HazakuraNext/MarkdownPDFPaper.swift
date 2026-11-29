@@ -10,11 +10,44 @@ enum MarkdownPDFPaper {
     static let tile = CGRect(x: 0, y: 0, width: paper.width - margin * 2, height: paper.height - margin * 2)
     static let pageLimit = 16
 
+    /// Request only measured pages, in order. The renderer owns WebKit's shared
+    /// deadline and may have to ignore late native callbacks after cancellation.
+    @MainActor
+    static func captureAndAssemble(pageCount: Int, capture: @MainActor (Int) async throws -> Data) async throws -> Data {
+        try Task.checkCancellation()
+        try validatePageCount(pageCount)
+        do {
+            var remainingBytes = SelectedTextCopyWriter.pdfByteLimit
+            var tiles: [Data] = []
+            tiles.reserveCapacity(pageCount)
+            for index in 0..<pageCount {
+                try Task.checkCancellation()
+                let data = try await capture(index)
+                try Task.checkCancellation()
+                guard data.count <= remainingBytes else { throw MarkdownPDFExportError.pdfTooLarge }
+                try MarkdownPDFExport.validateByteEnvelope(data)
+                remainingBytes -= data.count
+                tiles.append(data)
+            }
+            let result = try await assemble(tiles)
+            try Task.checkCancellation()
+            return result
+        } catch {
+            // A native capture or the off-actor assembly may fail after cancellation.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
+    private static func validatePageCount(_ count: Int) throws {
+        guard count > 0 else { throw MarkdownPDFExportError.renderingFailed }
+        guard count <= pageLimit else { throw MarkdownPDFExportError.documentTooLarge }
+    }
+
     @concurrent
     static func assemble(_ tiles: [Data], outputLimit: Int = SelectedTextCopyWriter.pdfByteLimit) async throws -> Data {
         try Task.checkCancellation()
-        guard !tiles.isEmpty else { throw MarkdownPDFExportError.renderingFailed }
-        guard tiles.count <= pageLimit else { throw MarkdownPDFExportError.documentTooLarge }
+        try validatePageCount(tiles.count)
         guard tiles.reduce(0, { $0 + min($1.count, SelectedTextCopyWriter.pdfByteLimit + 1) })
                 <= SelectedTextCopyWriter.pdfByteLimit else { throw MarkdownPDFExportError.pdfTooLarge }
 

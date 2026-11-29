@@ -67,6 +67,76 @@ struct MarkdownPDFPaperTests {
         }
     }
 
+    @Test @MainActor func capturesOnePageAtATimeInOrderAndReturnsTheCompletePaper() async throws {
+        let first = try tile(text: "FirstCapturedPage")
+        let last = try tile(text: "LastCapturedPage")
+        var completed: [Int] = []
+        let data = try await MarkdownPDFPaper.captureAndAssemble(pageCount: 2, capture: { index in
+            #expect(completed == Array(0..<index))
+            await Task.yield()
+            completed.append(index)
+            return index == 0 ? first : last
+        })
+        #expect(completed == [0, 1])
+        let document = try #require(PDFDocument(data: data))
+        #expect(document.pageCount == 2)
+        #expect(document.page(at: 0)?.string?.contains("FirstCapturedPage") == true)
+        #expect(document.page(at: 1)?.string?.contains("LastCapturedPage") == true)
+    }
+
+    @Test @MainActor func refusesInvalidCountBeforeStartingCapture() async {
+        for (count, error) in [(0, MarkdownPDFExportError.renderingFailed), (17, .documentTooLarge)] {
+            await #expect(throws: error) {
+                try await MarkdownPDFPaper.captureAndAssemble(pageCount: count, capture: { _ in
+                    Issue.record("An invalid count must not start a capture.")
+                    return Data()
+                })
+            }
+        }
+    }
+
+    @Test @MainActor func stopsRequestingPagesWhenTheCumulativeByteBudgetIsExceeded() async throws {
+        // Assembly must never start, so only the envelope used by capture is needed.
+        var large = Data("%PDF-".utf8)
+        large.append(Data(count: SelectedTextCopyWriter.pdfByteLimit / 2 + 1 - large.count))
+        var requests: [Int] = []
+        await #expect(throws: MarkdownPDFExportError.pdfTooLarge) {
+            try await MarkdownPDFPaper.captureAndAssemble(pageCount: 3, capture: { index in
+                requests.append(index)
+                return large
+            })
+        }
+        #expect(requests == [0, 1])
+    }
+
+    @Test(arguments: [2, 3], [false, true]) @MainActor
+    func aCancelledCaptureDiscardsLateBytesAndErrors(_ pageCount: Int, _ fails: Bool) async throws {
+        let page = try tile(text: "Discard this capture")
+        // Use a child: cancellation must not escape to the test or the next render.
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await Self.checkCancelledCapture(pageCount: pageCount, fails: fails, page: page) }
+        }
+        let retry = try await MarkdownPDFPaper.captureAndAssemble(pageCount: 1, capture: { _ in page })
+        #expect(PDFDocument(data: retry)?.pageCount == 1)
+    }
+
+    @MainActor private static func checkCancelledCapture(pageCount: Int, fails: Bool, page: Data) async {
+        var requests: [Int] = []
+        await #expect(throws: CancellationError.self) {
+            try await MarkdownPDFPaper.captureAndAssemble(pageCount: pageCount, capture: { index in
+                requests.append(index)
+                if index == 1 {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    if fails { throw MarkdownPDFExportError.renderingFailed }
+                    // Competes with a validation error, not just the next cancellation check.
+                    return Data("invalid late capture".utf8)
+                }
+                return page
+            })
+        }
+        #expect(requests == [0, 1])
+    }
+
     private func inkBounds(_ page: PDFPage) throws -> CGRect {
         let box = page.bounds(for: .mediaBox)
         let width = Int(box.width)
