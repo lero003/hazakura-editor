@@ -10,17 +10,34 @@ public struct ScratchTabs {
         public var format: SelectedTextFile.Format { baseline.format }
     }
 
+    fileprivate enum FileAssociation {
+        case readOnly(SelectedTextFile)
+        case editable(SelectedTextFile)
+    }
+
     public struct Tab: Identifiable {
         public fileprivate(set) var document: ScratchDocument
         public let number: Int
-        public let selectedFile: SelectedTextFile?
+        fileprivate let file: FileAssociation?
         public let copyOrigin: CopyOrigin?
         package let isComparisonSnapshot: Bool
         let recoveryID: UUID?
         public var id: UUID { document.id }
         public var isReadOnly: Bool { selectedFile != nil }
 
-        // A scratch tab remains edited even after undo returns to its starting text.
+        /// Only the read-only projection, including a comparison snapshot.
+        public var selectedFile: SelectedTextFile? {
+            guard case let .readOnly(snapshot) = file else { return nil }
+            return snapshot
+        }
+
+        /// The bytes and version observed on editable open, not a path or permission to write.
+        package var originalSaveBaseline: SelectedTextFile? {
+            guard case let .editable(baseline) = file else { return nil }
+            return baseline
+        }
+
+        // An unsaved tab remains edited even after undo returns to its starting text.
         var editedScratchRevision: UInt64? {
             let revision = document.revision
             return !isReadOnly && revision != 0 ? revision : nil
@@ -53,7 +70,7 @@ public struct ScratchTabs {
 
     public init(source: String) {
         let tab = Tab(document: ScratchDocument(source: source), number: 1,
-                      selectedFile: nil, copyOrigin: nil, isComparisonSnapshot: false, recoveryID: UUID())
+                      file: nil, copyOrigin: nil, isComparisonSnapshot: false, recoveryID: UUID())
         tabs = [tab]
         selectedID = tab.id
     }
@@ -69,12 +86,22 @@ public struct ScratchTabs {
 
     @discardableResult
     public mutating func newTab() -> UUID? {
-        appendTab(ScratchDocument(source: ""), selectedFile: nil)
+        appendTab(ScratchDocument(source: ""))
     }
 
     @discardableResult
     public mutating func openReadOnly(_ file: SelectedTextFile) -> UUID? {
-        appendTab(ScratchDocument(source: file.source), selectedFile: file)
+        appendTab(ScratchDocument(source: file.source), file: .readOnly(file))
+    }
+
+    /// An explicit editable open begins clean and does not replace an already open draft.
+    /// The workspace separately owns access and must revalidate before any disk operation.
+    @discardableResult
+    package mutating func openEditable(_ file: SelectedTextFile) -> UUID? {
+        guard !tabs.contains(where: { $0.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true }) else {
+            return nil
+        }
+        return appendTab(ScratchDocument(source: file.source), file: .editable(file))
     }
 
     /// Reinterprets the same observed file version without inheriting the old native editor state.
@@ -83,7 +110,7 @@ public struct ScratchTabs {
               !tabs[index].isComparisonSnapshot, let old = tabs[index].selectedFile,
               old.version == file.version, old.originalBytes == file.originalBytes else { return false }
         let replacement = Tab(document: ScratchDocument(source: file.source), number: tabs[index].number,
-                              selectedFile: file, copyOrigin: nil, isComparisonSnapshot: false, recoveryID: nil)
+                              file: .readOnly(file), copyOrigin: nil, isComparisonSnapshot: false, recoveryID: nil)
         tabs[index] = replacement
         selectedID = replacement.id
         return true
@@ -91,30 +118,30 @@ public struct ScratchTabs {
 
     /// Opens already captured bytes, marked separately from the initial file tab.
     package mutating func openComparisonSnapshot(_ file: SelectedTextFile) -> UUID? {
-        appendTab(ScratchDocument(source: file.source), selectedFile: file, isComparisonSnapshot: true)
+        appendTab(ScratchDocument(source: file.source), file: .readOnly(file), isComparisonSnapshot: true)
     }
 
     /// Copies the selected read-only snapshot into a separate unsaved draft, even before any edit.
     @discardableResult
     public mutating func makeEditableCopyOfSelection() -> UUID? {
         guard let file = selectedTab?.selectedFile else { return nil }
-        return appendTab(ScratchDocument(recoveredSource: file.source), selectedFile: nil,
-                         copyOrigin: CopyOrigin(baseline: file))
+        return appendTab(ScratchDocument(recoveredSource: file.source), copyOrigin: CopyOrigin(baseline: file))
     }
 
     /// Opens an independent unsaved copy. The stored candidate is not consumed, reused or modified.
     @discardableResult
     public mutating func restoreDraft(_ draft: RecoveryDraft) -> UUID? {
         guard draft.revision > 0, draft.source.utf8.count <= RecoveryDraft.sourceByteLimit else { return nil }
-        return appendTab(ScratchDocument(recoveredSource: draft.source), selectedFile: nil)
+        return appendTab(ScratchDocument(recoveredSource: draft.source))
     }
 
-    private mutating func appendTab(_ document: ScratchDocument, selectedFile: SelectedTextFile?,
+    private mutating func appendTab(_ document: ScratchDocument, file: FileAssociation? = nil,
                                     copyOrigin: CopyOrigin? = nil, isComparisonSnapshot: Bool = false) -> UUID? {
         guard canCreateTab else { return nil }
-        let tab = Tab(document: document, number: nextNumber, selectedFile: selectedFile,
-                      copyOrigin: copyOrigin, isComparisonSnapshot: isComparisonSnapshot,
-                      recoveryID: selectedFile == nil ? UUID() : nil)
+        let recoveryID: UUID?
+        if case .readOnly = file { recoveryID = nil } else { recoveryID = UUID() }
+        let tab = Tab(document: document, number: nextNumber, file: file,
+                      copyOrigin: copyOrigin, isComparisonSnapshot: isComparisonSnapshot, recoveryID: recoveryID)
         nextNumber += 1
         tabs.append(tab)
         selectedID = tab.id
