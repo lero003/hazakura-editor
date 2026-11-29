@@ -9,6 +9,62 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceRecoveryTests {
+    @Test func retryAfterRecoveryLockContentionPreservesBothDraftsUntilTheNewRevisionIsWritten() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let directory = folder.appending(path: "recovery", directoryHint: .isDirectory)
+        let store = DraftRecoveryStore(directory: directory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "初期値", recovery: queue)
+        let id = try #require(session.tabs.selectedID)
+        let other = RecoveryDraft(id: UUID(), revision: 1, source: "別の復旧記録\n")
+        try await store.checkpoint(other)
+        session.applyCommittedSource("前の確定版\r\n", to: id)
+        let previous = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        try #require(session.selectedRecoveryStatus == .checkpointed)
+        let manifest = directory.appending(path: "drafts.manifest")
+        let savedBytes = try Data(contentsOf: manifest)
+
+        let latest: RecoveryDraft
+        do {
+            // Hold the real store lock through its bounded wait. No sleep determines the ordering.
+            let fd = open(directory.appending(path: "drafts.lock").path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+            try #require(fd >= 0)
+            defer { _ = Darwin.close(fd) }
+            try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            session.applyCommittedSource("\u{FEFF}か\u{3099}\r\n次の行\n末尾\r", to: id)
+            latest = try #require(session.tabs.recoveryDraft(for: id))
+            await withTaskGroup(of: Void.self) { group in
+                // A blocking-lock regression must fail rather than stall the test runner.
+                group.addTask {
+                    do { try await Task.sleep(for: .seconds(10)) }
+                    catch { return }
+                    Issue.record("The recovery worker did not return while the lock was held.")
+                    _ = flock(fd, LOCK_UN)
+                }
+                defer { group.cancelAll() }
+                await queue.waitForCurrentWorker()
+            }
+            try #require(session.canOfferRecoveryCheckpointRetry)
+            #expect(session.selectedRecoveryStatus == .unconfirmed)
+            #expect(try Data(contentsOf: manifest) == savedBytes)
+        }
+
+        #expect(try await store.drafts() == [other, previous])
+        session.retryRecoveryCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(session.selectedRecoveryStatus == .checkpointed)
+        #expect(queue.failure == nil)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.recoveryDraft(for: id) == latest)
+        let reopened = DraftRecoveryStore(directory: directory)
+        #expect(try await reopened.drafts() == [other, latest])
+    }
+
     @Test func closingAfterRescuePreservesTheDistinctCommittedDraftOnDisk() async throws {
         let folder = try makeRecoveryFixtureFolder()
         defer {
