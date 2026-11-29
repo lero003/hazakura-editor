@@ -193,8 +193,10 @@ struct WorkspaceOpenDocumentsPane: View {
                             Text("直下に原稿や子フォルダの候補がありません。")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
-                        ForEach(report.catalog.entries) { entry in
-                            folderEntryButton(entry, reportID: report.id)
+                        if let presentationID = session.workspaceDocumentsPresentationID {
+                            ForEach(report.catalog.entries) { entry in
+                                folderEntryButton(entry, reportID: report.id, presentationID: presentationID)
+                            }
                         }
                     }
                 }
@@ -247,9 +249,9 @@ struct WorkspaceOpenDocumentsPane: View {
         .disabled(session.sidebarFolderDepthLimitReached)
     }
 
-    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID) -> some View {
+    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID) -> some View {
         Button {
-            session.prepareSidebarFolderEntry(reportID: reportID, entryID: entry.id)
+            session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
         } label: {
             Label {
                 Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)

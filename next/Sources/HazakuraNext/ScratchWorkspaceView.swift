@@ -15,6 +15,7 @@ struct ScratchWorkspaceView: View {
     private struct OpenPanelPresentation {
         let panel: NSOpenPanel
         let comparisonID: UUID?
+        let folderEntryID: UUID?
     }
 
     private struct RescueClosePrompt: Identifiable {
@@ -149,7 +150,10 @@ struct ScratchWorkspaceView: View {
                     }
                 }
                 .onChange(of: layout.sidebarWidth != nil, initial: true) {
-                    session.workspaceDocumentsLayoutChanged(width: geometry.size.width)
+                    if let id = session.workspaceDocumentsLayoutChanged(width: geometry.size.width),
+                       let presentation = activeOpenPanel, presentation.folderEntryID == id {
+                        presentation.panel.cancel(nil)
+                    }
                 }
                 .onChange(of: layout.previewWidth != nil, initial: true) {
                     if let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
@@ -570,8 +574,8 @@ struct ScratchWorkspaceView: View {
         panel.title = "一覧を取得したフォルダを選び直す"
         panel.message = "選んだ「\(opening.entry.name)」だけを読み取り専用で開きます。先ほどと同じフォルダを選んでください。"
         panel.prompt = "原稿を開く"
-        return try await withChosenOpenURL(panel, isCurrent: {
-            session.folderEntryOpening?.id == opening.id && session.canOpenFolderEntry && session.window?.isVisible == true
+        return try await withChosenOpenURL(panel, folderEntryID: opening.id, isCurrent: {
+            session.canReadFolderEntry(opening.id) && session.window?.isVisible == true
         }) { folder in
             try await opening.catalog.readEntry(opening.entry.id, from: folder)
         }
@@ -592,11 +596,12 @@ struct ScratchWorkspaceView: View {
     }
 
     private func withChosenOpenURL<Result>(
-        _ panel: NSOpenPanel, comparisonID: UUID? = nil, isCurrent: () -> Bool, read: (URL) async throws -> Result
+        _ panel: NSOpenPanel, comparisonID: UUID? = nil, folderEntryID: UUID? = nil,
+        isCurrent: () -> Bool, read: (URL) async throws -> Result
     ) async throws -> Result? {
         guard !Task.isCancelled, isCurrent(), openPanel == nil, let window = session.window,
               window.isKeyWindow, window.attachedSheet == nil else { return nil }
-        activeOpenPanel = OpenPanelPresentation(panel: panel, comparisonID: comparisonID)
+        activeOpenPanel = OpenPanelPresentation(panel: panel, comparisonID: comparisonID, folderEntryID: folderEntryID)
         let answer = await panel.beginSheetModal(for: window)
         if openPanel === panel { activeOpenPanel = nil }
         guard answer == .OK, let url = panel.url else { return nil }

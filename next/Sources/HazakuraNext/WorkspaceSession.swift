@@ -117,7 +117,8 @@ final class WorkspaceSession {
         let id = UUID()
         let catalog: SelectedFolderCatalog
         let entry: SelectedFolderCatalog.Entry
-        let isFromSidebar: Bool
+        let sidebarPresentationID: UUID?
+        var isFromSidebar: Bool { sidebarPresentationID != nil }
         fileprivate(set) var hasStarted = false
     }
 
@@ -542,17 +543,26 @@ final class WorkspaceSession {
         }
     }
 
-    func workspaceDocumentsLayoutChanged(width: CGFloat?) {
+    @discardableResult
+    func workspaceDocumentsLayoutChanged(width: CGFloat?) -> UUID? {
         guard let width, workspacePaneLayout(width: width).sidebarWidth != nil else {
             workspaceDocumentsPresentationID = nil
-            return
+            return invalidateSidebarEntryOpening()
         }
         if workspaceDocumentsPresentationID == nil { workspaceDocumentsPresentationID = UUID() }
+        return nil
     }
 
     private func retireDocumentsPanePresentation() {
         // Explicit hide and re-show can be coalesced before SwiftUI reports the layout.
         if workspaceDocumentsPresentationID != nil { workspaceDocumentsPresentationID = UUID() }
+    }
+
+    private func invalidateSidebarEntryOpening() -> UUID? {
+        guard let opening = folderEntryOpening, opening.isFromSidebar else { return nil }
+        cancelFolderEntry(opening.id)
+        // Keep an in-flight reader's slot until its callback actually returns.
+        return opening.id
     }
 
     private func isCurrentDocumentsPresentation(_ id: UUID) -> Bool {
@@ -1303,7 +1313,7 @@ final class WorkspaceSession {
     /// Stage exactly one row. A second action on the parent window starts a fresh folder selection.
     @discardableResult
     func prepareFolderEntry(reportID: UUID, entryID: Data) -> Bool {
-        guard stageFolderEntry(in: folderCatalogReport, reportID: reportID, entryID: entryID, isFromSidebar: false) else {
+        guard stageFolderEntry(in: folderCatalogReport, reportID: reportID, entryID: entryID, sidebarPresentationID: nil) else {
             return false
         }
         folderCatalogReport = nil
@@ -1311,9 +1321,10 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func prepareSidebarFolderEntry(reportID: UUID, entryID: Data) -> Bool {
-        guard canRequestFolderCatalog,
-              stageFolderEntry(in: sidebarFolderCatalog, reportID: reportID, entryID: entryID, isFromSidebar: true) else {
+    func prepareSidebarFolderEntry(reportID: UUID, presentationID: UUID, entryID: Data) -> Bool {
+        guard canRequestFolderCatalog, isCurrentDocumentsPresentation(presentationID),
+              stageFolderEntry(in: sidebarFolderCatalog, reportID: reportID, entryID: entryID,
+                               sidebarPresentationID: presentationID) else {
             return false
         }
         fileNotice = nil
@@ -1322,11 +1333,11 @@ final class WorkspaceSession {
     }
 
     private func stageFolderEntry(in report: FolderCatalogReport?, reportID: UUID, entryID: Data,
-                                  isFromSidebar: Bool) -> Bool {
+                                  sidebarPresentationID: UUID?) -> Bool {
         guard let report, report.id == reportID,
               folderEntryOpening == nil, activeFolderReadID == nil, canOpenFolderEntry,
               let entry = report.catalog.entries.first(where: { $0.id == entryID }) else { return false }
-        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry, isFromSidebar: isFromSidebar)
+        folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry, sidebarPresentationID: sidebarPresentationID)
         return true
     }
 
@@ -1341,6 +1352,15 @@ final class WorkspaceSession {
         folderEntryOpening = nil
     }
 
+    func canReadFolderEntry(_ id: UUID) -> Bool {
+        guard canOpenFolderEntry, let opening = folderEntryOpening,
+              opening.id == id, opening.hasStarted else { return false }
+        if let presentationID = opening.sidebarPresentationID {
+            return isCurrentDocumentsPresentation(presentationID)
+        }
+        return true
+    }
+
     /// `read` receives only the reserved entry. It releases the fresh picker access before returning.
     func readPreparedFolderEntry(
         _ id: UUID, using read: @MainActor (FolderEntryOpening) async throws -> SelectedTextFile?
@@ -1352,15 +1372,14 @@ final class WorkspaceSession {
             activeFolderReadID = nil
             cancelFolderEntry(id)
         }
-        guard !Task.isCancelled, canOpenFolderEntry else { return }
+        guard !Task.isCancelled, canReadFolderEntry(id) else { return }
         do {
-            guard let file = try await read(opening), !Task.isCancelled, folderEntryOpening?.id == id,
-                  canOpenFolderEntry else { return }
+            guard let file = try await read(opening), !Task.isCancelled, canReadFolderEntry(id) else { return }
             _ = tabs.openReadOnly(file)
         } catch is CancellationError {
             // A cancelled picker/read never creates a tab or a failure notice.
         } catch {
-            guard !Task.isCancelled, folderEntryOpening?.id == id, canOpenFolderEntry else { return }
+            guard !Task.isCancelled, canReadFolderEntry(id) else { return }
             let reason: String
             if error is SelectedFolderCatalog.ScanError {
                 reason = "同じフォルダと原稿を確認できませんでした。フォルダの原稿一覧を取り直してください。"
