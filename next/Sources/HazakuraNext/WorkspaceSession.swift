@@ -113,6 +113,8 @@ final class WorkspaceSession {
         case sidebarCreate(folder: FolderCatalogReport, parent: FolderCatalogReport?, name: String, presentationID: UUID)
         case sidebarRename(folder: FolderCatalogReport, parent: FolderCatalogReport?, entry: SelectedFolderCatalog.Entry,
                            name: String, presentationID: UUID)
+        case sidebarTrash(folder: FolderCatalogReport, parent: FolderCatalogReport?, entry: SelectedFolderCatalog.Entry,
+                          presentationID: UUID)
     }
 
     private struct FolderCatalogRequest {
@@ -348,7 +350,7 @@ final class WorkspaceSession {
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
     private var sidebarFolderTrail: [FolderCatalogReport] = [] {
-        didSet { sidebarRenameNeedsRefresh.formIntersection(sidebarFolderTrail.map(\.id)) }
+        didSet { sidebarMutationNeedsRefresh.formIntersection(sidebarFolderTrail.map(\.id)) }
     }
     // Only the URL from the sidebar's explicit root selection is retained. Child
     // reports and the independent list never confer access of their own.
@@ -362,9 +364,13 @@ final class WorkspaceSession {
     }
     var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
-    private var sidebarRenameNeedsRefresh: Set<UUID> = []
+    private var sidebarMutationNeedsRefresh: Set<UUID> = []
     var hasSidebarRenameRequest: Bool {
         if case .sidebarRename? = pendingFolderCatalog?.presentation { return true }
+        return false
+    }
+    var hasSidebarTrashRequest: Bool {
+        if case .sidebarTrash? = pendingFolderCatalog?.presentation { return true }
         return false
     }
     private(set) var isCreatingSidebarMarkdown = false
@@ -1318,14 +1324,14 @@ final class WorkspaceSession {
         guard canRequestFolderCatalog else { return }
         switch presentation {
         case .sheet, .sidebar: enqueueFolderCatalog(presentation)
-        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarCreate, .sidebarRename:
+        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarCreate, .sidebarRename, .sidebarTrash:
             break // Must originate in the current report.
         }
     }
 
     func canOfferSidebarRename(reportID: UUID, presentationID: UUID, entry: SelectedFolderCatalog.Entry) -> Bool {
         (canReturnToSidebarParent || canReuseSidebarRootAccess) && window != nil &&
-            sidebarFolderCatalog?.id == reportID && !sidebarRenameNeedsRefresh.contains(reportID) &&
+            sidebarFolderCatalog?.id == reportID && !sidebarMutationNeedsRefresh.contains(reportID) &&
             isCurrentDocumentsPresentation(presentationID) && entry.supportsRename && !isBusy && !tabs.isComposing
     }
 
@@ -1335,7 +1341,7 @@ final class WorkspaceSession {
               let entry = folder.catalog.entries.first(where: { $0.id == entryID }),
               canOfferSidebarRename(reportID: reportID, presentationID: presentationID, entry: entry),
               entry.acceptsRename(to: name), !entry.id.elementsEqual(name.utf8) else { return false }
-        guard !renameTouchesOpenFile(entry, to: name) else {
+        guard !mutationTouchesOpenFile(entry, destination: name) else {
             showSidebarRenameOpenFileNotice(savedMenuLanguage)
             return false
         }
@@ -1344,7 +1350,25 @@ final class WorkspaceSession {
         return true
     }
 
-    private func renameTouchesOpenFile(_ entry: SelectedFolderCatalog.Entry, to name: String) -> Bool {
+    func canOfferSidebarTrash(reportID: UUID, presentationID: UUID, entry: SelectedFolderCatalog.Entry) -> Bool {
+        canOfferSidebarRename(reportID: reportID, presentationID: presentationID, entry: entry)
+    }
+
+    @discardableResult
+    func requestSidebarTrash(reportID: UUID, presentationID: UUID, entryID: Data) -> Bool {
+        guard canRequestFolderCatalog, let folder = sidebarFolderCatalog, folder.id == reportID,
+              let entry = folder.catalog.entries.first(where: { $0.id == entryID }),
+              canOfferSidebarTrash(reportID: reportID, presentationID: presentationID, entry: entry) else { return false }
+        guard !mutationTouchesOpenFile(entry) else {
+            showSidebarTrashOpenFileNotice(savedMenuLanguage)
+            return false
+        }
+        enqueueFolderCatalog(.sidebarTrash(folder: folder, parent: sidebarFolderTrail.dropLast().last,
+                                           entry: entry, presentationID: presentationID))
+        return true
+    }
+
+    private func mutationTouchesOpenFile(_ entry: SelectedFolderCatalog.Entry, destination: String? = nil) -> Bool {
         if tabs.tabs.contains(where: { tab in
             [tab.selectedFile, tab.originalSaveBaseline, tab.copyOrigin?.baseline].contains { snapshot in
                 snapshot.map { entry.identifiesSameFile(as: $0) } == true
@@ -1355,7 +1379,7 @@ final class WorkspaceSession {
         return selectedOriginalAccess.values.contains { access in
             let leaf = access.url.lastPathComponent
             return leaf.compare(entry.name, options: .caseInsensitive) == .orderedSame ||
-                leaf.compare(name, options: .caseInsensitive) == .orderedSame
+                destination.map { leaf.compare($0, options: .caseInsensitive) == .orderedSame } == true
         }
     }
 
@@ -1413,7 +1437,8 @@ final class WorkspaceSession {
             guard sidebarFolderCatalog?.id == parent.id else { return nil }
         case let .sidebarRootRefresh(root):
             guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
-        case let .sidebarCreate(folder, parent, _, _), let .sidebarRename(folder, parent, _, _, _):
+        case let .sidebarCreate(folder, parent, _, _), let .sidebarRename(folder, parent, _, _, _),
+             let .sidebarTrash(folder, parent, _, _):
             guard sidebarFolderCatalog?.id == folder.id,
                   sidebarFolderTrail.dropLast().last?.id == parent?.id else { return nil }
         case let .sidebarChildRefresh(parent, child):
@@ -1426,8 +1451,120 @@ final class WorkspaceSession {
 
     func cancelFolderCatalog(_ id: UUID) {
         guard folderCatalogRequest == id, !isCreatingSidebarMarkdown,
-              !(hasSidebarRenameRequest && activeFolderReadID == id) else { return }
+              !((hasSidebarRenameRequest || hasSidebarTrashRequest) && activeFolderReadID == id) else { return }
         pendingFolderCatalog = nil
+    }
+
+    func canReceiveSidebarTrashSelection(_ id: UUID) -> Bool {
+        guard folderInputIsCommitted,
+              case let .sidebarTrash(_, _, _, presentationID)? = folderCatalogPresentation(for: id) else { return false }
+        return isCurrentDocumentsPresentation(presentationID)
+    }
+
+    private func showSidebarTrashOpenFileNotice(_ language: WorkspaceMenuLanguage) {
+        fileNotice = language.title(
+            "開いている原稿はゴミ箱に移せません。原稿を保存するかコピーを残し、タブを閉じてからお試しください。",
+            "An open manuscript cannot be moved to the Trash. Save it or keep a copy, then close its tab and try again.",
+            "ひらいているげんこうはごみばこにうつせません。ほぞんするかこぴーをのこし、たぶをとじてからおためしください。"
+        )
+    }
+
+    func trashSidebarEntry(
+        _ id: UUID, confirm: @MainActor () async -> Bool,
+        chooseParent: @MainActor () async throws -> SelectedOpenAccess? = { nil },
+        using trash: @MainActor (SelectedFolderCatalog, SelectedFolderCatalog?, Data, URL) async throws
+            -> SelectedFolderCatalog.TrashOutcome = { folder, parent, entryID, url in
+                if let parent {
+                    try await parent.trashEntry(entryID, inListedChild: folder, from: url)
+                } else {
+                    try await folder.trashEntry(entryID, from: url)
+                }
+            }
+    ) async {
+        guard activeFolderReadID == nil, let language = folderCatalogLanguage(for: id),
+              case let .sidebarTrash(folder, parent, entry, _)? = pendingFolderCatalog?.presentation else { return }
+        activeFolderReadID = id
+        defer {
+            activeFolderReadID = nil
+            cancelFolderCatalog(id)
+        }
+        guard let owner = window else { return }
+        let retainedAccess = sidebarFolderTrail.count <= 2 ? sidebarRootAccess : nil
+        func stillOwnsResult() -> Bool {
+            window === owner && (retainedAccess == nil || sidebarRootAccess === retainedAccess) &&
+                folderCatalogPresentation(for: id) != nil
+        }
+        func canProceed() -> Bool {
+            guard !Task.isCancelled, stillOwnsResult(), canReceiveSidebarTrashSelection(id),
+                  owner.attachedSheet == nil else { return false }
+            guard !mutationTouchesOpenFile(entry) else {
+                showSidebarTrashOpenFileNotice(language)
+                return false
+            }
+            return true
+        }
+        guard canProceed(), await confirm(), canProceed() else { return }
+        let access: SelectedOpenAccess
+        if let retainedAccess {
+            access = retainedAccess
+        } else {
+            guard parent != nil, let picked = try? await chooseParent() else { return }
+            access = picked
+        }
+        defer { withExtendedLifetime(access) {} }
+        guard canProceed() else { return }
+        let outcome: SelectedFolderCatalog.TrashOutcome
+        do {
+            outcome = try await trash(folder.catalog, parent?.catalog, entry.id, access.url)
+        } catch is CancellationError {
+            return // The core only throws cancellation before committing the move.
+        } catch {
+            guard stillOwnsResult() else { return }
+            switch error {
+            case SelectedFolderCatalog.ScanError.selectionChanged, SelectedFolderCatalog.ScanError.entryNotListed:
+                sidebarMutationNeedsRefresh.insert(folder.id)
+                fileNotice = language.title("一覧の内容が変わりました。更新してからお試しください。",
+                                            "The list changed. Refresh it before trying again.",
+                                            "いちらんのないようがかわりました。こうしんしてからおためしください。")
+            default:
+                fileNotice = language.title("ゴミ箱に移せませんでした。フォルダへの書き込み権限を確認してください。",
+                                            "Could not move the file to the Trash. Check permission to write to the folder.",
+                                            "ごみばこにうつせませんでした。ふぉるだにかきこむけんげんをかくにんしてください。")
+            }
+            return
+        }
+        guard stillOwnsResult() else { return }
+        sidebarMutationNeedsRefresh.insert(folder.id)
+        guard outcome == .trashed else {
+            fileNotice = language.title(
+                "ゴミ箱への移動結果を確認できませんでした。再試行せず、一覧を更新してゴミ箱を確認してください。",
+                "Could not verify the move to the Trash. Refresh the list and check the Trash before trying again.",
+                "ごみばこにうつしたけっかをたしかめられませんでした。やりなおすまえに、いちらんをこうしんしてごみばこをかくにんしてください。"
+            )
+            return
+        }
+        let refreshed: SelectedFolderCatalog? = if let parent {
+            try? await parent.catalog.refreshSubfolder(folder.catalog, from: access.url)
+        } else {
+            try? await folder.catalog.refresh(from: access.url)
+        }
+        guard stillOwnsResult() else { return }
+        var didRefresh = false
+        if let refreshed, !Task.isCancelled, folderInputIsCommitted {
+            let report = FolderCatalogReport(id: id, catalog: refreshed, language: folder.language)
+            if let parent {
+                didRefresh = replaceSidebarChildReport(report, replacing: folder, in: parent)
+            } else {
+                sidebarFolderTrail = [report]
+                didRefresh = true
+            }
+        }
+        fileNotice = didRefresh
+            ? language.title("「\(entry.name)」をゴミ箱に移しました。", "Moved “\(entry.name)” to the Trash.",
+                             "「\(entry.name)」をごみばこにうつしました。")
+            : language.title("ゴミ箱に移しましたが、一覧を更新できませんでした。",
+                             "Moved the file to the Trash, but could not refresh the list.",
+                             "ごみばこにうつしましたが、いちらんをこうしんできませんでした。")
     }
 
     func canReceiveSidebarRenameSelection(_ id: UUID) -> Bool {
@@ -1473,7 +1610,7 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, stillOwnsResult(), canReceiveSidebarRenameSelection(id), owner.attachedSheet == nil else { return }
         // Recheck after selection, on the turn that hands the verified row to the worker.
-        guard !renameTouchesOpenFile(entry, to: name) else {
+        guard !mutationTouchesOpenFile(entry, destination: name) else {
             showSidebarRenameOpenFileNotice(language)
             return
         }
@@ -1491,7 +1628,7 @@ final class WorkspaceSession {
                                         "The destination matches an existing name. Choose a distinct name, not just a different capitalization.",
                                         "かえたいなまえは、すでにあるなまえとくべつできません。おおもじ・こもじだけではなく、べつのなまえをいれてください。")
             case SelectedFolderCatalog.ScanError.selectionChanged, SelectedFolderCatalog.ScanError.entryNotListed:
-                sidebarRenameNeedsRefresh.insert(folder.id)
+                sidebarMutationNeedsRefresh.insert(folder.id)
                 reason = language.title("一覧の内容が変わりました。更新してからお試しください。",
                                         "The list changed. Refresh it before trying again.",
                                         "いちらんのないようがかわりました。こうしんしてからおためしください。")
@@ -1506,7 +1643,7 @@ final class WorkspaceSession {
         }
         guard stillOwnsResult() else { return }
         // A verified change or an uncertain outcome retires this report for mutations.
-        sidebarRenameNeedsRefresh.insert(folder.id)
+        sidebarMutationNeedsRefresh.insert(folder.id)
         guard outcome == .renamed else {
             fileNotice = language.title("名前の変更結果を確認できませんでした。再試行せず、一覧を更新して確認してください。",
                                         "Could not verify the rename. Refresh the list to check the result before trying again.",
@@ -1751,7 +1888,7 @@ final class WorkspaceSession {
     ) async {
         guard let request = pendingFolderCatalog, request.id == id, activeFolderReadID == nil else { return }
         switch request.presentation {
-        case .sidebarCreate, .sidebarRename: return
+        case .sidebarCreate, .sidebarRename, .sidebarTrash: return
         default: break
         }
         activeFolderReadID = id
@@ -1788,7 +1925,7 @@ final class WorkspaceSession {
                 sidebarFolderTrail = [report]
             case .sidebarRootRefresh: sidebarFolderTrail = [report]
             case .sidebarChild: sidebarFolderTrail.append(report)
-            case .sidebarCreate, .sidebarRename: return // Writes have their own handlers.
+            case .sidebarCreate, .sidebarRename, .sidebarTrash: return // Writes have their own handlers.
             case let .sidebarChildRefresh(parent, child):
                 guard replaceSidebarChildReport(report, replacing: child, in: parent) else {
                     throw SelectedFolderCatalog.ScanError.selectionChanged
@@ -1827,7 +1964,7 @@ final class WorkspaceSession {
               let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: updated.catalog) else { return false }
         let parentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent, language: parent.language)
         // Updating one child row does not refresh the parent's manuscript entries.
-        if sidebarRenameNeedsRefresh.contains(parent.id) { sidebarRenameNeedsRefresh.insert(parentReport.id) }
+        if sidebarMutationNeedsRefresh.contains(parent.id) { sidebarMutationNeedsRefresh.insert(parentReport.id) }
         sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [parentReport, updated])
         return true
     }

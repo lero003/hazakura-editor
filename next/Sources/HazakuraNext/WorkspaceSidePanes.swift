@@ -223,6 +223,16 @@ struct WorkspaceOpenDocumentsPane: View {
                         if let presentationID = session.workspaceDocumentsPresentationID {
                             ForEach(report.catalog.entries) { entry in
                                 let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
+                                    .contextMenu {
+                                        if session.canOfferSidebarTrash(reportID: report.id, presentationID: presentationID, entry: entry) {
+                                            Button(language.title("ゴミ箱に移動…", "Move to Trash…", "ごみばこにいどう…"), role: .destructive) {
+                                                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                                                      window.attachedSheet == nil else { return }
+                                                session.requestSidebarTrash(reportID: report.id, presentationID: presentationID,
+                                                                            entryID: entry.id)
+                                            }
+                                        }
+                                    }
                                 if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
                                     SidebarRenameRow(session: session, entry: entry, reportID: report.id,
                                                      presentationID: presentationID, language: language, row: row)

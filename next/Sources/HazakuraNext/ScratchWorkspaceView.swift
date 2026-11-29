@@ -11,6 +11,19 @@ struct ScratchWorkspaceView: View {
     @State private var savePanel: NSSavePanel?
     @State private var rescueClosePrompt: RescueClosePrompt?
     @State private var rescueCloseAlert: NSAlert?
+    @State private var sidebarTrashPrompt: SidebarTrashPrompt?
+
+    @MainActor
+    private final class SidebarTrashPrompt {
+        let id: UUID
+        let window: NSWindow
+        var sheet: NSWindow?
+
+        init(id: UUID, window: NSWindow) {
+            self.id = id
+            self.window = window
+        }
+    }
 
     private struct OpenPanelPresentation {
         let panel: NSOpenPanel
@@ -45,6 +58,7 @@ struct ScratchWorkspaceView: View {
     private var workspaceContent: some View {
         let openID = session.openRequest
         let folderID = session.folderCatalogRequest
+        let canReceiveSidebarTrash = folderID.map { session.canReceiveSidebarTrashSelection($0) } ?? false
         let folderOpening = session.folderEntryOpening
         let folderOpeningID = folderOpening?.hasStarted == true ? folderOpening?.id : nil
         let saveID = session.saveCopyRequest?.id
@@ -67,7 +81,8 @@ struct ScratchWorkspaceView: View {
                                   window.attachedSheet == nil else { return }
                             session.cancelOpenRead(readID)
                         }
-                    } else if let folderID, !session.isCreatingSidebarMarkdown, !session.hasSidebarRenameRequest {
+                    } else if let folderID, !session.isCreatingSidebarMarkdown,
+                              !session.hasSidebarRenameRequest, !session.hasSidebarTrashRequest {
                         let language = session.folderCatalogLanguage(for: folderID) ?? .japanese
                         Button(language.title("中止", "Cancel", "ちゅうし")) {
                             guard session.folderCatalogRequest == folderID else { return }
@@ -180,6 +195,7 @@ struct ScratchWorkspaceView: View {
                        let presentation = activeOpenPanel, presentation.folderEntryID == id {
                         presentation.panel.cancel(nil)
                     }
+                    dismissStaleSidebarTrashPrompt()
                 }
                 .onChange(of: layout.previewWidth != nil, initial: true) {
                     if let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
@@ -195,7 +211,9 @@ struct ScratchWorkspaceView: View {
         }
         .task(id: folderID) {
             if let folderID {
-                if session.hasSidebarRenameRequest {
+                if session.hasSidebarTrashRequest {
+                    await presentSidebarTrash(folderID)
+                } else if session.hasSidebarRenameRequest {
                     await session.renameSidebarEntry(folderID, chooseParent: { try await chooseParentForSidebarRename(folderID) })
                 } else if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
                     await pickFolderForMarkdownCreation(folderID, folder: folder.catalog, parent: parent?.catalog, name: name)
@@ -246,7 +264,20 @@ struct ScratchWorkspaceView: View {
                 }
             }
         }
+        .onChange(of: canReceiveSidebarTrash) {
+            dismissStaleSidebarTrashPrompt()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+            guard let prompt = sidebarTrashPrompt, let keyWindow = notification.object as? NSWindow,
+                  keyWindow !== prompt.window else { return }
+            if let sheet = prompt.sheet, keyWindow === sheet || keyWindow.sheetParent === sheet { return }
+            dismissSidebarTrashPrompt(prompt)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if let prompt = sidebarTrashPrompt { dismissSidebarTrashPrompt(prompt) }
+        }
         .onDisappear {
+            if let prompt = sidebarTrashPrompt { dismissSidebarTrashPrompt(prompt) }
             let open = openPanel
             let save = savePanel
             if let id = session.openRequest { session.cancelOpen(id) }
@@ -415,6 +446,9 @@ struct ScratchWorkspaceView: View {
         }
         if session.hasSidebarRenameRequest, let language = folderLanguage {
             return language.title("名前を変更しています…", "Renaming file…", "なまえをかえています…")
+        }
+        if session.hasSidebarTrashRequest, let language = folderLanguage {
+            return language.title("ゴミ箱への移動手続き中…", "Move to Trash in Progress…", "ごみばこへうつすてつづきちゅう…")
         }
         if folderID != nil {
             return (folderLanguage ?? .japanese).title(
@@ -748,7 +782,7 @@ struct ScratchWorkspaceView: View {
                 "おなじ「\(name)」をえらぶと、ふぉるだのすぐしたのいちらんをこうしんします。げんこうのほんぶんはひらきません。"
             )
             panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
-        case .sidebarCreate, .sidebarRename:
+        case .sidebarCreate, .sidebarRename, .sidebarTrash:
             return nil
         case .sheet:
             panel = Self.makeInitialFolderPanel(language: language, sidebar: false)
@@ -763,7 +797,7 @@ struct ScratchWorkspaceView: View {
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
-            case .sidebar, .sidebarCreate, .sidebarRename: throw CancellationError()
+            case .sidebar, .sidebarCreate, .sidebarRename, .sidebarTrash: throw CancellationError()
             }
         }
     }
@@ -787,6 +821,114 @@ struct ScratchWorkspaceView: View {
         return try await chooseOpenAccess(panel, isCurrent: {
             session.canReceiveSidebarRenameSelection(id) && session.window?.isVisible == true
         })
+    }
+
+    private func presentSidebarTrash(_ id: UUID) async {
+        guard session.folderCatalogRequest == id, sidebarTrashPrompt == nil,
+              let window = session.window, let language = session.folderCatalogLanguage(for: id),
+              case let .sidebarTrash(folder, parent, entry, _)? = session.folderCatalogPresentation(for: id) else {
+            session.cancelFolderCatalog(id)
+            return
+        }
+        let prompt = SidebarTrashPrompt(id: id, window: window)
+        sidebarTrashPrompt = prompt
+        defer { dismissSidebarTrashPrompt(prompt) }
+        await session.trashSidebarEntry(id, confirm: {
+            await confirmSidebarTrash(prompt, entry: entry.name,
+                                      folder: language.folderLabel(for: folder.catalog.folderName), language: language)
+        }, chooseParent: {
+            guard let parent else { return nil }
+            return try await chooseParentForSidebarTrash(prompt, entry: entry.name,
+                                                         folder: language.folderLabel(for: folder.catalog.folderName),
+                                                         parent: language.folderLabel(for: parent.catalog.folderName),
+                                                         language: language)
+        })
+    }
+
+    private func sidebarTrashPromptIsCurrent(_ prompt: SidebarTrashPrompt) -> Bool {
+        guard !Task.isCancelled, sidebarTrashPrompt === prompt, session.window === prompt.window,
+              prompt.window.isVisible, session.canReceiveSidebarTrashSelection(prompt.id),
+              let width = prompt.window.contentView?.bounds.width else { return false }
+        return session.workspacePaneLayout(width: width).sidebarWidth != nil
+    }
+
+    private func dismissStaleSidebarTrashPrompt() {
+        if let prompt = sidebarTrashPrompt, !sidebarTrashPromptIsCurrent(prompt) {
+            dismissSidebarTrashPrompt(prompt)
+        }
+    }
+
+    private func dismissSidebarTrashPrompt(_ prompt: SidebarTrashPrompt) {
+        guard sidebarTrashPrompt === prompt else { return }
+        sidebarTrashPrompt = nil
+        guard let sheet = prompt.sheet, sheet.sheetParent === prompt.window,
+              prompt.window.attachedSheet === sheet else { return }
+        if let panel = sheet as? NSOpenPanel {
+            if openPanel === panel { activeOpenPanel = nil }
+            panel.cancel(nil)
+        } else {
+            prompt.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        }
+    }
+
+    private func confirmSidebarTrash(_ prompt: SidebarTrashPrompt, entry: String, folder: String,
+                                     language: WorkspaceMenuLanguage) async -> Bool {
+        let window = prompt.window
+        guard sidebarTrashPromptIsCurrent(prompt), window.isKeyWindow, window.attachedSheet == nil else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = language.title("「\(entry)」をゴミ箱に移動しますか？", "Move “\(entry)” to the Trash?",
+                                           "「\(entry)」をごみばこにうつしますか？")
+        alert.informativeText = language.title(
+            "「\(folder)」にあるこのファイルだけをゴミ箱に移動します。完全には削除しません。",
+            "Only this file in “\(folder)” will be moved to the Trash. It will not be permanently deleted.",
+            "「\(folder)」にあるこのふぁいるだけをごみばこにうつします。かんぜんにはけしません。"
+        )
+        let cancel = alert.addButton(withTitle: language.title("キャンセル", "Cancel", "とりけす"))
+        let move = alert.addButton(withTitle: language.title("ゴミ箱に移動", "Move to Trash", "ごみばこにうつす"))
+        move.hasDestructiveAction = true
+        let sheet = alert.window
+        // Cancel is the default and handles Escape, in every menu language.
+        sheet.defaultButtonCell = cancel.cell as? NSButtonCell
+        cancel.keyEquivalent = "\u{1B}"
+        move.keyEquivalent = ""
+        prompt.sheet = sheet
+        defer { prompt.sheet = nil }
+        let answer = await alert.beginSheetModal(for: window)
+        guard answer == .alertSecondButtonReturn else { return false }
+        return await sidebarTrashSheetDidDetach(sheet, from: prompt)
+    }
+
+    private func chooseParentForSidebarTrash(_ prompt: SidebarTrashPrompt, entry: String, folder: String,
+                                             parent: String, language: WorkspaceMenuLanguage) async throws -> SelectedOpenAccess? {
+        guard sidebarTrashPromptIsCurrent(prompt) else { return nil }
+        let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
+        panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
+        panel.message = language.title(
+            "親の「\(parent)」を選び直すと、子フォルダ「\(folder)」にある「\(entry)」をゴミ箱に移動します。",
+            "Select the parent folder “\(parent)” again to move “\(entry)” in its subfolder “\(folder)” to the Trash.",
+            "おやの「\(parent)」をえらびなおすと、こふぉるだ「\(folder)」の「\(entry)」をごみばこにうつします。"
+        )
+        panel.prompt = language.title("親フォルダを選択", "Select Parent Folder", "おやのふぉるだをえらぶ")
+        prompt.sheet = panel
+        defer { prompt.sheet = nil }
+        let access: SelectedOpenAccess?
+        do {
+            // An open panel can still be onscreen when its selection callback returns.
+            defer { if panel.sheetParent === prompt.window { panel.orderOut(nil) } }
+            access = try await chooseOpenAccess(panel, isCurrent: { sidebarTrashPromptIsCurrent(prompt) })
+        }
+        guard let access, await sidebarTrashSheetDidDetach(panel, from: prompt) else { return nil }
+        return access
+    }
+
+    private func sidebarTrashSheetDidDetach(_ sheet: NSWindow, from prompt: SidebarTrashPrompt) async -> Bool {
+        // Let AppKit finish removing its sheet before another sheet or the write can begin.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        return sidebarTrashPromptIsCurrent(prompt) && prompt.window.isKeyWindow &&
+            prompt.window.attachedSheet == nil && sheet.sheetParent == nil
     }
 
     private func pickFolderForMarkdownCreation(

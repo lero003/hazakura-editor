@@ -81,7 +81,7 @@ struct WorkspaceFolderCatalogTests {
             session.applyCommittedSource("未保存の原稿\r\n", to: draftID)
             let drafts = session.tabs.recoveryDrafts
             try #require(drafts.count == 1)
-            let report = try await selectRootForRename(root, in: session)
+            let report = try await selectSidebarRoot(root, in: session)
             let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
             let previousPresentation = try #require(session.workspaceDocumentsPresentationID)
             session.workspaceDocumentsLayoutChanged(width: 639)
@@ -131,7 +131,7 @@ struct WorkspaceFolderCatalogTests {
             let draftID = try #require(session.tabs.selectedID)
             session.applyCommittedSource("未保存の本文", to: draftID)
             let recovery = session.tabs.recoveryDrafts
-            let rootReport = try await selectRootForRename(root, in: session)
+            let rootReport = try await selectSidebarRoot(root, in: session)
             if selection == .retainedRoot {
                 // A child refresh replaces the parent's report ID, not its manuscript listing.
                 let rootEntry = try #require(rootReport.catalog.entries.first { $0.name == "原稿.md" })
@@ -247,7 +247,7 @@ struct WorkspaceFolderCatalogTests {
                 try Data("different file\r\n".utf8).write(to: source)
             }
             let originalBytes = try Data(contentsOf: source)
-            let report = try await selectRootForRename(root, in: session)
+            let report = try await selectSidebarRoot(root, in: session)
             let presentation = try #require(session.workspaceDocumentsPresentationID)
             let entry = try #require(report.catalog.entries.first { $0.name == source.lastPathComponent })
             let identityMatches = match == .readOnlyIdentity || match == .editableIdentity
@@ -275,7 +275,7 @@ struct WorkspaceFolderCatalogTests {
             let window = makeWindow()
             defer { withExtendedLifetime(window) {} }
             session.window = window
-            let report = try await selectRootForRename(root, in: session)
+            let report = try await selectSidebarRoot(root, in: session)
             let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
             let presentation = try #require(session.workspaceDocumentsPresentationID)
             let name = "改名後.md"
@@ -322,7 +322,7 @@ struct WorkspaceFolderCatalogTests {
             let window = makeWindow()
             defer { withExtendedLifetime(window) {} }
             session.window = window
-            let report = try await selectRootForRename(root, in: session)
+            let report = try await selectSidebarRoot(root, in: session)
             let presentation = try #require(session.workspaceDocumentsPresentationID)
             let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
             try #require(session.requestSidebarRename(reportID: report.id, presentationID: presentation,
@@ -346,7 +346,316 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
-    private func selectRootForRename(_ root: URL, in session: WorkspaceSession) async throws -> WorkspaceSession.FolderCatalogReport {
+    @Test func sidebarTrashConsentCanOnlyBeUsedOnceForItsRequest() async throws {
+        try await withFixture { root, _ in
+            let source = root.appending(path: "原稿.md")
+            let parked = root.appending(path: ".synthetic-trash.md")
+            let bytes = try Data(contentsOf: source)
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の原稿\r\n", to: draftID)
+            let drafts = session.tabs.recoveryDrafts
+            try #require(drafts.count == 1)
+            let report = try await selectSidebarRoot(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.canOfferSidebarTrash(reportID: report.id, presentationID: presentation, entry: entry))
+
+            try #require(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let cancelled = try #require(session.folderCatalogRequest)
+            var cancellationPrompts = 0
+            await session.trashSidebarEntry(cancelled, confirm: {
+                cancellationPrompts += 1
+                return false
+            }, using: unexpectedSidebarTrash)
+            #expect(cancellationPrompts == 1)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(try Data(contentsOf: source) == bytes)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+
+            try #require(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let accepted = try #require(session.folderCatalogRequest)
+            try #require(cancelled != accepted)
+            await session.trashSidebarEntry(cancelled, confirm: unexpectedSidebarTrashConfirmation, using: unexpectedSidebarTrash)
+            #expect(session.folderCatalogRequest == accepted)
+
+            var confirmations = 0
+            var moves = 0
+            await session.trashSidebarEntry(accepted, confirm: {
+                confirmations += 1
+                #expect(session.folderCatalogRequest == accepted && session.isBusy)
+                #expect((try? Data(contentsOf: source)) == bytes)
+                #expect(session.requestSidebarRefresh(reportID: report.id) == false)
+                #expect(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id) == false)
+                await session.trashSidebarEntry(accepted, confirm: unexpectedSidebarTrashConfirmation, using: unexpectedSidebarTrash)
+                return true
+            }, chooseParent: {
+                Issue.record("A root entry must not require a second folder selection.")
+                return nil
+            }, using: { catalog, parent, id, url in
+                moves += 1
+                #expect(confirmations == 1)
+                #expect(catalog.names == report.catalog.names)
+                #expect(parent == nil && id == entry.id && url.path == root.path)
+                try FileManager.default.moveItem(at: source, to: parked)
+                return .trashed
+            })
+            await session.trashSidebarEntry(accepted, confirm: unexpectedSidebarTrashConfirmation, using: unexpectedSidebarTrash)
+
+            #expect(confirmations == 1 && moves == 1)
+            #expect(FileManager.default.fileExists(atPath: source.path) == false)
+            #expect(try Data(contentsOf: parked) == bytes)
+            let updated = try #require(session.sidebarFolderCatalog)
+            #expect(updated.id != report.id && updated.catalog.names == ["補足.txt"])
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.tabs.tabs.map(\.id) == [draftID] && session.tabs.selectedID == draftID)
+            #expect(session.tabs.recoveryDrafts == drafts)
+        }
+    }
+
+    enum TrashConfirmationChange: CaseIterable, Sendable {
+        case composing, paneReopened, windowChangedAndReturned
+    }
+
+    @Test(arguments: TrashConfirmationChange.allCases)
+    func sidebarTrashRejectsConsentAfterItsContextChanges(_ change: TrashConfirmationChange) async throws {
+        try await withFixture { root, _ in
+            let session = WorkspaceSession(source: "初稿")
+            let (window, view) = try attachNativeEditor(to: session)
+            defer { window.close() }
+            let otherWindow = makeWindow()
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の本文", to: draftID)
+            let drafts = session.tabs.recoveryDrafts
+            let report = try await selectSidebarRoot(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let request = try #require(session.folderCatalogRequest)
+            var confirmations = 0
+
+            await session.trashSidebarEntry(request, confirm: {
+                confirmations += 1
+                switch change {
+                case .composing:
+                    markText(in: view)
+                    #expect(view.hasMarkedText() && session.tabs.isComposing == false)
+                case .paneReopened:
+                    session.workspaceDocumentsLayoutChanged(width: 639)
+                    session.workspaceDocumentsLayoutChanged(width: 900)
+                    #expect(session.workspaceDocumentsPresentationID != presentation)
+                case .windowChangedAndReturned:
+                    session.window = otherWindow
+                    session.window = window
+                }
+                return true
+            }, using: unexpectedSidebarTrash)
+
+            #expect(confirmations == 1)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.tabs.selectedID == draftID && session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: root.appending(path: entry.name)) == Data("# 原稿\r\n".utf8))
+            if change == .composing {
+                #expect(view.hasMarkedText())
+                view.unmarkText()
+            }
+            if change == .paneReopened {
+                #expect(session.sidebarFolderCatalog?.id == report.id)
+                #expect(session.canOfferSidebarTrash(reportID: report.id, presentationID: presentation, entry: entry) == false)
+                #expect(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id) == false)
+                let reopenedPresentation = try #require(session.workspaceDocumentsPresentationID)
+                #expect(session.canOfferSidebarTrash(reportID: report.id, presentationID: reopenedPresentation, entry: entry))
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sidebarTrashProtectsAnOriginalOrCopySourceOpenedDuringConfirmation(copySource: Bool) async throws {
+        try await withFixture { root, _ in
+            let source = root.appending(path: "原稿.md")
+            let snapshot = try await SelectedTextFile.read(from: source)
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let report = try await selectSidebarRoot(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let request = try #require(session.folderCatalogRequest)
+            let edited = "未保存の編集\r\n"
+            var protectedDrafts: [RecoveryDraft] = []
+            var protectedID: UUID?
+
+            await session.trashSidebarEntry(request, confirm: {
+                // Seed the model directly to make a matching tab appear while the UI is busy.
+                if copySource {
+                    guard let readOnlyID = session.tabs.openReadOnly(snapshot),
+                          let copyID = session.tabs.makeEditableCopyOfSelection(), session.tabs.select(readOnlyID),
+                          session.tabs.requestCloseSelected() == .closed, session.tabs.select(copyID) else {
+                        Issue.record("Could not stage a copy without its read-only source tab.")
+                        return false
+                    }
+                    protectedID = copyID
+                } else {
+                    protectedID = session.tabs.openEditable(snapshot)
+                }
+                guard let protectedID else {
+                    Issue.record("Could not stage the open original.")
+                    return false
+                }
+                session.applyCommittedSource(edited, to: protectedID)
+                protectedDrafts = session.tabs.recoveryDrafts
+                return true
+            }, using: unexpectedSidebarTrash)
+
+            let opened = try #require(protectedID)
+            try #require(protectedDrafts.count == 1)
+            #expect(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id) == false)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(session.tabs.tabs.map(\.id) == [draftID, opened] && session.tabs.selectedID == opened)
+            #expect(session.tabs.selectedTab?.document.source == edited && session.tabs.recoveryDrafts == protectedDrafts)
+            #expect(try Data(contentsOf: source) == snapshot.originalBytes)
+        }
+    }
+
+    @Test func sidebarTrashRequiresAnExplicitRefreshAfterAnUnconfirmedMove() async throws {
+        try await withFixture { root, _ in
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let report = try await selectSidebarRoot(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let otherEntry = try #require(report.catalog.entries.first { $0.name == "補足.txt" })
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let request = try #require(session.folderCatalogRequest)
+            let source = root.appending(path: entry.name)
+            let parked = root.appending(path: ".synthetic-trash.md")
+            var moves = 0
+            await session.trashSidebarEntry(request, confirm: { true }, using: { _, _, _, _ in
+                moves += 1
+                try FileManager.default.moveItem(at: source, to: parked)
+                return .unconfirmed
+            })
+
+            #expect(moves == 1)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(session.fileNotice != nil)
+            #expect(FileManager.default.fileExists(atPath: source.path) == false)
+            #expect(try Data(contentsOf: parked) == Data("# 原稿\r\n".utf8))
+            for row in [entry, otherEntry] {
+                #expect(session.canOfferSidebarTrash(reportID: report.id, presentationID: presentation, entry: row) == false)
+                #expect(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: row.id) == false)
+            }
+
+            try #require(session.requestSidebarRefresh(reportID: report.id))
+            let refresh = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(refresh) {
+                Issue.record("An explicit refresh must reuse the retained root.")
+                return nil
+            }
+            let updated = try #require(session.sidebarFolderCatalog)
+            let remaining = try #require(updated.catalog.entries.first)
+            #expect(updated.id == refresh && updated.catalog.names == [otherEntry.name])
+            #expect(session.requestSidebarTrash(reportID: report.id, presentationID: presentation, entryID: remaining.id) == false)
+            #expect(session.canOfferSidebarTrash(reportID: updated.id, presentationID: presentation, entry: remaining))
+            #expect(session.requestSidebarTrash(reportID: updated.id, presentationID: presentation, entryID: remaining.id))
+        }
+    }
+
+    enum TrashParentSelection: CaseIterable, Sendable {
+        case retainedRoot, deeperParent, cancelledParent
+    }
+
+    @Test(arguments: TrashParentSelection.allCases)
+    func sidebarTrashUsesOnlyTheSelectedImmediateParent(_ selection: TrashParentSelection) async throws {
+        try await withFixture { root, _ in
+            let parent = selection == .retainedRoot ? root : root.appending(path: "部", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let source = child.appending(path: "章の原稿.md")
+            let parked = child.appending(path: ".synthetic-trash.md")
+            let bytes = Data("# 章\r\n".utf8)
+            try bytes.write(to: source)
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let rootReport = try await selectSidebarRoot(root, in: session)
+            if selection != .retainedRoot {
+                let deeper = try #require(rootReport.catalog.subfolders.first { $0.name == "部" })
+                try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: deeper.id))
+                let id = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(id) { try await rootReport.catalog.readSubfolder(deeper.id, from: root) }
+            }
+            let parentReport = try #require(session.sidebarFolderCatalog)
+            let childRow = try #require(parentReport.catalog.subfolders.first { $0.name == "章" })
+            try #require(session.requestSidebarSubfolder(reportID: parentReport.id, childID: childRow.id))
+            let childID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(childID) { try await parentReport.catalog.readSubfolder(childRow.id, from: parent) }
+            let childReport = try #require(session.sidebarFolderCatalog)
+            let entry = try #require(childReport.catalog.entries.first)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.requestSidebarTrash(reportID: childReport.id, presentationID: presentation, entryID: entry.id))
+            let request = try #require(session.folderCatalogRequest)
+            var parentSelections = 0
+            var moves = 0
+            await session.trashSidebarEntry(request, confirm: { true }, chooseParent: {
+                parentSelections += 1
+                return selection == .deeperParent ? SelectedOpenAccess(droppedURL: parent) : nil
+            }, using: { catalog, listedParent, id, url in
+                moves += 1
+                #expect(url.path == parent.path)
+                #expect(id == entry.id && catalog.names == [source.lastPathComponent])
+                #expect(listedParent?.subfolders.map(\.id).contains(childRow.id) == true)
+                try FileManager.default.moveItem(at: source, to: parked)
+                return .trashed
+            })
+
+            #expect(parentSelections == (selection == .retainedRoot ? 0 : 1))
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            if selection == .cancelledParent {
+                #expect(moves == 0)
+                #expect(try Data(contentsOf: source) == bytes)
+                #expect(session.sidebarFolderCatalog?.id == childReport.id)
+            } else {
+                #expect(moves == 1)
+                #expect(FileManager.default.fileExists(atPath: source.path) == false)
+                #expect(try Data(contentsOf: parked) == bytes)
+                let updatedChild = try #require(session.sidebarFolderCatalog)
+                #expect(updatedChild.id != childReport.id && updatedChild.catalog.names.isEmpty)
+                session.returnToSidebarParent(from: updatedChild.id)
+                let updatedParent = try #require(session.sidebarFolderCatalog)
+                #expect(updatedParent.id != parentReport.id && updatedParent.catalog.names == parentReport.catalog.names)
+                try #require(session.requestSidebarSubfolder(reportID: updatedParent.id, childID: childRow.id))
+                let reopened = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(reopened) { try await updatedParent.catalog.readSubfolder(childRow.id, from: parent) }
+                #expect(session.sidebarFolderCatalog?.id == reopened && session.sidebarFolderCatalog?.catalog.names.isEmpty == true)
+            }
+        }
+    }
+
+    private func unexpectedSidebarTrashConfirmation() async -> Bool {
+        Issue.record("A stale or active request must not start another confirmation.")
+        return false
+    }
+
+    private func unexpectedSidebarTrash(
+        _ folder: SelectedFolderCatalog, _ parent: SelectedFolderCatalog?, _ entryID: Data, _ url: URL
+    ) async throws -> SelectedFolderCatalog.TrashOutcome {
+        Issue.record("A declined, stale, or protected request must not reach the Trash operation.")
+        return .unconfirmed
+    }
+
+    private func selectSidebarRoot(_ root: URL, in session: WorkspaceSession) async throws -> WorkspaceSession.FolderCatalogReport {
         session.workspaceDocumentsLayoutChanged(width: 900)
         session.requestFolderCatalog(in: .sidebar)
         let id = try #require(session.folderCatalogRequest)
