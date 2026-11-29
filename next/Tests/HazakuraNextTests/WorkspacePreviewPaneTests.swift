@@ -159,25 +159,61 @@ struct WorkspacePreviewPaneTests {
         #expect(session.markdownPreview == nil)
     }
 
+    @Test(arguments: [false, true])
+    func manualRefreshDoesNotCaptureWhenItsPaneWasClosed(_ focused: Bool) throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let offered = try #require(session.markdownPreviewRevision)
+        var preview = WorkspaceMarkdownPaneState()
+        if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
+        try #require(session.workspacePaneLayout(width: 900).previewWidth == nil)
+        preview.refresh(for: offered, in: session)
+        #expect(preview.snapshot == nil)
+        #expect(session.markdownPreview == nil && !session.isBusy)
+    }
+
+    @Test(arguments: [false, true])
+    func manualRefreshDoesNotRetargetAnOldAction(_ edit: Bool) throws {
+        let session = WorkspaceSession(source: "# 初版")
+        let offered = try #require(session.markdownPreviewRevision)
+        var preview = WorkspaceMarkdownPaneState()
+        if edit { session.applyCommittedSource("# 次の版", to: offered.documentID) }
+        else { session.newTab() }
+        let current = try #require(session.markdownPreviewRevision)
+        try #require(current != offered)
+        let drafts = session.tabs.recoveryDrafts
+
+        preview.refresh(for: offered, in: session)
+        #expect(preview.snapshot == nil)
+        #expect(!preview.needsRefresh)
+        #expect(session.markdownPreview == nil && !session.isBusy && session.canEditSource)
+        #expect(session.markdownPreviewRevision == current && session.tabs.recoveryDrafts == drafts)
+
+        preview.refresh(for: current, in: session)
+        let snapshot = try #require(preview.currentSnapshot(in: session))
+        #expect(snapshot.documentID == current.documentID && snapshot.revision == current.revision)
+    }
+
     @Test func paneCoalescesRepeatedRefreshAndReleasesAnOutdatedSnapshot() throws {
         let session = WorkspaceSession(source: "# 初版")
-        let id = try #require(session.tabs.selectedID)
+        let offered = try #require(session.markdownPreviewRevision)
         var preview = WorkspaceMarkdownPaneState()
         #expect(preview.outdatedSnapshotID(in: session) == nil)
 
-        preview.refresh(in: session)
+        preview.refresh(for: offered, in: session)
         let first = try #require(preview.currentSnapshot(in: session))
-        preview.refresh(in: session)
+        preview.refresh(for: offered, in: session)
         #expect(preview.snapshot?.id == first.id)
 
-        session.applyCommittedSource("# 次の版", to: id)
+        session.applyCommittedSource("# 次の版", to: offered.documentID)
         #expect(preview.currentSnapshot(in: session) == nil)
         #expect(preview.outdatedSnapshotID(in: session) == first.id)
         preview.removeOutdatedSnapshot(in: session)
         #expect(preview.snapshot == nil)
         #expect(preview.outdatedSnapshotID(in: session) == nil)
         #expect(preview.needsRefresh)
-        preview.refresh(in: session)
+        preview.refresh(for: offered, in: session)
+        #expect(preview.snapshot == nil && preview.needsRefresh)
+        preview.refresh(for: try #require(session.markdownPreviewRevision), in: session)
         #expect(preview.currentSnapshot(in: session)?.source == "# 次の版")
         #expect(preview.needsRefresh == false)
     }
@@ -297,11 +333,15 @@ struct WorkspacePreviewPaneTests {
         #expect(session.showsSidePane(.preview))
         #expect(session.resizeSidePane(.preview, to: 220, workspaceWidth: 900) == false)
         let revision = try #require(session.markdownPreviewRevision)
+        var manualPreview = WorkspaceMarkdownPaneState()
+        manualPreview.refresh(for: revision, in: session)
+        #expect(manualPreview.snapshot == nil)
         session.requestMarkdownPreview(fromPane: revision)
         #expect(editor.hasMarkedText())
         #expect(session.markdownPreview == nil)
         editor.unmarkText()
-        #expect(session.captureMarkdownPreview()?.source == "原稿")
+        manualPreview.refresh(for: revision, in: session)
+        #expect(manualPreview.currentSnapshot(in: session)?.source == "原稿")
         #expect(session.canToggleSidePane)
     }
 

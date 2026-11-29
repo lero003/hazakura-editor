@@ -169,6 +169,29 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test func manualPreviewDoesNotCaptureWhileThePaneShowsAComparison() async throws {
+        try await withOriginal { _, baseline, session, _ in
+            let offered = try #require(session.markdownPreviewRevision)
+            session.requestOriginalComparison(fromPane: offered)
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) { _ in baseline }
+            try #require(session.paneComparisonReport?.id == id)
+            try #require(!session.isBusy && session.markdownPreviewRevision == offered)
+            let drafts = session.tabs.recoveryDrafts
+            var preview = WorkspaceMarkdownPaneState()
+
+            preview.refresh(for: offered, in: session)
+            #expect(preview.snapshot == nil)
+            #expect(session.paneComparisonReport?.id == id && session.markdownPreview == nil)
+
+            session.dismissPaneComparison(id)
+            preview.refresh(for: offered, in: session)
+            let snapshot = try #require(preview.currentSnapshot(in: session))
+            #expect(snapshot.source.utf8.elementsEqual(baseline.source.utf8))
+            #expect(session.tabs.recoveryDrafts == drafts && session.canEditSource)
+        }
+    }
+
     @Test func cancelledPaneComparisonDoesNotPublishToEitherSurface() async throws {
         try await withOriginal { _, baseline, session, _ in
             session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))

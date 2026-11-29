@@ -746,9 +746,19 @@ final class WorkspaceSession {
         return MarkdownPreviewRevision(documentID: selected.id, revision: selected.document.revision)
     }
 
-    func canRenderLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> Bool {
-        canOfferTabBarActions && !hasNativeMarkedText && !isZenMode && showsSidePane(.preview) &&
+    // Shared observable conditions for controls or tasks tied to a particular right-pane revision.
+    func canOfferMarkdownPaneAction(for revision: MarkdownPreviewRevision) -> Bool {
+        canOfferTabBarActions && !isZenMode && showsSidePane(.preview) &&
             paneComparisonReport == nil && markdownPreviewRevision == revision
+    }
+
+    func canRenderLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> Bool {
+        canOfferMarkdownPaneAction(for: revision) && !hasNativeMarkedText
+    }
+
+    func captureManualMarkdownPanePreview(for revision: MarkdownPreviewRevision) -> MarkdownPreviewSnapshot? {
+        guard canOfferMarkdownPaneAction(for: revision) else { return nil }
+        return captureMarkdownPreview()
     }
 
     func captureLiveMarkdownPreview(for revision: MarkdownPreviewRevision) -> MarkdownPreviewSnapshot? {
@@ -783,8 +793,7 @@ final class WorkspaceSession {
 
     /// The pane's action is tied to the document and revision that offered it.
     func requestMarkdownPreview(fromPane revision: MarkdownPreviewRevision) {
-        guard !isZenMode, showsSidePane(.preview), paneComparisonReport == nil,
-              markdownPreviewRevision == revision else { return }
+        guard canOfferMarkdownPaneAction(for: revision) else { return }
         requestMarkdownPreview()
     }
 
@@ -940,8 +949,7 @@ final class WorkspaceSession {
     }
 
     func canOfferPaneOriginalComparison(for revision: MarkdownPreviewRevision) -> Bool {
-        canOfferOriginalComparison && !isZenMode && showsSidePane(.preview) &&
-            paneComparisonReport == nil && markdownPreviewRevision == revision
+        canOfferMarkdownPaneAction(for: revision) && tabs.selectedTab?.copyOrigin != nil
     }
 
     func requestOriginalComparison(fromPane revision: MarkdownPreviewRevision) {

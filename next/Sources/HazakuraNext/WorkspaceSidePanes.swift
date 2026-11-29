@@ -342,8 +342,9 @@ struct WorkspaceMarkdownPaneState {
         return snapshot
     }
 
-    mutating func refresh(in session: WorkspaceSession) {
-        guard currentSnapshot(in: session) == nil, let captured = session.captureMarkdownPreview() else { return }
+    mutating func refresh(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) {
+        guard currentSnapshot(in: session) == nil,
+              let captured = session.captureManualMarkdownPanePreview(for: revision) else { return }
         snapshot = captured
         needsRefresh = false
     }
@@ -383,6 +384,7 @@ struct WorkspaceMarkdownPane: View {
     private var preview: some View {
         let current = state.currentSnapshot(in: session)
         let revision = session.markdownPreviewRevision
+        let canOfferAction = revision.map { session.canOfferMarkdownPaneAction(for: $0) } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("プレビュー")
@@ -390,9 +392,11 @@ struct WorkspaceMarkdownPane: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 if !followsEdits {
-                    Button("更新") { state.refresh(in: session) }
-                        .accessibilityLabel("右のMarkdownプレビューを更新")
-                        .disabled(current != nil || !session.canOfferTabBarActions || session.tabs.selectedID == nil)
+                    Button("更新") {
+                        if let revision { state.refresh(for: revision, in: session) }
+                    }
+                    .accessibilityLabel("右のMarkdownプレビューを更新")
+                    .disabled(current != nil || !canOfferAction)
                 }
             }
             Toggle("編集に追随", isOn: Binding(get: { followsEdits }, set: { enabled in
@@ -405,7 +409,7 @@ struct WorkspaceMarkdownPane: View {
             Button("読書表示で開く…") {
                 if let revision { session.requestMarkdownPreview(fromPane: revision) }
             }
-            .disabled(revision == nil || !session.canOfferTabBarActions)
+            .disabled(!canOfferAction)
             .help("選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う")
             Button("原本の版を比較…") {
                 if let revision { session.requestOriginalComparison(fromPane: revision) }
