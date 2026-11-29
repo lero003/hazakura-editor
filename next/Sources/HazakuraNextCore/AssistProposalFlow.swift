@@ -2,7 +2,7 @@ import Foundation
 
 /// The model-side payload. The pinned document, revision and range never cross this boundary.
 package struct AssistGenerationRequest: Sendable {
-    package enum Backend: Sendable { case syntheticFixture }
+    package enum Backend: Sendable { case syntheticFixture, systemDefault }
     package enum Operation: Sendable { case rewrite }
 
     package let requestID: UUID
@@ -11,9 +11,9 @@ package struct AssistGenerationRequest: Sendable {
     package let selectedSource: String
     package let instruction: String
 
-    fileprivate init(requestID: UUID, selectedSource: String, instruction: String) {
+    fileprivate init(requestID: UUID, backend: Backend, selectedSource: String, instruction: String) {
         self.requestID = requestID
-        backend = .syntheticFixture
+        self.backend = backend
         operation = .rewrite
         self.selectedSource = selectedSource
         self.instruction = instruction
@@ -45,13 +45,16 @@ package final class AssistProposalFlow {
         package let id: UUID
         fileprivate let target: AssistProposalTarget
 
-        package func generationRequest(instruction: String = "") throws -> AssistGenerationRequest {
+        package func generationRequest(
+            backend: AssistGenerationRequest.Backend = .syntheticFixture, instruction: String = ""
+        ) throws -> AssistGenerationRequest {
             let limit = 2_048
             let bytes = instruction.utf8.prefix(limit + 1)
             guard bytes.count <= limit, !bytes.contains(where: { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }) else {
                 throw FlowError.invalidInstruction
             }
-            return AssistGenerationRequest(requestID: id, selectedSource: target.selectedSource, instruction: instruction)
+            return AssistGenerationRequest(requestID: id, backend: backend, selectedSource: target.selectedSource,
+                                           instruction: instruction)
         }
 
         /// Prepare the diff only. The caller must still publish it against live editor state.

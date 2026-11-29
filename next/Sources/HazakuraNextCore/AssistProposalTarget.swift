@@ -14,7 +14,7 @@ package struct AssistProposalTarget: Sendable {
     }
 
     private static let documentByteLimit = 2 * 1024 * 1024
-    private static let selectionAndCandidateByteLimit = 16 * 1024
+    package static let selectionAndCandidateByteLimit = 16 * 1024
 
     package let documentID: UUID
     package let revision: UInt64
