@@ -388,7 +388,7 @@ struct WorkspaceMarkdownPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("右ペイン")
+        .accessibilityLabel(Text(session.paneComparisonReport?.language.title("右ペイン", "Right Pane", "みぎのぺいん") ?? "右ペイン"))
     }
 
     private var preview: some View {
@@ -421,11 +421,13 @@ struct WorkspaceMarkdownPane: View {
             }
             .disabled(!canOfferAction)
             .help("選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う")
-            Button("原本の版を比較…") {
+            Button(session.savedMenuLanguage.compareOriginal) {
                 if let revision { session.requestOriginalComparison(fromPane: revision) }
             }
             .disabled(revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true)
-            .help("原本を選び直し、このペインに行差分を表示する")
+            .help(session.savedMenuLanguage.title("原本を選び直し、このペインに行差分を表示する",
+                                                  "Select the original again to show line differences in this pane.",
+                                                  "もとのげんこうをえらびなおし、ここにぎょうのちがいをひょうじします。"))
             Divider()
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session)
@@ -458,24 +460,30 @@ private struct WorkspaceOriginalComparisonPane: View {
     private enum Mode: Hashable { case lines, summary }
 
     var body: some View {
+        let language = report.language
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("原本との比較").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(language.originalComparisonHeading)
+                    .font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Button {
                     session.dismissPaneComparison(report.id)
                 } label: {
-                    Label("比較を閉じる", systemImage: "xmark").labelStyle(.iconOnly)
+                    Label(language.title("比較を閉じる", "Close Comparison", "くらべるがめんをとじる"), systemImage: "xmark")
+                        .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help("比較を閉じてMarkdownプレビューに戻る")
+                .help(language.title("比較を閉じてMarkdownプレビューに戻る", "Close the comparison and return to Markdown preview.",
+                                     "くらべるがめんをとじて、Markdown のぷれびゅーにもどります。"))
                 .disabled(!session.canOfferTabBarActions)
             }
-            Text("比較時点の読み取り専用表示")
+            Text(language.title("比較時点の読み取り専用表示", "Read-only comparison snapshot", "くらべたときのよみとりせんようひょうじ"))
                 .font(.caption).foregroundStyle(.secondary)
             if report.comparison.diskStatus == .differentIdentity {
                 Label {
-                    Text("選んだファイルは原本と識別情報が異なります。")
+                    Text(language.title("選んだファイルは原本と識別情報が異なります。",
+                                        "The selected file has a different identity from the original.",
+                                        "えらんだふぁいるは、もとのふぁいるとしきべつじょうほうがちがいます。"))
                 } icon: {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.orange).accessibilityHidden(true)
@@ -483,18 +491,18 @@ private struct WorkspaceOriginalComparisonPane: View {
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("比較の表示方法", selection: $mode) {
-                Text("行の差分").tag(Mode.lines)
-                Text("バイト比較").tag(Mode.summary)
+            Picker(language.title("比較の表示方法", "Comparison View", "くらべかた"), selection: $mode) {
+                Text(language.title("行の差分", "Line Diff", "ぎょうのちがい")).tag(Mode.lines)
+                Text(language.title("バイト比較", "Bytes", "ばいとのちがい")).tag(Mode.summary)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             Divider()
             switch mode {
             case .lines:
-                ComparisonLineDiffPane(comparison: report.comparison, compact: true)
+                ComparisonLineDiffPane(comparison: report.comparison, compact: true, language: language)
             case .summary:
-                ScrollView { OriginalComparisonSummary(comparison: report.comparison) }
+                ScrollView { OriginalComparisonSummary(comparison: report.comparison, language: language) }
             }
         }
     }

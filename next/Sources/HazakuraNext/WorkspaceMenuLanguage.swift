@@ -8,6 +8,8 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     var fileMenu: String { title("ファイル", "File", "ふぁいる") }
     var openFile: String { title("読み取り専用で開く…", "Open Read-Only…", "よみとりせんようでひらく…") }
     var openWithEncoding: String { title("文字コードを指定して開く", "Open with Encoding", "もじこーどをえらんでひらく") }
+    var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
+    var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 
     func title(_ japanese: String, _ english: String, _ kana: String) -> String {
         switch self {

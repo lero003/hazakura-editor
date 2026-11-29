@@ -86,6 +86,7 @@ final class WorkspaceSession {
         let revision: UInt64
         let baseline: SelectedTextFile
         let draftSource: String
+        let language: WorkspaceMenuLanguage
     }
 
     struct ComparisonReport: Identifiable {
@@ -93,6 +94,7 @@ final class WorkspaceSession {
         fileprivate let documentID: UUID
         fileprivate let revision: UInt64
         let comparison: OriginalFileComparison
+        let language: WorkspaceMenuLanguage
     }
 
     enum FolderCatalogPresentation {
@@ -653,7 +655,9 @@ final class WorkspaceSession {
         }
         let language = menuLanguage ?? (resettingPreferences ? .japanese : request.initialMenuLanguage)
         if resettingPreferences || language != request.initialMenuLanguage {
-            appearanceStore.saveMenuLanguage(language)
+            withMutation(keyPath: \.savedMenuLanguage) {
+                appearanceStore.saveMenuLanguage(language)
+            }
         }
         dismissAppearanceSettings(id)
         if language != request.initialMenuLanguage { onMenuLanguageChange() }
@@ -1039,7 +1043,19 @@ final class WorkspaceSession {
         exitNotice = nil
         comparisonRequest = ComparisonRequest(presentation: presentation, documentID: selected.id,
                                               revision: selected.document.revision, baseline: origin.baseline,
-                                              draftSource: selected.document.source)
+                                              draftSource: selected.document.source, language: savedMenuLanguage)
+    }
+
+    var savedMenuLanguage: WorkspaceMenuLanguage {
+        // UserDefaults is not observable; an approved settings write invalidates these labels.
+        access(keyPath: \.savedMenuLanguage)
+        return appearanceStore?.loadMenuLanguage() ?? .japanese
+    }
+
+    // The picker and result share the same saved language for the lifetime of this request.
+    func originalComparisonLanguage(for id: UUID) -> WorkspaceMenuLanguage? {
+        guard let request = comparisonRequest, request.id == id else { return nil }
+        return request.language
     }
 
     func cancelOriginalComparison(_ id: UUID) {
@@ -1098,10 +1114,12 @@ final class WorkspaceSession {
     /// Consumes the current comparison only when the captured disk version opens. No I/O or draft update.
     @discardableResult
     func openComparedDisk(_ id: UUID) -> UUID? {
-        guard !Task.isCancelled, canOpenComparedDisk(id), let disk = comparisonReport?.comparison.disk,
-              let opened = tabs.openComparisonSnapshot(disk) else { return nil }
+        guard !Task.isCancelled, canOpenComparedDisk(id), let report = comparisonReport,
+              let opened = tabs.openComparisonSnapshot(report.comparison.disk) else { return nil }
         comparisonReport = nil
-        fileNotice = "比較時に読み取ったディスク版を別タブに開きました。編集用コピーは変更していません。"
+        fileNotice = report.language.title("比較時に読み取ったディスク版を別タブに開きました。編集用コピーは変更していません。",
+                                           "Opened the disk snapshot in a separate tab. Your edited copy is unchanged.",
+                                           "くらべたときのふぁいるをべつのたぶでひらきました。へんしゅうようのこぴーはそのままです。")
         return opened
     }
 
@@ -1146,7 +1164,7 @@ final class WorkspaceSession {
             // Keep the read slot reserved through calculation, then revalidate before displaying it.
             guard canFinishOriginalComparison(request) else { return }
             let report = ComparisonReport(id: id, documentID: request.documentID,
-                                          revision: request.revision, comparison: comparison)
+                                          revision: request.revision, comparison: comparison, language: request.language)
             switch request.presentation {
             case .sheet: comparisonReport = report
             case .pane: paneComparisonReport = report

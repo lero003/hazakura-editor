@@ -234,7 +234,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
         addCommand(language.title("フォルダの原稿一覧…", "List Manuscripts in Folder…", "ふぉるだのげんこういちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
-        addCommand(language.title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…"), #selector(compareOriginal(_:)), "", to: file)
+        addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {

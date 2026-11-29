@@ -41,6 +41,36 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test(arguments: WorkspaceMenuLanguage.allCases, [false, true])
+    func comparisonUsesOneSavedLanguageForThePickerAndReport(_ language: WorkspaceMenuLanguage, inPane: Bool) async throws {
+        let domain = "dev.hazakura.compare-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        try await withOriginal(appearanceStore: store) { url, baseline, session, documentID in
+            let draft = "# 原稿👩‍💻\r\n"
+            session.applyCommittedSource(draft, to: documentID)
+            if inPane {
+                session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
+            } else {
+                session.requestOriginalComparison()
+            }
+            let id = try #require(session.comparisonRequestID)
+            #expect(session.originalComparisonLanguage(for: UUID()) == nil)
+            store.saveMenuLanguage(language == .japanese ? .english : .japanese)
+            await session.readOriginalComparison(id) { _ in
+                #expect(session.originalComparisonLanguage(for: id) == language)
+                return try await SelectedTextFile.read(from: url)
+            }
+            let report = try #require(inPane ? session.paneComparisonReport : session.comparisonReport)
+            #expect(report.language == language)
+            #expect(session.originalComparisonLanguage(for: id) == nil)
+            #expect(report.comparison.draftSource.utf8.elementsEqual(draft.utf8))
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+        }
+    }
+
     @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
     func comparisonReadsModifiedOriginalWithTheOpeningEncoding(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
         try await withOriginal(legacy: encoding) { url, baseline, session, documentID in
@@ -877,6 +907,7 @@ struct WorkspaceOriginalComparisonTests {
 
     private func withOriginal(
         legacy: SelectedTextFile.LegacyJapaneseEncoding? = nil,
+        appearanceStore: AppearancePreferenceStore? = nil,
         _ body: (URL, SelectedTextFile, WorkspaceSession, UUID) async throws -> Void
     ) async throws {
         let root = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
@@ -898,7 +929,7 @@ struct WorkspaceOriginalComparisonTests {
             try Data("\u{FEFF}開いた時点\r\n".utf8).write(to: url)
             baseline = try await SelectedTextFile.read(from: url)
         }
-        let session = WorkspaceSession(source: "サンプル")
+        let session = WorkspaceSession(source: "サンプル", appearanceStore: appearanceStore)
         session.requestOriginalComparison()
         #expect(session.comparisonRequestID == nil)
         session.tabs.openReadOnly(baseline)

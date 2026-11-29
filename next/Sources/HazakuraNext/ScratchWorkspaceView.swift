@@ -476,14 +476,19 @@ struct ScratchWorkspaceView: View {
         switch purpose {
         case let .compare(encoding):
             legacyEncoding = encoding
-            panel.title = "比較する原本を選ぶ"
+            guard let comparisonID, let language = session.originalComparisonLanguage(for: comparisonID) else { return nil }
+            panel.title = language.title("比較する原本を選ぶ", "Choose the Original to Compare", "くらべるもとのげんこうをえらぶ")
             if let encoding {
                 let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
-                panel.message = "比較する原本を選び直してください。開いたときと同じ\(name)で読み取ります。"
+                panel.message = language.title("比較する原本を選び直してください。開いたときと同じ\(name)で読み取ります。",
+                                               "Select the original again. It will be read using \(name), the same encoding used to open it.",
+                                               "くらべるもとのげんこうをえらびなおしてください。ひらいたときとおなじ \(name) でよみとります。")
             } else {
-                panel.message = "開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。"
+                panel.message = language.title("開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。",
+                                               "Select the file to compare with the version you opened. The file will not be modified.",
+                                               "ひらいたときのげんこうとくらべるふぁいるをえらびなおしてください。ふぁいるはよみとるだけです。")
             }
-            panel.prompt = "比較"
+            panel.prompt = language.title("比較", "Compare", "くらべる")
         case let .reopen(encoding):
             legacyEncoding = encoding
             let name = encoding.map { $0 == .shiftJIS ? "Shift-JIS" : "EUC-JP" } ?? "UTF-8／BOM付きUTF-16"
@@ -731,9 +736,11 @@ struct ScratchWorkspaceView: View {
                     Button {
                         session.requestOriginalComparison()
                     } label: {
-                        Label("原本の版を比較", systemImage: "arrow.left.arrow.right").labelStyle(.iconOnly)
+                        Label(session.savedMenuLanguage.compareOriginal, systemImage: "arrow.left.arrow.right").labelStyle(.iconOnly)
                     }
-                    .help("ファイルを選び直し、開いた時点・ディスク・編集中の原稿を比較する")
+                    .help(session.savedMenuLanguage.title("ファイルを選び直し、開いた時点・ディスク・編集中の原稿を比較する",
+                                                          "Select the file again to compare the opened, disk, and edited versions.",
+                                                          "ふぁいるをえらびなおし、ひらいたとき・いまのふぁいる・へんしゅうしたげんこうをくらべます。"))
                 }
             }
 

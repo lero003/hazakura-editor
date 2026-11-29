@@ -4,6 +4,7 @@ import SwiftUI
 struct LineDiffView: View {
     let result: LineDiff.Result
     var compact = false
+    let language: WorkspaceMenuLanguage
 
     var body: some View {
         switch result {
@@ -12,13 +13,17 @@ struct LineDiffView: View {
         case .rows(let rows) where rows.isEmpty:
             emptyState
         case .exceedsBudget:
-            notice("比較の上限を超えたため、行の差分を表示できません。")
+            notice(language.title(
+                "比較の上限を超えたため、行の差分を表示できません。",
+                "The comparison exceeds the limit for displaying line differences.",
+                "ひかくの じょうげんを こえたため、ぎょうの ちがいを ひょうじできません。"
+            ))
         case .rows(let rows):
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(rows) { row in
-                            DiffRow(row: row, compact: compact)
+                            DiffRow(row: row, compact: compact, language: language)
                         }
                     } header: {
                         if !compact { columnHeaders }
@@ -31,15 +36,19 @@ struct LineDiffView: View {
     }
 
     private var emptyState: some View {
-        notice("行の差分はありません。")
+        notice(language.title("行の差分はありません。", "No line differences.", "ぎょうの ちがいは ありません。"))
     }
 
-    private func notice(_ message: LocalizedStringKey) -> some View {
+    private func notice(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(message).fontWeight(.medium)
             if !compact {
-                Text("各版の本文を確認するには「版ごとに読む」に戻ってください。")
-                    .foregroundStyle(.secondary)
+                Text(language.title(
+                    "各版の本文を確認するには「版ごとに読む」に戻ってください。",
+                    "Return to “Read by Version” to see the text of each version.",
+                    "それぞれの ほんぶんを よむには「はんごとによむ」に もどってください。"
+                ))
+                .foregroundStyle(.secondary)
             }
         }
         .font(.callout)
@@ -48,11 +57,11 @@ struct LineDiffView: View {
 
     private var columnHeaders: some View {
         HStack(spacing: Columns.spacing) {
-            Text("差").frame(width: Columns.marker)
-            Text("比較元").frame(width: Columns.lineNumber, alignment: .trailing)
-            Text("比較先").frame(width: Columns.lineNumber, alignment: .trailing)
-            Text("本文").frame(maxWidth: .infinity, alignment: .leading)
-            Text("改行").frame(width: Columns.ending, alignment: .trailing)
+            Text(language.title("差", "±", "さ")).frame(width: Columns.marker)
+            Text(Side.before.title(in: language)).frame(width: Columns.lineNumber, alignment: .trailing)
+            Text(Side.after.title(in: language)).frame(width: Columns.lineNumber, alignment: .trailing)
+            Text(language.title("本文", "Text", "ほんぶん")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(language.title("改行", "Ending", "かいぎょう")).frame(width: Columns.ending, alignment: .trailing)
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
@@ -71,10 +80,22 @@ struct LineDiffView: View {
         static let inset: CGFloat = 10
     }
 
+    private enum Side {
+        case before, after
+
+        func title(in language: WorkspaceMenuLanguage) -> String {
+            switch self {
+            case .before: language.title("比較元", "From", "もと")
+            case .after: language.title("比較先", "To", "さき")
+            }
+        }
+    }
+
     private struct DiffRow: View {
         private static let byteLimit = 1_024
         let row: LineDiff.Row
         let compact: Bool
+        let language: WorkspaceMenuLanguage
 
         var body: some View {
             Group {
@@ -82,9 +103,9 @@ struct LineDiffView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: Columns.spacing) {
                             mark
-                            lineNumber(row.beforeLine, label: "比較元")
-                            Text("→").accessibilityHidden(true)
-                            lineNumber(row.afterLine, label: "比較先")
+                            lineNumber(row.beforeLine, side: .before)
+                            Text(verbatim: "→").accessibilityHidden(true)
+                            lineNumber(row.afterLine, side: .after)
                             Spacer(minLength: 0)
                             ending
                         }
@@ -93,8 +114,8 @@ struct LineDiffView: View {
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Columns.spacing) {
                         mark.frame(width: Columns.marker)
-                        lineNumber(row.beforeLine, label: "比較元")
-                        lineNumber(row.afterLine, label: "比較先")
+                        lineNumber(row.beforeLine, side: .before)
+                        lineNumber(row.afterLine, side: .after)
                         content
                         ending.frame(width: Columns.ending, alignment: .trailing)
                     }
@@ -113,24 +134,23 @@ struct LineDiffView: View {
         }
 
         private var ending: some View {
-            Text(endingLabel)
+            let label = endingLabel
+            return Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(Text("改行：\(Text(endingLabel))"))
+                .accessibilityLabel(Text(language.title("改行：\(label)", "Line ending: \(label)", "かいぎょう：\(label)")))
         }
 
         private var content: some View {
             let preview = BoundedTextPreview(source: row.text, byteLimit: Self.byteLimit)
             return VStack(alignment: .leading, spacing: 2) {
                 if preview.isTruncated {
-                    Text(preview.text.isEmpty
-                         ? "先頭の文字が表示上限を超えています。"
-                         : "先頭のみ表示（最大 \(Self.byteLimit) バイト）")
+                    Text(truncationNotice(isEmpty: preview.text.isEmpty))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if !preview.isTruncated && preview.text.isEmpty {
-                    Text("（空行）")
+                    Text(language.title("（空行）", "(Empty line)", "（からのぎょう）"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else if !preview.text.isEmpty {
@@ -138,22 +158,49 @@ struct LineDiffView: View {
                         .font(.system(.callout, design: .monospaced))
                         .fixedSize(horizontal: false, vertical: true)
                     if preview.text.unicodeScalars.contains(where: { $0.value == 0xFEFF }) {
-                        Text("表示範囲の本文に不可視文字 U+FEFF があります。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(language.title(
+                            "表示範囲の本文に不可視文字 U+FEFF があります。",
+                            "The displayed text contains the invisible character U+FEFF.",
+                            "ひょうじした ほんぶんに みえない もじ U+FEFF が あります。"
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
 
-        private func lineNumber(_ number: Int?, label: LocalizedStringKey) -> some View {
+        private func truncationNotice(isEmpty: Bool) -> String {
+            if isEmpty {
+                return language.title(
+                    "先頭の文字が表示上限を超えています。",
+                    "The first character exceeds the display limit.",
+                    "さいしょの もじが ひょうじの じょうげんを こえています。"
+                )
+            }
+            return language.title(
+                "先頭のみ表示（最大 \(Self.byteLimit) バイト）",
+                "Showing only the start (up to \(Self.byteLimit) bytes).",
+                "さいしょの ぶぶんだけ ひょうじ（さいだい \(Self.byteLimit) ばいと）"
+            )
+        }
+
+        private func lineNumber(_ number: Int?, side: Side) -> some View {
             Text(verbatim: number.map { String($0) } ?? "—")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: compact, vertical: false)
                 .frame(width: compact ? nil : Columns.lineNumber, alignment: .trailing)
-                .accessibilityLabel(number.map { Text("\(Text(label))：\($0) 行目") } ?? Text("\(Text(label))：該当行なし"))
+                .accessibilityLabel(Text(lineNumberLabel(number, side: side)))
+        }
+
+        private func lineNumberLabel(_ number: Int?, side: Side) -> String {
+            let label = side.title(in: language)
+            if let number {
+                return language.title("\(label)：\(number) 行目", "\(label): line \(number)", "\(label)：\(number) ぎょうめ")
+            }
+            return language.title("\(label)：該当行なし", "\(label): no matching line", "\(label)：あてはまる ぎょうなし")
         }
 
         private var marker: String {
@@ -164,11 +211,11 @@ struct LineDiffView: View {
             }
         }
 
-        private var kindLabel: LocalizedStringKey {
+        private var kindLabel: String {
             switch row.kind {
-            case .unchanged: "変更なし"
-            case .removed: "削除された行"
-            case .added: "追加された行"
+            case .unchanged: language.title("変更なし", "Unchanged", "へんこうなし")
+            case .removed: language.title("削除された行", "Removed line", "けされた ぎょう")
+            case .added: language.title("追加された行", "Added line", "くわえられた ぎょう")
             }
         }
 
@@ -180,9 +227,9 @@ struct LineDiffView: View {
             }
         }
 
-        private var endingLabel: LocalizedStringKey {
+        private var endingLabel: String {
             switch row.ending {
-            case .none: "なし"
+            case .none: language.title("なし", "None", "なし")
             case .lf: "LF"
             case .crlf: "CRLF"
             case .cr: "CR"

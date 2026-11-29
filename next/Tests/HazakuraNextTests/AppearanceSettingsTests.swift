@@ -1,6 +1,8 @@
 import AppKit
 @testable import HazakuraNext
 import HazakuraNextCore
+import Observation
+import Synchronization
 import Testing
 
 @MainActor
@@ -53,6 +55,12 @@ struct AppearanceSettingsTests {
         defer { fixture.close() }
         let session = fixture.session
         let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        let invalidated = Mutex(false)
+        withObservationTracking {
+            #expect(session.savedMenuLanguage == .japanese)
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
         session.requestAppearanceSettings()
         let cancelled = try #require(session.appearanceSettingsRequest)
         #expect(cancelled.initialMenuLanguage == .japanese)
@@ -62,9 +70,12 @@ struct AppearanceSettingsTests {
         #expect(!session.confirmAppearanceSettings(cancelled.id, choice: .dark, readerTextSize: .large,
                                                    hiddenSidePanes: [], menuLanguage: language))
         #expect(fixture.record == Fixture.initialRecord)
+        #expect(!invalidated.withLock { $0 })
         #expect(session.confirmAppearanceSettings(current.id, choice: current.initialChoice,
                                                   readerTextSize: current.initialReaderTextSize,
                                                   hiddenSidePanes: current.initialHiddenSidePanes, menuLanguage: language))
+        #expect(invalidated.withLock { $0 })
+        #expect(session.savedMenuLanguage == language)
         var expected = Fixture.initialRecord
         expected["menuLanguage"] = language.rawValue
         #expect(fixture.record == expected)

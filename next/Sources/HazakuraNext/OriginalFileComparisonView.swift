@@ -5,6 +5,7 @@ struct OriginalFileComparisonView: View {
     let session: WorkspaceSession
     let report: WorkspaceSession.ComparisonReport
     private var comparison: OriginalFileComparison { report.comparison }
+    private var language: WorkspaceMenuLanguage { report.language }
     @Environment(\.dismiss) private var dismiss
     @State private var mode: Mode = .versions
 
@@ -13,41 +14,57 @@ struct OriginalFileComparisonView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("原本との比較")
+                Text(language.originalComparisonHeading)
                     .font(.title2)
                     .accessibilityAddTraits(.isHeader)
-                Text("読み取り専用です。この比較では、原本の上書き権限は付与されません。")
+                Text(language.title(
+                    "読み取り専用です。この比較では、原本の上書き権限は付与されません。",
+                    "This comparison is read-only. It does not grant permission to overwrite the original file.",
+                    "よみとりせんようです。くらべるだけでは、もとのふぁいるをうわがきするけんげんはつきません。"
+                ))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            OriginalComparisonSummary(comparison: comparison)
+            OriginalComparisonSummary(comparison: comparison, language: language)
             Divider()
-            Picker("比較の表示方法", selection: $mode) {
-                Text("版ごとに読む").tag(Mode.versions)
-                Text("行の差分を見る").tag(Mode.difference)
+            Picker(language.title("比較の表示方法", "Comparison View", "くらべかた"), selection: $mode) {
+                Text(language.title("版ごとに読む", "Read by Version", "はんごとによむ")).tag(Mode.versions)
+                Text(language.title("行の差分を見る", "View Line Differences", "ぎょうのちがいをみる")).tag(Mode.difference)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             Group {
                 switch mode {
                 case .versions:
-                    ComparisonVersionPreview(baseline: comparison.baseline, disk: comparison.disk, draftSource: comparison.draftSource)
+                    ComparisonVersionPreview(
+                        baseline: comparison.baseline, disk: comparison.disk,
+                        draftSource: comparison.draftSource, language: language
+                    )
                 case .difference:
-                    ComparisonLineDiffPane(comparison: comparison)
+                    ComparisonLineDiffPane(comparison: comparison, language: language)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
             HStack {
                 if comparison.diskStatus == .modified {
-                    Button("比較時のディスク版を別タブで開く") {
+                    Button(language.title(
+                        "比較時のディスク版を別タブで開く",
+                        "Open Compared Disk Version in New Tab",
+                        "くらべたでぃすくばんをべつのたぶでひらく"
+                    )) {
                         session.openComparedDisk(report.id)
                     }
                     .disabled(!session.canOpenComparedDisk(report.id))
-                    .accessibilityHint("読み取り専用のタブです。編集用コピーは変更しません。")
+                    .accessibilityHint(Text(language.title(
+                        "読み取り専用のタブです。編集用コピーは変更しません。",
+                        "Opens a read-only tab without changing your editable copy.",
+                        "よみとりせんようのたぶです。へんしゅうようのこぴーはかわりません。"
+                    )))
                 }
                 Spacer()
-                Button("閉じる") { dismiss() }
+                Button(language.title("閉じる", "Close", "とじる")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -58,6 +75,7 @@ struct OriginalFileComparisonView: View {
 
 struct OriginalComparisonSummary: View {
     let comparison: OriginalFileComparison
+    let language: WorkspaceMenuLanguage
 
     var body: some View {
         let before = comparison.baseline.format.encoding
@@ -65,39 +83,83 @@ struct OriginalComparisonSummary: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(diskStatusLabel).fontWeight(.medium)
             if before != selected {
-                Text("文字コードまたはBOMが異なります（開いた時点：\(before.displayName)、今回選択：\(selected.displayName)）。")
+                let original = before.displayName(in: language)
+                let disk = selected.displayName(in: language)
+                Text(language.title(
+                    "文字コードまたはBOMが異なります（開いた時点：\(original)、今回選択：\(disk)）。",
+                    "The text encoding or BOM differs (as opened: \(original); selected disk version: \(disk)).",
+                    "もじこーどかBOMがちがいます（ひらいたとき：\(original)、こんかいえらんだはん：\(disk)）。"
+                ))
             }
             switch comparison.draftByteStatus {
             case .compared(let matchesBaseline, let matchesDisk):
-                Text("編集版は、開いた時点の文字コードとBOMで保存した場合のバイト列で比較します。")
+                Text(language.title(
+                    "編集版は、開いた時点の文字コードとBOMで保存した場合のバイト列で比較します。",
+                    "The comparison uses the draft’s bytes as they would be saved with the original file’s text encoding and BOM.",
+                    "へんしゅうばんは、ひらいたときのもじこーどとBOMでほぞんしたばあいのばいとをくらべます。"
+                ))
                     .foregroundStyle(.secondary)
-                Text("編集版との比較：原文 \(matchesBaseline ? "一致" : "不一致") ／ ディスク版 \(matchesDisk ? "一致" : "不一致")")
+                let original = matchLabel(matchesBaseline)
+                let disk = matchLabel(matchesDisk)
+                Text(language.title(
+                    "編集版との比較：原文 \(original) ／ ディスク版 \(disk)",
+                    "Draft comparison: original — \(original); disk version — \(disk)",
+                    "へんしゅうばんとくらべたけっか：もとのげんこう \(original) ／ でぃすくばん \(disk)"
+                ))
             case .tooLarge:
-                Text("編集版は、開いた時点の文字コードとBOMで保存すると上限（2 MiB）を超えるため、バイト比較できません。")
+                Text(language.title(
+                    "編集版は、開いた時点の文字コードとBOMで保存すると上限（2 MiB）を超えるため、バイト比較できません。",
+                    "Saving the draft with the original file’s encoding and BOM would exceed the 2 MiB limit for byte comparison.",
+                    "ひらいたときのもじこーどとBOMでほぞんすると、へんしゅうばんが2 MiBをこえるため、ばいとをくらべられません。"
+                ))
             case .unavailable:
-                Text("編集版を開いた時点の保存形式でバイト列にできなかったため、バイト比較できません。")
+                Text(language.title(
+                    "編集版を開いた時点の保存形式でバイト列にできなかったため、バイト比較できません。",
+                    "The draft can’t be compared byte for byte because it can’t be encoded in the original file’s format.",
+                    "ひらいたときのけいしきでは、へんしゅうばんをばいとにできなかったため、ばいとをくらべられません。"
+                ))
             }
         }
         .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var diskStatusLabel: LocalizedStringKey {
+    private var diskStatusLabel: String {
         switch comparison.diskStatus {
-        case .unchanged: "今回選択したディスク版は、開いた時点の原本と一致します。"
-        case .modified: "今回選択したディスク版は、開いた時点の原本から変わっています。"
-        case .differentIdentity: "ファイルの識別情報が一致しません。原本が置き換わったのか、別のファイルを選択したのかは判別できません。"
+        case .unchanged:
+            language.title(
+                "今回選択したディスク版は、開いた時点の原本と一致します。",
+                "The selected disk version matches the original as opened.",
+                "こんかいえらんだでぃすくばんは、ひらいたときのもとのげんこうとおなじです。"
+            )
+        case .modified:
+            language.title(
+                "今回選択したディスク版は、開いた時点の原本から変わっています。",
+                "The selected disk version differs from the original as opened.",
+                "こんかいえらんだでぃすくばんは、ひらいたときのもとのげんこうとちがいます。"
+            )
+        case .differentIdentity:
+            language.title(
+                "ファイルの識別情報が一致しません。原本が置き換わったのか、別のファイルを選択したのかは判別できません。",
+                "The file identity differs. The original may have been replaced, or you may have selected a different file.",
+                "ふぁいるのしきべつじょうほうがちがいます。もとのふぁいるがおきかわったのか、べつのふぁいるをえらんだのかはわかりません。"
+            )
         }
+    }
+
+    private func matchLabel(_ matches: Bool) -> String {
+        matches ? language.title("一致", "match", "おなじ") : language.title("不一致", "no match", "ちがう")
     }
 }
 
 enum ComparisonLineDiffPair: Hashable, CaseIterable {
     case baselineToDisk, baselineToDraft, diskToDraft
 
-    var title: LocalizedStringKey {
+    func title(in language: WorkspaceMenuLanguage) -> String {
         switch self {
-        case .baselineToDisk: "開いた時点 → ディスク版"
-        case .baselineToDraft: "開いた時点 → 編集版"
-        case .diskToDraft: "ディスク版 → 編集版"
+        case .baselineToDisk: language.title("開いた時点 → ディスク版", "Original → Disk", "ひらいたとき → でぃすくばん")
+        case .baselineToDraft: language.title("開いた時点 → 編集版", "Original → Draft", "ひらいたとき → へんしゅうばん")
+        case .diskToDraft: language.title("ディスク版 → 編集版", "Disk → Draft", "でぃすくばん → へんしゅうばん")
         }
     }
 
@@ -113,12 +175,14 @@ enum ComparisonLineDiffPair: Hashable, CaseIterable {
 struct ComparisonLineDiffPane: View {
     let comparison: OriginalFileComparison
     let compact: Bool
+    let language: WorkspaceMenuLanguage
     @State private var pair: ComparisonLineDiffPair
     @State private var completed: (pair: ComparisonLineDiffPair, result: LineDiff.Result)?
 
-    init(comparison: OriginalFileComparison, compact: Bool = false) {
+    init(comparison: OriginalFileComparison, compact: Bool = false, language: WorkspaceMenuLanguage) {
         self.comparison = comparison
         self.compact = compact
+        self.language = language
         // When comparing from the workspace, start with the file just selected.
         _pair = State(initialValue: compact ? .baselineToDisk : .baselineToDraft)
     }
@@ -126,21 +190,24 @@ struct ComparisonLineDiffPane: View {
     var body: some View {
         let requestedPair = pair
         VStack(alignment: .leading, spacing: 8) {
-            Picker("差分を取る版", selection: $pair) {
-                ForEach(ComparisonLineDiffPair.allCases, id: \.self) { option in
-                    Text(option.title).tag(option)
-                }
-            }
-            if !compact {
-                Text("本文と改行を行ごとに比較します。文字コードとBOMの違いは上の比較結果を参照してください。")
+            if compact {
+                pairPicker.labelsHidden()
+            } else {
+                pairPicker
+                Text(language.title(
+                    "本文と改行を行ごとに比較します。文字コードとBOMの違いは上の比較結果を参照してください。",
+                    "Compares text and line endings line by line. See the summary above for encoding and BOM differences.",
+                    "ほんぶんとかいぎょうを、ぎょうごとにくらべます。もじこーどとBOMのちがいは、うえのけっかをみてください。"
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let completed, completed.pair == requestedPair {
-                LineDiffView(result: completed.result, compact: compact)
+                LineDiffView(result: completed.result, compact: compact, language: language)
                     .id(requestedPair)
             } else {
-                ProgressView("行の差分を計算しています…")
+                ProgressView(language.title("行の差分を計算しています…", "Comparing lines…", "ぎょうのちがいをしらべています…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -156,21 +223,32 @@ struct ComparisonLineDiffPane: View {
             }
         }
     }
+
+    private var pairPicker: some View {
+        let title = language.title("差分を取る版", "Versions to Compare", "くらべるはん")
+        return Picker(title, selection: $pair) {
+            ForEach(ComparisonLineDiffPair.allCases, id: \.self) { option in
+                Text(option.title(in: language)).tag(option)
+            }
+        }
+        .accessibilityLabel(Text(title))
+    }
 }
 
 private struct ComparisonVersionPreview: View {
     let baseline: SelectedTextFile
     let disk: SelectedTextFile
     let draftSource: String
+    let language: WorkspaceMenuLanguage
     @State private var version: Version = .baseline
 
     var body: some View {
         let file = selectedFile
         VStack(alignment: .leading, spacing: 12) {
-            Picker("表示する版", selection: $version) {
-                Text("開いた時点の原文").tag(Version.baseline)
-                Text("今回選択したディスク版").tag(Version.disk)
-                Text("比較時点の編集版").tag(Version.draft)
+            Picker(language.title("表示する版", "Version to Read", "よむはん"), selection: $version) {
+                Text(language.title("開いた時点の原文", "Original as Opened", "ひらいたときのげんぶん")).tag(Version.baseline)
+                Text(language.title("今回選択したディスク版", "Selected Disk Version", "こんかいえらんだでぃすくばん")).tag(Version.disk)
+                Text(language.title("比較時点の編集版", "Draft at Comparison", "くらべたときのへんしゅうばん")).tag(Version.draft)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -182,13 +260,14 @@ private struct ComparisonVersionPreview: View {
                         .truncationMode(.middle)
                         .help(file.name)
                     Spacer()
-                    Text("改行：\(Text(Self.lineEndingsLabel(file.format.lineEndings)))")
+                    let ending = lineEndingsLabel(file.format.lineEndings)
+                    Text(language.title("改行：\(ending)", "Line endings: \(ending)", "かいぎょう：\(ending)"))
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
             }
 
-            ComparisonSourcePreview(source: file?.source ?? draftSource)
+            ComparisonSourcePreview(source: file?.source ?? draftSource, language: language)
                 .id(version)
         }
     }
@@ -201,13 +280,13 @@ private struct ComparisonVersionPreview: View {
         }
     }
 
-    private static func lineEndingsLabel(_ lineEndings: SelectedTextFile.LineEndings) -> LocalizedStringKey {
+    private func lineEndingsLabel(_ lineEndings: SelectedTextFile.LineEndings) -> String {
         switch lineEndings {
-        case .none: "なし"
+        case .none: language.title("なし", "None", "なし")
         case .lf: "LF"
         case .crlf: "CRLF"
         case .cr: "CR"
-        case .mixed: "混在"
+        case .mixed: language.title("混在", "Mixed", "いろいろ")
         }
     }
 
@@ -220,26 +299,27 @@ private struct ComparisonSourcePreview: View {
     private static let byteLimit = 16 * 1024
     private let text: String
     private let isTruncated: Bool
+    private let language: WorkspaceMenuLanguage
 
-    init(source: String) {
+    init(source: String, language: WorkspaceMenuLanguage) {
         let preview = BoundedTextPreview(source: source, byteLimit: Self.byteLimit)
         text = preview.text
         isTruncated = preview.isTruncated
+        self.language = language
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if isTruncated {
-                Text(text.isEmpty
-                     ? "先頭の文字が表示上限を超えています。"
-                     : "本文の先頭のみ表示しています（最大 \(Self.byteLimit / 1024) KiB）。")
+                Text(truncationNotice)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             ScrollView {
                 Group {
                     if !isTruncated && text.isEmpty {
-                        Text("（本文なし）").foregroundStyle(.secondary)
+                        Text(language.title("（本文なし）", "(No text)", "（ほんぶんなし）"))
+                            .foregroundStyle(.secondary)
                     } else if !text.isEmpty {
                         Text(verbatim: text)
                             .font(.system(.body, design: .monospaced))
@@ -257,5 +337,21 @@ private struct ComparisonSourcePreview: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private var truncationNotice: String {
+        if text.isEmpty {
+            return language.title(
+                "先頭の文字が表示上限を超えています。",
+                "The first character exceeds the preview limit.",
+                "さいしょのもじがおおきすぎて、ひょうじできません。"
+            )
+        }
+        let limitKiB = Self.byteLimit / 1024
+        return language.title(
+            "本文の先頭のみ表示しています（最大 \(limitKiB) KiB）。",
+            "Only the beginning of the text is shown (up to \(limitKiB) KiB).",
+            "ほんぶんのはじめだけをひょうじしています（\(limitKiB) KiBまで）。"
+        )
     }
 }
