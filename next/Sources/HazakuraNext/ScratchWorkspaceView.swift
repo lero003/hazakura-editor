@@ -133,8 +133,9 @@ struct ScratchWorkspaceView: View {
         }
         .task(id: folderID) {
             if let folderID {
-                if case let .sidebarRootCreate(root, name)? = session.folderCatalogPresentation(for: folderID) {
-                    await pickFolderForMarkdownCreation(folderID, folderName: root.catalog.folderName, name: name)
+                if case let .sidebarCreate(folder, parent, name)? = session.folderCatalogPresentation(for: folderID) {
+                    await pickFolderForMarkdownCreation(folderID, folderName: folder.catalog.folderName,
+                                                        parentName: parent?.catalog.folderName, name: name)
                 } else {
                     await session.readFolderCatalog(folderID) { try await pickFolderCatalog(folderID) }
                 }
@@ -250,7 +251,7 @@ struct ScratchWorkspaceView: View {
         if isComposing { return compositionNotice }
         if session.openRequest != nil { return "ファイルを開いています…" }
         if session.hasSidebarMarkdownCreationRequest {
-            return session.isCreatingSidebarMarkdown ? "空の原稿を作成しています…" : "作成先のフォルダを選び直してください。"
+            return session.isCreatingSidebarMarkdown ? "空の原稿を作成しています…" : "フォルダを選び直して作成先を確認してください。"
         }
         if session.folderCatalogRequest != nil { return "フォルダの直下を確認しています…" }
         if let opening = session.folderEntryOpening {
@@ -334,7 +335,7 @@ struct ScratchWorkspaceView: View {
             panel.title = "更新するフォルダを選び直す"
             panel.message = "同じ「\(root.catalog.folderName)」を選ぶと、直下の一覧を更新します。原稿の本文は開きません。"
             panel.prompt = "一覧を更新"
-        case .sidebarRootCreate:
+        case .sidebarCreate:
             return nil
         case .sheet, .sidebar:
             panel = Self.makeFolderPanel()
@@ -351,16 +352,21 @@ struct ScratchWorkspaceView: View {
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
-            case .sidebarRootCreate: throw CancellationError()
+            case .sidebarCreate: throw CancellationError()
             }
         }
     }
 
-    private func pickFolderForMarkdownCreation(_ id: UUID, folderName: String, name: String) async {
+    private func pickFolderForMarkdownCreation(_ id: UUID, folderName: String, parentName: String?, name: String) async {
         await session.createSidebarMarkdown(id) { useSelection in
-            let panel = Self.makeFolderPanel()
-            panel.title = "作成先のフォルダを選び直す"
-            panel.message = "「\(folderName)」を選び直すと、空の「\(name)」を作成します。既存の項目は置き換えません。"
+            let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: parentName != nil)
+            if let parentName {
+                panel.title = "親フォルダを選び直す"
+                panel.message = "親の「\(parentName)」を選び直すと、子の「\(folderName)」の直下に空の「\(name)」を作成します。既存の項目は置き換えません。"
+            } else {
+                panel.title = "作成先のフォルダを選び直す"
+                panel.message = "「\(folderName)」を選び直すと、空の「\(name)」を作成します。既存の項目は置き換えません。"
+            }
             panel.prompt = "空の原稿を作成"
             // The session records publication separately; a cancelled or stale picker
             // result must not undo or reinterpret a completed write.

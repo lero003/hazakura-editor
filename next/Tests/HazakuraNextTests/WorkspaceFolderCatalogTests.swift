@@ -159,6 +159,99 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    enum ChildCreationOutcome: CaseIterable {
+        case refreshed, exceedsLimit, wrongFolder, wrongAncestor, cancelled, composing
+    }
+
+    @Test(arguments: ChildCreationOutcome.allCases)
+    func sidebarChildCreationKeepsTheTrailAndSeparatesPublicationFromRefresh(_ outcome: ChildCreationOutcome) async throws {
+        try await withFixture { root, _ in
+            let parent = root.appending(path: "部", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            let name = "新規.md"
+            let newFile = child.appending(path: name)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            if outcome == .exceedsLimit {
+                for index in 0..<SelectedFolderCatalog.entryLimit {
+                    try Data().write(to: child.appending(path: ".excluded-\(index)"))
+                }
+            }
+            let rootCatalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let parentRow = try #require(rootCatalog.subfolders.first)
+            let session = WorkspaceSession(source: "原稿")
+            let draft = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存", to: draft)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestFolderCatalog(in: .sidebar)
+            let rootID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(rootID) { rootCatalog }
+            try #require(session.requestSidebarSubfolder(reportID: rootID, childID: parentRow.id))
+            let parentID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(parentID) { try await rootCatalog.readSubfolder(parentRow.id, from: root) }
+            let catalog = try #require(session.sidebarFolderCatalog?.catalog)
+            let row = try #require(catalog.subfolders.first)
+            try #require(session.requestSidebarSubfolder(reportID: parentID, childID: row.id))
+            let childID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(childID) { try await catalog.readSubfolder(row.id, from: parent) }
+
+            #expect(session.requestSidebarMarkdownCreation(reportID: parentID, name: name) == false)
+            try #require(session.requestSidebarMarkdownCreation(reportID: childID, name: name))
+            let id = try #require(session.folderCatalogRequest)
+            await session.createSidebarMarkdown(id) { useSelection in
+                if outcome == .cancelled { session.cancelFolderCatalog(id) }
+                if outcome == .composing { session.tabs.setComposing(true, in: draft) }
+                let selection = switch outcome {
+                case .wrongFolder: child
+                case .wrongAncestor: root
+                default: parent
+                }
+                await useSelection(selection)
+            }
+            if outcome == .composing { session.tabs.setComposing(false, in: draft) }
+
+            #expect(session.canReturnToSidebarParent && !session.isBusy)
+            #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
+            #expect(FileManager.default.fileExists(atPath: parent.appending(path: name).path) == false)
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: name).path) == false)
+            if outcome == .refreshed || outcome == .exceedsLimit {
+                #expect(try Data(contentsOf: newFile).isEmpty)
+            } else {
+                #expect(FileManager.default.fileExists(atPath: newFile.path) == false)
+            }
+            if outcome == .refreshed {
+                #expect(session.sidebarFolderCatalog?.id == id)
+                #expect(session.sidebarFolderCatalog?.catalog.names == [name])
+                #expect(session.fileNotice == "「\(name)」を作成しました。")
+                #expect(session.requestSidebarRefresh(reportID: childID) == false)
+                session.returnToSidebarParent(from: id)
+                let updatedParent = try #require(session.sidebarFolderCatalog)
+                #expect(updatedParent.id != parentID)
+                try #require(session.requestSidebarSubfolder(reportID: updatedParent.id, childID: row.id))
+                let reopened = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(reopened) { try await updatedParent.catalog.readSubfolder(row.id, from: parent) }
+                #expect(session.sidebarFolderCatalog?.id == reopened)
+                #expect(session.sidebarFolderCatalog?.catalog.names == [name])
+            } else {
+                #expect(session.sidebarFolderCatalog?.id == childID)
+                switch outcome {
+                case .exceedsLimit: #expect(session.fileNotice?.contains("作成しましたが、一覧を更新できませんでした") == true)
+                case .wrongFolder, .wrongAncestor: #expect(session.fileNotice?.contains("原稿を作成できませんでした") == true)
+                default: #expect(session.fileNotice == nil)
+                }
+                session.returnToSidebarParent(from: childID)
+                #expect(session.sidebarFolderCatalog?.id == parentID)
+            }
+            let current = try #require(session.sidebarFolderCatalog?.id)
+            session.returnToSidebarParent(from: current)
+            if outcome == .refreshed {
+                let updatedParentID = try #require(session.sidebarFolderCatalog?.id)
+                session.returnToSidebarParent(from: updatedParentID)
+            }
+            #expect(session.sidebarFolderCatalog?.id == rootID)
+            #expect(!session.canReturnToSidebarParent)
+        }
+    }
+
     @Test func sidebarRootRefreshReplacesOnlyTheCurrentReportAfterSuccess() async throws {
         try await withFixture { root, _ in
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)

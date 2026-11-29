@@ -174,10 +174,9 @@ struct WorkspaceOpenDocumentsPane: View {
                                 Label("親フォルダに戻る", systemImage: "arrow.up")
                             }
                             .buttonStyle(.plain)
-                        } else {
-                            SidebarMarkdownCreation(session: session, reportID: report.id)
-                                .id(report.id)
                         }
+                        SidebarMarkdownCreation(session: session, reportID: report.id)
+                            .id(report.id)
                         if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
                             Text("ここより深い階層を見るには、フォルダを選び直してください。")
                                 .font(.callout).foregroundStyle(.secondary)

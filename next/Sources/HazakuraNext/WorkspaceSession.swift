@@ -77,7 +77,7 @@ final class WorkspaceSession {
         case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
         case sidebarRootRefresh(FolderCatalogReport)
         case sidebarChildRefresh(parent: FolderCatalogReport, child: FolderCatalogReport)
-        case sidebarRootCreate(root: FolderCatalogReport, name: String)
+        case sidebarCreate(folder: FolderCatalogReport, parent: FolderCatalogReport?, name: String)
     }
 
     private struct FolderCatalogRequest {
@@ -193,7 +193,7 @@ final class WorkspaceSession {
     private var activeFolderReadID: UUID?
     private(set) var isCreatingSidebarMarkdown = false
     var hasSidebarMarkdownCreationRequest: Bool {
-        if case .sidebarRootCreate? = pendingFolderCatalog?.presentation { return true }
+        if case .sidebarCreate? = pendingFolderCatalog?.presentation { return true }
         return false
     }
     private(set) var folderCatalogReport: FolderCatalogReport?
@@ -787,16 +787,16 @@ final class WorkspaceSession {
         guard canRequestFolderCatalog else { return }
         switch presentation {
         case .sheet, .sidebar: enqueueFolderCatalog(presentation)
-        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarRootCreate: break // Must originate in the current report.
+        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarCreate: break // Must originate in the current report.
         }
     }
 
     @discardableResult
     func requestSidebarMarkdownCreation(reportID: UUID, name: String) -> Bool {
-        guard canRequestFolderCatalog, !isZenMode, showsSidePane(.documents), !canReturnToSidebarParent,
-              let root = sidebarFolderCatalog, root.id == reportID,
+        guard canRequestFolderCatalog, !isZenMode, showsSidePane(.documents),
+              let folder = sidebarFolderCatalog, folder.id == reportID,
               SelectedFolderCatalog.isValidNewMarkdownName(name) else { return false }
-        enqueueFolderCatalog(.sidebarRootCreate(root: root, name: name))
+        enqueueFolderCatalog(.sidebarCreate(folder: folder, parent: sidebarFolderTrail.dropLast().last, name: name))
         return true
     }
 
@@ -831,8 +831,11 @@ final class WorkspaceSession {
         switch request.presentation {
         case let .sidebarChild(parent, _):
             guard sidebarFolderCatalog?.id == parent.id else { return nil }
-        case let .sidebarRootRefresh(root), let .sidebarRootCreate(root, _):
+        case let .sidebarRootRefresh(root):
             guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
+        case let .sidebarCreate(folder, parent, _):
+            guard sidebarFolderCatalog?.id == folder.id,
+                  sidebarFolderTrail.dropLast().last?.id == parent?.id else { return nil }
         case let .sidebarChildRefresh(parent, child):
             guard sidebarFolderCatalog?.id == child.id,
                   sidebarFolderTrail.dropLast().last?.id == parent.id else { return nil }
@@ -852,7 +855,7 @@ final class WorkspaceSession {
         _ id: UUID, selecting: @MainActor (_ useSelection: @MainActor (URL) async -> Void) async -> Void
     ) async {
         guard activeFolderReadID == nil,
-              case let .sidebarRootCreate(root, name)? = folderCatalogPresentation(for: id) else { return }
+              case let .sidebarCreate(folder, parent, name)? = folderCatalogPresentation(for: id) else { return }
         activeFolderReadID = id
         defer {
             isCreatingSidebarMarkdown = false
@@ -865,7 +868,11 @@ final class WorkspaceSession {
                   folderCatalogPresentation(for: id) != nil else { return }
             isCreatingSidebarMarkdown = true
             do {
-                try await root.catalog.createEmptyMarkdown(named: name, in: url)
+                if let parent {
+                    try await parent.catalog.createEmptyMarkdown(named: name, inListedChild: folder.catalog, from: url)
+                } else {
+                    try await folder.catalog.createEmptyMarkdown(named: name, in: url)
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -881,14 +888,23 @@ final class WorkspaceSession {
             }
             // Exclusive creation already succeeded. Refresh failure or cancellation
             // must not be reported as a failed creation or trigger a retry.
-            let refreshed = try? await root.catalog.refresh(from: url)
-            guard folderCatalogPresentation(for: id) != nil else { return }
-            if let refreshed, !Task.isCancelled, folderInputIsCommitted {
-                sidebarFolderTrail = [FolderCatalogReport(id: id, catalog: refreshed)]
-                fileNotice = "「\(name)」を作成しました。"
+            let refreshed: SelectedFolderCatalog? = if let parent {
+                try? await parent.catalog.refreshSubfolder(folder.catalog, from: url)
             } else {
-                fileNotice = "「\(name)」を作成しましたが、一覧を更新できませんでした。"
+                try? await folder.catalog.refresh(from: url)
             }
+            guard folderCatalogPresentation(for: id) != nil else { return }
+            var didRefresh = false
+            if let refreshed, !Task.isCancelled, folderInputIsCommitted {
+                let report = FolderCatalogReport(id: id, catalog: refreshed)
+                if let parent {
+                    didRefresh = replaceSidebarChildReport(report, replacing: folder, in: parent)
+                } else {
+                    sidebarFolderTrail = [report]
+                    didRefresh = true
+                }
+            }
+            fileNotice = didRefresh ? "「\(name)」を作成しました。" : "「\(name)」を作成しましたが、一覧を更新できませんでした。"
         }
     }
 
@@ -989,7 +1005,7 @@ final class WorkspaceSession {
     /// The picker callback releases its selected URL before returning the metadata snapshot.
     func readFolderCatalog(_ id: UUID, using read: @MainActor () async throws -> SelectedFolderCatalog?) async {
         guard let request = pendingFolderCatalog, request.id == id, activeFolderReadID == nil else { return }
-        if case .sidebarRootCreate = request.presentation { return }
+        if case .sidebarCreate = request.presentation { return }
         activeFolderReadID = id
         defer {
             activeFolderReadID = nil
@@ -1004,13 +1020,11 @@ final class WorkspaceSession {
             case .sheet: folderCatalogReport = report
             case .sidebar, .sidebarRootRefresh: sidebarFolderTrail = [report]
             case .sidebarChild: sidebarFolderTrail.append(report)
-            case .sidebarRootCreate: return // Writes are handled by createSidebarMarkdown.
+            case .sidebarCreate: return // Writes are handled by createSidebarMarkdown.
             case let .sidebarChildRefresh(parent, child):
-                guard let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: snapshot) else {
+                guard replaceSidebarChildReport(report, replacing: child, in: parent) else {
                     throw SelectedFolderCatalog.ScanError.selectionChanged
                 }
-                let updatedParentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent)
-                sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [updatedParentReport, report])
             }
         } catch is CancellationError {
             // Cancellation has no result or failure notice.
@@ -1023,6 +1037,16 @@ final class WorkspaceSession {
             }
             fileNotice = "フォルダの一覧を取得できませんでした。\(reason)"
         }
+    }
+
+    private func replaceSidebarChildReport(
+        _ updated: FolderCatalogReport, replacing child: FolderCatalogReport, in parent: FolderCatalogReport
+    ) -> Bool {
+        guard sidebarFolderCatalog?.id == child.id, sidebarFolderTrail.dropLast().last?.id == parent.id,
+              let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: updated.catalog) else { return false }
+        let parentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent)
+        sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [parentReport, updated])
+        return true
     }
 
     static func readFailure(_ error: Error) -> String {
