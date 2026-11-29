@@ -672,14 +672,7 @@ final class WorkspaceSession {
         return reveal.range
     }
 
-    var originalComparisonNeedsLegacySupport: Bool {
-        if case .legacyJapanese? = tabs.selectedTab?.copyOrigin?.format.encoding { return true }
-        return false
-    }
-
-    var canOfferOriginalComparison: Bool {
-        canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil && !originalComparisonNeedsLegacySupport
-    }
+    var canOfferOriginalComparison: Bool { canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil }
 
     var canCompareOriginal: Bool {
         canOfferOriginalComparison && !hasNativeMarkedText && window?.attachedSheet == nil
@@ -732,15 +725,23 @@ final class WorkspaceSession {
         return opened
     }
 
+    func canReadComparisonSelection(_ id: UUID) -> Bool {
+        guard readingComparisonID == id, let request = comparisonRequest, request.id == id else { return false }
+        return canFinishOriginalComparison(request)
+    }
+
     /// The caller handles one explicit picker selection and releases its scope before returning the snapshot.
-    func readOriginalComparison(_ id: UUID, using readSelected: @MainActor () async throws -> SelectedTextFile?) async {
+    /// Only a legacy baseline fixes the decoder; Unicode baselines retain BOM detection.
+    func readOriginalComparison(
+        _ id: UUID, using readSelected: @MainActor (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
+    ) async {
         await readOriginalComparison(id, using: readSelected) { baseline, disk, draft in
             await Self.compareOriginal(baseline, disk, draft)
         }
     }
 
     func readOriginalComparison(
-        _ id: UUID, using readSelected: @MainActor () async throws -> SelectedTextFile?,
+        _ id: UUID, using readSelected: @MainActor (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?,
         compare: @MainActor (SelectedTextFile, SelectedTextFile, String) async -> OriginalFileComparison
     ) async {
         guard let request = comparisonRequest, request.id == id, readingComparisonID == nil else { return }
@@ -751,7 +752,16 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, validateComparisonSource(request) else { return }
         do {
-            guard let disk = try await readSelected(), canFinishOriginalComparison(request) else { return }
+            let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
+            if case let .legacyJapanese(encoding) = request.baseline.format.encoding {
+                legacyEncoding = encoding
+            } else {
+                legacyEncoding = nil
+            }
+            guard let disk = try await readSelected(legacyEncoding), canFinishOriginalComparison(request) else { return }
+            if let legacyEncoding, disk.format.encoding != .legacyJapanese(legacyEncoding) {
+                throw SelectedTextFile.ReadError.invalidLegacyEncoding
+            }
             let comparison = await compare(request.baseline, disk, request.draftSource)
             // Keep the read slot reserved through calculation, then revalidate before displaying it.
             guard canFinishOriginalComparison(request) else { return }

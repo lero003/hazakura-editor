@@ -10,7 +10,10 @@ struct ScratchWorkspaceView: View {
     @State private var savePanel: NSSavePanel?
 
     private enum SavePurpose { case copy, bookEPUB, export(WorkspaceSession.ExportFormat) }
-    private enum OpenPurpose { case open(SelectedTextFile.LegacyJapaneseEncoding?), compare }
+    private enum OpenPurpose {
+        case open(SelectedTextFile.LegacyJapaneseEncoding?)
+        case compare(SelectedTextFile.LegacyJapaneseEncoding?)
+    }
 
     var body: some View {
         let openID = session.openRequest
@@ -168,8 +171,10 @@ struct ScratchWorkspaceView: View {
         }
         .task(id: compareID) {
             if let compareID {
-                await session.readOriginalComparison(compareID) {
-                    try await readThroughOpenPanel(for: .compare) { session.comparisonRequestID == compareID }
+                await session.readOriginalComparison(compareID) { encoding in
+                    try await readThroughOpenPanel(for: .compare(encoding), beforeRead: {
+                        session.canReadComparisonSelection(compareID)
+                    }) { session.comparisonRequestID == compareID }
                 }
             }
         }
@@ -278,9 +283,6 @@ struct ScratchWorkspaceView: View {
                 ? "読み取り専用 — 比較時のディスク版です。比較後の変更は反映されません。"
                 : "読み取り専用 — 開いた時点の原文です。編集用コピーは別のタブに作れます。"
         }
-        if session.originalComparisonNeedsLegacySupport {
-            return "コピーを保存できます。この文字コードで開いた原稿の原本比較は未対応です。"
-        }
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
     }
 
@@ -307,22 +309,30 @@ struct ScratchWorkspaceView: View {
         panel.resolvesAliases = false
         panel.canDownloadUbiquitousContents = false
         panel.canResolveUbiquitousConflicts = false
+        let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
         switch purpose {
-        case .compare:
+        case let .compare(encoding):
+            legacyEncoding = encoding
             panel.title = "比較する原本を選ぶ"
-            panel.message = "開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。"
+            if let encoding {
+                let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
+                panel.message = "比較する原本を選び直してください。開いたときと同じ\(name)で読み取ります。"
+            } else {
+                panel.message = "開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。"
+            }
             panel.prompt = "比較"
-        case let .open(.some(encoding)):
-            let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
-            panel.title = "\(name)で開く原稿を選ぶ"
-            panel.message = "今回選ぶファイルだけを\(name)として読み取り専用で開きます。"
-        case .open(nil):
-            break
+        case let .open(encoding):
+            legacyEncoding = encoding
+            if let encoding {
+                let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
+                panel.title = "\(name)で開く原稿を選ぶ"
+                panel.message = "今回選ぶファイルだけを\(name)として読み取り専用で開きます。"
+            }
         }
         return try await withChosenOpenURL(panel, isCurrent: isCurrent) { url in
             guard beforeRead() else { throw CancellationError() }
-            if case let .open(.some(encoding)) = purpose {
-                return try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            if let legacyEncoding {
+                return try await SelectedTextFile.read(from: url, legacyEncoding: legacyEncoding)
             }
             return try await SelectedTextFile.read(from: url)
         }
@@ -542,7 +552,7 @@ struct ScratchWorkspaceView: View {
                 }
                 .help("原稿を新しいファイルに保存（⌘⇧S）")
                 .disabled(session.tabs.selectedTab?.isReadOnly != false)
-                if session.tabs.selectedTab?.copyOrigin != nil && !session.originalComparisonNeedsLegacySupport {
+                if session.tabs.selectedTab?.copyOrigin != nil {
                     Button {
                         session.requestOriginalComparison()
                     } label: {

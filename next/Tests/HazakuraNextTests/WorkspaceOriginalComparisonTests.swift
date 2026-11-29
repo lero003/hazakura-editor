@@ -22,7 +22,7 @@ struct WorkspaceOriginalComparisonTests {
             #expect(!session.canEditSource)
             session.requestSaveCopy()
             #expect(session.saveCopyRequest == nil)
-            await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+            await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
 
             let report = try #require(session.comparisonReport)
             #expect(report.id == id)
@@ -41,6 +41,52 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func comparisonReadsModifiedOriginalWithTheOpeningEncoding(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withOriginal(legacy: encoding) { url, baseline, session, documentID in
+            let edited = "日本\r\n"
+            session.applyCommittedSource(edited, to: documentID)
+            let recovery = session.tabs.recoveryDrafts
+            let bytes = Data(encoding == .shiftJIS ? [0x96, 0x7B, 0x0A] : [0xCB, 0xDC, 0x0A])
+            try bytes.write(to: url)
+            session.requestOriginalComparison()
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) { requested in
+                #expect(requested == encoding)
+                #expect(session.canReadComparisonSelection(id))
+                return try await SelectedTextFile.read(from: url, legacyEncoding: #require(requested))
+            }
+            let comparison = try #require(session.comparisonReport).comparison
+            #expect(comparison.diskStatus == .modified)
+            #expect(comparison.baseline.source == "日\r\n" && comparison.disk.source == "本\n")
+            #expect(comparison.baseline.originalBytes == baseline.originalBytes && comparison.disk.originalBytes == bytes)
+            #expect(comparison.draftSource == edited)
+            #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == recovery)
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func legacyComparisonRejectsUnicodeWithoutFallback(_ selectedReadUsesWrongDecoder: Bool) async throws {
+        try await withOriginal(legacy: .eucJP) { url, _, session, documentID in
+            let bytes = Data("\u{FEFF}外部変更\n".utf8)
+            try bytes.write(to: url)
+            session.applyCommittedSource("手元の編集", to: documentID)
+            let recovery = session.tabs.recoveryDrafts
+            session.requestOriginalComparison(in: .pane)
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) { requested in
+                let encoding = try #require(requested)
+                if selectedReadUsesWrongDecoder { return try await SelectedTextFile.read(from: url) }
+                return try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            }
+            #expect(session.paneComparisonReport == nil && session.comparisonReport == nil && !session.isBusy)
+            #expect(session.fileNotice?.contains("指定した文字コード") == true)
+            #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == recovery)
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+    }
+
     @Test(arguments: [true, false])
     func paneComparisonDoesNotBlockEditingAndIsReleasedOnRevisionOrTabChange(edit: Bool) async throws {
         try await withOriginal { url, _, session, documentID in
@@ -52,7 +98,7 @@ struct WorkspaceOriginalComparisonTests {
             session.requestOriginalComparison(in: .pane)
             let id = try #require(session.comparisonRequestID)
             #expect(session.isBusy && !session.canEditSource)
-            await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+            await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
 
             let report = try #require(session.paneComparisonReport)
             #expect(report.id == id && report.comparison.draftSource == draft)
@@ -82,7 +128,7 @@ struct WorkspaceOriginalComparisonTests {
         try await withOriginal { _, baseline, session, _ in
             session.requestOriginalComparison(in: .pane)
             let id = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(id) {
+            await session.readOriginalComparison(id) { _ in
                 session.cancelOriginalComparison(id)
                 #expect(session.isFinishingCancelledComparison)
                 return baseline
@@ -101,7 +147,7 @@ struct WorkspaceOriginalComparisonTests {
             let recoveryBefore = session.tabs.recoveryDrafts
             session.requestOriginalComparison()
             let id = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+            await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
             let report = try #require(session.comparisonReport)
             let pairs: [(ComparisonLineDiffPair, String, String)] = [
                 (.baselineToDisk, baseline.source, "ディスク版\n"),
@@ -135,7 +181,10 @@ struct WorkspaceOriginalComparisonTests {
             try changed.write(to: url)
             session.requestOriginalComparison()
             let id = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+            await session.readOriginalComparison(id) { requested in
+                #expect(requested == nil)
+                return try await SelectedTextFile.read(from: url)
+            }
             let comparison = try #require(session.comparisonReport).comparison
             let sources = ComparisonLineDiffPair.baselineToDisk.sources(in: comparison)
             let result = try await LineDiff.compare(before: sources.before, after: sources.after)
@@ -171,7 +220,7 @@ struct WorkspaceOriginalComparisonTests {
             session.requestOriginalComparison()
             let id = try #require(session.comparisonRequestID)
             markText(in: view)
-            await session.readOriginalComparison(id) {
+            await session.readOriginalComparison(id) { _ in
                 Issue.record("A deferred picker must not run while the editor is composing.")
                 return baseline
             }
@@ -183,7 +232,7 @@ struct WorkspaceOriginalComparisonTests {
     }
 
     enum NativeCompositionStart: CaseIterable {
-        case whileReading, whileComparing
+        case afterSelection, whileReading, whileComparing
     }
 
     @Test(arguments: NativeCompositionStart.allCases)
@@ -205,7 +254,11 @@ struct WorkspaceOriginalComparisonTests {
                 #expect(view.hasMarkedText() && !session.tabs.isComposing)
                 ranges = [view.selectedRange(), view.markedRange()]
             }
-            await session.readOriginalComparison(id, using: {
+            await session.readOriginalComparison(id, using: { _ in
+                if start == .afterSelection { beginComposition() }
+                let canRead = session.canReadComparisonSelection(id)
+                #expect(canRead == (start != .afterSelection))
+                guard canRead else { throw CancellationError() }
                 let disk = try await SelectedTextFile.read(from: url)
                 if start == .whileReading { beginComposition() }
                 return disk
@@ -279,12 +332,12 @@ struct WorkspaceOriginalComparisonTests {
             session.cancelOriginalComparison(cancelled)
             session.requestOriginalComparison()
             let active = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(cancelled) {
+            await session.readOriginalComparison(cancelled) { _ in
                 Issue.record("A cancelled request must not read the file.")
                 return baseline
             }
             #expect(session.comparisonRequestID == active)
-            await session.readOriginalComparison(active) {
+            await session.readOriginalComparison(active) { _ in
                 // Simulate a late callback from the native editor despite the UI edit gate.
                 session.applyCommittedSource("さらに編集", to: documentID)
                 return baseline
@@ -304,14 +357,14 @@ struct WorkspaceOriginalComparisonTests {
             let release = AsyncStream<Void>.makeStream()
             defer { began.continuation.finish(); release.continuation.finish() }
             let reading = Task {
-                await session.readOriginalComparison(id) {
+                await session.readOriginalComparison(id) { _ in
                     began.continuation.finish()
                     for await _ in release.stream {}
                     return baseline
                 }
             }
             for await _ in began.stream {}
-            await session.readOriginalComparison(id) {
+            await session.readOriginalComparison(id) { _ in
                 Issue.record("Only one reader can own the selection.")
                 return baseline
             }
@@ -326,7 +379,7 @@ struct WorkspaceOriginalComparisonTests {
 
             session.requestOriginalComparison()
             let nextID = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(nextID) { baseline }
+            await session.readOriginalComparison(nextID) { _ in baseline }
             session.dismissOriginalComparison(id)
             #expect(session.comparisonReport?.id == nextID)
             session.dismissOriginalComparison(nextID)
@@ -347,7 +400,7 @@ struct WorkspaceOriginalComparisonTests {
             let release = AsyncStream<Void>.makeStream()
             defer { began.continuation.finish(); release.continuation.finish() }
             let operation = Task {
-                await session.readOriginalComparison(id, using: { baseline }, compare: { opened, disk, draft in
+                await session.readOriginalComparison(id, using: { _ in baseline }, compare: { opened, disk, draft in
                     began.continuation.finish()
                     for await _ in release.stream {}
                     return OriginalFileComparison(baseline: opened, disk: disk, draftSource: draft)
@@ -387,13 +440,13 @@ struct WorkspaceOriginalComparisonTests {
             session.applyCommittedSource("手元の編集", to: documentID)
             session.requestOriginalComparison()
             let cancelled = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(cancelled) { nil }
+            await session.readOriginalComparison(cancelled) { _ in nil }
             #expect(!session.isBusy)
             #expect(session.comparisonReport == nil)
             #expect(session.fileNotice == nil)
             session.requestOriginalComparison()
             let failed = try #require(session.comparisonRequestID)
-            await session.readOriginalComparison(failed) { throw SelectedTextFile.ReadError.changedWhileReading }
+            await session.readOriginalComparison(failed) { _ in throw SelectedTextFile.ReadError.changedWhileReading }
             #expect(!session.isBusy)
             #expect(session.comparisonReport == nil)
             #expect(session.fileNotice != nil)
@@ -417,7 +470,7 @@ struct WorkspaceOriginalComparisonTests {
             let id = try #require(session.comparisonRequestID)
             var markedRange: NSRange?
 
-            await session.readOriginalComparison(id) {
+            await session.readOriginalComparison(id) { _ in
                 switch context {
                 case .unchanged: break
                 case .nativeComposition:
@@ -601,7 +654,7 @@ struct WorkspaceOriginalComparisonTests {
     private func captureComparison(in session: WorkspaceSession, from url: URL) async throws -> WorkspaceSession.ComparisonReport {
         session.requestOriginalComparison()
         let id = try #require(session.comparisonRequestID)
-        await session.readOriginalComparison(id) { try await SelectedTextFile.read(from: url) }
+        await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
         let report = try #require(session.comparisonReport)
         try #require(report.id == id)
         return report
@@ -621,6 +674,7 @@ struct WorkspaceOriginalComparisonTests {
     }
 
     private func withOriginal(
+        legacy: SelectedTextFile.LegacyJapaneseEncoding? = nil,
         _ body: (URL, SelectedTextFile, WorkspaceSession, UUID) async throws -> Void
     ) async throws {
         let root = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
@@ -633,8 +687,15 @@ struct WorkspaceOriginalComparisonTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appending(path: "original.md")
-        try Data("\u{FEFF}開いた時点\r\n".utf8).write(to: url)
-        let baseline = try await SelectedTextFile.read(from: url)
+        let baseline: SelectedTextFile
+        if let legacy {
+            let bytes = Data(legacy == .shiftJIS ? [0x93, 0xFA, 0x0D, 0x0A] : [0xC6, 0xFC, 0x0D, 0x0A])
+            try bytes.write(to: url)
+            baseline = try await SelectedTextFile.read(from: url, legacyEncoding: legacy)
+        } else {
+            try Data("\u{FEFF}開いた時点\r\n".utf8).write(to: url)
+            baseline = try await SelectedTextFile.read(from: url)
+        }
         let session = WorkspaceSession(source: "サンプル")
         session.requestOriginalComparison()
         #expect(session.comparisonRequestID == nil)

@@ -226,11 +226,21 @@ struct WorkspaceTabNavigationTests {
         let copy = try #require(session.tabs.selectedTab)
         try #require(copy.copyOrigin?.format.encoding == .legacyJapanese(.shiftJIS))
         #expect(copy.document.source == "ﾂｶ")
-        #expect(!session.canOfferOriginalComparison && !session.canCompareOriginal)
-        session.requestOriginalComparison()
+        #expect(session.canOfferOriginalComparison && session.canCompareOriginal)
         session.requestOriginalComparison(in: .pane)
-        #expect(session.comparisonRequestID == nil)
+        let comparisonID = try #require(session.comparisonRequestID)
+        await session.readOriginalComparison(comparisonID) { encoding in
+            #expect(encoding == .shiftJIS)
+            return try await SelectedTextFile.read(from: url, legacyEncoding: #require(encoding))
+        }
+        let comparison = try #require(session.paneComparisonReport).comparison
+        #expect(comparison.diskStatus == .unchanged)
+        #expect(comparison.disk.format.encoding == .legacyJapanese(.shiftJIS))
+        #expect(comparison.draftByteStatus == .compared(matchesBaseline: true, matchesDisk: true))
+        let pair = ComparisonLineDiffPair.baselineToDisk.sources(in: comparison)
+        #expect(try await LineDiff.compare(before: pair.before, after: pair.after) == .identical)
         #expect(session.canSaveCopy && session.tabs.selectedID == copy.id)
+        #expect(try Data(contentsOf: url) == Data([0xC2, 0xB6]))
     }
 
     @Test func aDuplicateOpenCallbackCannotConsumeTheInFlightRequest() async throws {
