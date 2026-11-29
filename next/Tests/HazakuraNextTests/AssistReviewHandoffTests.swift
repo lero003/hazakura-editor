@@ -56,6 +56,159 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceSystemApprovalAfterSheetDetachmentCheckpointsOneUndoableEdit() async throws {
+        let candidate = "書き直したか\u{3099}"
+        let expected = "前\r\n" + candidate + "\n後ろ"
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, systemCandidate: candidate)
+        defer { fixture.window.contentView = nil }
+        let undo = try #require(fixture.editor.undoManager)
+        let (handoff, review, sheet) = try await fixture.openSystemReview()
+        fixture.expectUnchanged()
+        try #require(handoff.approve(reviewID: review.id, in: sheet))
+        try #require(fixture.window.attachedSheet === sheet)
+        #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
+        fixture.expectUnchanged()
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.isEmpty)
+
+        fixture.endSimulatedSheet()
+        try #require(fixture.window.attachedSheet == nil && fixture.window.firstResponder === fixture.editor)
+        // Approval targets the pinned range, not the caret after returning to the editor.
+        fixture.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let committed = try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK)
+        let receipt = try #require(committed)
+        #expect(receipt.reviewID == review.id)
+        #expect(receipt.origin == .workspace)
+        #expect(receipt.confirmation == .nativeCallback)
+        #expect(receipt.documentID == fixture.documentID)
+        #expect(receipt.selection == Fixture.selection)
+        #expect(receipt.appliedRevision == 1)
+        #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 1)
+        #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
+
+        let liveDraft = try #require(fixture.session.tabs.recoveryDraft(for: fixture.documentID))
+        let applied = RecoveryDraft(id: liveDraft.id, revision: 1, source: expected)
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes == [applied])
+        #expect(recovery.hasCheckpointed(applied))
+
+        try #require(fixture.editor.undoManager === undo && undo.canUndo)
+        undo.undo()
+        #expect(fixture.editor.string.utf8.elementsEqual(Fixture.source.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(Fixture.source.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 2)
+        #expect(undo.canUndo == false)
+        let restored = RecoveryDraft(id: liveDraft.id, revision: 2, source: Fixture.source)
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes == [applied, restored])
+        #expect(recovery.hasCheckpointed(restored))
+    }
+
+    enum NonAdoptingWorkspaceDismissal: CaseIterable, Sendable {
+        case unapprovedOK, cancelledAfterApproval
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: NonAdoptingWorkspaceDismissal.allCases)
+    func workspaceSystemDismissalRequiresBothApprovalAndOK(_ dismissal: NonAdoptingWorkspaceDismissal) async throws {
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, systemCandidate: "新しい文")
+        defer { fixture.window.contentView = nil }
+        let (handoff, review, sheet) = try await fixture.openSystemReview()
+        let response: NSApplication.ModalResponse
+        switch dismissal {
+        case .unapprovedOK:
+            response = .OK
+        case .cancelledAfterApproval:
+            try #require(handoff.approve(reviewID: review.id, in: sheet))
+            response = .cancel
+        }
+
+        fixture.endSimulatedSheet()
+        try #require(fixture.window.attachedSheet == nil && fixture.window.firstResponder === fixture.editor)
+        #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: response) == nil)
+        // A subsequent .OK cannot replay a consumed dismissal.
+        #expect(try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK) == nil)
+        fixture.expectUnchanged()
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func workspaceControllerRetainsCloseWhenCompletionLeavesSheetAttached(_ detachesLater: Bool) async throws {
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, systemCandidate: "新しい文")
+        let host = fixture.window
+        let controller = WorkspaceAssistController(session: fixture.session)
+        defer {
+            controller.abandon()
+            host.contentView = nil
+        }
+        let presentations = AsyncStream<Void>.makeStream()
+        host.reportsVisible = true
+        host.defersCancelDetachment = detachesLater
+        host.onSimulatedSheetBegin = { presentations.continuation.yield(()) }
+        defer { presentations.continuation.finish() }
+
+        try #require(controller.canRequest)
+        controller.request()
+        for await _ in presentations.stream { break }
+        let sheet = try #require(host.attachedSheet)
+        let layout = try #require(sheet.contentView as? NSStackView)
+        let buttonRow = try #require(layout.arrangedSubviews.compactMap { $0 as? NSStackView }.first)
+        let buttons = buttonRow.arrangedSubviews.compactMap { $0 as? NSButton }
+        let close = try #require(buttons.first { $0.keyEquivalent == "\u{1B}" })
+        let approve = try #require(buttons.first { $0 !== close })
+        try #require(approve.isEnabled && !approve.isHidden)
+
+        try sendButtonAction(approve)
+        await drainControllerCompletion()
+        #expect(host.endSheetResponses == [.OK])
+        try #require(host.attachedSheet === sheet)
+        #expect(controller.canRequest == false)
+        #expect(approve.isHidden && !approve.isEnabled)
+        try #require(close.isEnabled && !close.isHidden)
+        fixture.expectUnchanged()
+
+        try sendButtonAction(close)
+        await drainControllerCompletion()
+        #expect(host.endSheetResponses == [.OK, .cancel])
+        if detachesLater {
+            try #require(host.attachedSheet === sheet)
+            #expect(!controller.canRequest)
+            fixture.endSimulatedSheet() // No second callback; AppKit now reports the sheet detached.
+        }
+        #expect(host.attachedSheet == nil)
+        #expect(controller.canRequest)
+        if controller.canRequest {
+            controller.request()
+            #expect(controller.canStop)
+            controller.stop()
+        }
+        fixture.expectUnchanged()
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.isEmpty)
+    }
+
+    private func sendButtonAction(_ button: NSButton) throws {
+        let action = try #require(button.action)
+        let target = try #require(button.target as? NSObject)
+        _ = target.perform(action, with: button)
+    }
+
+    private func drainControllerCompletion() async {
+        // The controller defers its native completion to the main queue; enqueue behind it.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     enum MissingWorkspaceRequirement: CaseIterable, Sendable {
         case recovery, availableRecovery, systemCoordinator
     }
@@ -574,6 +727,13 @@ struct AssistReviewHandoffTests {
             self.coordinator = coordinator
         }
 
+        init(recovery: RecoveryCheckpointQueue, systemCandidate: String) throws {
+            let coordinator = AssistGenerationCoordinator(backend: {
+                .init(requestID: $0.requestID, result: .success(systemCandidate))
+            })
+            try self.init(recovery: recovery, assistSystemCoordinator: coordinator)
+        }
+
         func makeSheet() -> NSWindow {
             NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         }
@@ -599,13 +759,27 @@ struct AssistReviewHandoffTests {
         func openReview() async throws -> (AssistReviewHandoff, AssistProposalFlow.Review, NSWindow) {
             let handoff = try AssistReviewHandoff.begin(in: session)
             let review = try await Self.prepare(handoff, candidate: "新しい文")
+            let sheet = try attachSimulatedSheet(for: handoff, review: review)
+            return (handoff, review, sheet)
+        }
+
+        func openSystemReview() async throws -> (AssistReviewHandoff, AssistProposalFlow.Review, NSWindow) {
+            let handoff = try AssistReviewHandoff.beginWorkspace(in: session)
+            let review = try await handoff.prepareSystemReview(
+                instruction: "短く整えて", deadline: ContinuousClock().now.advanced(by: .seconds(120))
+            )
+            let sheet = try attachSimulatedSheet(for: handoff, review: review)
+            return (handoff, review, sheet)
+        }
+
+        private func attachSimulatedSheet(for handoff: AssistReviewHandoff, review: AssistProposalFlow.Review) throws -> NSWindow {
             try handoff.present(review)
             let sheet = makeSheet()
             window.simulatedSheet = sheet
             window.reportsKey = false
             try #require(window.makeFirstResponder(nil))
             try #require(handoff.bindSheet(sheet, reviewID: review.id))
-            return (handoff, review, sheet)
+            return sheet
         }
 
         func endSimulatedSheet() {
@@ -626,8 +800,31 @@ struct AssistReviewHandoffTests {
 
     private final class DismissalWindow: NSWindow {
         var reportsKey = true
+        var reportsVisible = false
         var simulatedSheet: NSWindow?
+        var onSimulatedSheetBegin: (() -> Void)?
+        var defersCancelDetachment = false
+        private(set) var endSheetResponses: [NSApplication.ModalResponse] = []
+        private var simulatedCompletion: ((NSApplication.ModalResponse) -> Void)?
         override var isKeyWindow: Bool { reportsKey }
+        override var isVisible: Bool { reportsVisible }
         override var attachedSheet: NSWindow? { simulatedSheet }
+
+        override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+            simulatedSheet = sheetWindow
+            simulatedCompletion = handler
+            onSimulatedSheetBegin?()
+        }
+
+        override func endSheet(_ sheetWindow: NSWindow, returnCode: NSApplication.ModalResponse) {
+            guard simulatedSheet === sheetWindow else { return }
+            endSheetResponses.append(returnCode)
+            // First .OK fires the callback but leaves the exact sheet attached. The later
+            // .cancel successfully detaches it without a second native callback.
+            if returnCode == .cancel, !defersCancelDetachment { simulatedSheet = nil }
+            let completion = simulatedCompletion
+            simulatedCompletion = nil
+            completion?(returnCode)
+        }
     }
 }

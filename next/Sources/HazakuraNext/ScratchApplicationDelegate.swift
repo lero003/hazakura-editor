@@ -19,6 +19,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
     private let assistSystemCoordinator: AssistGenerationCoordinator?
+    private var workspaceAssist: WorkspaceAssistController?
+    private var supportsSystemAssist: Bool { assistSystemCoordinator != nil && recovery != nil && !recoveryUnavailable }
     private let windowTitle: String
     private let presentExit: PresentExit
     private let replyToQuit: ReplyToQuit
@@ -77,6 +79,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.window = window
         self.session = session
         session.window = window
+        if supportsSystemAssist { workspaceAssist = WorkspaceAssistController(session: session) }
         session.restoreAppearance()
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -112,6 +115,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        workspaceAssist?.abandon()
+        workspaceAssist = nil
         session?.invalidateTabDiscard()
         session?.clearFolderCatalog()
         if let id = session?.bookPreviewRequest?.id { session?.dismissBookPreview(id) }
@@ -259,6 +264,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         addCommand("原文を検索…", #selector(searchSource(_:)), "f", to: edit)
+        if supportsSystemAssist {
+            edit.addItem(.separator())
+            addCommand("選択範囲を自然な文に整える（オンデバイス）", #selector(requestSystemAssist(_:)), "", to: edit)
+            addCommand("候補の生成を中止", #selector(stopSystemAssist(_:)), "", to: edit)
+        }
         let view = addMenu("表示", to: bar)
         addCommand("原文の行へ移動…", #selector(jumpToSourceLine(_:)), "l", to: view)
         addCommand("Markdownプレビュー…", #selector(previewMarkdown(_:)), "", to: view)
@@ -355,6 +365,14 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
     @objc private func openAppearanceSettings(_ sender: Any?) { menuSession?.requestAppearanceSettings() }
     @objc private func showAssistReviewSample(_ sender: Any?) { menuSession?.requestAssistReviewSample() }
+    @objc private func requestSystemAssist(_ sender: Any?) {
+        guard menuSession != nil else { return }
+        workspaceAssist?.request()
+    }
+    @objc private func stopSystemAssist(_ sender: Any?) {
+        guard menuSession != nil else { return }
+        workspaceAssist?.stop()
+    }
     @objc private func undo(_ sender: Any?) { activeUndoManager?.undo() }
     @objc private func redo(_ sender: Any?) { activeUndoManager?.redo() }
 
@@ -404,6 +422,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(previewMarkdown(_:)): menuSession?.canPreviewMarkdown == true
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
+        case #selector(requestSystemAssist(_:)): menuSession != nil && workspaceAssist?.canRequest == true
+        case #selector(stopSystemAssist(_:)): menuSession != nil && workspaceAssist?.canStop == true
         case #selector(undo(_:)): activeUndoManager?.canUndo == true
         case #selector(redo(_:)): activeUndoManager?.canRedo == true
         default: true

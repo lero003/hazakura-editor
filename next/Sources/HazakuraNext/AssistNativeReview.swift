@@ -2,7 +2,7 @@ import AppKit
 import HazakuraNextCore
 import HazakuraNextEditor
 
-/// One native edit for a reviewed candidate. Only the isolated demo calls this from UI today.
+/// One native edit for a reviewed candidate, shared by the normal workspace and the isolated demo.
 @MainActor
 enum AssistNativeReview {
     /// Identifies the adoption context, not the inference backend.

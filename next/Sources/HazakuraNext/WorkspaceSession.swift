@@ -329,6 +329,7 @@ final class WorkspaceSession {
     private(set) var fileNotice: String?
     private var isWritingCopy = false
     var exitNotice: String?
+    var assistSystemNotice: String?
     var showsRecovery = false
     private(set) var isDiscarding = false
     let recovery: RecoveryCheckpointQueue?

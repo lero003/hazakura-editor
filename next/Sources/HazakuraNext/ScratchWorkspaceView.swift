@@ -89,6 +89,9 @@ struct ScratchWorkspaceView: View {
                         }
                     }
                 }
+                if let notice = session.assistSystemNotice {
+                    Label(notice, systemImage: "text.badge.checkmark")
+                }
                 if session.hasUnconfirmedAssistEdit {
                     assistRescueActions
                 }
