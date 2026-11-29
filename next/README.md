@@ -24,6 +24,16 @@ bash next/scripts/run-dev.sh --build-sandbox-preview
 
 `--build-sandbox-preview` は、選択ファイルの権限を試す別バンドル `Hazakura Editor Next Sandbox Preview.app`（Bundle ID `dev.hazakura.editor.next.sandbox-preview.dev`）を生成し、起動はしません。App Sandbox とユーザーが選択した項目への読み書きだけを要求し、ネットワーク・ブックマーク・アプリグループの権限は付けません。開く場合は[権限の実機手順](../docs/next-native-acceptance.md#サンドボックス権限の試験)に従ってください。「権限検証用」ウィンドウは退避と復元を無効にし、通常版の復旧領域を開きません。合成原稿専用です。署名で確認できるのはバンドルと権限宣言で、実際のピッカーのアクセスや配布署名を確認したことにはなりません。
 
+### CIと同じ順序でSwiftテストを実行する
+
+CIでは、WebKitを使うPDF書き出しのスイートを他の試験と別プロセスで先に実行します。ローカルでも次の順序で再現できます。合否は最後のコマンドだけでなく、両方の終了コードで判断してください。PDFの製品側の8秒の期限は変えていません。どちらの試験群の失敗もCIを失敗させます。
+
+```bash
+suite='^HazakuraNextTests\.MarkdownPDFExportTests/'
+swift test --package-path next --filter "$suite"
+swift test --package-path next --skip "$suite"
+```
+
 ### 開発用バンドルの検証
 
 第二世代のCIと同じ確認を、リポジトリのルートから起動なしで実行できます。
