@@ -8,7 +8,7 @@ struct BookPreviewView: View {
     let initialTextSize: MarkdownReaderTextSize
     @State private var orderedTabIDs: [UUID] = []
     @State private var phase = Phase.choosing
-    @State private var exportRejected = false
+    @State private var rejectedExportLanguage: WorkspaceMenuLanguage?
     @State private var compositionNotice: String?
     @State private var pendingReplacement: CompositionReplacement?
 
@@ -32,17 +32,28 @@ struct BookPreviewView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
-            if exportRejected {
-                Text("原稿の状態が変わったため書き出せません。画面を開き直してください。")
-                    .font(.callout)
+            if let language = rejectedExportLanguage {
+                Text(verbatim: language.title(
+                    "書き出しを始められません。画面を開き直してお試しください。",
+                    "Could not start the export. Reopen this view and try again.",
+                    "かきだしをはじめられません。がめんをひらきなおしておためしください。"
+                ))
+                .font(.callout)
             }
             HStack {
                 if case .ready = phase {
-                    Button("選んだ原稿をEPUBに…") {
-                        exportRejected = !session.prepareBookEPUB(request.id)
+                    let language = session.savedMenuLanguage
+                    Button(language.title("選んだ原稿をEPUBに…", "Export Selected Drafts as EPUB…",
+                                          "えらんだげんこうをEPUBに…")) {
+                        let requestLanguage = session.savedMenuLanguage
+                        rejectedExportLanguage = session.prepareBookEPUB(request.id) ? nil : requestLanguage
                     }
                     .disabled(session.tabs.isComposing)
-                    .accessibilityHint("この画面を閉じます。元のウィンドウで書誌情報を入力してください。")
+                    .accessibilityHint(Text(verbatim: language.title(
+                        "この画面を閉じます。元のウィンドウで書誌情報を入力してください。",
+                        "Closes this view. Enter the book details in the original window.",
+                        "このがめんをとじます。もとのうぃんどうでほんのじょうほうをいれてください。"
+                    )))
                 }
                 Spacer()
                 Button("閉じる") { session.dismissBookPreview(request.id) }

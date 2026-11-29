@@ -26,7 +26,9 @@ struct ScratchWorkspaceView: View {
 
     private enum SavePurpose {
         case copy(SelectedTextFile.Encoding, WorkspaceMenuLanguage)
-        case assistRescue, bookEPUB, export(WorkspaceSession.ExportFormat)
+        case assistRescue
+        case export(WorkspaceSession.ExportFormat, WorkspaceMenuLanguage)
+        case bookEPUB(WorkspaceMenuLanguage)
     }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?, WorkspaceMenuLanguage)
@@ -80,8 +82,8 @@ struct ScratchWorkspaceView: View {
                         }
                     } else if let request = session.exportRequest, request.waitsForBookMetadata || request.waitsForDestination {
                         epubExportActions(request)
-                    } else if let renderID = session.cancellableExportRenderID {
-                        Button("書き出しを中止") {
+                    } else if let renderID = session.cancellableExportRenderID, let request = session.exportRequest {
+                        Button(request.language.title("書き出しを中止", "Cancel Export", "かきだしをちゅうし")) {
                             guard let window = session.window, window.isVisible, window.isKeyWindow,
                                   window.attachedSheet == nil else { return }
                             session.cancelExportRendering(renderID)
@@ -218,7 +220,8 @@ struct ScratchWorkspaceView: View {
             if let exportID {
                 defer { session.cancelExport(exportID) }
                 guard let request = session.exportDestinationRequest(exportID) else { return }
-                let purpose: SavePurpose = request.bookCount == nil ? .export(request.format) : .bookEPUB
+                let purpose: SavePurpose = request.bookCount == nil
+                    ? .export(request.format, request.language) : .bookEPUB(request.language)
                 await withSelectedDestination(for: purpose) { destination in
                     await session.writeRequestedExport(exportID, to: destination)
                 }
@@ -318,7 +321,8 @@ struct ScratchWorkspaceView: View {
         }, set: { request in
             if request == nil, let epubMetadataID { session.cancelEPUBMetadata(epubMetadataID) }
         })) { request in
-            EPUBMetadataSheet(accept: { session.confirmEPUBMetadata(request.id, metadata: $0, cover: $1) },
+            EPUBMetadataSheet(language: request.language,
+                              accept: { session.confirmEPUBMetadata(request.id, metadata: $0, cover: $1) },
                               cancel: { session.cancelEPUBMetadata(request.id) },
                               isCurrent: { session.epubMetadataRequestID == request.id })
         }
@@ -349,9 +353,11 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private var banner: String {
+    var banner: String {
         let isComposing = session.tabs.isComposing
-        let compositionNotice = openLanguage.title(
+        let exportRequest = session.exportRequest
+        let compositionLanguage = exportRequest?.language ?? openLanguage
+        let compositionNotice = compositionLanguage.title(
             "タブ操作や終了の前に、変換を確定またはキャンセルしてください。",
             "Confirm or cancel text composition before using tabs or quitting.",
             "たぶのそうさやしゅうりょうのまえに、へんかんをかくていするか、とりけしてください。"
@@ -364,11 +370,15 @@ struct ScratchWorkspaceView: View {
             )
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
-        if session.isFinishingCancelledExport {
-            let waitingNotice = "書き出しを中止しました。生成処理の終了を待っています…"
+        if session.isFinishingCancelledExport, let request = exportRequest {
+            let waitingNotice = request.language.title(
+                "書き出しを中止しました。生成処理の終了を待っています…",
+                "Export canceled. Waiting for generation to finish…",
+                "かきだしをちゅうししました。つくるしょりがおわるのをまっています…"
+            )
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
-        if isComposing { return compositionNotice }
+        if isComposing { return session.exportCompositionNotice ?? compositionNotice }
         if session.openRequest != nil {
             return openLanguage.title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
         }
@@ -383,16 +393,34 @@ struct ScratchWorkspaceView: View {
             return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
                                           "あたらしいふぁいるにこぴーをほぞんしています…")
         }
-        if let request = session.exportRequest {
+        if let request = exportRequest {
+            let language = request.language
             if request.waitsForBookMetadata, let count = request.bookCount {
-                return "選んだ\(count)件の原稿を1冊のEPUBにまとめます。"
+                return language.title(
+                    "選んだ\(count)件の原稿を1冊のEPUBにまとめます。",
+                    "The \(count) selected drafts will be combined into one EPUB.",
+                    "えらんだ \(count) けんのげんこうを、1さつの EPUB にまとめます。"
+                )
             }
-            if session.epubMetadataRequestID == request.id { return "EPUBの書誌情報を確認してください。" }
-            if request.waitsForDestination { return "EPUBの書き出し先を選んでください。" }
+            if session.epubMetadataRequestID == request.id {
+                return language.title("EPUBの書誌情報を確認してください。", "Review the EPUB book details.",
+                                      "EPUB のほんのじょうほうをかくにんしてください。")
+            }
+            if request.waitsForDestination {
+                return language.title("EPUBの書き出し先を選んでください。", "Choose where to save the EPUB.",
+                                      "EPUB のかきだしさきをえらんでください。")
+            }
+            let formatName = request.format.name
+            if request.isChoosingDestination {
+                return language.title("\(formatName)の書き出し先を選択中です…", "Choosing an export location for \(formatName)…",
+                                      "\(formatName) のかきだしさきをえらんでいます…")
+            }
             if session.cancellableExportRenderID == request.id {
-                return "書き出し用の\(request.format.name)を生成しています…"
+                return language.title("書き出し用の\(formatName)を生成しています…", "Generating \(formatName) for export…",
+                                      "かきだしようの \(formatName) をつくっています…")
             }
-            return "新しいファイルに\(request.format.name)を書き出しています…"
+            return language.title("新しいファイルに\(formatName)を書き出しています…", "Exporting \(formatName) to a new file…",
+                                  "あたらしいふぁいるに \(formatName) をかきだしています…")
         }
         if session.comparisonRequestID != nil { return "原本を比較しています…" }
         if session.isFinishingCancelledComparison { return "比較を中止しました。処理の終了を待っています…" }
@@ -472,8 +500,12 @@ struct ScratchWorkspaceView: View {
     }
 
     private func epubExportActions(_ request: WorkspaceSession.ExportRequest) -> some View {
-        HStack {
-            Button(request.waitsForBookMetadata ? "書誌情報を入力…" : "書き出し先を選ぶ…") {
+        let language = request.language
+        let actionTitle = request.waitsForBookMetadata
+            ? language.title("書誌情報を入力…", "Enter Book Details…", "ほんのじょうほうをいれる…")
+            : language.title("書き出し先を選ぶ…", "Choose Export Location…", "かきだしさきをえらぶ…")
+        return HStack {
+            Button(actionTitle) {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                       window.attachedSheet == nil else { return }
                 if request.waitsForBookMetadata {
@@ -483,7 +515,7 @@ struct ScratchWorkspaceView: View {
                 }
             }
             .disabled(session.tabs.isComposing)
-            Button("中止") { session.cancelExport(request.id) }
+            Button(language.title("中止", "Cancel", "ちゅうし")) { session.cancelExport(request.id) }
         }
     }
 
@@ -689,26 +721,45 @@ struct ScratchWorkspaceView: View {
             panel.prompt = "救出コピーを保存"
             panel.nameFieldStringValue = "原稿-救出.md"
             panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
-        case .export(.html):
-            panel.title = "HTMLを書き出す"
-            panel.message = "確定済みの原稿からHTMLを作ります。既存のファイルは置き換えません。"
-            panel.prompt = "書き出す"
+        case let .export(.html, language):
+            panel.title = language.title("HTMLを書き出す", "Export HTML", "HTML をかきだす")
+            panel.message = language.title(
+                "確定済みの原稿からHTMLを作ります。既存のファイルは置き換えません。",
+                "Create HTML from the confirmed draft text. Existing files won’t be replaced.",
+                "かくていしたげんこうから HTML をつくります。いまあるふぁいるはおきかえません。"
+            )
+            panel.prompt = language.title("書き出す", "Export", "かきだす")
             panel.nameFieldStringValue = "原稿.html"
             panel.allowedContentTypes = [.html]
-        case .export(.pdf):
-            panel.title = "PDFを書き出す"
-            panel.message = "確定済みの原稿からPDFを作ります。既存のファイルは置き換えません。"
-            panel.prompt = "書き出す"
+        case let .export(.pdf, language):
+            panel.title = language.title("PDFを書き出す", "Export PDF", "PDF をかきだす")
+            panel.message = language.title(
+                "確定済みの原稿からPDFを作ります。既存のファイルは置き換えません。",
+                "Create a PDF from the confirmed draft text. Existing files won’t be replaced.",
+                "かくていしたげんこうから PDF をつくります。いまあるふぁいるはおきかえません。"
+            )
+            panel.prompt = language.title("書き出す", "Export", "かきだす")
             panel.nameFieldStringValue = "原稿.pdf"
             panel.allowedContentTypes = [.pdf]
-        case .export(.epub), .bookEPUB:
+        case let .export(.epub, language), let .bookEPUB(language):
             guard let epub = UTType(filenameExtension: "epub") else { return }
             let isBook = if case .bookEPUB = purpose { true } else { false }
-            panel.title = isBook ? "選んだ原稿を1冊のEPUBに書き出す" : "EPUBを書き出す"
+            panel.title = isBook
+                ? language.title("選んだ原稿を1冊のEPUBに書き出す", "Export Selected Drafts as One EPUB",
+                                 "えらんだげんこうを1さつの EPUB にかきだす")
+                : language.title("EPUBを書き出す", "Export EPUB", "EPUB をかきだす")
             panel.message = isBook
-                ? "選んだ原稿を読んだ順にまとめます。既存のファイルは置き換えません。"
-                : "確定済みの原稿から章と目次付きのEPUBを作ります。既存のファイルは置き換えません。"
-            panel.prompt = "書き出す"
+                ? language.title(
+                    "選んだ原稿を読んだ順にまとめます。既存のファイルは置き換えません。",
+                    "Combine the selected drafts in reading order. Existing files won’t be replaced.",
+                    "えらんだげんこうをよんだじゅんにまとめます。いまあるふぁいるはおきかえません。"
+                )
+                : language.title(
+                    "確定済みの原稿から章と目次付きのEPUBを作ります。既存のファイルは置き換えません。",
+                    "Create an EPUB with chapters and a table of contents from the confirmed draft text. Existing files won’t be replaced.",
+                    "かくていしたげんこうから、しょうともくじがある EPUB をつくります。いまあるふぁいるはおきかえません。"
+                )
+            panel.prompt = language.title("書き出す", "Export", "かきだす")
             panel.nameFieldStringValue = isBook ? "選んだ原稿.epub" : "原稿.epub"
             panel.allowedContentTypes = [epub]
         }

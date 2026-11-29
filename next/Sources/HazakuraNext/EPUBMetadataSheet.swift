@@ -14,6 +14,7 @@ struct EPUBMetadataSheet: View {
 
     private enum Field: Hashable { case title, author }
 
+    private let language: WorkspaceMenuLanguage
     private let accept: @MainActor (Metadata, EPUBCover?) -> Bool
     private let cancel: @MainActor () -> Void
     private let isCurrent: @MainActor () -> Bool
@@ -27,10 +28,12 @@ struct EPUBMetadataSheet: View {
     @FocusState private var focusedField: Field?
 
     init(
+        language: WorkspaceMenuLanguage,
         accept: @escaping @MainActor (MarkdownEPUBExport.Metadata, EPUBCover?) -> Bool,
         cancel: @escaping @MainActor () -> Void,
         isCurrent: @escaping @MainActor () -> Bool
     ) {
+        self.language = language
         self.accept = accept
         self.cancel = cancel
         self.isCurrent = isCurrent
@@ -41,19 +44,25 @@ struct EPUBMetadataSheet: View {
         let current = isCurrent()
         let pick = current ? coverPick : nil
         VStack(alignment: .leading, spacing: 12) {
-            Text("EPUB書き出し").font(.headline).accessibilityAddTraits(.isHeader)
-            Text("入力した書誌情報は今回の書き出しにだけ使います。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Text(language.title("EPUB書き出し", "Export EPUB", "EPUB のかきだし"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(language.title(
+                "入力した書誌情報は今回の書き出しにだけ使います。",
+                "The book details you enter are used only for this export.",
+                "ここでいれたほんのじょうほうは、こんかいのかきだしにだけつかいます。"
+            ))
+            .font(.callout)
+            .foregroundStyle(.secondary)
             Form {
-                TextField("書名", text: $draft.title)
+                TextField(language.title("書名", "Book Title", "ほんのなまえ"), text: $draft.title)
                     .focused($focusedField, equals: .title)
-                TextField("著者（任意）", text: $draft.author)
+                TextField(language.title("著者（任意）", "Author (Optional)", "ちょしゃ（いれなくてもよい）"), text: $draft.author)
                     .focused($focusedField, equals: .author)
-                Picker("言語", selection: $draft.language) {
-                    Text("未指定").tag(Metadata.Language.unspecified)
-                    Text("日本語").tag(Metadata.Language.japanese)
-                    Text("英語").tag(Metadata.Language.english)
+                Picker(language.title("言語", "Language", "ことば"), selection: $draft.language) {
+                    Text(language.title("未指定", "Not Specified", "していしない")).tag(Metadata.Language.unspecified)
+                    Text(language.title("日本語", "Japanese", "にほんご")).tag(Metadata.Language.japanese)
+                    Text(language.title("英語", "English", "えいご")).tag(Metadata.Language.english)
                 }
             }
             .formStyle(.columns)
@@ -63,15 +72,19 @@ struct EPUBMetadataSheet: View {
                     .font(.callout)
                     .foregroundStyle(.red)
             } else if rejected {
-                Text("続行できませんでした。キャンセルして、書き出しをやり直してください。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text(language.title(
+                    "続行できませんでした。キャンセルして、書き出しをやり直してください。",
+                    "Couldn’t continue. Cancel and start the export again.",
+                    "つづけられませんでした。とりけして、かきだしをやりなおしてください。"
+                ))
+                .font(.callout)
+                .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("キャンセル", role: .cancel, action: cancelSheet)
+                Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel, action: cancelSheet)
                     .keyboardShortcut(.cancelAction)
-                Button("続ける", action: submit)
+                Button(language.title("続ける", "Continue", "つづける"), action: submit)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!current || accepted || coverPick != nil || (try? validation.get()) == nil)
             }
@@ -93,26 +106,43 @@ struct EPUBMetadataSheet: View {
     }
 
     private func coverControls(current: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let coverStatus = cover == nil
+            ? language.title("表紙なし", "No cover", "ひょうしなし")
+            : language.title("表紙を設定済み", "Cover added", "ひょうしあり")
+        let chooseCoverTitle = cover == nil
+            ? language.title("表紙を選ぶ…", "Choose Cover…", "ひょうしをえらぶ…")
+            : language.title("表紙を選び直す…", "Change Cover…", "ひょうしをえらびなおす…")
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(cover == nil ? "表紙なし" : "表紙を設定済み")
+                Text(coverStatus)
                 Spacer()
-                Button(cover == nil ? "表紙を選ぶ…" : "表紙を選び直す…", action: requestCover)
+                Button(chooseCoverTitle, action: requestCover)
                 if cover != nil {
-                    Button("表紙を外す", action: removeCover)
+                    Button(language.title("表紙を外す", "Remove Cover", "ひょうしをはずす"), action: removeCover)
                 }
             }
             .disabled(!current || accepted || coverPick != nil)
-            Text("表紙は任意です。PNGまたはJPEG（4 MiB以下）を選べます。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Text(language.title(
+                "表紙は任意です。PNGまたはJPEG（4 MiB以下）を選べます。",
+                "The cover is optional. Choose a PNG or JPEG up to 4 MiB.",
+                "ひょうしはつけなくてもかまいません。4 MiB までの PNG か JPEG をえらべます。"
+            ))
+            .font(.callout)
+            .foregroundStyle(.secondary)
             if coverPick != nil {
-                ProgressView("表紙の選択・読み込み中…")
-                    .controlSize(.small)
+                ProgressView {
+                    Text(language.title("表紙の選択・読み込み中…", "Selecting or loading a cover…",
+                                        "ひょうしをえらんでよみこんでいます…"))
+                }
+                .controlSize(.small)
             } else if coverFailed {
-                Text("表紙を読み込めませんでした。ローカルにある別のPNGまたはJPEGを選んでください。")
-                    .font(.callout)
-                    .foregroundStyle(.red)
+                Text(language.title(
+                    "表紙を読み込めませんでした。ローカルにある別のPNGまたはJPEGを選んでください。",
+                    "Couldn’t load the cover. Choose a different PNG or JPEG on this Mac.",
+                    "ひょうしをよみこめませんでした。この Mac にある、べつの PNG か JPEG をえらんでください。"
+                ))
+                .font(.callout)
+                .foregroundStyle(.red)
             }
         }
     }
@@ -169,9 +199,10 @@ struct EPUBMetadataSheet: View {
         defer { if coverPick === pick { coverPick = nil } }
         guard let window = inputWindow, canUseCoverPick(pick, in: window) else { return }
         let panel = NSOpenPanel()
-        panel.title = "表紙の画像を選ぶ"
-        panel.message = "今回のEPUBに使う画像を1枚選んでください。"
-        panel.prompt = "表紙に使う"
+        panel.title = language.title("表紙の画像を選ぶ", "Choose a Cover Image", "ひょうしのがぞうをえらぶ")
+        panel.message = language.title("今回のEPUBに使う画像を1枚選んでください。", "Select one image for this EPUB.",
+                                       "こんかいの EPUB につかうがぞうを1まいえらんでください。")
+        panel.prompt = language.title("表紙に使う", "Use as Cover", "ひょうしにつかう")
         panel.allowedContentTypes = [.png, .jpeg]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -221,14 +252,27 @@ struct EPUBMetadataSheet: View {
         rejected = !accepted
     }
 
-    private func validationMessage(for error: any Error) -> LocalizedStringKey {
-        guard let error = error as? Metadata.ValidationError else { return "書誌情報を確認してください。" }
+    private func validationMessage(for error: any Error) -> String {
+        guard let error = error as? Metadata.ValidationError else {
+            return language.title("書誌情報を確認してください。", "Check the book details.", "ほんのじょうほうをかくにんしてください。")
+        }
         switch error {
-        case .missingTitle: return "書名を入力してください。"
-        case .tooLong(.title): return "書名はUTF-8で512バイト以内にしてください。"
-        case .tooLong(.author): return "著者名はUTF-8で256バイト以内にしてください。"
-        case .invalidCharacter(.title): return "書名に改行や使用できない文字が含まれています。"
-        case .invalidCharacter(.author): return "著者名に改行や使用できない文字が含まれています。"
+        case .missingTitle:
+            return language.title("書名を入力してください。", "Enter a book title.", "ほんのなまえをいれてください。")
+        case .tooLong(.title):
+            return language.title("書名はUTF-8で512バイト以内にしてください。", "Use at most 512 UTF-8 bytes for the book title.",
+                                  "ほんのなまえは UTF-8 で 512 ばいとまでです。")
+        case .tooLong(.author):
+            return language.title("著者名はUTF-8で256バイト以内にしてください。", "Use at most 256 UTF-8 bytes for the author’s name.",
+                                  "ちょしゃのなまえは UTF-8 で 256 ばいとまでです。")
+        case .invalidCharacter(.title):
+            return language.title("書名に改行や使用できない文字が含まれています。",
+                                  "The book title contains a line break or an unsupported character.",
+                                  "ほんのなまえに、かいぎょうや、つかえないもじがはいっています。")
+        case .invalidCharacter(.author):
+            return language.title("著者名に改行や使用できない文字が含まれています。",
+                                  "The author’s name contains a line break or an unsupported character.",
+                                  "ちょしゃのなまえに、かいぎょうや、つかえないもじがはいっています。")
         }
     }
 

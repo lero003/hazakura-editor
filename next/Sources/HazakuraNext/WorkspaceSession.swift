@@ -52,7 +52,13 @@ final class WorkspaceSession {
 
         let id = UUID()
         let format: ExportFormat
+        let language: WorkspaceMenuLanguage
         fileprivate let input: Input
+
+        fileprivate func failure(_ reason: String) -> String {
+            language.title("\(format.name)を書き出せませんでした。", "Could not export \(format.name). ",
+                           "\(format.name)をかきだせませんでした。") + reason
+        }
         fileprivate var phase: Phase = .picking
         fileprivate struct EPUBDetails {
             let metadata: MarkdownEPUBExport.Metadata
@@ -62,6 +68,7 @@ final class WorkspaceSession {
 
         var waitsForBookMetadata: Bool { phase == .waitingForBookMetadata }
         var waitsForDestination: Bool { phase == .waitingForDestination }
+        var isChoosingDestination: Bool { phase == .picking }
         var bookCount: Int? {
             if case .book(let snapshot) = input { return snapshot.sources.count }
             return nil
@@ -357,7 +364,26 @@ final class WorkspaceSession {
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
-    private(set) var fileNotice: String?
+    private enum FileNotice {
+        case ordinary(String)
+        case exportBlockedByComposition(String)
+
+        var message: String {
+            switch self {
+            case .ordinary(let message), .exportBlockedByComposition(let message): message
+            }
+        }
+    }
+
+    private var currentFileNotice: FileNotice?
+    private(set) var fileNotice: String? {
+        get { currentFileNotice?.message }
+        set { currentFileNotice = newValue.map(FileNotice.ordinary) }
+    }
+    var exportCompositionNotice: String? {
+        guard case .exportBlockedByComposition(let message) = currentFileNotice else { return nil }
+        return message
+    }
     private var isWritingCopy = false
     var exitNotice: String?
     var assistSystemNotice: String?
@@ -780,7 +806,7 @@ final class WorkspaceSession {
     /// Reserve the confirmed book; selecting a new destination is a separate action on the parent window.
     func prepareBookEPUB(_ id: UUID) -> Bool {
         guard bookPreviewRequest?.id == id, exportRequest == nil, let book = confirmedBookInput else { return false }
-        let request = ExportRequest(format: .epub, input: .book(book), phase: .waitingForBookMetadata)
+        let request = ExportRequest(format: .epub, language: savedMenuLanguage, input: .book(book), phase: .waitingForBookMetadata)
         guard validateExportSource(request) else { return false }
         fileNotice = nil
         exitNotice = nil
@@ -1732,7 +1758,7 @@ final class WorkspaceSession {
         guard canExport, let selected = tabs.selectedTab else { return }
         exitNotice = nil
         fileNotice = nil
-        exportRequest = ExportRequest(format: format, input: .document(
+        exportRequest = ExportRequest(format: format, language: savedMenuLanguage, input: .document(
             id: selected.id, revision: selected.document.revision, source: selected.document.source
         ), phase: format == .epub ? .waitingForMetadata : .picking)
     }
@@ -1813,19 +1839,23 @@ final class WorkspaceSession {
         defer { exportRequest = nil }
 
         guard !Task.isCancelled, validateExportSource(request) else { return }
-        let name = request.format.name
+        let language = request.language
+        let localDestination = language.title("ローカルの保存先を選んでください。", "Choose a location on this Mac.",
+                                              "このMacにあるほぞんさきをえらんでください。")
         guard destination.isFileURL else {
-            fileNotice = "\(name)を書き出せませんでした。ローカルの保存先を選んでください。"
+            fileNotice = request.failure(localDestination)
             return
         }
         let fileExtension = request.format.rawValue
         guard !destination.hasDirectoryPath, destination.pathExtension.lowercased() == fileExtension else {
-            fileNotice = "\(name)を書き出せませんでした。拡張子が .\(fileExtension) の新しいファイル名を選んでください。"
+            fileNotice = request.failure(language.title("拡張子が .\(fileExtension) の新しいファイル名を選んでください。",
+                                                        "Choose a new filename ending in .\(fileExtension).",
+                                                        ".\(fileExtension) でおわるあたらしいふぁいるめいをえらんでください。"))
             return
         }
 
         guard SelectedTextCopyWriter.isValidDestinationURL(destination) else {
-            fileNotice = "\(name)を書き出せませんでした。ローカルの保存先を選んでください。"
+            fileNotice = request.failure(localDestination)
             return
         }
 
@@ -1860,6 +1890,7 @@ final class WorkspaceSession {
         write: @MainActor (Payload, URL) async throws -> Void
     ) async {
         let name = request.format.name
+        let language = request.language
         let owner = window
         let payload: Payload
         do {
@@ -1872,7 +1903,7 @@ final class WorkspaceSession {
             return
         } catch {
             guard canFinishRendering(request, owner: owner) else { return }
-            fileNotice = "\(name)を書き出せませんでした。\(Self.exportRenderFailure(error, format: request.format))"
+            fileNotice = request.failure(Self.exportRenderFailure(error, format: request.format, language: language))
             return
         }
         // Recheck authorization after rendering; a late native callback can still commit text.
@@ -1881,17 +1912,24 @@ final class WorkspaceSession {
         do {
             try await write(payload, destination)
             // The writer may return after cancellation if it already published the file.
-            fileNotice = "\(name)を書き出しました。原稿と元のファイルはそのままです。"
+            fileNotice = language.title("\(name)を書き出しました。原稿と元のファイルはそのままです。",
+                                        "Exported \(name). The draft and original file are unchanged.",
+                                        "\(name)をかきだしました。げんこうともとのふぁいるはそのままです。")
         } catch is CancellationError {
             // The writer only reports cancellation before publishing the new file.
         } catch {
             let reason: String
             switch error as? SelectedTextCopyWriter.WriteError {
-            case .tooLarge: reason = "生成した\(name)が書き出しの上限を超えています。"
-            case .invalidPDF, .invalidEPUB: reason = "有効な\(name)を生成できませんでした。"
-            default: reason = Self.copyWriteFailure(error)
+            case .tooLarge:
+                reason = language.title("生成した\(name)が書き出しの上限を超えています。",
+                                        "The generated \(name) exceeds the export limit.",
+                                        "つくった\(name)がかきだしのじょうげんをこえています。")
+            case .invalidPDF, .invalidEPUB:
+                reason = language.title("有効な\(name)を生成できませんでした。", "Could not generate a valid \(name) file.",
+                                        "ゆうこうな\(name)をつくれませんでした。")
+            default: reason = Self.copyWriteFailure(error, language: language)
             }
-            fileNotice = "\(name)を書き出せませんでした。\(reason)"
+            fileNotice = request.failure(reason)
         }
     }
 
@@ -1919,12 +1957,20 @@ final class WorkspaceSession {
     }
 
     private func validateExportSource(_ request: ExportRequest) -> Bool {
+        let language = request.language
+        let name = request.format.name
         if let commit = assistCommit, request.input.includesDocument(commit.documentID) {
-            fileNotice = "候補を反映した本文をまだ確認できないため、\(request.format.name)を書き出していません。"
+            fileNotice = language.title("候補を反映した本文をまだ確認できないため、\(name)を書き出していません。",
+                                        "\(name) was not exported because the applied suggestion could not yet be verified.",
+                                        "こうほをはんえいしたほんぶんをまだかくにんできないため、\(name)をかきだしていません。")
             return false
         }
         guard !tabs.isComposing, !hasNativeMarkedText else {
-            fileNotice = "原稿の変換を確定またはキャンセルしてから、もう一度\(request.format.name)を書き出してください。"
+            currentFileNotice = .exportBlockedByComposition(language.title(
+                "原稿の変換を確定またはキャンセルしてから、もう一度\(name)を書き出してください。",
+                "Confirm or cancel text composition, then try exporting \(name) again.",
+                "げんこうのへんかんをかくていするか、とりけしてから、もういちど\(name)をかきだしてください。"
+            ))
             return false
         }
         switch request.input {
@@ -1933,49 +1979,83 @@ final class WorkspaceSession {
         case .book(let book):
             if bookVersionsMatch(book) { return true }
         }
-        fileNotice = "原稿の状態が変わったため、\(request.format.name)を書き出していません。もう一度お試しください。"
+        fileNotice = language.title("原稿の状態が変わったため、\(name)を書き出していません。もう一度お試しください。",
+                                    "The draft changed, so \(name) was not exported. Try again.",
+                                    "げんこうのじょうたいがかわったため、\(name)をかきだしていません。もういちどおためしください。")
         return false
     }
 
-    private static func exportRenderFailure(_ error: Error, format: ExportFormat) -> String {
+    private static func exportRenderFailure(_ error: Error, format: ExportFormat, language: WorkspaceMenuLanguage) -> String {
+        let structureLimit = language.title("原稿の構造が変換処理の上限を超えています。",
+                                            "The draft is too complex to export.",
+                                            "げんこうのこうぞうがかきだしのじょうげんをこえています。")
         switch error as? MarkdownHTMLExport.ExportError {
-        case .unavailable(.inputTooLarge): return "原稿が書き出しの上限（128 KiB）を超えています。"
-        case .unavailable(.tooManyBlocks), .unavailable(.tooComplex): return "原稿の構造が変換処理の上限を超えています。"
+        case .unavailable(.inputTooLarge):
+            return language.title("原稿が書き出しの上限（128 KiB）を超えています。",
+                                  "The draft exceeds the 128 KiB export limit.",
+                                  "げんこうがかきだしのじょうげん（128 KiB）をこえています。")
+        case .unavailable(.tooManyBlocks), .unavailable(.tooComplex): return structureLimit
         case .tooLarge:
-            if format == .html { return "生成したHTMLが書き出しの上限を超えています。" }
-            return "\(format.name)変換用の本文が書き出しの上限を超えています。"
+            if format == .html {
+                return language.title("生成したHTMLが書き出しの上限を超えています。",
+                                      "The generated HTML exceeds the export limit.",
+                                      "つくったHTMLがかきだしのじょうげんをこえています。")
+            }
+            return language.title("\(format.name)変換用の本文が書き出しの上限を超えています。",
+                                  "The text prepared for \(format.name) exceeds the export limit.",
+                                  "\(format.name)にへんかんするほんぶんがかきだしのじょうげんをこえています。")
         case .unavailable(.parseFailed), nil: break
         }
         if format == .pdf {
-            if error is MarkdownPDFPaper.LayoutRejection {
-                return "原稿の描画範囲が書き出しの上限を超えています。"
-            }
+            let layoutLimit = language.title("原稿の描画範囲が書き出しの上限を超えています。",
+                                             "The draft layout exceeds the export limit.",
+                                             "げんこうをえがくはんいがかきだしのじょうげんをこえています。")
+            if error is MarkdownPDFPaper.LayoutRejection { return layoutLimit }
             switch error as? MarkdownPDFExportError {
-            case .documentTooLarge: return "原稿の描画範囲が書き出しの上限を超えています。"
-            case .pdfTooLarge: return "生成したPDFが書き出しの上限（16 MiB）を超えています。"
-            case .timedOut: return "PDFへの変換に時間がかかりすぎました。"
+            case .documentTooLarge: return layoutLimit
+            case .pdfTooLarge: return exportSizeLimit(format, language: language)
+            case .timedOut:
+                return language.title("PDFへの変換に時間がかかりすぎました。", "PDF conversion took too long.",
+                                      "PDFへのへんかんにじかんがかかりすぎました。")
             case .renderingFailed, nil: break
             }
         }
         if format == .epub {
             switch error as? MarkdownBookPreview.Failure {
-            case .invalidSelection: return "対象の原稿を選び直してください。"
-            case .tooLarge: return "選んだ原稿の合計が上限（256 KiB）を超えています。"
-            case .unavailable(_, .inputTooLarge): return "原稿1件あたりの上限（128 KiB）を超えています。"
-            case .unavailable(_, .tooManyBlocks), .unavailable(_, .tooComplex):
-                return "原稿の構造が変換処理の上限を超えています。"
+            case .invalidSelection:
+                return language.title("対象の原稿を選び直してください。", "Select the drafts again.", "げんこうをえらびなおしてください。")
+            case .tooLarge:
+                return language.title("選んだ原稿の合計が上限（256 KiB）を超えています。",
+                                      "The selected drafts exceed the combined 256 KiB limit.",
+                                      "えらんだげんこうのごうけいがじょうげん（256 KiB）をこえています。")
+            case .unavailable(_, .inputTooLarge):
+                return language.title("原稿1件あたりの上限（128 KiB）を超えています。",
+                                      "A draft exceeds the 128 KiB per-draft limit.",
+                                      "げんこう1けんあたりのじょうげん（128 KiB）をこえています。")
+            case .unavailable(_, .tooManyBlocks), .unavailable(_, .tooComplex): return structureLimit
             case .unavailable(_, .parseFailed), nil: break
             }
             switch error as? MarkdownEPUBExport.ExportError {
-            case .emptyDocument: return "書き出す本文がありません。"
-            case .tooManyChapters: return "章の数が書き出しの上限（128章）を超えています。"
+            case .emptyDocument:
+                return language.title("書き出す本文がありません。", "There is no text to export.", "かきだすほんぶんがありません。")
+            case .tooManyChapters:
+                return language.title("章の数が書き出しの上限（128章）を超えています。",
+                                      "The book exceeds the 128-chapter export limit.",
+                                      "しょうのかずがかきだしのじょうげん（128しょう）をこえています。")
             default: break
             }
             if (error as? EPUBStoredArchive.ArchiveError) == .tooLarge {
-                return "生成したEPUBが書き出しの上限（16 MiB）を超えています。"
+                return exportSizeLimit(format, language: language)
             }
         }
-        return "原稿を\(format.name)に変換できませんでした。"
+        return language.title("原稿を\(format.name)に変換できませんでした。", "Could not convert the draft to \(format.name).",
+                              "げんこうを\(format.name)にへんかんできませんでした。")
+    }
+
+    private static func exportSizeLimit(_ format: ExportFormat, language: WorkspaceMenuLanguage) -> String {
+        language.title("生成した\(format.name)が書き出しの上限（16 MiB）を超えています。",
+                       "The generated \(format.name) exceeds the 16 MiB export limit.",
+                       "つくった\(format.name)がかきだしのじょうげん（16 MiB）をこえています。")
     }
 
     func applyCommittedSource(_ source: String, to id: UUID) {

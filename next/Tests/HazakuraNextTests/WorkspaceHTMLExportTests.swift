@@ -67,6 +67,61 @@ struct WorkspaceHTMLExportTests {
         #expect(session.fileNotice?.contains("書き出しました") == true)
     }
 
+    @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
+    func htmlExportFailureKeepsTheLanguageFromBeforeRendering(_ language: WorkspaceMenuLanguage) async throws {
+        let domain = "dev.hazakura.export-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let source = "# 原稿👩‍💻\r\n"
+        let session = WorkspaceSession(source: "", appearanceStore: store)
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: id)
+        let recovery = session.tabs.recoveryDrafts
+        session.requestExport(.html)
+        let request = try #require(session.exportRequest)
+        #expect(request.language == language)
+        store.saveMenuLanguage(.japanese)
+
+        await session.writeRequestedExport(request.id, to: destination, using: .init(renderHTML: {
+            #expect($0.utf8.elementsEqual(source.utf8))
+            throw MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)
+        }, writeHTML: { _, _ in Issue.record("A failed render must not publish a file.") }))
+
+        let expected = language == .english
+            ? "Could not export HTML. The draft exceeds the 128 KiB export limit."
+            : "HTMLをかきだせませんでした。げんこうがかきだしのじょうげん（128 KiB）をこえています。"
+        #expect(session.fileNotice == expected)
+        #expect(session.exportRequest == nil && session.canEditSource)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == recovery)
+    }
+
+    @Test func showsTheExportCompositionFailureBeforeTheGenericCompositionBanner() async throws {
+        let domain = "dev.hazakura.export-composition-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        let session = WorkspaceSession(source: "# 原稿", appearanceStore: store)
+        let id = try #require(session.tabs.selectedID)
+        session.requestExport(.html)
+        let request = try #require(session.exportRequest?.id)
+        store.saveMenuLanguage(.kana)
+        session.tabs.setComposing(true, in: id)
+        await session.writeRequestedExport(request, to: destination, using: .init(renderHTML: unexpectedRender, writeHTML: unexpectedWrite))
+
+        #expect(session.exportRequest == nil && session.tabs.isComposing)
+        #expect(ScratchWorkspaceView(session: session).banner == "Confirm or cancel text composition, then try exporting HTML again.")
+        session.tabs.setComposing(false, in: id)
+        session.requestExport(.html)
+        let retry = try #require(session.exportRequest)
+        #expect(retry.language == .kana)
+        #expect(session.fileNotice == nil)
+    }
+
     @Test func unconfirmedAssistBlocksHTMLExportOnlyForTheAffectedTab() async throws {
         let fixture = try UnconfirmedAssistOutputFixture()
         let session = fixture.session

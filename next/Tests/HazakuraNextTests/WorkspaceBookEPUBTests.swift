@@ -102,6 +102,33 @@ struct WorkspaceBookEPUBTests {
         #expect(session.fileNotice?.contains(".epub") == true)
     }
 
+    @Test func bookExportKeepsTheRequestLanguageThroughMetadataAndDestinationSelection() async throws {
+        let domain = "dev.hazakura.book-export-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        let session = WorkspaceSession(source: "原稿A", appearanceStore: store)
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        let id = try stage(session, orderedTabIDs: [first, second])
+        #expect(session.exportRequest?.language == .english)
+        store.saveMenuLanguage(.kana)
+        try confirmAndPick(id, in: session)
+        #expect(session.exportRequest?.language == .english)
+
+        await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/book.pdf"), using: .init(
+            writeEPUB: { _, _ in Issue.record("A mismatched extension cannot reach the writer.") },
+            renderBookEPUB: { _, _, _ in Issue.record("A mismatched extension cannot start rendering."); return Data() }
+        ))
+
+        #expect(session.fileNotice == "Could not export EPUB. Choose a new filename ending in .epub.")
+        #expect(session.exportRequest == nil)
+        _ = try stage(session, orderedTabIDs: [first, second])
+        #expect(session.exportRequest?.language == .kana)
+    }
+
     @Test func aProtectedNonactiveChapterBlocksBookEPUBBeforeAndAfterRendering() async throws {
         let session = WorkspaceSession(source: "A")
         let first = try #require(session.tabs.selectedID)
