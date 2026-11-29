@@ -125,6 +125,89 @@ struct WorkspaceOriginalComparisonTests {
     }
 
     @Test(arguments: [false, true])
+    func hidingThePaneDiscardsTheComparisonEvenWhenReopened(_ focused: Bool) async throws {
+        try await withOriginal { url, baseline, session, documentID in
+            let offered = try #require(session.markdownPreviewRevision)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestOriginalComparison(fromPane: offered)
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) { _ in baseline }
+            try #require(session.paneComparisonReport?.id == id)
+
+            if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
+            try #require(session.workspacePaneLayout(width: 900).previewWidth == nil)
+            #expect(session.paneComparisonReport == nil)
+            if focused { session.toggleZenMode() } else { session.toggleSidePane(.preview) }
+            #expect(session.paneComparisonReport == nil)
+            #expect(session.canOfferPaneOriginalComparison(for: offered))
+            #expect(session.tabs.selectedID == documentID && session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+        }
+    }
+
+    @Test func narrowingDiscardsOnlyTheComparisonThatNeedsTheRightPane() async throws {
+        try await withOriginal { _, baseline, session, _ in
+            let offered = try #require(session.markdownPreviewRevision)
+            session.requestOriginalComparison(fromPane: offered)
+            let paneID = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(paneID) { _ in baseline }
+            try #require(session.paneComparisonReport?.id == paneID)
+            #expect(session.workspacePreviewLayoutChanged(width: 800) == nil)
+            #expect(session.paneComparisonReport?.id == paneID)
+
+            session.requestOriginalComparison()
+            let sheetID = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(sheetID) { _ in baseline }
+            try #require(session.comparisonReport?.id == sheetID)
+            #expect(session.workspacePreviewLayoutChanged(width: 799) == nil)
+            #expect(session.paneComparisonReport == nil)
+            #expect(session.comparisonReport?.id == sheetID)
+            #expect(session.workspacePreviewLayoutChanged(width: 800) == nil)
+            #expect(session.paneComparisonReport == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func narrowingInvalidatesAWaitingPaneComparisonButKeepsItsReadSlot(_ comparing: Bool) async throws {
+        try await withOriginal { _, baseline, session, _ in
+            let offered = try #require(session.markdownPreviewRevision)
+            let drafts = session.tabs.recoveryDrafts
+            session.requestOriginalComparison(fromPane: offered)
+            let id = try #require(session.comparisonRequestID)
+
+            @MainActor func narrow() {
+                #expect(session.workspacePreviewLayoutChanged(width: 799) == id)
+                #expect(session.comparisonRequestID == nil)
+                #expect(session.isFinishingCancelledComparison && session.isBusy)
+                #expect(!session.canReadComparisonSelection(id))
+                session.requestOriginalComparison()
+                #expect(session.comparisonRequestID == nil)
+            }
+
+            await session.readOriginalComparison(id, using: { _ in
+                if !comparing { narrow() }
+                return baseline
+            }, compare: { old, disk, source in
+                #expect(comparing)
+                narrow()
+                return OriginalFileComparison(baseline: old, disk: disk, draftSource: source)
+            })
+            #expect(session.paneComparisonReport == nil && session.comparisonReport == nil)
+            #expect(!session.isBusy && session.canEditSource)
+            #expect(session.markdownPreviewRevision == offered && session.tabs.recoveryDrafts == drafts)
+
+            session.requestOriginalComparison()
+            let sheetID = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(sheetID) { _ in
+                #expect(session.workspacePreviewLayoutChanged(width: 799) == nil)
+                #expect(session.canReadComparisonSelection(sheetID))
+                return baseline
+            }
+            #expect(session.comparisonReport?.id == sheetID && session.paneComparisonReport == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
     func unavailablePaneComparisonDoesNotReserveThePicker(_ focused: Bool) async throws {
         try await withOriginal { _, _, session, documentID in
             let offered = try #require(session.markdownPreviewRevision)

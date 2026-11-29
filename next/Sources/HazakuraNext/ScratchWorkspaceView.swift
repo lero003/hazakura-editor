@@ -6,10 +6,16 @@ import UniformTypeIdentifiers
 
 struct ScratchWorkspaceView: View {
     let session: WorkspaceSession
-    @State private var openPanel: NSOpenPanel?
+    @State private var activeOpenPanel: OpenPanelPresentation?
+    private var openPanel: NSOpenPanel? { activeOpenPanel?.panel }
     @State private var savePanel: NSSavePanel?
     @State private var rescueClosePrompt: RescueClosePrompt?
     @State private var rescueCloseAlert: NSAlert?
+
+    private struct OpenPanelPresentation {
+        let panel: NSOpenPanel
+        let comparisonID: UUID?
+    }
 
     private struct RescueClosePrompt: Identifiable {
         let id = UUID()
@@ -137,6 +143,12 @@ struct ScratchWorkspaceView: View {
                         }
                     }
                 }
+                .onChange(of: layout.previewWidth != nil) { _, visible in
+                    if !visible, let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
+                       let presentation = activeOpenPanel, presentation.comparisonID == id {
+                        presentation.panel.cancel(nil)
+                    }
+                }
             }
         }
         .frame(minWidth: 450, minHeight: 300)
@@ -191,7 +203,7 @@ struct ScratchWorkspaceView: View {
         .task(id: compareID) {
             if let compareID {
                 await session.readOriginalComparison(compareID) { encoding in
-                    try await readThroughOpenPanel(for: .compare(encoding), beforeRead: {
+                    try await readThroughOpenPanel(for: .compare(encoding), comparisonID: compareID, beforeRead: {
                         session.canReadComparisonSelection(compareID)
                     }) { session.comparisonRequestID == compareID }
                 }
@@ -218,7 +230,7 @@ struct ScratchWorkspaceView: View {
             if let alertWindow, let parent = alertWindow.sheetParent, parent.attachedSheet === alertWindow {
                 parent.endSheet(alertWindow, returnCode: .alertFirstButtonReturn)
             }
-            openPanel = nil
+            activeOpenPanel = nil
             savePanel = nil
             open?.cancel(nil)
             save?.cancel(nil)
@@ -436,7 +448,8 @@ struct ScratchWorkspaceView: View {
     }
 
     private func readThroughOpenPanel(
-        for purpose: OpenPurpose, beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
+        for purpose: OpenPurpose, comparisonID: UUID? = nil,
+        beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
     ) async throws -> SelectedTextFile? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
@@ -472,7 +485,7 @@ struct ScratchWorkspaceView: View {
                 panel.message = "今回選ぶファイルだけを\(name)として読み取り専用で開きます。"
             }
         }
-        return try await withChosenOpenURL(panel, isCurrent: isCurrent) { url in
+        return try await withChosenOpenURL(panel, comparisonID: comparisonID, isCurrent: isCurrent) { url in
             guard beforeRead() else { throw CancellationError() }
             if let legacyEncoding {
                 return try await SelectedTextFile.read(from: url, legacyEncoding: legacyEncoding)
@@ -571,13 +584,13 @@ struct ScratchWorkspaceView: View {
     }
 
     private func withChosenOpenURL<Result>(
-        _ panel: NSOpenPanel, isCurrent: () -> Bool, read: (URL) async throws -> Result
+        _ panel: NSOpenPanel, comparisonID: UUID? = nil, isCurrent: () -> Bool, read: (URL) async throws -> Result
     ) async throws -> Result? {
         guard !Task.isCancelled, isCurrent(), openPanel == nil, let window = session.window,
               window.isKeyWindow, window.attachedSheet == nil else { return nil }
-        openPanel = panel
+        activeOpenPanel = OpenPanelPresentation(panel: panel, comparisonID: comparisonID)
         let answer = await panel.beginSheetModal(for: window)
-        if openPanel === panel { openPanel = nil }
+        if openPanel === panel { activeOpenPanel = nil }
         guard answer == .OK, let url = panel.url else { return nil }
         // Release the panel's temporary access even if the request became stale or was cancelled.
         defer { url.stopAccessingSecurityScopedResource() }

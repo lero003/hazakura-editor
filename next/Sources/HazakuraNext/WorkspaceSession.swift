@@ -506,6 +506,7 @@ final class WorkspaceSession {
     func toggleZenMode() {
         guard canToggleZenMode else { return }
         isZenMode.toggle()
+        if isZenMode { invalidatePaneComparison() }
     }
 
     enum SidePane: Int, CaseIterable {
@@ -525,7 +526,10 @@ final class WorkspaceSession {
 
     func toggleSidePane(_ pane: SidePane) {
         guard canToggleSidePane else { return }
-        if hiddenSidePanes.remove(pane) == nil { hiddenSidePanes.insert(pane) }
+        if hiddenSidePanes.remove(pane) == nil {
+            hiddenSidePanes.insert(pane)
+            if pane == .preview { invalidatePaneComparison() }
+        }
     }
 
     func workspacePaneLayout(width: CGFloat) -> WorkspacePaneLayout {
@@ -983,6 +987,21 @@ final class WorkspaceSession {
     func dismissPaneComparison(_ id: UUID) {
         guard paneComparisonReport?.id == id else { return }
         paneComparisonReport = nil
+    }
+
+    @discardableResult
+    func workspacePreviewLayoutChanged(width: CGFloat) -> UUID? {
+        guard workspacePaneLayout(width: width).previewWidth == nil else { return nil }
+        return invalidatePaneComparison()
+    }
+
+    @discardableResult
+    private func invalidatePaneComparison() -> UUID? {
+        paneComparisonReport = nil
+        guard let request = comparisonRequest, request.presentation == .pane else { return nil }
+        cancelOriginalComparison(request.id)
+        // The in-flight read keeps its slot until the picker/read/comparison returns.
+        return request.id
     }
 
     private func isSelectedComparisonRevision(_ report: ComparisonReport) -> Bool {
