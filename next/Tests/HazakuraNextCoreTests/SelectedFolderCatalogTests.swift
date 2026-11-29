@@ -232,6 +232,123 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func renamePreflightChecksMetadataWithoutChangingTheSourceOrItsName() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.txt")
+            // The preflight authorizes no read of manuscript bytes or decoding.
+            let bytes = Data([0x00, 0xFF])
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+
+            try await catalog.preflightRename(id, to: "改名後.TXT", in: root)
+
+            #expect(try Data(contentsOf: original) == bytes)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["原稿.txt"])
+        }
+    }
+
+    @Test func renamePreflightOnlyAcceptsAnASCIIExtensionLikeTheCatalog() async throws {
+        try await withFixture { root in
+            try Data().write(to: root.appending(path: "原稿.markdown"))
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+            try await catalog.preflightRename(id, to: "改名後.MARKDOWN", in: root)
+            await #expect(throws: SelectedFolderCatalog.RenamePreflightError.invalidName) {
+                try await catalog.preflightRename(id, to: "改名後.mar\u{212A}down", in: root)
+            }
+        }
+    }
+
+    @Test func renamePreflightRejectsInvalidNamesUnlistedSourcesAndExistingDestinations() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let existing = root.appending(path: "既存.md")
+            let link = root.appending(path: "参照.md")
+            let bytes = Data("変更しない".utf8)
+            try bytes.write(to: original)
+            try Data().write(to: existing)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appending(path: "不在"))
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first { $0.name == "原稿.md" }?.id)
+
+            for name in ["../範囲外.md", ".隠し.md", "種別変更.txt", "区切り:名.md", "制御\u{0}文字.md"] {
+                await #expect(throws: SelectedFolderCatalog.RenamePreflightError.invalidName) {
+                    try await catalog.preflightRename(id, to: name, in: root)
+                }
+            }
+            for name in ["原稿.md", "既存.md", "参照.md"] {
+                await #expect(throws: SelectedFolderCatalog.RenamePreflightError.alreadyExists) {
+                    try await catalog.preflightRename(id, to: name, in: root)
+                }
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                try await catalog.preflightRename(Data("参照.md".utf8), to: "新規.md", in: root)
+            }
+            #expect(try Data(contentsOf: original) == bytes)
+            #expect(try Data(contentsOf: existing).isEmpty)
+            #expect(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)) == ["原稿.md", "既存.md", "参照.md"])
+        }
+    }
+
+    @Test func renamePreflightRechecksSourceContentChangesEvenWhenTheFolderListingDidNotChange() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            try Data().write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+            let external = Data("外部で追加した本文".utf8)
+
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.preflightRename(id, to: "改名後.md", in: root, beforeRevalidation: {
+                    try external.write(to: original)
+                })
+            }
+            #expect(try Data(contentsOf: original) == external)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["原稿.md"])
+        }
+    }
+
+    @Test func renamePreflightRejectsAChangedFolderWithAnUnchangedSource() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let bytes = Data("移動しない本文".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+            let added = root.appending(path: "別の原稿.md")
+
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.preflightRename(id, to: "改名後.md", in: root, beforeRevalidation: {
+                    try Data().write(to: added, options: .withoutOverwriting)
+                })
+            }
+            #expect(try Data(contentsOf: original) == bytes)
+            #expect(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)) == ["原稿.md", "別の原稿.md"])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func renamePreflightRejectsHardLinksOrSharedWritePermissions(_ sharedDirectory: Bool) async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            try Data().write(to: original)
+            if sharedDirectory {
+                try FileManager.default.setAttributes([.posixPermissions: 0o770], ofItemAtPath: root.path)
+            } else {
+                try FileManager.default.linkItem(at: original, to: root.appending(path: "別名.md"))
+            }
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first { $0.name == "原稿.md" }?.id)
+
+            await #expect(throws: SelectedFolderCatalog.RenamePreflightError.accessDenied) {
+                try await catalog.preflightRename(id, to: "改名後.md", in: root)
+            }
+            #expect(try Data(contentsOf: original).isEmpty)
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: "改名後.md").path) == false)
+        }
+    }
+
     @Test func refreshAcceptsDirectoryChangesButNotAReplacementAtTheSamePath() async throws {
         try await withFixture { fixture in
             let root = fixture.appending(path: "原稿", directoryHint: .isDirectory)

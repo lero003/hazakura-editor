@@ -102,10 +102,13 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     package static func isValidNewMarkdownName(_ name: String) -> Bool {
+        isValidNewLeaf(name) && asciiExtension(of: name.utf8) == "md"
+    }
+
+    private static func isValidNewLeaf(_ name: String) -> Bool {
         let bytes = name.utf8
         return bytes.prefix(Int(NAME_MAX) + 1).count <= NAME_MAX && bytes.first != UInt8(ascii: ".") &&
-            !bytes.contains(UInt8(ascii: "/")) && !bytes.contains(UInt8(ascii: ":")) &&
-            name.lowercased().hasSuffix(".md") && isSafeDisplayName(name)
+            !bytes.contains(UInt8(ascii: "/")) && !bytes.contains(UInt8(ascii: ":")) && isSafeDisplayName(name)
     }
 
     func createEmptyMarkdown(named name: String, in selectedRoot: URL, beforeCommit: () throws -> Void) throws {
@@ -167,6 +170,64 @@ public struct SelectedFolderCatalog: Sendable {
             throw CreateError.accessDenied
         }
         _ = Darwin.close(created) // No subsequent check can turn publication into a failure.
+    }
+
+    package enum RenamePreflightError: Error, Equatable {
+        case invalidName, alreadyExists, accessDenied
+    }
+
+    /// Check a prospective same-folder rename in a freshly selected workspace root.
+    /// Metadata only: success neither performs the rename nor authorizes a later syscall.
+    @concurrent
+    package func preflightRename(_ id: Data, to proposedName: String, in selectedRoot: URL) async throws {
+        try preflightRename(id, to: proposedName, in: selectedRoot, beforeRevalidation: {})
+    }
+
+    func preflightRename(_ id: Data, to proposedName: String, in selectedRoot: URL,
+                         beforeRevalidation: () throws -> Void) throws {
+        try Task.checkCancellation()
+        guard let entry = entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
+        guard Self.isValidNewLeaf(proposedName),
+              let originalExtension = Self.asciiExtension(of: entry.id),
+              Self.asciiExtension(of: proposedName.utf8) == originalExtension else {
+            throw RenamePreflightError.invalidName
+        }
+        guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
+        try Self.withFolderPath(selectedRoot) { path, _ in
+            try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, stream, info in
+                guard ObservedVersion(info) == rootVersion, Self.realVolume(of: fd) == rootVolume else {
+                    throw ScanError.selectionChanged
+                }
+                var source = id
+                source.append(0)
+                try source.withUnsafeBytes { raw in
+                    guard let leaf = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
+                    func requireListedSource() throws {
+                        var current = stat()
+                        guard try Self.hasExactLeaf(id, in: stream),
+                              fstatat(fd, leaf, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                              current.st_mode & S_IFMT == S_IFREG,
+                              ObservedVersion(current) == entry.version else { throw ScanError.selectionChanged }
+                        guard current.st_flags & UInt32(SF_DATALESS) == 0, current.st_nlink == 1,
+                              current.st_uid == geteuid() else { throw RenamePreflightError.accessDenied }
+                    }
+                    try requireListedSource()
+                    try beforeRevalidation()
+                    try Task.checkCancellation()
+                    do { _ = try SelectedTextCopyWriter.trustedParentInfo(fd) }
+                    catch { throw RenamePreflightError.accessDenied }
+                    try requireListedSource()
+                    var destination = stat()
+                    if fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0 {
+                        throw RenamePreflightError.alreadyExists
+                    }
+                    guard errno == ENOENT else { throw RenamePreflightError.accessDenied }
+                    guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
+                          Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
+                    try Task.checkCancellation()
+                }
+            }
+        }
     }
 
     /// Requires the folder URL from a fresh explicit picker selection. The caller owns that
@@ -534,11 +595,15 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
+    private static func asciiExtension<Bytes: BidirectionalCollection>(of bytes: Bytes) -> String? where Bytes.Element == UInt8 {
+        guard let dot = bytes.lastIndex(of: UInt8(ascii: ".")) else { return nil }
+        let suffix = bytes[bytes.index(after: dot)...]
+        guard suffix.allSatisfy({ $0 < 128 }) else { return nil }
+        return String(decoding: suffix, as: UTF8.self).lowercased()
+    }
+
     private static func hasTextExtension(_ bytes: UnsafeRawBufferPointer.SubSequence) -> Bool {
-        guard let dot = bytes.lastIndex(of: UInt8(ascii: ".")) else { return false }
-        let suffix = bytes.suffix(from: bytes.index(after: dot))
-        guard suffix.allSatisfy({ $0 < 128 }) else { return false }
-        switch String(decoding: suffix, as: UTF8.self).lowercased() {
+        switch asciiExtension(of: bytes) {
         case "md", "markdown", "txt": return true
         default: return false
         }
