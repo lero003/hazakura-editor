@@ -13,6 +13,12 @@ enum MarkdownPDFPaper {
     // inside each capture, without narrowing or shifting the PDF capture itself.
     private static let inkInset = 8
 
+    // Fixed categories only: no DOM text, URLs, or geometry in the error payload.
+    enum LayoutRejection: String, Error {
+        case listMarker, fragmentLimit, invalidGeometry, pageLimit, horizontalBounds, verticalBounds
+        case codeHorizontalBounds, codeVerticalBounds, tableRowHeight, skippedPage, documentOverflow
+    }
+
     static func captureRect(at index: Int) -> CGRect {
         tile.offsetBy(dx: CGFloat(index) * paper.width, dy: 0)
     }
@@ -35,42 +41,48 @@ enum MarkdownPDFPaper {
             document.head.append(style);
             // Outside list markers do not appear in text ranges or scrollWidth.
             if (Array.from(document.querySelectorAll('li[value]')).some(item => item.value < -99 || item.value > 999))
-                return 0;
+                return 'listMarker';
             const seen = new Set();
             let fragments = 0;
-            function fits(rects) {
+            function rejection(rects) {
                 for (const rect of rects) {
-                    if (++fragments > 32768) return false;
+                    if (++fragments > 32768) return 'fragmentLimit';
                     if (rect.width === 0 || rect.height === 0) continue;
                     const index = Math.floor(rect.left / stride);
-                    if (![rect.left,rect.right,rect.top,rect.bottom].every(Number.isFinite) ||
-                        index < 0 || index >= pageLimit || rect.left < index * stride + inset ||
-                        rect.right > index * stride + width - inset ||
-                        rect.top < inset || rect.bottom > height - inset) return false;
+                    if (![rect.left,rect.right,rect.top,rect.bottom].every(Number.isFinite)) return 'invalidGeometry';
+                    if (index >= pageLimit) return 'pageLimit';
+                    if (index < 0 || rect.left < index * stride + inset || rect.right > index * stride + width - inset)
+                        return 'horizontalBounds';
+                    if (rect.top < inset || rect.bottom > height - inset) return 'verticalBounds';
                     seen.add(index);
                 }
-                return true;
+                return null;
             }
             const range = document.createRange();
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
             while (walker.nextNode()) {
                 const node = walker.currentNode;
-                if (node.nodeType === Node.TEXT_NODE) {
-                    range.selectNodeContents(node);
-                    if (!fits(range.getClientRects())) return 0;
-                } else {
-                    const rects = node.getClientRects();
-                    // A row too tall to fit its own page is unsupported. WebKit can
-                    // report multiple fragments even when the whole row fits on paper.
-                    if (node.localName === 'tr' && Array.from(rects).reduce((sum, rect) => sum + rect.height, 0) > flowHeight)
-                        return 0;
-                    if (!fits(rects)) return 0;
+                const text = node.nodeType === Node.TEXT_NODE;
+                if (text) range.selectNodeContents(node);
+                const rects = text ? range.getClientRects() : node.getClientRects();
+                // A row too tall to fit its own page is unsupported. WebKit can
+                // report multiple fragments even when the whole row fits on paper.
+                if (node.localName === 'tr' && Array.from(rects).reduce((sum, rect) => sum + rect.height, 0) > flowHeight)
+                    return 'tableRowHeight';
+                const reason = rejection(rects);
+                if (reason) {
+                    const element = text ? node.parentElement : node;
+                    if (element?.closest('pre, code')) {
+                        if (reason === 'horizontalBounds') return 'codeHorizontalBounds';
+                        if (reason === 'verticalBounds') return 'codeVerticalBounds';
+                    }
+                    return reason;
                 }
             }
             const count = seen.size === 0 ? 1 : Math.max(...seen) + 1;
-            if (seen.size !== 0 && seen.size !== count) return 0;
+            if (seen.size !== 0 && seen.size !== count) return 'skippedPage';
             const root = document.documentElement;
-            if (root.scrollWidth > (count-1) * stride + width || root.scrollHeight > height) return 0;
+            if (root.scrollWidth > (count-1) * stride + width || root.scrollHeight > height) return 'documentOverflow';
             return count;
         })()
         """

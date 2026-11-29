@@ -35,8 +35,21 @@ struct MarkdownPDFExportTests {
         let before = try #require(session.tabs.selectedTab?.document.revision)
         session.requestExport(.pdf)
         let request = try #require(session.exportRequest?.id)
-        await session.writeRequestedExport(request, to: destination)
-        #expect(session.fileNotice?.contains("PDFを書き出しました") == true, "\(session.fileNotice ?? "no notice")")
+        // Use the same default renderer and writer. Keep the fixed layout reason
+        // in the test failure, not in the user-facing notice or application logs.
+        var layoutRejection: MarkdownPDFPaper.LayoutRejection?
+        var operations = WorkspaceSession.ExportOperations()
+        let render = operations.renderPDF
+        operations.renderPDF = { source in
+            do { return try await render(source) }
+            catch let rejection as MarkdownPDFPaper.LayoutRejection {
+                layoutRejection = rejection
+                throw rejection
+            }
+        }
+        await session.writeRequestedExport(request, to: destination, using: operations)
+        #expect(session.fileNotice?.contains("PDFを書き出しました") == true,
+                "\(session.fileNotice ?? "no notice") [\(layoutRejection?.rawValue ?? "no layout reason")]")
         #expect(session.tabs.selectedTab?.document.revision == before)
         #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
         try #require(FileManager.default.fileExists(atPath: destination.path))
@@ -148,9 +161,16 @@ struct MarkdownPDFExportTests {
     @Test func paperRejectsExcessPagesAndOverflowingElements() async {
         let oversizedCell = String(repeating: "表の長い本文。", count: 300)
         let tallRow = "| Header | Other |\n| --- | --- |\n| \(oversizedCell) | label |"
-        for source in [String(repeating: "Body paragraph\n\n", count: 800), "123456789. Long ordinal", tallRow] {
-            await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-                try await MarkdownPDFExport.render(source: source)
+        let cases: [(String, MarkdownPDFPaper.LayoutRejection)] = [
+            (String(repeating: "Body paragraph\n\n", count: 800), .pageLimit),
+            ("123456789. Long ordinal", .listMarker),
+            (tallRow, .tableRowHeight),
+        ]
+        for (source, reason) in cases {
+            await #expect(throws: reason) {
+                try await MarkdownPDFExport.render(source: source, didRequestTile: { _ in
+                    Issue.record("A rejected layout must not request a PDF tile.")
+                })
             }
         }
     }

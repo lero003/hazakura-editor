@@ -1360,6 +1360,9 @@ final class WorkspaceSession {
         case .unavailable(.parseFailed), nil: break
         }
         if format == .pdf {
+            if error is MarkdownPDFPaper.LayoutRejection {
+                return "原稿の描画範囲が書き出しの上限を超えています。"
+            }
             switch error as? MarkdownPDFExportError {
             case .documentTooLarge: return "原稿の描画範囲が書き出しの上限を超えています。"
             case .pdfTooLarge: return "生成したPDFが書き出しの上限（16 MiB）を超えています。"

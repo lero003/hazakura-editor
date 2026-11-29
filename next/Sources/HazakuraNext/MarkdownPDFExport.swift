@@ -131,6 +131,11 @@ enum MarkdownPDFExport {
 
         private func capturePaper(measurement: Result<Any, any Error>) {
             guard canAdvance() else { return }
+            if case let .success(value) = measurement, let label = value as? String,
+               let rejection = MarkdownPDFPaper.LayoutRejection(rawValue: label) {
+                finish(.failure(rejection))
+                return
+            }
             guard case let .success(value) = measurement, let count = value as? Int else {
                 finish(.failure(MarkdownPDFExportError.renderingFailed))
                 return
