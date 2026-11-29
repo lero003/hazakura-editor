@@ -38,7 +38,9 @@ package enum SelectedFileBytes {
 
     /// The caller owns a freshly opened descriptor. This checks the opened
     /// file, not a path or the pack membership claimed by the resolver.
-    static func hashManagedFile(_ fd: Int32, exactSize: Int) throws -> SHA256.Digest? {
+    static func hashManagedFile(
+        _ fd: Int32, exactSize: Int, consuming consume: (UnsafeRawBufferPointer) throws -> Void = { _ in }
+    ) throws -> SHA256.Digest? {
         try Task.checkCancellation()
         var before = stat()
         guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
@@ -46,16 +48,17 @@ package enum SelectedFileBytes {
         try requireLocalVolume(fd)
         try requireDownloaded(before)
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw ReadError.accessDenied }
-        let result = try hashDescriptor(fd, before: before, byteLimit: exactSize)
+        let result = try hashDescriptor(fd, before: before, byteLimit: exactSize, consuming: consume)
         return result.byteCount == exactSize ? result.digest : nil
     }
 
-    private static func hashDescriptor(_ fd: Int32, before: stat, byteLimit: Int) throws -> (
-        byteCount: Int, digest: SHA256.Digest, version: Version
-    ) {
+    private static func hashDescriptor(
+        _ fd: Int32, before: stat, byteLimit: Int, consuming consume: (UnsafeRawBufferPointer) throws -> Void = { _ in }
+    ) throws -> (byteCount: Int, digest: SHA256.Digest, version: Version) {
         let (hasher, byteCount, version) = try consumePinned(
             fd, before: before, byteLimit: byteLimit, initial: { SHA256() }
         ) { hasher, chunk in
+            try consume(chunk)
             hasher.update(bufferPointer: chunk)
         }
         return (byteCount, hasher.finalize(), version)
@@ -124,7 +127,7 @@ package enum SelectedFileBytes {
     /// Reuses one buffer. A chunk is valid only for the duration of its callback.
     private static func consumePinned<Output>(
         _ fd: Int32, before: stat, byteLimit: Int, initial: () -> Output,
-        consume: (inout Output, UnsafeRawBufferPointer) -> Void
+        consume: (inout Output, UnsafeRawBufferPointer) throws -> Void
     ) throws -> (Output, Int, Version) {
         try Task.checkCancellation()
         guard before.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
@@ -145,7 +148,7 @@ package enum SelectedFileBytes {
                 throw ReadError.accessDenied
             }
             guard count <= remaining else { throw ReadError.tooLarge }
-            buffer.withUnsafeBytes { consume(&output, UnsafeRawBufferPointer(rebasing: $0.prefix(count))) }
+            try buffer.withUnsafeBytes { try consume(&output, UnsafeRawBufferPointer(rebasing: $0.prefix(count))) }
             byteCount += count
         }
 
