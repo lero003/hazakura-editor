@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 @testable import HazakuraNext
@@ -99,6 +100,69 @@ struct WorkspaceBookEPUBTests {
         ))
         #expect(session.exportRequest == nil)
         #expect(session.fileNotice?.contains(".epub") == true)
+    }
+
+    @Test func aProtectedNonactiveChapterBlocksBookEPUBBeforeAndAfterRendering() async throws {
+        let session = WorkspaceSession(source: "A")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        let editor = NSTextView()
+        let destination = URL(fileURLWithPath: "/synthetic/book.epub")
+
+        let request = try stage(session, orderedTabIDs: [second, first])
+        try confirmAndPick(request, in: session)
+        await session.writeRequestedExport(request, to: destination, using: .init(
+            writeEPUB: { _, _ in Issue.record("A book with an unconfirmed chapter must not be written.") },
+            renderBookEPUB: { sources, _, _ in
+                #expect(sources.map(\.id) == [second, first])
+                await MainActor.run {
+                    #expect(session.beginAssistCommit(documentID: first, editor: editor, sourceBeforeEdit: "A"))
+                    session.finishAssistCommit(confirmed: false)
+                }
+                return Data()
+            }
+        ))
+        #expect(session.exportRequest == nil)
+        #expect(session.fileNotice?.contains("確認") == true)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.tabs.selectedID == second)
+
+        session.requestBookPreview()
+        let retry = try #require(session.bookPreviewRequest?.id)
+        try #require(session.confirmBookPreview(retry, orderedTabIDs: [second, first]) != nil)
+        #expect(!session.prepareBookEPUB(retry))
+        #expect(session.exportRequest == nil)
+        #expect(session.bookPreviewRequest?.id == retry)
+    }
+
+    @Test func aProtectedTabOutsideTheBookDoesNotBlockBookEPUB() async throws {
+        let session = WorkspaceSession(source: "選択外")
+        let excluded = try #require(session.tabs.selectedID)
+        session.newTab()
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        let editor = NSTextView()
+        try #require(session.beginAssistCommit(documentID: excluded, editor: editor, sourceBeforeEdit: "選択外"))
+        session.finishAssistCommit(confirmed: false)
+
+        let request = try stage(session, orderedTabIDs: [first, second])
+        try confirmAndPick(request, in: session)
+        try #require(session.exportDestinationRequest(request) != nil)
+        await confirmation("Writes the book without the protected tab") { published in
+            await session.writeRequestedExport(request, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
+                writeEPUB: { data, _ in
+                    #expect(data == Data([42]))
+                    published()
+                },
+                renderBookEPUB: { sources, _, _ in
+                    #expect(sources.map(\.id) == [first, second])
+                    return Data([42])
+                }
+            ))
+        }
+        #expect(session.hasUnconfirmedAssistEdit)
     }
 
     @Test(arguments: [false, true])

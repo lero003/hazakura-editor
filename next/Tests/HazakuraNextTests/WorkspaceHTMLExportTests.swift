@@ -67,6 +67,81 @@ struct WorkspaceHTMLExportTests {
         #expect(session.fileNotice?.contains("書き出しました") == true)
     }
 
+    @Test func unconfirmedAssistBlocksHTMLExportOnlyForTheAffectedTab() async throws {
+        let fixture = try UnconfirmedAssistOutputFixture()
+        let session = fixture.session
+        session.newTab()
+        let sibling = try #require(session.tabs.selectedID)
+        let siblingSource = "# 別の原稿\r\n"
+        session.applyCommittedSource(siblingSource, to: sibling)
+        let drafts = session.tabs.recoveryDrafts
+        session.selectTab(fixture.documentID)
+        try #require(session.tabs.selectedID == fixture.documentID && session.canExport)
+        try fixture.markUnconfirmed()
+
+        #expect(session.canExport == false)
+        session.requestExport(.html)
+        #expect(session.exportRequest == nil)
+        // Keep checking the sibling even if a regression incorrectly reserved this request.
+        if let rejectedID = session.exportRequest?.id { session.cancelExport(rejectedID) }
+
+        session.selectTab(sibling)
+        try #require(session.tabs.selectedID == sibling)
+        #expect(session.canExport)
+        session.requestExport(.html)
+        let request = try #require(session.exportRequest?.id)
+        let probe = HTMLExportProbe()
+        let html = "<h1>別の原稿</h1>"
+        await session.writeRequestedExport(request, to: destination, using: .init(renderHTML: { source in
+            await probe.recordSource(source)
+            return html
+        }, writeHTML: { await probe.recordWrite($0, $1) }))
+        #expect(await probe.sources == [Data(siblingSource.utf8)])
+        #expect(await probe.writes == [.init(bytes: Data(html.utf8), destination: destination)])
+        #expect(session.tabs.recoveryDrafts == drafts)
+        fixture.expectProtectedEditUnchanged()
+    }
+
+    @Test func unconfirmedAssistBlocksReservedHTMLDestinationAndRendering() async throws {
+        let fixture = try UnconfirmedAssistOutputFixture()
+        let session = fixture.session
+        let drafts = session.tabs.recoveryDrafts
+        session.requestExport(.html)
+        let request = try #require(session.exportRequest?.id)
+        try #require(session.exportDestinationRequest(request) != nil)
+        try fixture.markUnconfirmed()
+
+        #expect(session.exportDestinationRequest(request) == nil)
+        // A previously opened picker can still return a destination after authorization changes.
+        await session.writeRequestedExport(request, to: destination, using: .init(renderHTML: unexpectedRender, writeHTML: unexpectedWrite))
+        #expect(session.exportRequest == nil && session.isBusy == false)
+        #expect(session.fileNotice != nil)
+        #expect(session.tabs.selectedID == fixture.documentID && session.tabs.recoveryDrafts == drafts)
+        fixture.expectProtectedEditUnchanged()
+    }
+
+    @Test func unconfirmedAssistDuringHTMLRenderingPreventsPublication() async throws {
+        let fixture = try UnconfirmedAssistOutputFixture()
+        let session = fixture.session
+        let drafts = session.tabs.recoveryDrafts
+        let probe = HTMLExportProbe()
+        session.requestExport(.html)
+        let request = try #require(session.exportRequest?.id)
+
+        await session.writeRequestedExport(request, to: destination, using: .init(renderHTML: { source in
+            await probe.recordSource(source)
+            try await fixture.markUnconfirmed()
+            return "<h1>確定版から生成したHTML</h1>"
+        }, writeHTML: { await probe.recordWrite($0, $1) }))
+
+        #expect(await probe.sources == [Data(fixture.committed.utf8)])
+        #expect(await probe.writes.isEmpty)
+        #expect(session.exportRequest == nil && session.isBusy == false)
+        #expect(session.fileNotice != nil)
+        #expect(session.tabs.selectedID == fixture.documentID && session.tabs.recoveryDrafts == drafts)
+        fixture.expectProtectedEditUnchanged()
+    }
+
     @Test func nativeCompositionBlocksRequestsForEveryExportFormat() throws {
         let (session, window, view) = try nativeExportFixture()
         defer { window.close() }

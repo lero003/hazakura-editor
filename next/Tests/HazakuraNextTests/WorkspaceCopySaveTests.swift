@@ -208,6 +208,61 @@ struct WorkspaceCopySaveTests {
         #expect(session.tabs.selectedTab?.document.source == "新しい原文")
     }
 
+    @Test func unconfirmedAssistBlocksCopySaveOnlyForTheAffectedTab() async throws {
+        let fixture = try UnconfirmedAssistOutputFixture()
+        let session = fixture.session
+        session.newTab()
+        let sibling = try #require(session.tabs.selectedID)
+        let siblingSource = "別の原稿\r\n"
+        session.applyCommittedSource(siblingSource, to: sibling)
+        let drafts = session.tabs.recoveryDrafts
+        session.selectTab(fixture.documentID)
+        try #require(session.tabs.selectedID == fixture.documentID && session.canSaveCopy)
+        try fixture.markUnconfirmed()
+
+        #expect(session.canSaveCopy == false)
+        session.requestSaveCopy(encoding: .utf16BE)
+        #expect(session.saveCopyRequest == nil)
+        // Keep checking the sibling even if a regression incorrectly reserved this request.
+        if let rejectedID = session.saveCopyRequest?.id { session.cancelSaveCopy(rejectedID) }
+
+        session.selectTab(sibling)
+        try #require(session.tabs.selectedID == sibling)
+        #expect(session.canSaveCopy)
+        session.requestSaveCopy()
+        let request = try #require(session.saveCopyRequest)
+        #expect(request.documentID == sibling)
+        let destination = URL(fileURLWithPath: "/synthetic/sibling.md")
+        let writer = CopyWriterProbe()
+        await session.writeRequestedCopy(request.id, to: destination, using: { await writer.record($0, $1, $2) })
+        #expect(await writer.calls() == [.init(bytes: Data(siblingSource.utf8), encoding: .utf8, url: destination)])
+        #expect(session.selectedCopySaveStatus == .currentRevision)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        fixture.expectProtectedEditUnchanged()
+    }
+
+    @Test func unconfirmedAssistBlocksReservedCopyDestinationAndWrite() async throws {
+        let fixture = try UnconfirmedAssistOutputFixture()
+        let session = fixture.session
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSaveCopy()
+        let request = try #require(session.saveCopyRequest?.id)
+        try #require(session.prepareSaveCopyDestination(request))
+        try fixture.markUnconfirmed()
+
+        #expect(session.prepareSaveCopyDestination(request) == false)
+        let writer = CopyWriterProbe()
+        // Simulate an already open picker returning a destination despite the new protection.
+        await session.writeRequestedCopy(request, to: URL(fileURLWithPath: "/synthetic/copy.md"),
+                                         using: { await writer.record($0, $1, $2) })
+        #expect(await writer.calls().isEmpty)
+        #expect(session.saveCopyRequest == nil && session.isBusy == false)
+        #expect(session.selectedCopySaveStatus == nil)
+        #expect(session.fileNotice != nil)
+        #expect(session.tabs.selectedID == fixture.documentID && session.tabs.recoveryDrafts == drafts)
+        fixture.expectProtectedEditUnchanged()
+    }
+
     @Test func nativeCompositionBlocksNewCopySaveAndHidesItsStatusBeforeModelNotification() async throws {
         let (session, window, view) = try nativeSaveFixture()
         defer { window.close() }
@@ -494,6 +549,47 @@ struct WorkspaceCopySaveTests {
         let current = try #require(session.openRequest)
         #expect(current != cancelled)
         session.cancelOpen(current)
+    }
+}
+
+/// Simulate a native edit whose commit callback did not update the model, with no window or picker.
+@MainActor
+struct UnconfirmedAssistOutputFixture {
+    let session: WorkspaceSession
+    let documentID: UUID
+    let committed: String
+    private let candidate = "# 編集面にだけある本文"
+    private let editor: NSTextView
+    private let revision: UInt64
+
+    init() throws {
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        let committed = "# か\u{3099}\r\n確定原稿"
+        session.applyCommittedSource(committed, to: documentID)
+        let editor = NSTextView()
+        editor.string = committed
+        self.session = session
+        self.documentID = documentID
+        self.committed = committed
+        self.editor = editor
+        revision = try #require(session.tabs.selectedTab?.document.revision)
+    }
+
+    func markUnconfirmed(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        try #require(session.beginAssistCommit(documentID: documentID, editor: editor, sourceBeforeEdit: committed),
+                     sourceLocation: sourceLocation)
+        editor.string = candidate
+        session.finishAssistCommit(confirmed: false)
+        try #require(session.hasUnconfirmedAssistEdit, sourceLocation: sourceLocation)
+    }
+
+    func expectProtectedEditUnchanged(sourceLocation: SourceLocation = #_sourceLocation) {
+        let document = session.tabs.tabs.first { $0.id == documentID }?.document
+        #expect(document?.source.utf8.elementsEqual(committed.utf8) == true, sourceLocation: sourceLocation)
+        #expect(document?.revision == revision, sourceLocation: sourceLocation)
+        #expect(editor.string.utf8.elementsEqual(candidate.utf8), sourceLocation: sourceLocation)
+        #expect(session.hasUnconfirmedAssistEdit, sourceLocation: sourceLocation)
     }
 }
 

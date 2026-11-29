@@ -30,6 +30,13 @@ final class WorkspaceSession {
         fileprivate enum Input {
             case document(id: UUID, revision: UInt64, source: String)
             case book(BookExportInput)
+
+            func includesDocument(_ id: UUID) -> Bool {
+                switch self {
+                case .document(let documentID, _, _): documentID == id
+                case .book(let book): book.revisions[id] != nil
+                }
+            }
         }
 
         let id = UUID()
@@ -165,6 +172,10 @@ final class WorkspaceSession {
     }
     private var assistCommit: AssistCommit?
     var hasUnconfirmedAssistEdit: Bool { assistCommit != nil }
+    private var canOutputSelectedSource: Bool {
+        guard let id = tabs.selectedID else { return false }
+        return assistCommit?.documentID != id
+    }
     var assistCloseNotice: String? {
         hasUnconfirmedAssistEdit ? "候補を反映した本文をまだ確認できないため、閉じられません。対象の原稿に戻り、元に戻す操作をお試しください。" : nil
     }
@@ -401,7 +412,7 @@ final class WorkspaceSession {
     var canPreviewMarkdown: Bool { canStartPresentationAction && tabs.selectedTab != nil }
     var canOpenAssistReviewSample: Bool { canStartPresentationAction }
     var canExport: Bool {
-        !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil && tabs.selectedTab != nil
+        canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
     func requestAssistReviewSample() {
@@ -638,11 +649,12 @@ final class WorkspaceSession {
 
     /// Reserve the confirmed book; selecting a new destination is a separate action on the parent window.
     func prepareBookEPUB(_ id: UUID) -> Bool {
-        guard bookPreviewRequest?.id == id, exportRequest == nil, let book = confirmedBookInput,
-              !tabs.isComposing, !hasNativeMarkedText, bookVersionsMatch(book) else { return false }
+        guard bookPreviewRequest?.id == id, exportRequest == nil, let book = confirmedBookInput else { return false }
+        let request = ExportRequest(format: .epub, input: .book(book), phase: .waitingForBookMetadata)
+        guard validateExportSource(request) else { return false }
         fileNotice = nil
         exitNotice = nil
-        exportRequest = ExportRequest(format: .epub, input: .book(book), phase: .waitingForBookMetadata)
+        exportRequest = request
         dismissBookPreview(id)
         return true
     }
@@ -1260,8 +1272,8 @@ final class WorkspaceSession {
     }
     var canMakeEditableCopy: Bool { canAddTab && tabs.selectedTab?.isReadOnly == true }
     var canSaveCopy: Bool {
-        !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil &&
-            tabs.selectedTab?.isReadOnly == false
+        canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText &&
+            window?.attachedSheet == nil && tabs.selectedTab?.isReadOnly == false
     }
 
     func makeEditableCopy() {
@@ -1275,7 +1287,7 @@ final class WorkspaceSession {
     }
 
     var selectedCopySaveStatus: CopySaveStatus? {
-        guard saveCopyRequest == nil, !tabs.isComposing, !hasNativeMarkedText, !isDiscarding,
+        guard canOutputSelectedSource, saveCopyRequest == nil, !tabs.isComposing, !hasNativeMarkedText, !isDiscarding,
               let tab = tabs.selectedTab, let written = copyWrittenRevisions[tab.id] else { return nil }
         return tab.document.revision == written ? .currentRevision : .earlierRevision
     }
@@ -1326,6 +1338,10 @@ final class WorkspaceSession {
     }
 
     private func validateSaveCopySource(_ request: SaveCopyRequest) -> Bool {
+        guard assistCommit?.documentID != request.documentID else {
+            fileNotice = "候補を反映した本文をまだ確認できないため、コピーを保存していません。"
+            return false
+        }
         guard !tabs.isComposing, !hasNativeMarkedText else {
             fileNotice = "変換を確定またはキャンセルしてから、もう一度コピーを保存してください。"
             return false
@@ -1484,7 +1500,11 @@ final class WorkspaceSession {
         let owner = window
         let payload: Payload
         do {
-            payload = try await runExportRenderer(render)
+            payload = try await runExportRenderer {
+                // The renderer starts in a separate task; recheck after that scheduling hop.
+                guard self.validateExportSource(request) else { throw CancellationError() }
+                return try await render()
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -1536,6 +1556,10 @@ final class WorkspaceSession {
     }
 
     private func validateExportSource(_ request: ExportRequest) -> Bool {
+        if let commit = assistCommit, request.input.includesDocument(commit.documentID) {
+            fileNotice = "候補を反映した本文をまだ確認できないため、\(request.format.name)を書き出していません。"
+            return false
+        }
         guard !tabs.isComposing, !hasNativeMarkedText else {
             fileNotice = "原稿の変換を確定またはキャンセルしてから、もう一度\(request.format.name)を書き出してください。"
             return false
