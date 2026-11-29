@@ -168,6 +168,11 @@ final class WorkspaceSession {
     }
     @ObservationIgnored private weak var activeAssistReview: AssistReviewHandoff?
 
+    private struct AssistRescueReceipt {
+        let id: UUID
+        let source: String
+    }
+
     private struct AssistCommit {
         let id = UUID()
         let documentID: UUID
@@ -175,6 +180,7 @@ final class WorkspaceSession {
         // Keep the exact buffer alive if focus changes or its view is removed.
         let editor: NSTextView
         var isApplying = true
+        var rescueReceipt: AssistRescueReceipt?
     }
     private var assistCommit: AssistCommit?
     var hasUnconfirmedAssistEdit: Bool { assistCommit != nil }
@@ -1307,12 +1313,23 @@ final class WorkspaceSession {
                                           encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8)
     }
 
+    private func canReadAssistRescueSource(_ commit: AssistCommit) -> Bool {
+        !commit.isApplying && tabs.tabs.contains(where: { $0.id == commit.documentID }) &&
+            !tabs.isComposing && !hasNativeMarkedText && !commit.editor.hasMarkedText()
+    }
+
+    /// A successful copy is evidence of publication, not permission to close or proof of the current file contents.
+    func currentAssistRescueReceiptID() -> UUID? {
+        guard !isBusy, window?.attachedSheet == nil, let commit = assistCommit,
+              let receipt = commit.rescueReceipt, canReadAssistRescueSource(commit),
+              SourceEquality.matches(commit.editor.string, receipt.source) else { return nil }
+        return receipt.id
+    }
+
     /// A deliberate rescue saves the retained editor, not an unverified model revision.
     func requestAssistRescueCopy() {
         guard !isBusy, window?.attachedSheet == nil,
-              let commit = assistCommit, !commit.isApplying,
-              tabs.tabs.contains(where: { $0.id == commit.documentID }),
-              !tabs.isComposing, !hasNativeMarkedText, !commit.editor.hasMarkedText() else { return }
+              let commit = assistCommit, canReadAssistRescueSource(commit) else { return }
         fileNotice = nil
         // A separate BOM preserves a leading U+FEFF as part of the rescued body.
         saveCopyRequest = SaveCopyRequest(documentID: commit.documentID, basis: .assistRescue(commitID: commit.id),
@@ -1345,7 +1362,11 @@ final class WorkspaceSession {
                 if tabs.tabs.contains(where: { $0.id == request.documentID }) {
                     copyWrittenRevisions[request.documentID] = revision
                 }
-            case .assistRescue:
+            case .assistRescue(let commitID):
+                // Writing suspends; do not attach proof of this copy to a different adoption.
+                if assistCommit?.id == commitID {
+                    assistCommit?.rescueReceipt = AssistRescueReceipt(id: request.id, source: request.source)
+                }
                 fileNotice = "救出用のコピーを保存しました。元の原稿と復旧記録は変更していません。"
             }
         } catch is CancellationError {
@@ -1362,10 +1383,8 @@ final class WorkspaceSession {
     private func validateSaveCopySource(_ request: SaveCopyRequest) -> Bool {
         switch request.basis {
         case .assistRescue(let commitID):
-            guard let commit = assistCommit, commit.id == commitID, !commit.isApplying,
-                  tabs.tabs.contains(where: { $0.id == request.documentID }),
-                  !tabs.isComposing, !hasNativeMarkedText, !commit.editor.hasMarkedText(),
-                  commit.editor.string.utf8.elementsEqual(request.source.utf8) else {
+            guard let commit = assistCommit, commit.id == commitID, canReadAssistRescueSource(commit),
+                  SourceEquality.matches(commit.editor.string, request.source) else {
                 fileNotice = "救出する本文の状態が変わったため、保存していません。もう一度お試しください。"
                 return false
             }

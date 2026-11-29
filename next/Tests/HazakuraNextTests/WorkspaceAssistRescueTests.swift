@@ -18,18 +18,27 @@ struct WorkspaceAssistRescueTests {
         let selection = fixture.editor.selectedRange()
         try #require(fixture.editor.window == nil)
         try #require(session.hasUnconfirmedAssistEdit)
+        #expect(session.currentAssistRescueReceiptID() == nil)
 
         session.requestAssistRescueCopy()
         let request = try #require(session.saveCopyRequest)
         #expect(request.documentID == fixture.documentID)
         #expect(request.encoding == .utf8BOM)
         try #require(session.prepareSaveCopyDestination(request.id))
+        #expect(session.currentAssistRescueReceiptID() == nil)
 
         let writer = WriterProbe()
-        await session.writeRequestedCopy(request.id, to: destination, using: { await writer.record($0, $1, $2) })
+        await session.writeRequestedCopy(request.id, to: destination) { source, encoding, url in
+            await writer.record(source, encoding, url)
+            await MainActor.run {
+                #expect(session.isBusy)
+                #expect(session.currentAssistRescueReceiptID() == nil)
+            }
+        }
 
         #expect(await writer.calls == [WriterProbe.Call(bytes: Data(fixture.nativeSource.utf8), encoding: .utf8BOM, url: destination)])
         #expect(session.saveCopyRequest == nil)
+        #expect(session.currentAssistRescueReceiptID() == request.id)
         #expect(session.fileNotice == "救出用のコピーを保存しました。元の原稿と復旧記録は変更していません。")
         #expect(session.hasUnconfirmedAssistEdit)
         #expect(session.tabs.selectedID == siblingID)
@@ -43,9 +52,13 @@ struct WorkspaceAssistRescueTests {
         session.selectTab(fixture.documentID)
         #expect(session.tabs.selectedID == fixture.documentID)
         #expect(session.canSaveCopy == false)
+        #expect(session.prepareTabClose() == nil)
+        #expect(session.reserveExitDiscard() == nil)
+        #expect(session.hasUnconfirmedAssistEdit)
         // Protection masks ordinary copy status, so check again after clearing the fixture state.
         session.finishAssistCommit(confirmed: true)
         #expect(session.selectedCopySaveStatus == nil)
+        #expect(session.currentAssistRescueReceiptID() == nil)
     }
 
     @Test func rescueRoundTripsALeadingBodyBOMThroughTheDefaultWriter() async throws {
@@ -119,6 +132,7 @@ struct WorkspaceAssistRescueTests {
         try #require(session.prepareSaveCopyDestination(cancelled))
         session.cancelSaveCopy(cancelled)
         #expect(session.saveCopyRequest == nil)
+        #expect(session.currentAssistRescueReceiptID() == nil)
 
         session.requestAssistRescueCopy()
         let retry = try #require(session.saveCopyRequest?.id)
@@ -131,6 +145,7 @@ struct WorkspaceAssistRescueTests {
         #expect(session.saveCopyRequest?.id == retry)
         #expect(session.hasUnconfirmedAssistEdit)
         session.cancelSaveCopy(retry)
+        #expect(session.currentAssistRescueReceiptID() == nil)
     }
 
     @Test(arguments: [false, true])
@@ -164,6 +179,8 @@ struct WorkspaceAssistRescueTests {
     @Test func replacingProtectionInvalidatesRescueEvenWithIdenticalBytes() async throws {
         let fixture = try ProtectedEdit()
         let session = fixture.session
+        let receiptID = try await saveRescue(in: session)
+        try #require(session.currentAssistRescueReceiptID() == receiptID)
         session.requestAssistRescueCopy()
         let request = try #require(session.saveCopyRequest)
         try #require(session.prepareSaveCopyDestination(request.id))
@@ -182,6 +199,8 @@ struct WorkspaceAssistRescueTests {
         let writer = WriterProbe()
         await session.writeRequestedCopy(request.id, to: destination, using: { await writer.record($0, $1, $2) })
         #expect(await writer.calls.isEmpty)
+        #expect(session.isBusy == false)
+        #expect(session.currentAssistRescueReceiptID() == nil)
         #expect(session.hasUnconfirmedAssistEdit)
     }
 
@@ -225,6 +244,7 @@ struct WorkspaceAssistRescueTests {
 
         #expect(await writer.calls.count == 1)
         #expect(session.saveCopyRequest == nil)
+        #expect(session.currentAssistRescueReceiptID() == nil)
         #expect(session.fileNotice != nil)
         #expect(session.hasUnconfirmedAssistEdit)
         #expect(session.prepareTabClose() == nil)
@@ -238,6 +258,139 @@ struct WorkspaceAssistRescueTests {
         let retry = try #require(session.saveCopyRequest?.id)
         #expect(retry != request)
         session.cancelSaveCopy(retry)
+    }
+
+    @Test func receiptIsOnlyUsableWhileIdleAndWithoutModelOrRetainedEditorComposition() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        let receiptID = try await saveRescue(in: session)
+        try #require(session.currentAssistRescueReceiptID() == receiptID)
+
+        session.requestOpen()
+        let openID = try #require(session.openRequest)
+        try #require(session.isBusy)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        session.cancelOpen(openID)
+        try #require(session.isBusy == false)
+        #expect(session.currentAssistRescueReceiptID() == receiptID)
+
+        session.tabs.setComposing(true, in: fixture.documentID)
+        try #require(session.tabs.isComposing)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        session.tabs.setComposing(false, in: fixture.documentID)
+        #expect(session.currentAssistRescueReceiptID() == receiptID)
+
+        fixture.editor.reportsMarkedText = true
+        try #require(fixture.editor.hasMarkedText())
+        try #require(session.tabs.isComposing == false && session.hasNativeMarkedText == false)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        fixture.editor.reportsMarkedText = false
+        #expect(session.currentAssistRescueReceiptID() == receiptID)
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
+    @Test func onlyTheLatestSuccessfulRescueCanMatchTheRetainedBytes() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        let first = try await saveRescue(in: session)
+        try #require(session.currentAssistRescueReceiptID() == first)
+
+        let changed = fixture.nativeSource.precomposedStringWithCanonicalMapping
+        try #require(changed == fixture.nativeSource)
+        try #require(changed.utf8.elementsEqual(fixture.nativeSource.utf8) == false)
+        fixture.editor.string = changed
+        try #require(fixture.editor.string.utf8.elementsEqual(changed.utf8))
+        #expect(session.currentAssistRescueReceiptID() == nil)
+
+        let newest = try await saveRescue(in: session)
+        try #require(newest != first)
+        #expect(session.currentAssistRescueReceiptID() == newest)
+
+        fixture.editor.string = fixture.nativeSource
+        try #require(fixture.editor.string.utf8.elementsEqual(fixture.nativeSource.utf8))
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
+    @Test func rescueDoesNotCertifyBytesThatChangeDuringTheWrite() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        let editor = fixture.editor
+        let changed = fixture.nativeSource + "追記"
+        session.requestAssistRescueCopy()
+        let request = try #require(session.saveCopyRequest)
+        try #require(session.prepareSaveCopyDestination(request.id))
+
+        let writer = WriterProbe()
+        await session.writeRequestedCopy(request.id, to: destination) { source, encoding, url in
+            await writer.record(source, encoding, url)
+            // Change the retained buffer before the successful writer return.
+            await MainActor.run { editor.string = changed }
+        }
+
+        #expect(await writer.calls == [WriterProbe.Call(bytes: Data(fixture.nativeSource.utf8), encoding: .utf8BOM, url: destination)])
+        #expect(editor.string.utf8.elementsEqual(changed.utf8))
+        #expect(session.isBusy == false)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
+    @Test func lateWriterSuccessCannotCertifyAReplacementProtectionWithTheSameBytes() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        let editor = fixture.editor
+        let documentID = fixture.documentID
+        let before = fixture.modelSource
+        let rescued = fixture.nativeSource
+        session.requestAssistRescueCopy()
+        let request = try #require(session.saveCopyRequest)
+        try #require(session.prepareSaveCopyDestination(request.id))
+
+        let writer = WriterProbe()
+        await session.writeRequestedCopy(request.id, to: destination) { source, encoding, url in
+            await writer.record(source, encoding, url)
+            try await MainActor.run {
+                session.finishAssistCommit(confirmed: true)
+                editor.string = before
+                try #require(session.beginAssistCommit(documentID: documentID, editor: editor, sourceBeforeEdit: before))
+                editor.string = rescued
+                session.finishAssistCommit(confirmed: false)
+            }
+        }
+
+        #expect(await writer.calls == [.init(bytes: Data(rescued.utf8), encoding: .utf8BOM, url: destination)])
+        #expect(editor.string.utf8.elementsEqual(rescued.utf8))
+        #expect(session.fileNotice == "救出用のコピーを保存しました。元の原稿と復旧記録は変更していません。")
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
+    @Test func ordinaryCopyDoesNotCreateARescueReceiptEvenWithMatchingBytes() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        session.newTab()
+        let siblingID = try #require(session.tabs.selectedID)
+        try #require(siblingID != fixture.documentID)
+        session.applyCommittedSource(fixture.nativeSource, to: siblingID)
+
+        session.requestSaveCopy(encoding: .utf8BOM)
+        let request = try #require(session.saveCopyRequest)
+        try #require(session.prepareSaveCopyDestination(request.id))
+        let writer = WriterProbe()
+        await session.writeRequestedCopy(request.id, to: destination, using: { await writer.record($0, $1, $2) })
+
+        #expect(await writer.calls == [WriterProbe.Call(bytes: Data(fixture.nativeSource.utf8), encoding: .utf8BOM, url: destination)])
+        #expect(session.selectedCopySaveStatus == .currentRevision)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.hasUnconfirmedAssistEdit)
+    }
+
+    private func saveRescue(in session: WorkspaceSession) async throws -> UUID {
+        session.requestAssistRescueCopy()
+        let id = try #require(session.saveCopyRequest?.id)
+        try #require(session.prepareSaveCopyDestination(id))
+        await session.writeRequestedCopy(id, to: destination) { _, _, _ in }
+        return id
     }
 
     enum RescueBlocker: Sendable {
