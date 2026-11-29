@@ -85,6 +85,65 @@ struct MarkdownEPUBExportTests {
         #expect(try nodes("p", in: last).map(\.stringValue) == ["原稿末尾"])
     }
 
+    @Test(arguments: [false, true])
+    func usesOnlyExplicitMetadataWithoutChangingPathsOrChapterTitles(_ book: Bool) async throws {
+        let title = "../桜 <&> \"題\""
+        let author = "著者 & </dc:creator><script>文字</script>"
+        let metadata = try MarkdownEPUBExport.Metadata(title: "  \(title)　", author: " \(author) ", language: .japanese)
+        let source = "# ManuscriptHeadingMarker\n\n本文"
+        let data = if book {
+            try await MarkdownEPUBExport.renderBook(sources: [manuscript(source, title: "PrivateFilenameMarker.md"), manuscript("第二稿")], metadata: metadata)
+        } else {
+            try await MarkdownEPUBExport.render(source: source, metadata: metadata)
+        }
+        let files = try storedFiles(data)
+        let chapterPaths = (1...(book ? 2 : 1)).map { "EPUB/chapter-\($0).xhtml" }
+        #expect(Set(files.keys) == Set(["mimetype", "META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml"] + chapterPaths))
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        #expect(try nodes("title", in: package).map(\.stringValue) == [title])
+        #expect(try nodes("creator", in: package).map(\.stringValue) == [author])
+        #expect(try nodes("language", in: package).map(\.stringValue) == ["ja"])
+        #expect(try nodes("script", in: package).isEmpty)
+        let rawPackage = String(decoding: try #require(files["EPUB/package.opf"]), as: UTF8.self)
+        #expect(!rawPackage.contains("PrivateFilenameMarker") && !rawPackage.contains("ManuscriptHeadingMarker"))
+        for path in chapterPaths + ["EPUB/nav.xhtml"] {
+            let xhtml = try document(path, in: files)
+            let root = try #require(xhtml.rootElement())
+            #expect(root.attribute(forName: "lang")?.stringValue == "ja")
+            #expect(root.attribute(forLocalName: "lang", uri: "http://www.w3.org/XML/1998/namespace")?.stringValue == "ja")
+            let text = String(decoding: try #require(files[path]), as: UTF8.self)
+            #expect(!text.contains("../桜") && !text.contains("著者"))
+        }
+        let chapter = try document("EPUB/chapter-1.xhtml", in: files)
+        #expect(try nodes("title", in: chapter).map(\.stringValue) == [book ? "原稿 1" : "ManuscriptHeadingMarker"])
+    }
+
+    @Test func omitsABlankCreatorAndUsesTheSelectedEnglishTag() async throws {
+        let metadata = try MarkdownEPUBExport.Metadata(title: "A book", author: "　 ", language: .english)
+        let files = try storedFiles(try await MarkdownEPUBExport.render(source: "本文の言語は推測しない", metadata: metadata))
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        #expect(try nodes("creator", in: package).isEmpty)
+        #expect(try nodes("language", in: package).map(\.stringValue) == ["en"])
+    }
+
+    @Test func rejectsMissingTitleAndBoundsMetadataByUTF8Bytes() throws {
+        typealias Metadata = MarkdownEPUBExport.Metadata
+        let title = String(repeating: "é", count: 256)
+        let author = String(repeating: "é", count: 128)
+        let maximum = try Metadata(title: title, author: author)
+        #expect(maximum.title == title && maximum.author == author)
+        #expect(throws: Metadata.ValidationError.missingTitle) { try Metadata(title: " 　") }
+        #expect(throws: Metadata.ValidationError.tooLong(.title)) { try Metadata(title: title + "!") }
+        #expect(throws: Metadata.ValidationError.tooLong(.author)) { try Metadata(title: "書名", author: author + "!") }
+    }
+
+    @Test(arguments: ["\n", "\r", "\t", "\u{0}", "\u{85}", "\u{2028}", "\u{2029}", "\u{FFFF}"])
+    func rejectsLineBreaksAndInvalidMetadataCharacters(_ forbidden: String) {
+        typealias Metadata = MarkdownEPUBExport.Metadata
+        #expect(throws: Metadata.ValidationError.invalidCharacter(.title)) { try Metadata(title: "書\(forbidden)名") }
+        #expect(throws: Metadata.ValidationError.invalidCharacter(.author)) { try Metadata(title: "書名", author: "著者\(forbidden)") }
+    }
+
     @Test func keepsLiteralsAndLabelsAsTextAndReplacesInvalidXMLScalars() async throws {
         let files = try await exportedFiles("""
             # `\" ' < &` 章\u{FFFF}

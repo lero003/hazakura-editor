@@ -7,15 +7,64 @@ enum MarkdownEPUBExport {
         case tooManyChapters, emptyDocument
     }
 
+    /// Metadata comes from an explicit export choice, never the source or its filename.
+    struct Metadata: Equatable, Sendable {
+        enum Language: String, CaseIterable, Sendable {
+            case unspecified = "und", japanese = "ja", english = "en"
+        }
+
+        enum Field: Equatable, Sendable { case title, author }
+        enum ValidationError: Error, Equatable {
+            case missingTitle, tooLong(Field), invalidCharacter(Field)
+        }
+
+        static let defaultTitle = "Hazakura Editor"
+        static let standard = Self()
+
+        let title: String
+        let author: String?
+        let language: Language
+
+        private init() {
+            title = Self.defaultTitle
+            author = nil
+            language = .unspecified
+        }
+
+        init(title: String, author: String = "", language: Language = .unspecified) throws {
+            let title = try Self.normalize(title, field: .title, byteLimit: 512)
+            guard !title.isEmpty else { throw ValidationError.missingTitle }
+            let author = try Self.normalize(author, field: .author, byteLimit: 256)
+            self.title = title
+            self.author = author.isEmpty ? nil : author
+            self.language = language
+        }
+
+        private static func normalize(_ value: String, field: Field, byteLimit: Int) throws -> String {
+            guard value.utf8.prefix(byteLimit + 1).count <= byteLimit else { throw ValidationError.tooLong(field) }
+            for scalar in value.unicodeScalars {
+                switch scalar.value {
+                case 0...0x1F, 0x7F...0x9F, 0x2028...0x2029, 0xFFFE...0xFFFF:
+                    throw ValidationError.invalidCharacter(field)
+                default: continue
+                }
+            }
+            return value.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
     private static let chapterLimit = 128
-    private static let title = "Hazakura Editor"
-    private static let language = "und" // No language is inferred from the manuscript.
     private static let contentDirectory = "EPUB/"
     private static let packagePath = contentDirectory + "package.opf"
     private static let navHref = "nav.xhtml"
 
     @concurrent
     static func render(source: String) async throws -> Data {
+        try await render(source: source, metadata: .standard)
+    }
+
+    @concurrent
+    static func render(source: String, metadata: Metadata) async throws -> Data {
         let blocks = try await MarkdownHTMLExport.projectedBlocks(source: source)
         let outline = MarkdownPreviewOutline(blocks: blocks)
         let chapters = MarkdownReaderChapters(blocks: blocks, outline: outline).chapters
@@ -27,17 +76,22 @@ enum MarkdownEPUBExport {
                 label = chapters.count == 1 ? "本文" : "前書き"
             }
             return Chapter(label: label, blocks: blocks[chapter.range])
-        })
+        }, metadata: metadata)
     }
 
     @concurrent
     static func renderBook(sources: [MarkdownBookPreview.Source]) async throws -> Data {
+        try await renderBook(sources: sources, metadata: .standard)
+    }
+
+    @concurrent
+    static func renderBook(sources: [MarkdownBookPreview.Source], metadata: Metadata) async throws -> Data {
         let sections = try await MarkdownBookPreview.render(sources)
         // Each independently projected manuscript is one chapter, even when empty.
         // Only its position and its safe body projection feed the publication.
         return try buildArchive(sections.enumerated().map { index, section in
             Chapter(label: "原稿 \(index + 1)", blocks: section.blocks[...])
-        })
+        }, metadata: metadata)
     }
 
     private struct Chapter {
@@ -45,7 +99,7 @@ enum MarkdownEPUBExport {
         let blocks: ArraySlice<MarkdownPreview.Block>
     }
 
-    private static func buildArchive(_ chapters: [Chapter]) throws -> Data {
+    private static func buildArchive(_ chapters: [Chapter], metadata: Metadata) throws -> Data {
         try Task.checkCancellation()
         guard !chapters.isEmpty else { throw ExportError.emptyDocument }
         guard chapters.count <= chapterLimit else { throw ExportError.tooManyChapters }
@@ -66,7 +120,7 @@ enum MarkdownEPUBExport {
             } else {
                 try MarkdownHTMLExport.renderXHTMLFragment(chapter.blocks)
             }
-            entries.append((contentDirectory + href, Data(xhtml(escapedTitle: escapedLabel, body: body).utf8)))
+            entries.append((contentDirectory + href, Data(xhtml(escapedTitle: escapedLabel, body: body, language: metadata.language).utf8)))
             navItems += "<li><a href=\"\(href)\">\(escapedLabel)</a></li>\n"
             manifestItems += "<item id=\"\(id)\" href=\"\(href)\" media-type=\"application/xhtml+xml\" />\n"
             spineItems += "<itemref idref=\"\(id)\" />\n"
@@ -78,9 +132,10 @@ enum MarkdownEPUBExport {
             <ol>
             \(navItems)</ol>
             </nav>
-            """)
+            """, language: metadata.language)
         entries.append((contentDirectory + navHref, Data(nav.utf8)))
-        entries.append((packagePath, Data(packageXML(manifestItems: manifestItems, spineItems: spineItems).utf8)))
+        let package = try packageXML(metadata: metadata, manifestItems: manifestItems, spineItems: spineItems)
+        entries.append((packagePath, Data(package.utf8)))
         try Task.checkCancellation()
         return try EPUBStoredArchive.build(entries: entries)
     }
@@ -94,18 +149,20 @@ enum MarkdownEPUBExport {
         </container>
         """
 
-    private static func packageXML(manifestItems: String, spineItems: String) -> String {
+    private static func packageXML(metadata: Metadata, manifestItems: String, spineItems: String) throws -> String {
         // Mint one identifier for this publication, without using or revealing manuscript metadata.
         let identifier = "urn:uuid:\(UUID().uuidString.lowercased())"
         let modified = Date.ISO8601FormatStyle(timeZone: .gmt).format(Date())
+        let title = try MarkdownHTMLExport.escapedXMLText(metadata.title)
+        let creator = try metadata.author.map { "<dc:creator>\(try MarkdownHTMLExport.escapedXMLText($0))</dc:creator>\n" } ?? ""
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="publication-id">
             <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
             <dc:identifier id="publication-id">\(identifier)</dc:identifier>
             <dc:title>\(title)</dc:title>
-            <dc:language>\(language)</dc:language>
-            <meta property="dcterms:modified">\(modified)</meta>
+            <dc:language>\(metadata.language.rawValue)</dc:language>
+            \(creator)<meta property="dcterms:modified">\(modified)</meta>
             </metadata>
             <manifest>
             \(manifestItems)</manifest>
@@ -116,10 +173,10 @@ enum MarkdownEPUBExport {
     }
 
     // Accept only the shared renderer's escaped text and generated block/nav markup here.
-    private static func xhtml(escapedTitle: String, body: String) -> String {
+    private static func xhtml(escapedTitle: String, body: String, language: Metadata.Language) -> String {
         """
         <?xml version="1.0" encoding="UTF-8"?>
-        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="\(language)" lang="\(language)">
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="\(language.rawValue)" lang="\(language.rawValue)">
         <head>
         <title>\(escapedTitle)</title>
         <style>
