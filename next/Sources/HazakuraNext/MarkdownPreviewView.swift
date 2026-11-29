@@ -334,7 +334,7 @@ private struct MarkdownPreviewReadingPane: View {
                 Button(viewport.mode == .pages ? "全文を表示" : "ページで読む", action: togglePageReading)
                     .help("本文を1ページずつ読みます。ページ表示中は全文に戻ります。")
             }
-            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: changeTextSize))
+            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
             if showsSearch {
                 searchControls
             }

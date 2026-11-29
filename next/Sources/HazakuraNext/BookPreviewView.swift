@@ -310,7 +310,7 @@ private struct BookReadingPane: View {
                 Button(showsPages ? "全文を表示" : "ページで読む", action: togglePages)
                     .help("表示中の原稿を全文またはページで表示します。")
             }
-            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: changeTextSize))
+            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
             if showsSearch { searchControls }
             Text(verbatim: section.title)
                 .font(.headline)
