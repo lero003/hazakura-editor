@@ -16,7 +16,8 @@ enum MarkdownPDFPaper {
     // Fixed categories only: no DOM text, URLs, or geometry in the error payload.
     enum LayoutRejection: String, Error {
         case listMarker, fragmentLimit, invalidGeometry, pageLimit, horizontalBounds, verticalBounds
-        case codeHorizontalBounds, codeVerticalBounds, tableRowHeight, skippedPage, documentOverflow
+        case codeHorizontalBounds, codeVerticalBounds, tableRowHeight, skippedPage
+        case documentScrollWidth, documentScrollHeight, documentScrollBothAxes
     }
 
     static func captureRect(at index: Int) -> CGRect {
@@ -82,7 +83,10 @@ enum MarkdownPDFPaper {
             const count = seen.size === 0 ? 1 : Math.max(...seen) + 1;
             if (seen.size !== 0 && seen.size !== count) return 'skippedPage';
             const root = document.documentElement;
-            if (root.scrollWidth > (count-1) * stride + width || root.scrollHeight > height) return 'documentOverflow';
+            const tooWide = root.scrollWidth > (count-1) * stride + width;
+            const tooTall = root.scrollHeight > height;
+            if (tooWide) return tooTall ? 'documentScrollBothAxes' : 'documentScrollWidth';
+            if (tooTall) return 'documentScrollHeight';
             return count;
         })()
         """

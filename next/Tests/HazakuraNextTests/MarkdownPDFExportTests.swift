@@ -12,13 +12,23 @@ struct MarkdownPDFExportTests {
     // Exercise one detached WKWebView capture at a time, as in the workspace UI.
     // No app window, file picker or external viewer. The end-to-end test writes
     // only to a fresh temporary directory, using the default renderer and writer.
-    @Test func exportsPaginatedPaperWithoutPublishingActiveReferences() async throws {
+    enum PaperFixture: CaseIterable {
+        case original, shorterCode, fewerParagraphs
+
+        var paragraphCount: Int { self == .fewerParagraphs ? 75 : 275 }
+        var codeCharacterCount: Int { self == .shorterCode ? 12 : 150 }
+    }
+
+    // Keep the CI regression fixture and vary one factor at a time. Each variant
+    // must still write multiple paper pages without losing the code text.
+    @Test(arguments: PaperFixture.allCases)
+    func exportsPaginatedPaperWithoutPublishingActiveReferences(_ fixture: PaperFixture) async throws {
         let source = "# StartMarker\n\n"
             + "[LinkLabel](https://example.invalid/pdf-target) ![ImageLabel](file:///never-read-pdf-fixture)\n\n"
             + "<script>authorScriptMarker</script>\n\n"
             + "| TableHeaderMarker | Other |\n| --- | --- |\n| [TableCellMarker](https://example.invalid/table-target) | `&` |\n\n"
-            + String(repeating: "Body paragraph\n\n", count: 275)
-            + "```text\n" + String(repeating: "幅", count: 150) + "\nCodeEndMarker\n```\n\n"
+            + String(repeating: "Body paragraph\n\n", count: fixture.paragraphCount)
+            + "```text\n" + String(repeating: "幅", count: fixture.codeCharacterCount) + "\nCodeEndMarker\n```\n\n"
             + "## EndMarker 末尾の日本語"
         let canonical = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
             path.flatMap { Darwin.realpath($0, nil) }
@@ -65,7 +75,10 @@ struct MarkdownPDFExportTests {
             #expect(text.contains(label))
         }
         // PDFKit can extract the same glyph as the Unicode Kangxi radical (e.g. ⽇).
-        #expect(text.precomposedStringWithCompatibilityMapping.contains("末尾の日本語"))
+        let normalized = text.precomposedStringWithCompatibilityMapping
+        #expect(normalized.contains("末尾の日本語"))
+        #expect(normalized.filter { $0 == "幅" }.count == fixture.codeCharacterCount)
+        #expect(normalized.filter { !$0.isWhitespace }.components(separatedBy: "Bodyparagraph").count == fixture.paragraphCount + 1)
         for dropped in ["pdf-target", "table-target", "never-read-pdf-fixture", "authorScriptMarker"] {
             #expect(!text.contains(dropped))
         }
