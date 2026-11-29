@@ -18,6 +18,42 @@ struct WorkspacePreviewPaneTests {
         #expect(focused.sidebarWidth == nil && focused.previewWidth == nil)
     }
 
+    @Test func thePreviewCanUseAnIntermediateWidthWhenTheDocumentsPaneIsClosed() throws {
+        let session = WorkspaceSession(source: "初稿")
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("確定した原稿", to: id)
+        let draft = session.tabs.recoveryDraft(for: id)
+        let width: CGFloat = 700
+        #expect(session.workspacePaneLayout(width: width).previewWidth == nil)
+
+        session.toggleSidePane(.documents)
+        let layout = session.workspacePaneLayout(width: width)
+        #expect(layout.sidebarWidth == nil)
+        try #require(layout.previewWidth != nil)
+        #expect(session.resizeSidePane(.preview, to: 9_000, workspaceWidth: width))
+        let resized = session.workspacePaneLayout(width: width)
+        let previewWidth = try #require(resized.previewWidth)
+        #expect(previewWidth == 332)
+        #expect(resized.editorWidth == 360)
+        #expect(resized.editorWidth + previewWidth + WorkspacePaneLayout.dividerWidth == width)
+
+        #expect(session.workspacePaneLayout(width: 639).previewWidth == nil)
+        #expect(session.workspacePaneLayout(width: 640).previewWidth != nil)
+        #expect(session.workspacePaneLayout(width: width).previewWidth == previewWidth)
+        session.toggleZenMode()
+        #expect(session.workspacePaneLayout(width: width).previewWidth == nil)
+        session.toggleZenMode()
+        #expect(session.workspacePaneLayout(width: width).previewWidth == previewWidth)
+        session.toggleSidePane(.documents)
+        let belowThreePaneMinimum = session.workspacePaneLayout(width: 799)
+        #expect(belowThreePaneMinimum.sidebarWidth != nil)
+        #expect(belowThreePaneMinimum.previewWidth == nil)
+        let atThreePaneMinimum = session.workspacePaneLayout(width: 800)
+        #expect(atThreePaneMinimum.sidebarWidth != nil && atThreePaneMinimum.previewWidth != nil)
+        #expect(session.tabs.selectedID == id && session.tabs.recoveryDraft(for: id) == draft)
+        #expect(session.tabs.selectedTab?.document.source == "確定した原稿")
+    }
+
     @Test func paneResizeProtectsTheEditorAndRestoresThePreferenceAfterNarrowing() throws {
         let session = WorkspaceSession(source: "原稿")
         let initial = session.workspacePaneLayout(width: 900)

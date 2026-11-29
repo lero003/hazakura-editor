@@ -4,6 +4,8 @@ import SwiftUI
 struct WorkspacePaneLayout {
     static let dividerWidth: CGFloat = 8
     private static let minimumEditorWidth: CGFloat = 360
+    private static let twoPaneMinimumWidth: CGFloat = 640
+    private static let threePaneMinimumWidth: CGFloat = 800
     private static let documentsBounds: ClosedRange<CGFloat> = 144...320
     private static let previewBounds: ClosedRange<CGFloat> = 220...520
 
@@ -16,10 +18,11 @@ struct WorkspacePaneLayout {
     init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true,
          preferredWidths: [WorkspaceSession.SidePane: CGFloat] = [:]) {
         let width = width.isFinite ? max(0, width) : 0
-        // Hide supplemental panes before reaching their minimum widths. Treat a
-        // temporarily narrow window as a layout constraint, not a preference change.
-        let showsDocuments = !isFocused && showsDocuments && width >= 640
-        let showsPreview = !isFocused && showsPreview && width >= 800
+        // Give the document list priority when both panes are requested. If it
+        // is closed, the preview can use the same space as a single side pane.
+        let showsDocuments = !isFocused && showsDocuments && width >= Self.twoPaneMinimumWidth
+        let previewMinimum = showsDocuments ? Self.threePaneMinimumWidth : Self.twoPaneMinimumWidth
+        let showsPreview = !isFocused && showsPreview && width >= previewMinimum
         let documents = showsDocuments
             ? Self.clamp(preferredWidths[.documents] ?? min(220, width * 0.23), to: Self.documentsBounds) : 0
         let preview = showsPreview

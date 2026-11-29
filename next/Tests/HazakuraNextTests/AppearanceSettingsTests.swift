@@ -141,7 +141,8 @@ struct AppearanceSettingsTests {
 
         session.toggleSidePane(.documents)
         try #require(session.showsSidePane(.documents) == false)
-        #expect(session.workspacePaneLayout(width: 700).previewWidth == nil)
+        #expect(session.workspacePaneLayout(width: 700).previewWidth != nil)
+        #expect(session.workspacePaneLayout(width: 639).previewWidth == nil)
         #expect(fixture.record == record)
 
         session.requestAppearanceSettings()
