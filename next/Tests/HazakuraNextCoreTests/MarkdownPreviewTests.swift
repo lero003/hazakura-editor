@@ -1,3 +1,4 @@
+import Foundation
 import HazakuraNextCore
 import Testing
 
@@ -31,6 +32,23 @@ struct MarkdownPreviewTests {
         #expect(headings.map { $0.headingLocation?.utf16Offset } == [11, 13, 16].map { line in
             (lines.prefix(line - 1).joined(separator: newline) + newline).utf16.count
         })
+    }
+
+    @Test(arguments: ["\n", "\r\n", "\r"])
+    func verifiedATXMarkersUseExactSourceOffsets(_ newline: String) async throws {
+        let lines = ["前書き👩‍💻", "", "```md", "## 同じ🎉", "```", "", "    ## 同じ🎉", "",
+                     "  ## 同じ🎉 ##", "", "同じ🎉", "----", "", "> - ### 引用"]
+        let source = lines.joined(separator: newline)
+        let blocks = try await render(source)
+        func offset(lineIndex: Int, prefix: String) -> Int {
+            (lines.prefix(lineIndex).joined(separator: newline) + newline + prefix).utf16.count
+        }
+        let ranges = blocks.compactMap { $0.headingLocation?.atxMarkerRange }
+        #expect(ranges == [NSRange(location: offset(lineIndex: 8, prefix: "  "), length: 2),
+                           NSRange(location: offset(lineIndex: 13, prefix: "> - "), length: 3)])
+        #expect(ranges.compactMap { Range($0, in: source).map { String(source[$0]) } } == ["##", "###"])
+        let underlined = try #require(blocks.first { $0.headingLocation?.line == 11 })
+        #expect(underlined.headingLocation?.atxMarkerRange == nil)
     }
 
     @Test func locatesFirstSourceLineOfMultilineAndNestedHeadings() async throws {

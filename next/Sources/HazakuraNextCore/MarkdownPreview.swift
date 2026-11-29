@@ -39,6 +39,8 @@ package enum MarkdownPreview {
         package let utf16Offset: Int
         /// The 1-based source line, counting CRLF as one line break.
         package let line: Int
+        /// Leading `#` characters only, in the original UTF-16 coordinate space. Nil for Setext headings.
+        package let atxMarkerRange: NSRange?
     }
 
     package struct Block: Sendable, Equatable {
@@ -298,7 +300,7 @@ package enum MarkdownPreview {
                 }
                 // Count at the leading byte of each scalar only. Four-byte scalars
                 // occupy two UTF-16 code units. CRLF uses two units but one line break.
-                if byte < 0x80 || byte >= 0xC0 { utf16Offset += byte >= 0xF0 ? 2 : 1 }
+                utf16Offset += Self.utf16Units(startingWith: byte)
                 cursor += 1
             }
             lines.append(Line(bytes: start..<bytes.count, utf16Offset: lineOffset))
@@ -336,10 +338,16 @@ package enum MarkdownPreview {
                 guard let first = content(of: firstLine, containers: containers, mayStartListItem: true),
                       first.startIndex < lines[firstLine - 1].bytes.lowerBound + span.first.startColumn else { continue }
                 let hashes = first.prefix { $0 == 0x23 }
+                let start = lines[firstLine - 1]
                 let lastHeadingLine: Int
+                let atxMarkerRange: NSRange?
                 if !hashes.isEmpty, first.dropFirst(hashes.count).first.map(Self.isIndent) == true {
                     guard hashes.count == level, span.endLine == firstLine else { continue }
                     lastHeadingLine = firstLine
+                    let prefixUnits = bytes[start.bytes.lowerBound..<hashes.startIndex].reduce(0) {
+                        $0 + Self.utf16Units(startingWith: $1)
+                    }
+                    atxMarkerRange = NSRange(location: start.utf16Offset + prefixUnits, length: hashes.count)
                 } else {
                     // A leading link reference definition can shift a Setext heading's
                     // inline positions onto the definition. Never use that line as an anchor.
@@ -348,9 +356,10 @@ package enum MarkdownPreview {
                           let underline = content(of: span.endLine + 1, containers: containers, mayStartListItem: false),
                           isSetextUnderline(underline, level: level) else { continue }
                     lastHeadingLine = span.endLine + 1
+                    atxMarkerRange = nil
                 }
-                let start = lines[firstLine - 1]
-                blocks[index].headingLocation = HeadingLocation(utf16Offset: start.utf16Offset, line: firstLine)
+                blocks[index].headingLocation = HeadingLocation(utf16Offset: start.utf16Offset, line: firstLine,
+                                                               atxMarkerRange: atxMarkerRange)
                 // Keep the existing heading location for editor jumps. A Setext fingerprint
                 // additionally needs a boundary that rules out omitted preceding content.
                 if includesReadingAnchors, lastHeadingLine == firstLine || (
@@ -391,6 +400,11 @@ package enum MarkdownPreview {
             let marker: UInt8 = level == 1 ? 0x3D : 0x2D
             guard text.first == marker else { return false }
             return text.drop(while: { $0 == marker }).allSatisfy(Self.isIndent)
+        }
+
+        private static func utf16Units(startingWith byte: UInt8) -> Int {
+            if (0x80..<0xC0).contains(byte) { return 0 }
+            return byte >= 0xF0 ? 2 : 1
         }
 
         private static func isIndent(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 }
