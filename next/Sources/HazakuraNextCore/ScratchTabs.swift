@@ -77,6 +77,18 @@ public struct ScratchTabs {
         appendTab(ScratchDocument(source: file.source), selectedFile: file)
     }
 
+    /// Reinterprets the same observed file version without inheriting the old native editor state.
+    package mutating func reopenReadOnly(_ file: SelectedTextFile, replacing id: UUID) -> Bool {
+        guard !isComposing, selectedID == id, let index = tabs.firstIndex(where: { $0.id == id }),
+              !tabs[index].isComparisonSnapshot, let old = tabs[index].selectedFile,
+              old.version == file.version, old.originalBytes == file.originalBytes else { return false }
+        let replacement = Tab(document: ScratchDocument(source: file.source), number: tabs[index].number,
+                              selectedFile: file, copyOrigin: nil, isComparisonSnapshot: false, recoveryID: nil)
+        tabs[index] = replacement
+        selectedID = replacement.id
+        return true
+    }
+
     /// Opens already captured bytes, marked separately from the initial file tab.
     package mutating func openComparisonSnapshot(_ file: SelectedTextFile) -> UUID? {
         appendTab(ScratchDocument(source: file.source), selectedFile: file, isComparisonSnapshot: true)

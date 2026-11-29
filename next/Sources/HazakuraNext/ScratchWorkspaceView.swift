@@ -12,6 +12,7 @@ struct ScratchWorkspaceView: View {
     private enum SavePurpose { case copy, bookEPUB, export(WorkspaceSession.ExportFormat) }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?)
+        case reopen(SelectedTextFile.LegacyJapaneseEncoding?)
         case compare(SelectedTextFile.LegacyJapaneseEncoding?)
     }
 
@@ -129,7 +130,8 @@ struct ScratchWorkspaceView: View {
         .task(id: openID) {
             if let openID {
                 await session.openSelectedFile(openID) { encoding in
-                    try await readThroughOpenPanel(for: .open(encoding), beforeRead: {
+                    let purpose: OpenPurpose = session.isReopeningFile(openID) ? .reopen(encoding) : .open(encoding)
+                    return try await readThroughOpenPanel(for: purpose, beforeRead: {
                         session.beginOpenRead(openID)
                     }) { session.openRequest == openID }
                 }
@@ -321,6 +323,12 @@ struct ScratchWorkspaceView: View {
                 panel.message = "開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。"
             }
             panel.prompt = "比較"
+        case let .reopen(encoding):
+            legacyEncoding = encoding
+            let name = encoding.map { $0 == .shiftJIS ? "Shift-JIS" : "EUC-JP" } ?? "UTF-8／BOM付きUTF-16"
+            panel.title = "読み直す原本を選ぶ"
+            panel.message = "開いたときと同じ版のファイルを選び直してください。\(name)で読み取ります。"
+            panel.prompt = "読み直す"
         case let .open(encoding):
             legacyEncoding = encoding
             if let encoding {

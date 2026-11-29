@@ -202,6 +202,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         let openEncodings = addMenu("文字コードを指定して開く", to: file)
         addCommand("Shift-JISで開く…", #selector(openShiftJIS(_:)), "", to: openEncodings)
         addCommand("EUC-JPで開く…", #selector(openEUCJP(_:)), "", to: openEncodings)
+        let reopenEncodings = addMenu("選択中の原稿を文字コード指定で読み直す", to: file)
+        addCommand("UTF-8／BOM付きUTF-16で読み直す…", #selector(reopenUnicode(_:)), "", to: reopenEncodings)
+        addCommand("Shift-JISで読み直す…", #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
+        addCommand("EUC-JPで読み直す…", #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
         addCommand("フォルダの原稿一覧…", #selector(showFolderCatalog(_:)), "", to: file)
         addCommand("編集用コピーを開く", #selector(makeEditableCopy(_:)), "", to: file)
         addCommand("原本の版を比較…", #selector(compareOriginal(_:)), "", to: file)
@@ -282,6 +286,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
+    @objc private func reopenUnicode(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: nil) }
+    @objc private func reopenShiftJIS(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: .shiftJIS) }
+    @objc private func reopenEUCJP(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: .eucJP) }
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
@@ -338,6 +345,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         return switch item.action {
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
+        case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
+            menuSession?.canReopenSelectedFile == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
         case #selector(showFolderCatalog(_:)): menuSession?.canRequestFolderCatalog == true

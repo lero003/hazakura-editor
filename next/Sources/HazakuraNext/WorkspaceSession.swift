@@ -181,6 +181,7 @@ final class WorkspaceSession {
     private struct OpenRequest {
         let id = UUID()
         let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
+        let replacingTabID: UUID?
     }
 
     private var pendingOpen: OpenRequest?
@@ -1502,9 +1503,27 @@ final class WorkspaceSession {
 
     func requestOpen(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {
         guard canAddTab else { return }
+        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: nil))
+    }
+
+    var canReopenSelectedFile: Bool {
+        guard let tab = tabs.selectedTab else { return false }
+        return tab.isReadOnly && !tab.isComparisonSnapshot && canChangeTab
+    }
+
+    func requestReopenSelectedFile(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?) {
+        guard canReopenSelectedFile, let id = tabs.selectedID else { return }
+        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: id))
+    }
+
+    func isReopeningFile(_ id: UUID) -> Bool {
+        pendingOpen?.id == id && pendingOpen?.replacingTabID != nil
+    }
+
+    private func enqueueOpen(_ request: OpenRequest) {
         exitNotice = nil
         fileNotice = nil
-        pendingOpen = OpenRequest(legacyEncoding: legacyEncoding)
+        pendingOpen = request
     }
 
     var cancellableOpenReadID: UUID? { openPhase == .reading ? openRequest : nil }
@@ -1539,19 +1558,38 @@ final class WorkspaceSession {
         do {
             // The editor may have regained focus and started composing during the read.
             guard let file = try await read(pendingOpen.legacyEncoding), canContinueOpen(request) else { return }
-            if tabs.openReadOnly(file) == nil {
+            if let replacingID = pendingOpen.replacingTabID {
+                switch (pendingOpen.legacyEncoding, file.format.encoding) {
+                case let (.some(requested), .legacyJapanese(actual)) where requested == actual:
+                    break
+                case (.none, .utf8), (.none, .utf8BOM), (.none, .utf16LE), (.none, .utf16BE):
+                    break
+                default:
+                    fileNotice = "指定した文字コードで読み直せませんでした。元のタブはそのままです。"
+                    return
+                }
+                guard tabs.reopenReadOnly(file, replacing: replacingID) else {
+                    fileNotice = "開いたときと同じ版のファイルではないため、読み直しませんでした。別のタブで開いて確認してください。"
+                    return
+                }
+            } else if tabs.openReadOnly(file) == nil {
                 fileNotice = "開けませんでした。別のタブを閉じてから、もう一度お試しください。"
             }
         } catch is CancellationError {
             return
         } catch {
             guard canContinueOpen(request) else { return }
-            fileNotice = "開けませんでした。\(Self.readFailure(error))"
+            let failure = pendingOpen.replacingTabID == nil ? "開けませんでした。" : "読み直せませんでした。"
+            fileNotice = "\(failure)\(Self.readFailure(error))"
         }
     }
 
     private func canContinueOpen(_ request: UUID) -> Bool {
-        guard !Task.isCancelled, openRequest == request else { return false }
+        guard !Task.isCancelled, let pendingOpen, pendingOpen.id == request else { return false }
+        if let replacingID = pendingOpen.replacingTabID, tabs.selectedID != replacingID {
+            fileNotice = "選択中のタブが変わったため、読み直しませんでした。"
+            return false
+        }
         guard !tabs.isComposing, !hasNativeMarkedText else {
             fileNotice = "変換を確定またはキャンセルしてから、もう一度ファイルを開いてください。"
             return false

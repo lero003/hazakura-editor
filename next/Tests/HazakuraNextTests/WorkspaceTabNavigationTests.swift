@@ -209,6 +209,107 @@ struct WorkspaceTabNavigationTests {
         #expect(try Data(contentsOf: url) == bytes)
     }
 
+    @Test func reopeningAnUnchangedReadOnlyFileReplacesOnlyThatTabEvenAtCapacity() async throws {
+        let url = try makeOpenFixtureURL()
+        let bytes = Data([0xC2, 0xB6]) // UTF-8 ¶, Shift-JIS ﾂｶ
+        try bytes.write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = WorkspaceSession(source: "原稿")
+        let draft = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存", to: draft)
+        let original = try await SelectedTextFile.read(from: url)
+        let opened = session.tabs.openReadOnly(original)
+        let oldID = try #require(opened)
+        let oldNumber = try #require(session.tabs.selectedTab).number
+        while session.tabs.canCreateTab { session.newTab() }
+        session.selectTab(oldID)
+        let oldIDs = session.tabs.tabs.map(\.id)
+        let recovery = session.tabs.recoveryDrafts
+        #expect(!session.canAddTab && session.canReopenSelectedFile)
+        session.requestReopenSelectedFile(legacyEncoding: .shiftJIS)
+        let id = try #require(session.openRequest)
+        await session.openSelectedFile(id) { encoding in
+            #expect(encoding == .shiftJIS)
+            try #require(session.beginOpenRead(id))
+            return try await SelectedTextFile.read(from: url, legacyEncoding: #require(encoding))
+        }
+        let reopened = try #require(session.tabs.selectedTab)
+        #expect(reopened.id != oldID && reopened.number == oldNumber && reopened.isReadOnly)
+        #expect(reopened.document.source == "ﾂｶ")
+        #expect(reopened.selectedFile?.format.encoding == .legacyJapanese(.shiftJIS))
+        #expect(session.tabs.tabs.map(\.id) == oldIDs.map { $0 == oldID ? reopened.id : $0 })
+        #expect(session.tabs.recoveryDrafts == recovery && !session.isBusy)
+        #expect(try Data(contentsOf: url) == bytes)
+
+        session.requestReopenSelectedFile(legacyEncoding: nil)
+        let retry = try #require(session.openRequest)
+        await session.openSelectedFile(retry) { encoding in
+            #expect(encoding == nil)
+            try #require(session.beginOpenRead(retry))
+            return try await SelectedTextFile.read(from: url)
+        }
+        let unicode = try #require(session.tabs.selectedTab)
+        #expect(unicode.id != reopened.id && unicode.number == oldNumber && unicode.isReadOnly)
+        #expect(unicode.document.source == "¶" && unicode.selectedFile?.format.encoding == .utf8)
+        #expect(session.tabs.tabs.map(\.id) == oldIDs.map { $0 == oldID ? unicode.id : $0 })
+        #expect(session.tabs.recoveryDrafts == recovery && !session.isBusy)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    enum ReopenFailure: CaseIterable {
+        case differentFile, modified, decoder, pickerCancelled, readCancelled, wrongResult, selectionChanged
+    }
+
+    @Test(arguments: ReopenFailure.allCases)
+    func reopeningFailureLeavesTheReadOnlySnapshotAndDraftUntouched(_ failure: ReopenFailure) async throws {
+        let url = try makeOpenFixtureURL()
+        let other = try makeOpenFixtureURL()
+        let bytes = Data([0xC2, 0xB6])
+        let originalBytes = failure == .decoder ? Data([0xFF, 0xFE, 0x41, 0x00]) : bytes
+        try originalBytes.write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try originalBytes.write(to: other, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let session = WorkspaceSession(source: "原稿")
+        let draft = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存", to: draft)
+        #expect(!session.canReopenSelectedFile)
+        session.requestReopenSelectedFile(legacyEncoding: nil)
+        #expect(session.openRequest == nil)
+        let baseline = try await SelectedTextFile.read(from: url)
+        let opened = session.tabs.openReadOnly(baseline)
+        let oldID = try #require(opened)
+        let recovery = session.tabs.recoveryDrafts
+        let modifiedBytes = Data([0x93, 0xFA, 0x0A])
+        if failure == .modified { try modifiedBytes.write(to: url) }
+
+        session.requestReopenSelectedFile(legacyEncoding: .shiftJIS)
+        let id = try #require(session.openRequest)
+        await session.openSelectedFile(id) { choice in
+            if failure == .pickerCancelled { return nil }
+            try #require(session.beginOpenRead(id))
+            if failure == .wrongResult { return baseline }
+            let result = try await SelectedTextFile.read(from: failure == .differentFile ? other : url,
+                                                         legacyEncoding: #require(choice))
+            if failure == .readCancelled { session.cancelOpenRead(id) }
+            if failure == .selectionChanged {
+                let selected = session.tabs.select(draft)
+                try #require(selected)
+            }
+            return result
+        }
+        let oldTab = try #require(session.tabs.tabs.last)
+        #expect(oldTab.id == oldID && oldTab.isReadOnly && oldTab.document.source == baseline.source)
+        #expect(oldTab.selectedFile?.originalBytes == originalBytes)
+        #expect(oldTab.selectedFile?.format.encoding == baseline.format.encoding)
+        #expect(session.tabs.tabs.map(\.id) == [draft, oldID] && session.tabs.recoveryDrafts == recovery)
+        #expect(session.tabs.selectedID == (failure == .selectionChanged ? draft : oldID))
+        #expect(!session.isBusy && session.openRequest == nil)
+        let cancelled = failure == .pickerCancelled || failure == .readCancelled
+        #expect((session.fileNotice != nil) == !cancelled)
+        #expect(try Data(contentsOf: url) == (failure == .modified ? modifiedBytes : originalBytes))
+    }
+
     @Test func originalComparisonDoesNotRedecodeAnExplicitlyOpenedLegacyCopyAsUTF8() async throws {
         let url = try makeOpenFixtureURL()
         // These bytes mean different text in Shift-JIS and UTF-8.
