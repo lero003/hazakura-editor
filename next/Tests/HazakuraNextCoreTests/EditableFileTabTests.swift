@@ -99,6 +99,151 @@ struct EditableFileTabTests {
         }
     }
 
+    @Test func confirmedSaveCleansOnlyItsRevisionAndKeepsTheTabAndSource() async throws {
+        try await withSelectedFile { url, file in
+            var tabs = ScratchTabs(source: "")
+            let opened = tabs.openEditable(file)
+            let id = try #require(opened)
+            let source = "保存する本文\r\n"
+            _ = tabs.applyCommittedSource(source, to: id)
+            let snapshot = tabs.prepareOriginalSave(for: id)
+            let attempt = try #require(snapshot)
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            guard case let .saved(saved) = receipt.outcome else { Issue.record("Expected synthetic save success"); return }
+
+            let accepted = tabs.recordOriginalSave(attempt, receipt: receipt)
+            #expect(accepted)
+            #expect(tabs.selectedID == id)
+            #expect(tabs.selectedTab?.document.revision == 1)
+            #expect(tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+            #expect(tabs.selectedTab?.originalSaveBaseline?.version == saved.version)
+            #expect(tabs.recoveryDrafts.isEmpty)
+            #expect(tabs.prepareOriginalSave(for: id) == nil)
+            var gate = WindowExitGate()
+            #expect(gate.request(.window, tabs: tabs, busy: false) == .allow)
+            var closing = tabs
+            #expect(closing.requestCloseSelected() == .closed)
+
+            // If native Undo reports the old bytes after saving, it is a new unsaved version.
+            let undone = tabs.applyCommittedSource(file.source, to: id)
+            #expect(undone?.revision == 2)
+            #expect(tabs.recoveryDraft(for: id)?.source.utf8.elementsEqual(file.source.utf8) == true)
+            #expect(tabs.selectedTab?.originalSaveBaseline?.version == saved.version)
+            #expect(try Data(contentsOf: url) == saved.originalBytes)
+        }
+    }
+
+    @Test func aResultForAnEarlierEditAdvancesTheBaselineWithoutLosingANewerDraft() async throws {
+        try await withSelectedFile { url, file in
+            var tabs = ScratchTabs(source: "")
+            let opened = tabs.openEditable(file)
+            let id = try #require(opened)
+            _ = tabs.applyCommittedSource("保存する版\r\n", to: id)
+            let snapshot = tabs.prepareOriginalSave(for: id)
+            let attempt = try #require(snapshot)
+            let newer = tabs.applyCommittedSource("後から書いた版\r\n", to: id)
+            let sibling = tabs.newTab()
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            guard case let .saved(saved) = receipt.outcome else { Issue.record("Expected synthetic save success"); return }
+
+            let accepted = tabs.recordOriginalSave(attempt, receipt: receipt)
+            #expect(accepted)
+            #expect(tabs.selectedID == sibling)
+            #expect(tabs.recoveryDraft(for: id) == newer)
+            let nextAttempt = tabs.prepareOriginalSave(for: id)
+            #expect(nextAttempt?.baseline.version == saved.version)
+            #expect(nextAttempt?.source == "後から書いた版\r\n")
+            let replayed = tabs.recordOriginalSave(attempt, receipt: receipt)
+            #expect(!replayed)
+        }
+    }
+
+    @Test func anUnchangedResultStillBelongsToJustOneAttempt() async throws {
+        try await withSelectedFile { url, file in
+            var tabs = ScratchTabs(source: "")
+            let opened = tabs.openEditable(file)
+            let id = try #require(opened)
+            _ = tabs.applyCommittedSource("が\r\n末尾", to: id) // canonically equal, different bytes
+            let draft = tabs.applyCommittedSource(file.source, to: id)
+            let first = try #require(tabs.prepareOriginalSave(for: id))
+            let second = try #require(tabs.prepareOriginalSave(for: id))
+            let receipt = try await OriginalFileWriter.save(first, at: url)
+            guard case .unchanged = receipt.outcome else { Issue.record("No disk change expected"); return }
+            let wrong = tabs.recordOriginalSave(second, receipt: receipt)
+            #expect(!wrong)
+            #expect(tabs.recoveryDraft(for: id) == draft)
+            let accepted = tabs.recordOriginalSave(first, receipt: receipt)
+            let replayed = tabs.recordOriginalSave(first, receipt: receipt)
+            #expect(accepted && !replayed)
+            #expect(tabs.recoveryDraft(for: id) == nil)
+        }
+    }
+
+    @Test func differentAttemptsWithTheSameDraftBytesCannotShareAReceipt() async throws {
+        try await withSelectedFile { url, file in
+            let otherURL = url.deletingLastPathComponent().appending(path: "別原稿.md")
+            try file.originalBytes.write(to: otherURL)
+            let otherFile = try await SelectedTextFile.read(from: otherURL)
+            var tabs = ScratchTabs(source: "")
+            let firstOpened = tabs.openEditable(file)
+            let firstID = try #require(firstOpened)
+            let secondOpened = tabs.openEditable(otherFile)
+            let secondID = try #require(secondOpened)
+            let firstDraft = tabs.applyCommittedSource("共通本文\r\n", to: firstID)
+            _ = tabs.applyCommittedSource("共通本文\r\n", to: secondID)
+            let first = try #require(tabs.prepareOriginalSave(for: firstID))
+            let second = try #require(tabs.prepareOriginalSave(for: secondID))
+            let receipt = try await OriginalFileWriter.save(second, at: otherURL)
+            guard case .saved = receipt.outcome else { Issue.record("Expected the second file to be saved"); return }
+            let wrong = tabs.recordOriginalSave(first, receipt: receipt)
+            #expect(!wrong)
+            #expect(tabs.recoveryDraft(for: firstID) == firstDraft)
+            #expect(tabs.prepareOriginalSave(for: firstID)?.baseline.version == file.version)
+            #expect(try Data(contentsOf: url) == file.originalBytes)
+            let accepted = tabs.recordOriginalSave(second, receipt: receipt)
+            #expect(accepted)
+            #expect(tabs.recoveryDraft(for: secondID) == nil)
+        }
+    }
+
+    @Test func sameRevisionWithDifferentLiveBytesDoesNotBecomeSaved() async throws {
+        try await withSelectedFile { url, file in
+            var tabs = ScratchTabs(source: "")
+            let opened = tabs.openEditable(file)
+            let id = try #require(opened)
+            var divergent = tabs
+            // Equal as Swift Strings, but not equal as saved source bytes.
+            _ = tabs.applyCommittedSource("が\r\n末尾！", to: id)
+            let draft = divergent.applyCommittedSource("か\u{3099}\r\n末尾！", to: id)
+            let attempt = try #require(tabs.prepareOriginalSave(for: id))
+            #expect(attempt.draft.revision == draft?.revision)
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            guard case .saved = receipt.outcome else { Issue.record("Expected a verified save"); return }
+            let wrong = divergent.recordOriginalSave(attempt, receipt: receipt)
+            #expect(!wrong)
+            #expect(divergent.recoveryDraft(for: id) == draft)
+        }
+    }
+
+    @Test func aConflictReceiptDoesNotAdvanceTheOriginalBaseline() async throws {
+        try await withSelectedFile { url, file in
+            var tabs = ScratchTabs(source: "")
+            let opened = tabs.openEditable(file)
+            let id = try #require(opened)
+            let draft = tabs.applyCommittedSource("未保存の本文", to: id)
+            let attempt = try #require(tabs.prepareOriginalSave(for: id))
+            let external = Data("外部の本文".utf8)
+            try external.write(to: url)
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            guard case .conflict = receipt.outcome else { Issue.record("Expected a conflict"); return }
+            let accepted = tabs.recordOriginalSave(attempt, receipt: receipt)
+            #expect(!accepted)
+            #expect(tabs.recoveryDraft(for: id) == draft)
+            #expect(tabs.selectedTab?.originalSaveBaseline?.version == file.version)
+            #expect(try Data(contentsOf: url) == external)
+        }
+    }
+
     private func withSelectedFile(_ body: (URL, SelectedTextFile) async throws -> Void) async throws {
         let temporary = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
             path.flatMap { Darwin.realpath($0, nil) }

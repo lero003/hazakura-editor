@@ -12,13 +12,13 @@ public struct ScratchTabs {
 
     fileprivate enum FileAssociation {
         case readOnly(SelectedTextFile)
-        case editable(SelectedTextFile)
+        case editable(baseline: SelectedTextFile, savedRevision: UInt64)
     }
 
     public struct Tab: Identifiable {
         public fileprivate(set) var document: ScratchDocument
         public let number: Int
-        fileprivate let file: FileAssociation?
+        fileprivate var file: FileAssociation?
         public let copyOrigin: CopyOrigin?
         package let isComparisonSnapshot: Bool
         let recoveryID: UUID?
@@ -31,21 +31,38 @@ public struct ScratchTabs {
             return snapshot
         }
 
-        /// The bytes and version observed on editable open, not a path or permission to write.
+        /// The bytes and version observed on editable open or verified save, not a path or grant.
         package var originalSaveBaseline: SelectedTextFile? {
-            guard case let .editable(baseline) = file else { return nil }
+            guard case let .editable(baseline, _) = file else { return nil }
             return baseline
         }
 
-        // An unsaved tab remains edited even after undo returns to its starting text.
+        // Undo is a new edit, not an implicit save, even if the bytes match.
         var editedScratchRevision: UInt64? {
-            let revision = document.revision
-            return !isReadOnly && revision != 0 ? revision : nil
+            guard !isReadOnly else { return nil }
+            let savedRevision: UInt64
+            if case let .editable(_, revision) = file { savedRevision = revision } else { savedRevision = 0 }
+            return document.revision != savedRevision ? document.revision : nil
         }
 
         var recoveryDraft: RecoveryDraft? {
             guard let recoveryID, let revision = editedScratchRevision else { return nil }
             return RecoveryDraft(id: recoveryID, revision: revision, source: document.source)
+        }
+    }
+
+    /// A confirmed buffer revision captured before starting an asynchronous save.
+    /// An attempt retains neither the selected URL nor the authority to use it.
+    package struct OriginalSaveAttempt: Sendable {
+        package let id = UUID()
+        package let documentID: UUID
+        package let baseline: SelectedTextFile
+        package let draft: RecoveryDraft
+        package var source: String { draft.source }
+        fileprivate init(documentID: UUID, baseline: SelectedTextFile, draft: RecoveryDraft) {
+            self.documentID = documentID
+            self.baseline = baseline
+            self.draft = draft
         }
     }
 
@@ -101,7 +118,38 @@ public struct ScratchTabs {
         guard !tabs.contains(where: { $0.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true }) else {
             return nil
         }
-        return appendTab(ScratchDocument(source: file.source), file: .editable(file))
+        return appendTab(ScratchDocument(source: file.source), file: .editable(baseline: file, savedRevision: 0))
+    }
+
+    package func prepareOriginalSave(for id: UUID) -> OriginalSaveAttempt? {
+        guard !isComposing, let tab = tabs.first(where: { $0.id == id }),
+              let baseline = tab.originalSaveBaseline, let draft = tab.recoveryDraft else { return nil }
+        return OriginalSaveAttempt(documentID: id, baseline: baseline, draft: draft)
+    }
+
+    /// The workspace must match the completion to its active write. Advance only
+    /// the observed baseline and saved revision; never replace the live document.
+    /// The persisted recovery record is deliberately not removed by this method.
+    @discardableResult
+    package mutating func recordOriginalSave(_ attempt: OriginalSaveAttempt, receipt: OriginalFileWriter.Receipt) -> Bool {
+        guard receipt.attemptID == attempt.id else { return false }
+        let verified: SelectedTextFile
+        switch receipt.outcome {
+        case .saved(let file): verified = file
+        case .unchanged: verified = attempt.baseline
+        case .conflict, .unverifiedAfterReplacement: return false
+        }
+        guard let index = tabs.firstIndex(where: { $0.id == attempt.documentID }),
+              case let .editable(baseline, savedRevision) = tabs[index].file,
+              tabs[index].recoveryID == attempt.draft.id,
+              baseline.version == attempt.baseline.version, baseline.originalBytes == attempt.baseline.originalBytes,
+              savedRevision < attempt.draft.revision, attempt.draft.revision <= tabs[index].document.revision,
+              (attempt.draft.revision < tabs[index].document.revision ||
+               SourceEquality.matches(tabs[index].document.source, attempt.source)),
+              verified.format.encoding == baseline.format.encoding,
+              SourceEquality.matches(verified.source, attempt.source) else { return false }
+        tabs[index].file = .editable(baseline: verified, savedRevision: attempt.draft.revision)
+        return true
     }
 
     /// Reinterprets the same observed file version without inheriting the old native editor state.

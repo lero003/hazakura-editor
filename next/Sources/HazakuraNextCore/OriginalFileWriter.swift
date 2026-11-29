@@ -11,6 +11,17 @@ package enum OriginalFileWriter {
         case unverifiedAfterReplacement(retainedDirectory: URL)
     }
 
+    /// Only this writer can attach an outcome to the attempt it actually used.
+    package struct Receipt: Sendable {
+        package let attemptID: UUID
+        package let outcome: Outcome
+
+        fileprivate init(attemptID: UUID, outcome: Outcome) {
+            self.attemptID = attemptID
+            self.outcome = outcome
+        }
+    }
+
     package enum SaveError: Error, Equatable {
         case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
     }
@@ -19,7 +30,14 @@ package enum OriginalFileWriter {
     private static let stageLeaf = "contents"
 
     @concurrent
-    package static func save(source: String, baseline: SelectedTextFile, at url: URL) async throws -> Outcome {
+    package static func save(_ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL) async throws -> Receipt {
+        let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url,
+                               beforeFinalCheck: {}, afterReplacement: {})
+        return Receipt(attemptID: attempt.id, outcome: outcome)
+    }
+
+    @concurrent
+    static func save(source: String, baseline: SelectedTextFile, at url: URL) async throws -> Outcome {
         try save(source: source, baseline: baseline, at: url, beforeFinalCheck: {}, afterReplacement: {})
     }
 
