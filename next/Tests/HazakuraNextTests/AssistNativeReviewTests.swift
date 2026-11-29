@@ -378,6 +378,141 @@ struct AssistNativeReviewTests {
         }
     }
 
+    @Test func workspaceApprovalAndUndoCheckpointTheNativeCommits() async throws {
+        let prefix = "冒頭 👩‍💻\r\n"
+        let original = "古い本文"
+        let suffix = "\r\n末尾"
+        let source = prefix + original + suffix
+        let candidate = "書き直したか\u{3099}"
+        let expected = prefix + candidate + suffix
+        let recorder = CheckpointRecorder()
+        let recovery = recorder.makeQueue()
+        let fixture = try Fixture(source: source, recovery: recovery)
+        defer { fixture.window.contentView = nil }
+        let undo = try #require(fixture.editor.undoManager)
+        let selection = NSRange(location: prefix.utf16.count, length: original.utf16.count)
+        let review = try await fixture.presentReplacement(candidate, in: selection)
+
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes.isEmpty)
+        #expect(fixture.commits.callbackCount == 0)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(undo.canUndo == false)
+
+        let receipt = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: fixture.session,
+                                                     origin: .workspace, expectedEditor: fixture.editor)
+        #expect(receipt.origin == .workspace)
+        #expect(receipt.confirmation == .nativeCallback)
+        #expect(receipt.documentID == fixture.documentID)
+        #expect(receipt.appliedRevision == 1)
+        #expect(fixture.commits.callbackCount == 1)
+        #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 1)
+        #expect(fixture.flow.review == nil)
+
+        let liveDraft = try #require(fixture.session.tabs.recoveryDraft(for: fixture.documentID))
+        let applied = RecoveryDraft(id: liveDraft.id, revision: 1, source: expected)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes == [applied])
+        #expect(recovery.hasCheckpointed(applied))
+
+        try #require(fixture.editor.undoManager === undo && undo.canUndo)
+        undo.undo()
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 2)
+        #expect(fixture.commits.callbackCount == 2)
+        #expect(undo.canUndo == false)
+        #expect(undo.canRedo)
+        let undone = RecoveryDraft(id: liveDraft.id, revision: 2, source: source)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes == [applied, undone])
+        #expect(recovery.hasCheckpointed(undone))
+    }
+
+    @Test func workspaceApprovalWithoutACommitCallbackDoesNotReconcileOrReplay() async throws {
+        let source = "冒頭\r\n古い本文"
+        let candidate = "新しいか\u{3099}"
+        let expected = "冒頭\r\n" + candidate
+        let recorder = CheckpointRecorder()
+        let recovery = recorder.makeQueue()
+        let fixture = try Fixture(source: source, recovery: recovery)
+        defer {
+            fixture.commits.dropNext = nil
+            fixture.window.contentView = nil
+        }
+        let undo = try #require(fixture.editor.undoManager)
+        let selection = NSRange(location: "冒頭\r\n".utf16.count, length: "古い本文".utf16.count)
+        let review = try await fixture.presentReplacement(candidate, in: selection)
+        fixture.commits.dropNext = { published in
+            #expect(published.utf8.elementsEqual(expected.utf8))
+        }
+
+        #expect(throws: AssistNativeReview.ApplyError.commitNotConfirmed) {
+            _ = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: fixture.session,
+                                               origin: .workspace, expectedEditor: fixture.editor)
+        }
+        #expect(fixture.flow.review == nil)
+        #expect(throws: AssistProposalFlow.FlowError.inactive) {
+            _ = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: fixture.session,
+                                               origin: .workspace, expectedEditor: fixture.editor)
+        }
+        #expect(fixture.commits.callbackCount == 1)
+        #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.session.tabs.recoveryDrafts.isEmpty)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes.isEmpty)
+
+        try #require(fixture.editor.undoManager === undo && undo.canUndo)
+        undo.undo()
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.commits.callbackCount == 2)
+        #expect(undo.canUndo == false)
+        #expect(undo.canRedo)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func workspaceApprovalRequiresRecoveryWithoutStartupFailure(_ hasRecovery: Bool) async throws {
+        let source = "原稿"
+        let recorder = CheckpointRecorder()
+        let recovery = hasRecovery ? recorder.makeQueue() : nil
+        let fixture = try Fixture(source: source, recovery: recovery, recoveryUnavailable: hasRecovery)
+        defer { fixture.window.contentView = nil }
+        let review = try await fixture.presentReplacement("候補", in: NSRange(location: 0, length: source.utf16.count))
+
+        #expect(throws: AssistNativeReview.ApplyError.editorUnavailable) {
+            _ = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: fixture.session,
+                                               origin: .workspace, expectedEditor: fixture.editor)
+        }
+        #expect(fixture.flow.review == nil)
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.commits.callbackCount == 0)
+        #expect(fixture.editor.undoManager?.canUndo == false)
+        await recovery?.waitForCurrentWorker()
+        #expect(await recorder.writes.isEmpty)
+    }
+
+    private actor CheckpointRecorder {
+        private(set) var writes: [RecoveryDraft] = []
+
+        @MainActor func makeQueue() -> RecoveryCheckpointQueue {
+            RecoveryCheckpointQueue(backend: .init(
+                checkpoint: { await self.record($0) }, candidates: { [] }, discardConfirmed: { _ in }
+            ))
+        }
+
+        private func record(_ draft: RecoveryDraft) { writes.append(draft) }
+    }
+
     @MainActor
     private final class EditProbeDelegate: NSObject, NSTextViewDelegate {
         private(set) var calls = 0
@@ -419,8 +554,18 @@ struct AssistNativeReviewTests {
         // The existing NSTextStorage observation is owned by the coordinator, not the test text view.
         private let coordinator: TextKitEditor.Coordinator
 
-        init(source: String, recovery: RecoveryCheckpointQueue? = nil) throws {
-            let session = WorkspaceSession(source: source, recovery: recovery)
+        func presentReplacement(_ candidate: String, in selection: NSRange) async throws -> AssistProposalFlow.Review {
+            editor.setSelectedRange(selection)
+            let request = try flow.begin(tabs: session.tabs, editorSource: editor.string, selection: editor.selectedRange())
+            let review = try await request.prepareReview(
+                response: AssistGenerationResponse(requestID: request.id, result: .success(candidate))
+            )
+            try flow.present(review, tabs: session.tabs, editorSource: editor.string)
+            return review
+        }
+
+        init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false) throws {
+            let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable)
             let id = try #require(session.tabs.selectedID)
             let commits = CommitPublications()
             let coordinator = TextKitEditor(initialText: source, documentID: id,

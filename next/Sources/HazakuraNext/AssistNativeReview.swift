@@ -2,10 +2,11 @@ import AppKit
 import HazakuraNextCore
 import HazakuraNextEditor
 
-/// Testable connection between reviewed data and one native edit. Not connected to a menu or model.
+/// One native edit for a reviewed candidate. Only the isolated demo calls this from UI today.
 @MainActor
 enum AssistNativeReview {
-    enum Origin: Equatable { case syntheticFixture }
+    /// Identifies the adoption context, not the inference backend.
+    enum Origin: Equatable { case syntheticFixture, workspace }
     enum Confirmation: Equatable { case nativeCallback, reconciledFromEditor }
     enum ApplyError: Error, Equatable { case editorUnavailable, nativeRefused, commitNotConfirmed }
 
@@ -26,14 +27,19 @@ enum AssistNativeReview {
                         expectedEditor: NSTextView? = nil) throws -> Receipt {
         guard let review = flow.review, review.id == reviewID else { throw AssistProposalFlow.FlowError.inactive }
         defer { flow.discardReview(id: reviewID) }
-        // The synthetic connection is only for a session without persistent recovery. A production
-        // integration must define the review/dismissal lifecycle before using a real session.
-        guard let window = session.window, let tab = session.tabs.selectedTab,
+        // The fixture must never reach a recovery store. A workspace must already have its own
+        // normal recovery queue; the reviewed edit does not open or manage that store.
+        let recoveryMatches = switch origin {
+        case .syntheticFixture: session.recovery == nil
+        case .workspace: session.recovery != nil
+        }
+        guard !session.recoveryUnavailable, recoveryMatches,
+              let window = session.window, let tab = session.tabs.selectedTab,
               let editor = window.firstResponder as? NSTextView,
               expectedEditor == nil || editor === expectedEditor else { throw ApplyError.editorUnavailable }
 
         func sameEditingContext() -> Bool {
-            session.recovery == nil && !session.recoveryUnavailable && session.window === window &&
+            session.window === window &&
                 window.isKeyWindow && window.attachedSheet == nil && window.firstResponder === editor &&
                 editor.window === window && !session.isBusy && session.canEditSource && !session.tabs.isComposing &&
                 session.tabs.selectedID == tab.id && session.tabs.selectedTab?.isReadOnly == false
@@ -58,6 +64,7 @@ enum AssistNativeReview {
                   let model = session.tabs.selectedTab?.document else { throw ApplyError.commitNotConfirmed }
             let confirmation: Confirmation
             if model.revision == edit.revision, model.source.utf8.elementsEqual(source.utf8) {
+                guard origin == .syntheticFixture else { throw ApplyError.commitNotConfirmed }
                 // Only in the memory-only demo, reconcile an unchanged model with the verified
                 // native buffer. Do not perform another replacement or Undo automatically.
                 session.applyCommittedSource(native, to: edit.documentID)
