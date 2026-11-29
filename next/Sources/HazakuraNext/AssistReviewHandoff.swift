@@ -11,6 +11,7 @@ final class AssistReviewHandoff {
 
     private enum Phase {
         case preparing(AssistProposalFlow.Request)
+        case prepared(AssistProposalFlow.Request)
         case ready(UUID)
         case showing(UUID, Decision)
         case finished
@@ -24,6 +25,7 @@ final class AssistReviewHandoff {
     private weak var editor: NSTextView?
     private weak var reviewSheet: NSWindow?
     private var phase: Phase
+    private var preparation: Task<AssistProposalFlow.Review, any Error>?
 
     private init(flow: AssistProposalFlow, request: AssistProposalFlow.Request, session: WorkspaceSession,
                  window: NSWindow, editor: NSTextView, documentID: UUID, revision: UInt64) {
@@ -60,17 +62,37 @@ final class AssistReviewHandoff {
         }
     }
 
-    /// The caller owns the Task and calls cancel on abandonment. A late result cannot publish after cancel.
-    func prepare(candidate: String) async throws -> AssistProposalFlow.Review {
-        guard case .preparing(let request) = phase else { throw HandoffError.inactive }
-        let job = try request.generationRequest()
-        let review = try await request.prepareReview(response: .init(requestID: job.requestID, result: .success(candidate)))
-        guard case .preparing = phase else { throw HandoffError.inactive }
-        return review
+    /// The handoff owns the cancellable wait so target invalidation can stop it independently of the caller.
+    func prepare(using coordinator: AssistGenerationCoordinator,
+                 deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
+        guard case .preparing(let request) = phase, preparation == nil else { throw HandoffError.inactive }
+        do {
+            try Task.checkCancellation()
+            let job = try request.generationRequest()
+            let task = Task {
+                let response = try await coordinator.generate(job, deadline: deadline)
+                return try await request.prepareReview(response: response)
+            }
+            preparation = task
+            defer { preparation = nil }
+            let review = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard case .preparing = phase else { throw HandoffError.inactive }
+            try Task.checkCancellation()
+            phase = .prepared(request)
+            return review
+        } catch {
+            guard case .preparing = phase else { throw HandoffError.inactive }
+            cancel()
+            throw error
+        }
     }
 
     func present(_ review: AssistProposalFlow.Review) throws {
-        guard case .preparing = phase else { throw HandoffError.inactive }
+        guard case .prepared = phase else { throw HandoffError.inactive }
         guard let session, let window, let editor, isCurrent(session, in: window, editor: editor),
               let source = TextKitEditor.captureReviewedEdit(in: window, documentID: documentID),
               isCurrent(session, in: window, editor: editor) else {
@@ -127,9 +149,12 @@ final class AssistReviewHandoff {
     }
 
     func cancel() {
+        let task = preparation
+        preparation = nil
+        defer { task?.cancel() }
         session?.releaseAssistReview(self)
         switch phase {
-        case .preparing(let request): flow.discard(requestID: request.id)
+        case .preparing(let request), .prepared(let request): flow.discard(requestID: request.id)
         case .ready(let id): flow.discardReview(id: id)
         case .showing(let id, _):
             flow.discardReview(id: id)

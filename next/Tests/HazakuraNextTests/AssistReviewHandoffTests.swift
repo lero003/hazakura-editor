@@ -6,6 +6,90 @@ import Testing
 
 @MainActor
 struct AssistReviewHandoffTests {
+    enum StopReason: Sendable { case tabRoundTrip, windowRoundTrip, callerCancellation }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [StopReason.tabRoundTrip, .windowRoundTrip, .callerCancellation])
+    func stoppingTheReviewDoesNotReleaseRunningBackend(_ reason: StopReason) async throws {
+        let fixture = try Fixture()
+        defer { fixture.window.contentView = nil }
+        fixture.session.newTab()
+        let otherID = try #require(fixture.session.tabs.selectedID)
+        try #require(otherID != fixture.documentID)
+        fixture.session.selectTab(fixture.documentID)
+        try #require(fixture.session.tabs.selectedID == fixture.documentID)
+
+        let backend = GatedBackend()
+        let coordinator = AssistGenerationCoordinator(backend: { await backend.generate($0) })
+        // The watchdog must fire before the generation deadline if stop signaling regresses.
+        let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+        let handoff = try AssistReviewHandoff.begin(in: fixture.session)
+        let pending = launchPreparation(handoff, using: coordinator, deadline: deadline)
+        defer {
+            pending.task.cancel()
+            backend.close()
+        }
+
+        let firstID = try await next(from: backend.started.stream)
+        #expect(coordinator.isBusy)
+        await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
+            _ = try await handoff.prepare(using: coordinator, deadline: deadline)
+        }
+        switch reason {
+        case .tabRoundTrip:
+            fixture.session.selectTab(otherID)
+            try #require(fixture.session.tabs.selectedID == otherID)
+            fixture.session.selectTab(fixture.documentID)
+        case .windowRoundTrip:
+            fixture.session.window = nil
+            fixture.session.window = fixture.window
+        case .callerCancellation:
+            pending.task.cancel()
+        }
+        try #require(fixture.session.tabs.selectedID == fixture.documentID)
+        try #require(fixture.window.firstResponder === fixture.editor)
+        try #require(fixture.editor.window === fixture.window)
+
+        // Both events must occur before releasing the worker.
+        let stopped = try await next(from: pending.result)
+        switch reason {
+        case .tabRoundTrip, .windowRoundTrip:
+            #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try stopped.get() }
+        case .callerCancellation:
+            #expect(throws: CancellationError.self) { try stopped.get() }
+        }
+        let cancelledID = try await next(from: backend.cancelled.stream)
+        #expect(cancelledID == firstID)
+        #expect(coordinator.isBusy)
+        fixture.expectUnchanged()
+
+        let drained = AsyncStream<Void>.makeStream()
+        let observer = Task {
+            await coordinator.waitForCurrentExecutionToEnd()
+            drained.continuation.yield(())
+            drained.continuation.finish()
+        }
+        defer { observer.cancel() }
+        backend.release()
+        _ = try await next(from: drained.stream)
+        #expect(coordinator.isBusy == false)
+        fixture.expectUnchanged()
+
+        let retry = try AssistReviewHandoff.begin(in: fixture.session)
+        let restarted = launchPreparation(retry, using: coordinator, deadline: deadline)
+        defer { restarted.task.cancel() }
+        let prepared = try await next(from: restarted.result).get()
+        #expect(prepared.before == "古い文")
+        #expect(prepared.after == "再試行の候補")
+        #expect(backend.received.count == 2)
+        #expect(backend.received.last != firstID)
+        await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
+            _ = try await retry.prepare(using: coordinator, deadline: deadline)
+        }
+        #expect(backend.received.count == 2)
+        try retry.present(prepared)
+        fixture.expectUnchanged()
+    }
+
     @Test func explicitApprovalAppliesOnlyAfterTheSameSheetEnds() async throws {
         let fixture = try Fixture()
         defer { fixture.window.contentView = nil }
@@ -100,7 +184,7 @@ struct AssistReviewHandoffTests {
         try #require(fixture.session.tabs.selectedID == fixture.documentID)
 
         let handoff = try AssistReviewHandoff.begin(in: fixture.session)
-        let review = try await handoff.prepare(candidate: "新しい文")
+        let review = try await Fixture.prepare(handoff, candidate: "新しい文")
         fixture.session.selectTab(otherID)
         try #require(fixture.session.tabs.selectedID == otherID)
         fixture.session.selectTab(fixture.documentID)
@@ -115,7 +199,7 @@ struct AssistReviewHandoffTests {
         let fixture = try Fixture()
         defer { fixture.window.contentView = nil }
         let handoff = try AssistReviewHandoff.begin(in: fixture.session)
-        let review = try await handoff.prepare(candidate: "新しい文")
+        let review = try await Fixture.prepare(handoff, candidate: "新しい文")
         fixture.session.window = nil
         fixture.session.window = fixture.window
         try #require(fixture.window.firstResponder === fixture.editor)
@@ -128,12 +212,12 @@ struct AssistReviewHandoffTests {
         let fixture = try Fixture()
         defer { fixture.window.contentView = nil }
         let oldHandoff = try AssistReviewHandoff.begin(in: fixture.session)
-        let oldReview = try await oldHandoff.prepare(candidate: "古い候補")
+        let oldReview = try await Fixture.prepare(oldHandoff, candidate: "古い候補")
         let newHandoff = try AssistReviewHandoff.begin(in: fixture.session)
 
         #expect(throws: AssistReviewHandoff.HandoffError.inactive) { try oldHandoff.present(oldReview) }
         oldHandoff.cancel()
-        let newReview = try await newHandoff.prepare(candidate: "新しい候補")
+        let newReview = try await Fixture.prepare(newHandoff, candidate: "新しい候補")
         try newHandoff.present(newReview)
 
         // The old cancellation must not unregister the new review from target observation.
@@ -203,14 +287,81 @@ struct AssistReviewHandoffTests {
         let fixture = try Fixture()
         defer { fixture.window.contentView = nil }
         let handoff = try AssistReviewHandoff.begin(in: fixture.session)
-        let review = try await handoff.prepare(candidate: "新しい文")
+        let review = try await Fixture.prepare(handoff, candidate: "新しい文")
         let presentation = Task { @MainActor in try handoff.present(review) }
         presentation.cancel()
         await #expect(throws: CancellationError.self) { try await presentation.value }
         await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
-            _ = try await handoff.prepare(candidate: "別の案")
+            _ = try await Fixture.prepare(handoff, candidate: "別の案")
         }
         fixture.expectUnchanged()
+    }
+
+    // Stream waits observe the watchdog even if a production task fails to finish.
+    private func next<Value: Sendable>(from stream: AsyncStream<Value>) async throws -> Value {
+        var iterator = stream.makeAsyncIterator()
+        let value = await iterator.next()
+        return try #require(value)
+    }
+
+    private func launchPreparation(
+        _ handoff: AssistReviewHandoff, using coordinator: AssistGenerationCoordinator, deadline: ContinuousClock.Instant
+    ) -> (task: Task<Void, Never>, result: AsyncStream<Result<AssistProposalFlow.Review, any Error>>) {
+        let result = AsyncStream<Result<AssistProposalFlow.Review, any Error>>.makeStream()
+        let task = Task {
+            defer { result.continuation.finish() }
+            do {
+                let review = try await handoff.prepare(using: coordinator, deadline: deadline)
+                result.continuation.yield(.success(review))
+            } catch {
+                result.continuation.yield(.failure(error))
+            }
+        }
+        return (task, result.stream)
+    }
+
+    @MainActor
+    private final class GatedBackend {
+        let started = AsyncStream<UUID>.makeStream()
+        let cancelled = AsyncStream<UUID>.makeStream()
+        private(set) var received: [UUID] = []
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        func generate(_ request: AssistGenerationRequest) async -> AssistGenerationResponse? {
+            let id = request.requestID
+            received.append(id)
+            if received.count == 1 {
+                let cancellation = cancelled.continuation
+                // A cancellation signal does not resume the gate; this worker returns late success.
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        if released {
+                            continuation.resume()
+                        } else {
+                            waiter = continuation
+                            started.continuation.yield(id)
+                        }
+                    }
+                } onCancel: {
+                    cancellation.yield(id)
+                }
+                return .init(requestID: id, result: .success("失効した候補"))
+            }
+            return .init(requestID: id, result: .success("再試行の候補"))
+        }
+
+        func release() {
+            released = true
+            waiter?.resume()
+            waiter = nil
+        }
+
+        func close() {
+            release()
+            started.continuation.finish()
+            cancelled.continuation.finish()
+        }
     }
 
     @MainActor
@@ -250,9 +401,16 @@ struct AssistReviewHandoffTests {
             NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         }
 
+        static func prepare(_ handoff: AssistReviewHandoff, candidate: String) async throws -> AssistProposalFlow.Review {
+            let coordinator = AssistGenerationCoordinator(backend: {
+                .init(requestID: $0.requestID, result: .success(candidate))
+            })
+            return try await handoff.prepare(using: coordinator, deadline: ContinuousClock().now.advanced(by: .seconds(5)))
+        }
+
         func openReview() async throws -> (AssistReviewHandoff, AssistProposalFlow.Review, NSWindow) {
             let handoff = try AssistReviewHandoff.begin(in: session)
-            let review = try await handoff.prepare(candidate: "新しい文")
+            let review = try await Self.prepare(handoff, candidate: "新しい文")
             try handoff.present(review)
             let sheet = makeSheet()
             window.simulatedSheet = sheet

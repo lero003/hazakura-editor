@@ -7,9 +7,13 @@ import SwiftUI
 @MainActor
 final class AssistReviewDemoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static let source = "# 内蔵の合成原稿\n\n表記: が \r\n余白:\t残す\n不可視: A\u{200B}B\r末尾\nこの行は選択範囲外です。\n"
-    private static let candidate = "表記: か\u{3099}\n余白: 残す\n不可視: AB\r末尾"
+    nonisolated private static let candidate = "表記: か\u{3099}\n余白: 残す\n不可視: AB\r末尾"
 
     let session = WorkspaceSession(source: AssistReviewDemoDelegate.source, recovery: nil)
+    // One slot for the lifetime of the isolated demo, not a runtime or a model session.
+    private let generation = AssistGenerationCoordinator(backend: { request in
+        .init(requestID: request.requestID, result: .success(AssistReviewDemoDelegate.candidate))
+    })
     private var window: NSWindow?
     private var reviewButton: NSButton?
     private var undoButton: NSButton?
@@ -125,6 +129,10 @@ final class AssistReviewDemoDelegate: NSObject, NSApplicationDelegate, NSWindowD
 
     @objc private func startReview() {
         guard operation == nil, recordSheet == nil, failedDismissalSheet?.sheetParent == nil else { return }
+        guard !generation.isBusy else {
+            status?.stringValue = "前の処理が終了してから、もう一度お試しください。"
+            return
+        }
         do {
             let operation = Operation(try AssistReviewHandoff.begin(in: session))
             self.operation = operation
@@ -132,10 +140,12 @@ final class AssistReviewDemoDelegate: NSObject, NSApplicationDelegate, NSWindowD
             undoButton?.isEnabled = false
             recordButton?.isEnabled = false
             status?.stringValue = "合成候補との差分を準備中…"
+            let coordinator = generation
+            let deadline = ContinuousClock().now.advanced(by: .seconds(30))
             operation.task = Task { [weak self, weak operation] in
                 guard let handoff = operation?.handoff else { return }
                 do {
-                    let review = try await handoff.prepare(candidate: Self.candidate)
+                    let review = try await handoff.prepare(using: coordinator, deadline: deadline)
                     try Task.checkCancellation()
                     guard let self, let operation, self.operation === operation else { return }
                     operation.task = nil
