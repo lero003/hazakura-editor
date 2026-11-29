@@ -1,7 +1,7 @@
 import BackgroundAssets
 
-/// Offline metadata only. A reported download does not establish the asset version,
-/// provenance of a file path, byte integrity, or permission to load the model.
+/// Managed-pack operations for one allowlisted model. Download status and version
+/// observations do not attest the bytes or grant permission to load them.
 enum AssistCoreAIManagedPack {
     private static let packID = "hazakura-coreai-gemma4-e4b-v2"
 
@@ -25,6 +25,77 @@ enum AssistCoreAIManagedPack {
         try Task.checkCancellation()
         return .unsupported
         #endif
+    }
+
+    enum AcquisitionOutcome: Equatable, Sendable {
+        case unsupported
+        case observedLocalVersion(Int)
+    }
+
+    enum AcquisitionError: Error, Equatable {
+        case unconfiguredVersion, unavailable, unexpectedPack, versionMismatch, notConfirmed
+    }
+
+    /// For an explicit request in the configured managed distribution lane only.
+    /// The expected Apple pack revision comes from trusted distribution configuration,
+    /// never from the downloaded manifest, catalog version, or model's name.
+    static func acquireExplicitly(
+        using configuredManager: AssetPackManager, expectedVersion: Int?
+    ) async throws -> AcquisitionOutcome {
+        // This adapter needs the macOS 27.2 SDK (Xcode with Apple Swift 6.4.2 or newer).
+        // The macOS 26 CI toolchain still builds the contract and runs its synthetic tests.
+        #if arch(arm64) && compiler(>=6.4.2)
+        if #available(macOS 27.2, *) {
+            return try await acquireExplicitly(
+                isSupported: true, expectedVersion: expectedVersion,
+                lookup: { id in try await configuredManager.manifest.assetPack(withID: id) },
+                identity: { ($0.id, $0.version) },
+                ensureAvailable: { pack in
+                    try await configuredManager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+                },
+                readStatus: { id in await configuredManager.localStatus(ofAssetPackWithID: id) },
+                readLocalVersion: { id in try configuredManager.localVersion(ofAssetPackWithID: id) }
+            )
+        }
+        #endif
+        try Task.checkCancellation()
+        return .unsupported
+    }
+
+    static func acquireExplicitly<Pack>(
+        isSupported: Bool, expectedVersion: Int?,
+        lookup: (String) async throws -> Pack?,
+        identity: (Pack) -> (id: String, version: Int),
+        ensureAvailable: (Pack) async throws -> Void,
+        readStatus: (String) async -> AssetPack.Status,
+        readLocalVersion: (String) throws -> Int
+    ) async throws -> AcquisitionOutcome {
+        try Task.checkCancellation()
+        guard isSupported else { return .unsupported }
+        guard let expectedVersion, expectedVersion > 0 else { throw AcquisitionError.unconfiguredVersion }
+        do {
+            let pack = try await lookup(packID)
+            try Task.checkCancellation()
+            guard let pack else { throw AcquisitionError.unavailable }
+            let info = identity(pack)
+            guard info.id.utf8.elementsEqual(packID.utf8) else { throw AcquisitionError.unexpectedPack }
+            guard info.version == expectedVersion else { throw AcquisitionError.versionMismatch }
+            try Task.checkCancellation()
+            try await ensureAvailable(pack)
+            // Task cancellation invalidates the result; it does not certify that the OS stopped transferring.
+            try Task.checkCancellation()
+            let status = try await inspectLocalStatus(isSupported: true, readStatus: readStatus)
+            guard status == .reportedDownloaded else { throw AcquisitionError.notConfirmed }
+            try Task.checkCancellation()
+            let version = try readLocalVersion(packID)
+            try Task.checkCancellation()
+            guard version == expectedVersion else { throw AcquisitionError.versionMismatch }
+            return .observedLocalVersion(version)
+        } catch {
+            try Task.checkCancellation()
+            if error is CancellationError { throw CancellationError() }
+            throw (error as? AcquisitionError) ?? AcquisitionError.unavailable
+        }
     }
 
     static func inspectLocalStatus(

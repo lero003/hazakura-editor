@@ -39,6 +39,118 @@ struct AssistCoreAIManagedPackTests {
         #expect(state == .indeterminate)
     }
 
+    @Test func explicitAcquisitionOnlyRequestsTheApprovedPackAndRechecksLocalStatus() async throws {
+        let approved = "hazakura-coreai-gemma4-e4b-v2"
+        var events: [String] = []
+        let state = try await AssistCoreAIManagedPack.acquireExplicitly(
+            isSupported: true, expectedVersion: 19,
+            lookup: { id in events.append("lookup:\(id)"); return approved },
+            identity: { ($0, 19) },
+            ensureAvailable: { pack in events.append("ensure:\(pack)") },
+            readStatus: { id in events.append("status:\(id)"); return .downloaded },
+            readLocalVersion: { id in events.append("version:\(id)"); return 19 }
+        )
+        #expect(events == ["lookup:\(approved)", "ensure:\(approved)", "status:\(approved)", "version:\(approved)"])
+        #expect(state == .observedLocalVersion(19))
+    }
+
+    @Test func explicitAcquisitionDoesNotCallTheManagerOnAnUnsupportedHost() async throws {
+        let state = try await AssistCoreAIManagedPack.acquireExplicitly(
+            isSupported: false, expectedVersion: 19,
+            lookup: { _ in Issue.record("Unexpected lookup"); return "other" },
+            identity: { ($0, 19) },
+            ensureAvailable: { _ in Issue.record("Unexpected acquisition") },
+            readStatus: { _ in Issue.record("Unexpected status check"); return .downloaded },
+            readLocalVersion: { _ in Issue.record("Unexpected version check"); return 19 }
+        )
+        #expect(state == .unsupported)
+    }
+
+    @Test func explicitAcquisitionRejectsAnUnexpectedPackBeforeRequestingIt() async {
+        await #expect(throws: AssistCoreAIManagedPack.AcquisitionError.unexpectedPack) {
+            try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: 19,
+                lookup: { _ in "hazakura-coreai-gemma4-12b-v1" }, identity: { ($0, 19) },
+                ensureAvailable: { _ in Issue.record("Unexpected acquisition") },
+                readStatus: { _ in Issue.record("Unexpected status check"); return .downloaded },
+                readLocalVersion: { _ in Issue.record("Unexpected version check"); return 19 }
+            )
+        }
+    }
+
+    @Test(arguments: [nil, 0] as [Int?])
+    func acquisitionWithoutAPinnedVersionDoesNotCallTheManager(_ version: Int?) async {
+        await #expect(throws: AssistCoreAIManagedPack.AcquisitionError.unconfiguredVersion) {
+            try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: version,
+                lookup: { id in Issue.record("Unexpected lookup"); return id }, identity: { ($0, 19) },
+                ensureAvailable: { _ in Issue.record("Unexpected acquisition") },
+                readStatus: { _ in Issue.record("Unexpected status check"); return .downloaded },
+                readLocalVersion: { _ in Issue.record("Unexpected version check"); return 19 }
+            )
+        }
+    }
+
+    @Test func anUnexpectedManifestVersionDoesNotStartARequest() async {
+        await #expect(throws: AssistCoreAIManagedPack.AcquisitionError.versionMismatch) {
+            try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: 19, lookup: { $0 }, identity: { ($0, 20) },
+                ensureAvailable: { _ in Issue.record("Unexpected acquisition") },
+                readStatus: { _ in Issue.record("Unexpected status check"); return .downloaded },
+                readLocalVersion: { _ in Issue.record("Unexpected version check"); return 19 }
+            )
+        }
+    }
+
+    @Test(arguments: [AssetPack.Status(), [.downloaded, .outOfDate], .downloading])
+    func sdkCompletionWithoutAnUnambiguousDownloadReportIsNotSuccess(_ status: AssetPack.Status) async {
+        await #expect(throws: AssistCoreAIManagedPack.AcquisitionError.notConfirmed) {
+            try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: 19, lookup: { $0 }, identity: { ($0, 19) },
+                ensureAvailable: { _ in }, readStatus: { _ in status },
+                readLocalVersion: { _ in Issue.record("Unexpected version check"); return 19 }
+            )
+        }
+    }
+
+    @Test func aDownloadedButOlderLocalVersionIsNotSuccess() async {
+        await #expect(throws: AssistCoreAIManagedPack.AcquisitionError.versionMismatch) {
+            try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: 19, lookup: { $0 }, identity: { ($0, 19) },
+                ensureAvailable: { _ in }, readStatus: { _ in .downloaded }, readLocalVersion: { _ in 18 }
+            )
+        }
+    }
+
+    private enum CancellationPhase: CaseIterable { case beforeStart, lookup, acquisition, status }
+
+    @Test(arguments: CancellationPhase.allCases)
+    private func cancellationCannotStartLaterStagesOrPublishASuccess(_ phase: CancellationPhase) async {
+        let task = Task {
+            if phase == .beforeStart { withUnsafeCurrentTask { $0?.cancel() } }
+            return try await AssistCoreAIManagedPack.acquireExplicitly(
+                isSupported: true, expectedVersion: 19,
+                lookup: { id in
+                    #expect(phase != .beforeStart)
+                    if phase == .lookup { withUnsafeCurrentTask { $0?.cancel() } }
+                    return id
+                },
+                identity: { ($0, 19) },
+                ensureAvailable: { _ in
+                    #expect(phase == .acquisition || phase == .status)
+                    if phase == .acquisition { withUnsafeCurrentTask { $0?.cancel() } }
+                },
+                readStatus: { _ in
+                    #expect(phase == .status)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return .downloaded
+                },
+                readLocalVersion: { _ in Issue.record("Version queried after cancellation"); return 19 }
+            )
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func cancellationDiscardsEvenADownloadedReply() async {
         let child = Task {
             try await AssistCoreAIManagedPack.inspectLocalStatus(isSupported: true) { _ in
