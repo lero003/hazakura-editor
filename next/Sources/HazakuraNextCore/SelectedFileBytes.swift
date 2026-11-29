@@ -75,10 +75,7 @@ package enum SelectedFileBytes {
         from url: URL, _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
     ) throws -> Result {
         try Task.checkCancellation()
-        let host = url.host(percentEncoded: false) ?? ""
-        let path = url.path(percentEncoded: false)
-        guard SelectedFileURL.hasNoExtraComponents(url), host.isEmpty || host == "localhost",
-              path.hasPrefix("/"), !path.utf8.contains(0) else { throw ReadError.invalidLocation }
+        guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
 
         let fd = try url.withUnsafeFileSystemRepresentation { pathname in
             guard let pathname else { return -1 as Int32 }

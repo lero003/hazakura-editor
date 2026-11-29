@@ -191,6 +191,7 @@ final class WorkspaceSession {
                 latestAppliedAssist = nil
                 appliedAssistReview = nil
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
+                if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
                 selectedOriginalAccess.removeAll()
             }
         }
@@ -313,6 +314,7 @@ final class WorkspaceSession {
         let replacingTabID: UUID?
         let language: WorkspaceMenuLanguage
         var forEditing = false
+        var droppedAccess: SelectedOpenAccess? = nil
     }
 
     private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
@@ -2447,8 +2449,36 @@ final class WorkspaceSession {
         enqueueOpen(OpenRequest(legacyEncoding: nil, replacingTabID: nil, language: savedMenuLanguage, forEditing: true))
     }
 
+    func canAcceptDroppedFile(from documentID: UUID?) -> Bool {
+        window != nil && tabs.selectedID == documentID && canAddTab
+    }
+
+    /// Reserve the ordinary open slot before returning to AppKit. This is an explicit
+    /// selection of this URL only, not authority to open or retain its parent folder.
+    func requestDroppedFile(_ url: URL, from documentID: UUID?) -> Bool {
+        guard canAcceptDroppedFile(from: documentID), SelectedFileURL.isLocalAbsolute(url) else { return false }
+        enqueueOpen(OpenRequest(legacyEncoding: nil, replacingTabID: nil, language: savedMenuLanguage,
+                                forEditing: supportsEditableOriginals, droppedAccess: SelectedOpenAccess(droppedURL: url)))
+        return true
+    }
+
+    func isOpeningDroppedFile(_ id: UUID) -> Bool {
+        pendingOpen?.id == id && pendingOpen?.droppedAccess != nil
+    }
+
+    func readDroppedFile(
+        _ id: UUID, read: (URL) async throws -> SelectedTextFile = { try await SelectedTextFile.read(from: $0) }
+    ) async {
+        guard isOpeningDroppedFile(id), let access = pendingOpen?.droppedAccess else { return }
+        await finishOpen(id) { _ in
+            guard beginOpenRead(id) else { return nil }
+            let file = try await read(access.url)
+            return (file, access)
+        }
+    }
+
     func isOpeningForEditing(_ id: UUID) -> Bool {
-        pendingOpen?.id == id && pendingOpen?.forEditing == true
+        pendingOpen?.id == id && pendingOpen?.forEditing == true && pendingOpen?.droppedAccess == nil
     }
 
     var canReopenSelectedFile: Bool {
@@ -2474,7 +2504,7 @@ final class WorkspaceSession {
     var cancellableOpenReadID: UUID? { activeOpen?.phase == .reading ? openRequest : nil }
     var isFinishingCancelledOpen: Bool { openRequest == nil && activeOpen != nil }
 
-    /// Called only after the picker has returned a selection, before reading its contents.
+    /// Called only after a picker selection or an accepted drop, before reading its contents.
     func beginOpenRead(_ request: UUID) -> Bool {
         guard activeOpen?.phase == .choosing, canContinueOpen(request) else { return false }
         activeOpen?.phase = .reading
@@ -2493,7 +2523,7 @@ final class WorkspaceSession {
     func openSelectedFile(
         _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
     ) async {
-        guard !isOpeningForEditing(request) else { return }
+        guard !isOpeningForEditing(request), !isOpeningDroppedFile(request) else { return }
         await finishOpen(request) { encoding in
             guard let file = try await read(encoding) else { return nil }
             return (file, nil)
@@ -2576,6 +2606,7 @@ final class WorkspaceSession {
 
     private func canContinueOpen(_ request: UUID) -> Bool {
         guard !Task.isCancelled, let pendingOpen, pendingOpen.id == request else { return false }
+        if pendingOpen.droppedAccess != nil, window == nil || window?.attachedSheet != nil { return false }
         if let replacingID = pendingOpen.replacingTabID, tabs.selectedID != replacingID {
             fileNotice = pendingOpen.language.title("選択中のタブが変わったため、読み直しませんでした。",
                                                     "The selected tab changed, so the file was not reopened.",

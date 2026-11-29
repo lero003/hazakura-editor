@@ -1,12 +1,25 @@
 import Foundation
 
-/// Owns the implicit security scope of a URL returned by an accepted NSOpenPanel.
-/// Keep the original URL (without rebuilding it from a path) and balance the scope once.
-/// Tests can supply a synthetic URL with no scope. This is not a bookmark or a folder grant.
+/// Retains the URL delivered by the system's explicit file selection, without rebuilding it.
+/// Releases any borrowed scope exactly once. This is not a bookmark or a folder grant.
 final class SelectedOpenAccess {
     let url: URL
+    private let needsStop: Bool
 
-    init(url: URL) { self.url = url }
+    /// NSOpenPanel has already started the implicit scope for its accepted URL.
+    init(url: URL) {
+        self.url = url
+        needsStop = true
+    }
 
-    deinit { url.stopAccessingSecurityScopedResource() }
+    /// A native drop is not an NSOpenPanel response. Balance only a scope started here.
+    /// A false return supplies no grant; the reader still needs ordinary OS access.
+    init(droppedURL: URL) {
+        url = droppedURL
+        needsStop = droppedURL.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if needsStop { url.stopAccessingSecurityScopedResource() }
+    }
 }

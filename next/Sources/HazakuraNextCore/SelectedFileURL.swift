@@ -1,7 +1,15 @@
 import Foundation
 
 /// Shared URL form check. Each file operation still validates its own host and path.
-enum SelectedFileURL {
+package enum SelectedFileURL {
+    package static func isLocalAbsolute(_ url: URL) -> Bool {
+        guard hasNoExtraComponents(url),
+              let host = (url.host(percentEncoded: true) ?? "").removingPercentEncoding,
+              host.isEmpty || host == "localhost" else { return false }
+        let path = url.path(percentEncoded: false)
+        return path.hasPrefix("/") && !path.utf8.contains(0)
+    }
+
     static func hasNoExtraComponents(_ url: URL) -> Bool {
         guard url.isFileURL, url.baseURL == nil,
               url.query(percentEncoded: true) == nil, url.fragment(percentEncoded: true) == nil else { return false }

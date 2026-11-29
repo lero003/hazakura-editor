@@ -168,6 +168,67 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [] }
 
+    override func updateDragTypeRegistration() {
+        super.updateDragTypeRegistration()
+        EditorFileDrop.registerTypes(in: self)
+    }
+
+    private var isFileDropTargetLive: Bool {
+        isActive && !isDismantled && !isProcessingEdit && !hasMarkedText()
+            && window != nil && window?.attachedSheet == nil
+    }
+
+    // A recognized file drag must never reach NSTextView's insertion path, even
+    // when rejected. For ordinary text, keep NSTextView's existing semantics.
+    private func fileDragOperation(_ sender: any NSDraggingInfo) -> NSDragOperation? {
+        let payload = EditorFileDrop.classify(sender.draggingPasteboard)
+        guard payload != .unrelated else { return nil }
+        guard sender.draggingSource == nil else { return [] }
+        let accepts = editorCoordinator?.fileDropHandler.accepts(
+            payload, sourceMask: sender.draggingSourceOperationMask, targetIsLive: isFileDropTargetLive
+        ) == true
+        return accepts ? .copy : []
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        fileDragOperation(sender) ?? super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        fileDragOperation(sender) ?? super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if let operation = fileDragOperation(sender) { return operation == .copy }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let pasteboard = sender.draggingPasteboard
+        guard EditorFileDrop.classify(pasteboard) != .unrelated else { return super.performDragOperation(sender) }
+        guard sender.draggingSource == nil, let coordinator = editorCoordinator, let window else { return false }
+        return coordinator.fileDropHandler.perform(pasteboard, sourceMask: sender.draggingSourceOperationMask) {
+            self.window === window && self.editorCoordinator === coordinator && self.isFileDropTargetLive
+        }
+    }
+
+    private func isFileDrag(_ sender: (any NSDraggingInfo)?) -> Bool {
+        guard let sender else { return false }
+        return EditorFileDrop.classify(sender.draggingPasteboard) != .unrelated
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        if !isFileDrag(sender) { super.draggingExited(sender) }
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if !isFileDrag(sender) { super.concludeDragOperation(sender) }
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        if !isFileDrag(sender) { super.draggingEnded(sender) }
+    }
+
     func setActive(_ active: Bool, readOnly: Bool) {
         let activationChanged = isActive != active
         guard activationChanged || isReadOnly != readOnly else { return }
@@ -379,6 +440,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let onCompositionChange: (Bool) -> Void
     private let focusesSourceReveal: Bool
     private let revealSourceSelection: @MainActor (String) -> NSRange?
+    private let fileDropHandler: EditorFileDrop.Handler
     private let onChange: (String) -> Void
 
     /// `initialText` and `documentID` are bound when the native view is created;
@@ -399,6 +461,11 @@ public struct TextKitEditor: NSViewRepresentable {
     /// Navigation does not focus the view unless explicitly requested with `focusesSourceReveal`.
     /// It never edits or creates undo.
     ///
+    /// `canAcceptFileDrop` is a cheap, side-effect-free availability check called during drag updates
+    /// and again at the drop. `onFileDrop` receives one native file URL only after a drop, returning
+    /// true if it takes responsibility for opening the file. Neither hook edits the native buffer.
+    /// With no handler, recognized file payloads are rejected rather than inserted as text.
+    ///
     /// Edit and composition callbacks are synchronous on the main actor, only while attached to a window.
     /// `onChange` reports committed source (including Undo/Redo), never marked candidates.
     /// If composition changes the source, `onChange` precedes `onCompositionChange(false)`.
@@ -414,6 +481,8 @@ public struct TextKitEditor: NSViewRepresentable {
         onCompositionChange: @escaping (Bool) -> Void = { _ in },
         focusesSourceReveal: Bool = false,
         revealSourceSelection: @escaping @MainActor (String) -> NSRange? = { _ in nil },
+        canAcceptFileDrop: @escaping @MainActor () -> Bool = { true },
+        onFileDrop: (@MainActor (URL) -> Bool)? = nil,
         onChange: @escaping (String) -> Void
     ) {
         self.initialText = initialText
@@ -425,13 +494,16 @@ public struct TextKitEditor: NSViewRepresentable {
         self.onCompositionChange = onCompositionChange
         self.focusesSourceReveal = focusesSourceReveal
         self.revealSourceSelection = revealSourceSelection
+        self.fileDropHandler = .init(canAccept: canAcceptFileDrop, receive: onFileDrop)
         self.onChange = onChange
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(canEdit: canEdit, onCompositionChange: onCompositionChange,
+        let coordinator = Coordinator(canEdit: canEdit, onCompositionChange: onCompositionChange,
                     focusesSourceReveal: focusesSourceReveal, revealSourceSelection: revealSourceSelection,
                      onChange: onChange)
+        coordinator.fileDropHandler = fileDropHandler
+        return coordinator
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -445,6 +517,7 @@ public struct TextKitEditor: NSViewRepresentable {
         context.coordinator.onCompositionChange = onCompositionChange
         context.coordinator.focusesSourceReveal = focusesSourceReveal
         context.coordinator.revealSourceSelection = revealSourceSelection
+        context.coordinator.fileDropHandler = fileDropHandler
         context.coordinator.onChange = onChange
         Self.setActive(isActive, in: nsView, readOnly: isReadOnly)
         Self.setFocusLayout(isFocusLayout, in: nsView)
@@ -586,6 +659,7 @@ public struct TextKitEditor: NSViewRepresentable {
 
         textView.string = initialText
         textView.setActive(isActive, readOnly: isReadOnly)
+        EditorFileDrop.registerTypes(in: textView)
         scrollView.documentView = textView
         setFocusLayout(isFocusLayout, in: scrollView)
 
@@ -605,6 +679,7 @@ public struct TextKitEditor: NSViewRepresentable {
         fileprivate var onCompositionChange: (Bool) -> Void
         fileprivate var focusesSourceReveal: Bool
         fileprivate var revealSourceSelection: @MainActor (String) -> NSRange?
+        fileprivate var fileDropHandler = EditorFileDrop.Handler(canAccept: { true }, receive: nil)
         fileprivate var onChange: (String) -> Void
         private weak var textView: MarkdownTextView?
         private weak var revealWindow: NSWindow?

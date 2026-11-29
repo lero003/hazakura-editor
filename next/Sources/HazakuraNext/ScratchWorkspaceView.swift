@@ -570,7 +570,9 @@ struct ScratchWorkspaceView: View {
     }
 
     private func presentRequestedOpen(_ id: UUID) async {
-        if session.isOpeningForEditing(id) {
+        if session.isOpeningDroppedFile(id) {
+            await session.readDroppedFile(id)
+        } else if session.isOpeningForEditing(id) {
             await session.openSelectedFileForEditing(id) {
                 let language = openLanguage
                 let panel = Self.makeTextFilePanel()
@@ -1106,7 +1108,9 @@ struct ScratchWorkspaceView: View {
                     revealSourceSelection: { editorSource in
                         guard let revealID else { return nil }
                         return session.takeSourceReveal(revealID, documentID: id, editorSource: editorSource)
-                    }
+                    },
+                    canAcceptFileDrop: { session.canAcceptDroppedFile(from: id) },
+                    onFileDrop: { session.requestDroppedFile($0, from: id) }
                 ) { source in
                     session.applyCommittedSource(source, to: id)
                 }
@@ -1116,7 +1120,19 @@ struct ScratchWorkspaceView: View {
                 .zIndex(isSelected ? 1 : 0)
             }
             if session.tabs.tabs.isEmpty {
-                ContentUnavailableView("タブがありません", systemImage: "doc.text", description: Text("新規タブを開いて編集を試せます。"))
+                let language = session.savedMenuLanguage
+                EditorFileDropTarget(
+                    canAcceptFileDrop: { session.canAcceptDroppedFile(from: nil) },
+                    onFileDrop: { session.requestDroppedFile($0, from: nil) }
+                )
+                ContentUnavailableView {
+                    Label(language.title("タブがありません", "No Open Tabs", "たぶがありません"), systemImage: "doc.text")
+                } description: {
+                    Text(language.title("原稿ファイルを1つドロップするか、新規タブを開いてください。",
+                                        "Drop one file here or open a new tab.",
+                                        "げんこうふぁいるをひとつどろっぷするか、あたらしいたぶをひらいてください。"))
+                }
+                .allowsHitTesting(false)
             }
         }
     }
