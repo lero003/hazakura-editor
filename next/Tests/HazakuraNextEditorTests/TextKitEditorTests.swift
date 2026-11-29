@@ -26,6 +26,128 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func focusLayoutDrawsOnlyVerifiedHeadingMarkersAndClearsThemOnEdit() async throws {
+        let heading = String(repeating: "見出し", count: 15)
+        let source = "前書き👩‍💻\r\n\r\n## \(heading) ##\r\n\r\n```\r\n# コード\r\n```"
+        let marker = NSRange(location: "前書き👩‍💻\r\n\r\n".utf16.count, length: 2)
+        var changes: [String] = []
+        let coordinator = TextKitEditor.Coordinator { changes.append($0) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let manager = try #require(view.textLayoutManager)
+        let storage = try #require(view.textContentStorage?.textStorage)
+        let undo = try #require(view.undoManager)
+        let selection = NSRange(location: marker.location + marker.length + 1, length: 2)
+        view.setSelectedRange(selection)
+
+        func coloredRanges() -> [NSRange] {
+            var ranges: [NSRange] = []
+            let start = manager.documentRange.location
+            manager.enumerateRenderingAttributes(from: start, reverse: false) { manager, attributes, range in
+                if attributes[.foregroundColor] as? NSColor == .secondaryLabelColor {
+                    ranges.append(NSRange(location: manager.offset(from: start, to: range.location),
+                                          length: manager.offset(from: range.location, to: range.endLocation)))
+                }
+                return true
+            }
+            return ranges
+        }
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges() == [marker])
+        #expect(storage.attribute(.foregroundColor, at: marker.location, effectiveRange: nil) as? NSColor != .secondaryLabelColor)
+        #expect(view.selectedRange() == selection)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(changes.isEmpty)
+        func laidOutHeadingLines() throws -> Int {
+            let start = try #require(manager.location(manager.documentRange.location, offsetBy: marker.location))
+            var count: Int?
+            manager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+                count = fragment.textLineFragments.count
+                return false
+            }
+            return try #require(count)
+        }
+        resizeEditor(scrollView, width: 1100)
+        let wideLines = try laidOutHeadingLines()
+        resizeEditor(scrollView, width: 180)
+        #expect(try laidOutHeadingLines() > wideLines)
+        #expect(coloredRanges() == [marker])
+
+        view.insertText("a", replacementRange: NSRange(location: marker.location, length: 0))
+        #expect(coloredRanges().isEmpty)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges().isEmpty)
+        undo.undo()
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges() == [marker])
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+
+        view.setSelectedRange(NSRange(location: marker.location, length: 0))
+        setMarkedText("未確定", in: view)
+        try #require(view.hasMarkedText())
+        #expect(coloredRanges().isEmpty)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges().isEmpty)
+        setMarkedText("", in: view)
+        view.unmarkText()
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges() == [marker])
+
+        // An approved native preflight need not be followed by an edit.
+        let preflight = view.shouldChangeText(inRanges: [NSValue(range: selection)], replacementStrings: ["未使用"])
+        try #require(preflight)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(coloredRanges() == [marker])
+
+        TextKitEditor.setFocusLayout(false, in: scrollView)
+        #expect(coloredRanges().isEmpty)
+        #expect(view.textLayoutManager === manager)
+        #expect(view.undoManager === undo)
+        #expect(changes.count == 2)
+    }
+
+    @Test
+    func focusMarkersRetireWhenStorageMovesOrRemovesTheirRanges() async throws {
+        let source = "本文\n\n# 一\n\n## 二"
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let manager = try #require(view.textLayoutManager)
+        let storage = try #require(view.textContentStorage?.textStorage)
+
+        func countMarkerRanges() -> Int {
+            var count = 0
+            manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { _, attributes, _ in
+                if attributes[.foregroundColor] as? NSColor == .secondaryLabelColor { count += 1 }
+                return true
+            }
+            return count
+        }
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        try #require(countMarkerRanges() == 2)
+        let start = manager.documentRange.location
+        let underlineEnd = try #require(manager.location(start, offsetBy: 1))
+        let underline = try #require(NSTextRange(location: start, end: underlineEnd))
+        manager.addRenderingAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, for: underline)
+
+        // Bypass the text view's pre-edit hook, as a native storage edit can do.
+        storage.replaceCharacters(in: NSRange(location: 2, length: storage.length - 2), with: "")
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(countMarkerRanges() == 0)
+        var underlineSurvives = false
+        manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { _, attributes, _ in
+            underlineSurvives = underlineSurvives || attributes[.underlineStyle] as? Int == NSUnderlineStyle.single.rawValue
+            return true
+        }
+        #expect(underlineSurvives)
+        #expect(view.string == "本文")
+    }
+
+    @Test
     func focusLayoutCentersTheTextColumnAndAdaptsToANarrowReadOnlyViewport() throws {
         let source = "# 原文 👩‍💻\r\nか\u{3099}\n"
         let scrollView = TextKitEditor.makeScrollView(

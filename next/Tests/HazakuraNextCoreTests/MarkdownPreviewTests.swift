@@ -220,7 +220,11 @@ struct MarkdownPreviewTests {
         let bounded = try await render(prefix + atLimit + suffix)
         #expect(bounded.map(\.kind) == [.paragraph, .table, .paragraph])
         let table = try #require(bounded.first { $0.kind == .table }?.table)
-        #expect(table.rows.flatMap { $0 }.reduce(0) { $0 + $1.count } == 512)
+        var runCount = 0
+        for row in table.rows {
+            for cell in row { runCount += cell.count }
+        }
+        #expect(runCount == 512)
 
         let excessive = try await render(prefix + atLimit + "`甲`" + suffix)
         #expect(excessive.map(\.kind) == [.paragraph, .unsupported(.table), .paragraph])

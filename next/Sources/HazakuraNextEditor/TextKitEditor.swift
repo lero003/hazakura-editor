@@ -14,7 +14,13 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
+    let headingMarkers = FocusHeadingMarkers()
     var presentationFont: NSFont?
+
+    func updateHeadingMarkers() {
+        headingMarkers.configure(in: self, enabled: isActive && !isDismantled && window != nil
+                                 && (enclosingScrollView as? EditorScrollView)?.isFocusLayout == true)
+    }
     var isProcessingEdit: Bool { textInputDepth > 0 || reviewedEditValidation != nil }
 
     static func make(documentID: UUID?) -> MarkdownTextView {
@@ -23,7 +29,10 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
         return textView
     }
 
-    func markDismantled() { isDismantled = true }
+    func markDismantled() {
+        isDismantled = true
+        updateHeadingMarkers()
+    }
 
     func reviewedEditUndoManager(in window: NSWindow, for documentID: UUID) -> UndoManager? {
         guard !isProcessingEdit, self.documentID == documentID,
@@ -134,25 +143,34 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
         } else if let window, window.firstResponder === self {
             window.makeFirstResponder(nil)
         }
+        updateHeadingMarkers()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if isActive { window?.makeFirstResponder(self) }
         editorCoordinator?.observeRevealWindow(window)
+        updateHeadingMarkers()
     }
 
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         if let validate = reviewedEditValidation {
             guard validate(affectedRanges, replacementStrings) else { return false }
-            return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        } else {
+            guard canContinueTextInput else { return false }
         }
-        guard canContinueTextInput else { return false }
-        return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        let accepted = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        if accepted, replacementStrings != nil {
+            headingMarkers.invalidate(in: self)
+            // AppKit can ask for permission without following through with a character edit.
+            headingMarkers.schedule(in: self)
+        }
+        return accepted
     }
 
     func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
+        if editedMask.contains(.editedCharacters) { headingMarkers.sourceWillProcess(in: self) }
         // AppKit Undo/Redo restores attributed substrings captured in the old mode.
         // Keep those restored characters in the current font without a new undo operation.
         guard editedMask.contains(.editedCharacters), editedRange.length > 0,
@@ -174,6 +192,7 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard canMutate else { return }
+        if !hasMarkedText() { headingMarkers.invalidate(in: self) }
         textInputDepth += 1
         defer { finishTextInput() }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -244,6 +263,7 @@ private final class EditorScrollView: NSScrollView {
             textView.presentationFont = font
             textView.font = font
         }
+        textView.updateHeadingMarkers()
     }
 }
 
@@ -263,12 +283,16 @@ private final class EditorUndoManager: UndoManager {
 
     override func undo() {
         guard canApply else { return }
+        if super.canUndo, let textView { textView.headingMarkers.invalidate(in: textView) }
         super.undo()
+        textView?.updateHeadingMarkers()
     }
 
     override func redo() {
         guard canApply else { return }
+        if super.canRedo, let textView { textView.headingMarkers.invalidate(in: textView) }
         super.redo()
+        textView?.updateHeadingMarkers()
     }
 }
 
@@ -446,6 +470,10 @@ public struct TextKitEditor: NSViewRepresentable {
         (scrollView as? EditorScrollView)?.isFocusLayout = isFocusLayout
     }
 
+    static func waitForFocusMarkerUpdate(in scrollView: NSScrollView) async {
+        await (scrollView.documentView as? MarkdownTextView)?.headingMarkers.update?.value
+    }
+
     package static func makeScrollView(
         initialText: String, documentID: UUID? = nil, isActive: Bool = true, isReadOnly: Bool = false,
         isFocusLayout: Bool = false, coordinator: Coordinator?
@@ -491,9 +519,10 @@ public struct TextKitEditor: NSViewRepresentable {
         setFocusLayout(isFocusLayout, in: scrollView)
 
         // Inspect the TextKit 2 properties only; accessing the legacy manager forces compatibility mode.
-        guard textView.textLayoutManager != nil, let storage = textView.textContentStorage?.textStorage else {
+        guard let manager = textView.textLayoutManager, let storage = textView.textContentStorage?.textStorage else {
             preconditionFailure("The Markdown editor requires TextKit 2.")
         }
+        textView.headingMarkers.installValidator(in: manager)
         storage.delegate = textView
         coordinator?.observeEdits(in: textView, storage: storage)
         return scrollView
