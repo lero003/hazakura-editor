@@ -261,7 +261,7 @@ struct WorkspaceAssistRescueTests {
     }
 
     @Test func receiptIsOnlyUsableWhileIdleAndWithoutModelOrRetainedEditorComposition() async throws {
-        let fixture = try ProtectedEdit()
+        let fixture = try ProtectedEdit(dirtyModel: false)
         let session = fixture.session
         let receiptID = try await saveRescue(in: session)
         try #require(session.currentAssistRescueReceiptID() == receiptID)
@@ -270,6 +270,7 @@ struct WorkspaceAssistRescueTests {
         let openID = try #require(session.openRequest)
         try #require(session.isBusy)
         #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.closeAfterAssistRescue(receiptID) == false)
         session.cancelOpen(openID)
         try #require(session.isBusy == false)
         #expect(session.currentAssistRescueReceiptID() == receiptID)
@@ -277,6 +278,7 @@ struct WorkspaceAssistRescueTests {
         session.tabs.setComposing(true, in: fixture.documentID)
         try #require(session.tabs.isComposing)
         #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.closeAfterAssistRescue(receiptID) == false)
         session.tabs.setComposing(false, in: fixture.documentID)
         #expect(session.currentAssistRescueReceiptID() == receiptID)
 
@@ -284,13 +286,17 @@ struct WorkspaceAssistRescueTests {
         try #require(fixture.editor.hasMarkedText())
         try #require(session.tabs.isComposing == false && session.hasNativeMarkedText == false)
         #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.closeAfterAssistRescue(receiptID) == false)
+        #expect(fixture.editor.hasMarkedText())
         fixture.editor.reportsMarkedText = false
         #expect(session.currentAssistRescueReceiptID() == receiptID)
         #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.tabs.selectedID == fixture.documentID)
+        #expect(session.pendingDiscard == nil)
     }
 
     @Test func onlyTheLatestSuccessfulRescueCanMatchTheRetainedBytes() async throws {
-        let fixture = try ProtectedEdit()
+        let fixture = try ProtectedEdit(dirtyModel: false)
         let session = fixture.session
         let first = try await saveRescue(in: session)
         try #require(session.currentAssistRescueReceiptID() == first)
@@ -301,6 +307,9 @@ struct WorkspaceAssistRescueTests {
         fixture.editor.string = changed
         try #require(fixture.editor.string.utf8.elementsEqual(changed.utf8))
         #expect(session.currentAssistRescueReceiptID() == nil)
+        #expect(session.closeAfterAssistRescue(first) == false)
+        #expect(session.tabs.selectedID == fixture.documentID)
+        #expect(fixture.editor.string.utf8.elementsEqual(changed.utf8))
 
         let newest = try await saveRescue(in: session)
         try #require(newest != first)
@@ -385,6 +394,89 @@ struct WorkspaceAssistRescueTests {
         #expect(session.hasUnconfirmedAssistEdit)
     }
 
+    @Test func onlyCurrentRescueReceiptClosesTheProtectedTabWithADirtySiblingSelected() async throws {
+        let fixture = try ProtectedEdit(dirtyModel: false)
+        let session = fixture.session
+        try #require(fixture.modelRevision == 0)
+        try #require(fixture.nativeSource.utf8.elementsEqual(fixture.modelSource.utf8) == false)
+        session.newTab()
+        let siblingID = try #require(session.tabs.selectedID)
+        try #require(siblingID != fixture.documentID)
+        let siblingSource = "別タブの未保存原稿\r\nか\u{3099}"
+        session.applyCommittedSource(siblingSource, to: siblingID)
+        let siblingDraft = try #require(session.tabs.recoveryDraft(for: siblingID))
+        let originalTabIDs = session.tabs.tabs.map(\.id)
+
+        let staleID = try await saveRescue(in: session)
+        try #require(session.currentAssistRescueReceiptID() == staleID)
+        let currentID = try await saveRescue(in: session)
+        try #require(staleID != currentID)
+        try #require(session.currentAssistRescueReceiptID() == currentID)
+
+        #expect(session.closeAfterAssistRescue(UUID()) == false)
+        #expect(session.closeAfterAssistRescue(staleID) == false)
+        #expect(session.tabs.tabs.map(\.id) == originalTabIDs)
+        #expect(session.tabs.selectedID == siblingID)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.currentAssistRescueReceiptID() == currentID)
+        #expect(session.pendingDiscard == nil)
+
+        #expect(session.closeAfterAssistRescue(currentID))
+        #expect(session.tabs.tabs.map(\.id) == [siblingID])
+        #expect(session.tabs.selectedID == siblingID)
+        #expect(session.pendingDiscard == nil)
+        #expect(session.hasUnconfirmedAssistEdit == false)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+
+        #expect(session.closeAfterAssistRescue(currentID) == false)
+        let remainingDraft = try #require(session.tabs.recoveryDraft(for: siblingID))
+        #expect(remainingDraft.id == siblingDraft.id)
+        #expect(remainingDraft.revision == siblingDraft.revision)
+        #expect(remainingDraft.source.utf8.elementsEqual(siblingSource.utf8))
+        #expect(session.tabs.tabs.map(\.id) == [siblingID])
+    }
+
+    @Test func dirtyModelNeedsItsExactBytesRescuedWhenThereIsNoRecoveryCheckpoint() async throws {
+        let fixture = try ProtectedEdit()
+        let session = fixture.session
+        try #require(session.recovery == nil)
+        // The committed model looks the same, but its exact UTF-8 is not in the first copy.
+        let modelSource = fixture.nativeSource.precomposedStringWithCanonicalMapping
+        try #require(modelSource == fixture.nativeSource)
+        try #require(modelSource.utf8.elementsEqual(fixture.nativeSource.utf8) == false)
+        session.applyCommittedSource(modelSource, to: fixture.documentID)
+        let draft = try #require(session.tabs.recoveryDraft(for: fixture.documentID))
+        try #require(draft.source.utf8.elementsEqual(modelSource.utf8))
+
+        let divergentID = try await saveRescue(in: session)
+        try #require(session.currentAssistRescueReceiptID() == divergentID)
+
+        #expect(session.closeAfterAssistRescue(divergentID) == false)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.currentAssistRescueReceiptID() == divergentID)
+        #expect(session.tabs.selectedID == fixture.documentID)
+        #expect(session.pendingDiscard == nil)
+        let retained = try #require(session.tabs.recoveryDraft(for: fixture.documentID))
+        #expect(retained.id == draft.id)
+        #expect(retained.revision == draft.revision)
+        #expect(retained.source.utf8.elementsEqual(modelSource.utf8))
+        #expect(fixture.editor.string.utf8.elementsEqual(fixture.nativeSource.utf8))
+
+        fixture.editor.string = modelSource
+        try #require(fixture.editor.string.utf8.elementsEqual(modelSource.utf8))
+        #expect(session.closeAfterAssistRescue(divergentID) == false)
+        let matchingID = try await saveRescue(in: session)
+        try #require(matchingID != divergentID)
+        try #require(session.currentAssistRescueReceiptID() == matchingID)
+
+        #expect(session.closeAfterAssistRescue(matchingID))
+        #expect(session.tabs.tabs.isEmpty)
+        #expect(session.tabs.selectedID == nil)
+        #expect(session.pendingDiscard == nil)
+        #expect(session.hasUnconfirmedAssistEdit == false)
+        #expect(session.currentAssistRescueReceiptID() == nil)
+    }
+
     private func saveRescue(in session: WorkspaceSession) async throws -> UUID {
         session.requestAssistRescueCopy()
         let id = try #require(session.saveCopyRequest?.id)
@@ -409,12 +501,12 @@ struct WorkspaceAssistRescueTests {
         let modelRevision: UInt64
         let editor: NativeEditor
 
-        init(finishAdoption: Bool = true) throws {
+        init(finishAdoption: Bool = true, dirtyModel: Bool = true) throws {
             let editor = NativeEditor(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
             let modelSource = "採用前の原稿\r\n"
-            let session = WorkspaceSession(source: "初稿")
+            let session = WorkspaceSession(source: dirtyModel ? "初稿" : modelSource)
             let documentID = try #require(session.tabs.selectedID)
-            session.applyCommittedSource(modelSource, to: documentID)
+            if dirtyModel { session.applyCommittedSource(modelSource, to: documentID) }
             modelRevision = try #require(session.tabs.selectedTab?.document.revision)
             self.session = session
             self.documentID = documentID

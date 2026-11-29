@@ -1326,6 +1326,25 @@ final class WorkspaceSession {
         return receipt.id
     }
 
+    /// Call only after the user confirms closing the tab for this particular rescue copy.
+    /// This closes the divergent editing surface, rather than unlocking it for normal editing.
+    @discardableResult
+    func closeAfterAssistRescue(_ receiptID: UUID) -> Bool {
+        guard currentAssistRescueReceiptID() == receiptID, let commit = assistCommit,
+              let receipt = commit.rescueReceipt else { return false }
+        if let draft = tabs.recoveryDraft(for: commit.documentID),
+           !SourceEquality.matches(draft.source, receipt.source),
+           recoveryUnavailable || recovery?.hasCheckpointed(draft) != true {
+            exitNotice = "救出した本文と別の確定版をまだ退避できていないため、原稿は閉じていません。"
+            return false
+        }
+        // On the main actor with no suspension: keep the checkpoint and consume the lock only on close.
+        guard tabs.closeAfterRescue(commit.documentID) else { return false }
+        assistCommit = nil
+        exitNotice = nil
+        return true
+    }
+
     /// A deliberate rescue saves the retained editor, not an unverified model revision.
     func requestAssistRescueCopy() {
         guard !isBusy, window?.attachedSheet == nil,

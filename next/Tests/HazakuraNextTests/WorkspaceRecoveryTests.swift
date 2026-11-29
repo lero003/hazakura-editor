@@ -9,6 +9,42 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceRecoveryTests {
+    @Test func closingAfterRescuePreservesTheDistinctCommittedDraftOnDisk() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let store = DraftRecoveryStore(directory: folder.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "初期値", recovery: queue)
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("採用前の確定原稿\r\n", to: documentID)
+        let draft = try #require(session.tabs.recoveryDraft(for: documentID))
+        await queue.waitForCurrentWorker()
+        try #require(try await store.drafts() == [draft])
+
+        let editor = NSTextView()
+        try #require(session.beginAssistCommit(documentID: documentID, editor: editor, sourceBeforeEdit: draft.source))
+        editor.string = "モデルには未反映の本文\r\n"
+        session.finishAssistCommit(confirmed: false)
+        session.requestAssistRescueCopy()
+        let requestID = try #require(session.saveCopyRequest?.id)
+        try #require(session.prepareSaveCopyDestination(requestID))
+        let destination = folder.appending(path: "rescue.md")
+        await session.writeRequestedCopy(requestID, to: destination)
+        let receiptID = try #require(session.currentAssistRescueReceiptID())
+
+        #expect(session.closeAfterAssistRescue(receiptID))
+        #expect(session.tabs.tabs.isEmpty)
+        #expect(!session.hasUnconfirmedAssistEdit)
+        #expect(try await store.drafts() == [draft])
+        let rescued = try await SelectedTextFile.read(from: destination)
+        #expect(rescued.source.utf8.elementsEqual(editor.string.utf8))
+        session.requestRecovery()
+        #expect(try await session.recoveryCandidates() == [draft])
+    }
+
     @Test func quitCannotReplaceApprovedWindowCloseBeforeCleanupStarts() async throws {
         let backend = RecoveryFixture(suspendCleanup: true)
         let probe = RecoveryExitProbe()

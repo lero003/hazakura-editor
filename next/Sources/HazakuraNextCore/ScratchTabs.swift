@@ -166,9 +166,22 @@ public struct ScratchTabs {
         return true
     }
 
+    /// The workspace must first verify the explicit rescue confirmation and preservation of the committed version.
+    package mutating func closeAfterRescue(_ id: UUID) -> Bool {
+        guard !isComposing, let index = tabs.firstIndex(where: { $0.id == id && !$0.isReadOnly }) else { return false }
+        remove(at: index)
+        return true
+    }
+
     private mutating func removeSelected() {
         guard let index = tabs.firstIndex(where: { $0.id == selectedID }) else { return }
-        tabs.remove(at: index)
-        selectedID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+        remove(at: index)
+    }
+
+    private mutating func remove(at index: Int) {
+        let removed = tabs.remove(at: index)
+        if selectedID == removed.id {
+            selectedID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+        }
     }
 }
