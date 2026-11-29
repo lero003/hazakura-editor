@@ -26,7 +26,7 @@ final class WorkspaceSession {
     }
 
     struct ExportRequest: Identifiable {
-        fileprivate enum Phase { case waitingForDestination, picking, rendering, cancelled, writing }
+        fileprivate enum Phase { case waitingForBookMetadata, waitingForMetadata, waitingForDestination, picking, rendering, cancelled, writing }
         fileprivate enum Input {
             case document(id: UUID, revision: UInt64, source: String)
             case book(BookExportInput)
@@ -36,7 +36,9 @@ final class WorkspaceSession {
         let format: ExportFormat
         fileprivate let input: Input
         fileprivate var phase: Phase = .picking
+        fileprivate var epubMetadata: MarkdownEPUBExport.Metadata?
 
+        var waitsForBookMetadata: Bool { phase == .waitingForBookMetadata }
         var waitsForDestination: Bool { phase == .waitingForDestination }
         var bookCount: Int? {
             if case .book(let snapshot) = input { return snapshot.sources.count }
@@ -49,9 +51,9 @@ final class WorkspaceSession {
         var writeHTML: @Sendable (String, URL) async throws -> Void = SelectedTextCopyWriter.writeHTML
         var renderPDF: @MainActor (String) async throws -> Data = MarkdownPDFExport.render
         var writePDF: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writePDF
-        var renderEPUB: @Sendable (String) async throws -> Data = MarkdownEPUBExport.render
+        var renderEPUB: @Sendable (String, MarkdownEPUBExport.Metadata) async throws -> Data = MarkdownEPUBExport.render
         var writeEPUB: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writeEPUB
-        var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source]) async throws -> Data = MarkdownEPUBExport.renderBook
+        var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source], MarkdownEPUBExport.Metadata) async throws -> Data = MarkdownEPUBExport.renderBook
     }
 
     enum ComparisonPresentation { case sheet, pane }
@@ -475,7 +477,7 @@ final class WorkspaceSession {
               !tabs.isComposing, !hasNativeMarkedText, bookVersionsMatch(book) else { return false }
         fileNotice = nil
         exitNotice = nil
-        exportRequest = ExportRequest(format: .epub, input: .book(book), phase: .waitingForDestination)
+        exportRequest = ExportRequest(format: .epub, input: .book(book), phase: .waitingForBookMetadata)
         dismissBookPreview(id)
         return true
     }
@@ -1183,20 +1185,46 @@ final class WorkspaceSession {
         fileNotice = nil
         exportRequest = ExportRequest(format: format, input: .document(
             id: selected.id, revision: selected.document.revision, source: selected.document.source
-        ))
+        ), phase: format == .epub ? .waitingForMetadata : .picking)
     }
 
-    var exportPickerID: UUID? {
-        guard let request = exportRequest, !request.waitsForDestination else { return nil }
+    var epubMetadataRequestID: UUID? {
+        guard let request = exportRequest, request.phase == .waitingForMetadata else { return nil }
         return request.id
     }
 
-    func startPickingBookExport(_ id: UUID) {
-        guard let request = exportRequest, request.id == id, request.waitsForDestination else { return }
-        guard validateExportSource(request) else {
-            cancelExport(id)
-            return
+    var exportPickerID: UUID? {
+        guard let request = exportRequest else { return nil }
+        switch request.phase {
+        case .waitingForBookMetadata, .waitingForMetadata, .waitingForDestination: return nil
+        case .picking, .rendering, .cancelled, .writing: return request.id
         }
+    }
+
+    func startBookExportMetadata(_ id: UUID) {
+        guard let request = exportRequest, request.id == id, request.waitsForBookMetadata,
+              window?.attachedSheet == nil else { return }
+        guard validateExportSource(request) else { cancelExport(id); return }
+        exportRequest?.phase = .waitingForMetadata
+    }
+
+    func confirmEPUBMetadata(_ id: UUID, metadata: MarkdownEPUBExport.Metadata) -> Bool {
+        guard let request = exportRequest, request.id == id, request.phase == .waitingForMetadata else { return false }
+        guard validateExportSource(request) else { cancelEPUBMetadata(id); return false }
+        exportRequest?.epubMetadata = metadata
+        exportRequest?.phase = .waitingForDestination
+        return true
+    }
+
+    func cancelEPUBMetadata(_ id: UUID) {
+        guard epubMetadataRequestID == id else { return }
+        cancelExport(id)
+    }
+
+    func startPickingEPUBExport(_ id: UUID) {
+        guard let request = exportRequest, request.id == id, request.waitsForDestination,
+              request.epubMetadata != nil, window?.attachedSheet == nil else { return }
+        guard validateExportSource(request) else { cancelExport(id); return }
         exportRequest?.phase = .picking
     }
 
@@ -1217,7 +1245,7 @@ final class WorkspaceSession {
     func cancelExport(_ id: UUID) {
         guard let request = exportRequest, request.id == id else { return }
         switch request.phase {
-        case .waitingForDestination, .picking: exportRequest = nil
+        case .waitingForBookMetadata, .waitingForMetadata, .waitingForDestination, .picking: exportRequest = nil
         case .rendering:
             exportRequest?.phase = .cancelled
             cancelActiveExportRenderer?()
@@ -1254,8 +1282,9 @@ final class WorkspaceSession {
 
         switch request.input {
         case .book(let book):
+            guard let metadata = request.epubMetadata else { return }
             await renderAndWriteExport(request, to: destination, render: {
-                try await operations.renderBookEPUB(book.sources)
+                try await operations.renderBookEPUB(book.sources, metadata)
             }, write: operations.writeEPUB)
         case .document(_, _, let source):
             switch request.format {
@@ -1268,8 +1297,9 @@ final class WorkspaceSession {
                     try await operations.renderPDF(source)
                 }, write: operations.writePDF)
             case .epub:
+                guard let metadata = request.epubMetadata else { return }
                 await renderAndWriteExport(request, to: destination, render: {
-                    try await operations.renderEPUB(source)
+                    try await operations.renderEPUB(source, metadata)
                 }, write: operations.writeEPUB)
             }
         }

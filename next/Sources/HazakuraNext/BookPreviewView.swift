@@ -34,7 +34,7 @@ struct BookPreviewView: View {
                         exportRejected = !session.prepareBookEPUB(request.id)
                     }
                     .disabled(session.tabs.isComposing)
-                    .accessibilityHint("この画面を閉じます。続けて書き出し先を選んでください。")
+                    .accessibilityHint("この画面を閉じます。元のウィンドウで書誌情報を入力してください。")
                 }
                 Spacer()
                 Button("閉じる") { session.dismissBookPreview(request.id) }

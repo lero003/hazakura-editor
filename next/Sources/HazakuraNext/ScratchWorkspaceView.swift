@@ -24,6 +24,7 @@ struct ScratchWorkspaceView: View {
         let folderOpeningID = folderOpening?.hasStarted == true ? folderOpening?.id : nil
         let saveID = session.saveCopyRequest?.id
         let exportID = session.exportPickerID
+        let epubMetadataID = session.epubMetadataRequestID
         let compareID = session.comparisonRequestID
         let reportID = session.comparisonReport?.id
         let previewID = session.markdownPreview?.id
@@ -61,8 +62,8 @@ struct ScratchWorkspaceView: View {
                             session.cancelFolderEntry(folderOpening.id)
                             openPanel?.cancel(nil)
                         }
-                    } else if let request = session.exportRequest, request.waitsForDestination {
-                        bookExportDestinationActions(request.id)
+                    } else if let request = session.exportRequest, request.waitsForBookMetadata || request.waitsForDestination {
+                        epubExportActions(request)
                     } else if let renderID = session.cancellableExportRenderID {
                         Button("書き出しを中止") {
                             guard let window = session.window, window.isVisible, window.isKeyWindow,
@@ -237,6 +238,14 @@ struct ScratchWorkspaceView: View {
         })) { request in
             BookPreviewView(session: session, request: request)
         }
+        .sheet(item: Binding(get: {
+            session.epubMetadataRequestID == nil ? nil : session.exportRequest
+        }, set: { request in
+            if request == nil, let epubMetadataID { session.cancelEPUBMetadata(epubMetadataID) }
+        })) { request in
+            EPUBMetadataSheet(accept: { session.confirmEPUBMetadata(request.id, metadata: $0) },
+                              cancel: { session.cancelEPUBMetadata(request.id) })
+        }
         .sheet(item: Binding(get: { session.assistReviewSample }, set: { sample in
             if sample == nil, let assistSampleID { session.dismissAssistReviewSample(assistSampleID) }
         })) { _ in
@@ -267,9 +276,11 @@ struct ScratchWorkspaceView: View {
         }
         if session.saveCopyRequest != nil { return "新しいファイルにコピーを保存しています…" }
         if let request = session.exportRequest {
-            if request.waitsForDestination, let count = request.bookCount {
+            if request.waitsForBookMetadata, let count = request.bookCount {
                 return "選んだ\(count)件の原稿を1冊のEPUBにまとめます。"
             }
+            if session.epubMetadataRequestID == request.id { return "EPUBの書誌情報を確認してください。" }
+            if request.waitsForDestination { return "EPUBの書き出し先を選んでください。" }
             if session.cancellableExportRenderID == request.id {
                 return "書き出し用の\(request.format.name)を生成しています…"
             }
@@ -288,15 +299,19 @@ struct ScratchWorkspaceView: View {
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
     }
 
-    private func bookExportDestinationActions(_ id: UUID) -> some View {
+    private func epubExportActions(_ request: WorkspaceSession.ExportRequest) -> some View {
         HStack {
-            Button("書き出し先を選ぶ…") {
+            Button(request.waitsForBookMetadata ? "書誌情報を入力…" : "書き出し先を選ぶ…") {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                       window.attachedSheet == nil else { return }
-                session.startPickingBookExport(id)
+                if request.waitsForBookMetadata {
+                    session.startBookExportMetadata(request.id)
+                } else {
+                    session.startPickingEPUBExport(request.id)
+                }
             }
             .disabled(session.tabs.isComposing)
-            Button("中止") { session.cancelExport(id) }
+            Button("中止") { session.cancelExport(request.id) }
         }
     }
 

@@ -20,20 +20,36 @@ struct WorkspaceBookEPUBTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let destination = folder.appending(path: "本.epub")
 
+        let metadata = try MarkdownEPUBExport.Metadata(title: "Dawn & Dusk", author: "A. Writer", language: .english)
         let requestID = try stage(session, selected: [last, first])
         #expect(session.bookPreviewRequest == nil)
+        #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(requestID) == nil)
         #expect(session.isBusy)
+        #expect(session.confirmEPUBMetadata(requestID, metadata: .standard) == false)
         await session.writeRequestedExport(requestID, to: destination)
         #expect(FileManager.default.fileExists(atPath: destination.path) == false)
         #expect(session.exportRequest?.id == requestID)
-        session.startPickingBookExport(requestID)
-        #expect(session.exportPickerID == requestID)
+
+        session.startBookExportMetadata(requestID)
+        try #require(session.epubMetadataRequestID == requestID)
+        #expect(session.exportPickerID == nil)
+        #expect(session.exportDestinationRequest(requestID) == nil)
+        try #require(session.confirmEPUBMetadata(requestID, metadata: metadata))
+        #expect(session.epubMetadataRequestID == nil)
+        #expect(session.exportPickerID == nil)
+        #expect(session.exportDestinationRequest(requestID) == nil)
+        session.startPickingEPUBExport(requestID)
+        try #require(session.exportPickerID == requestID)
         await session.writeRequestedExport(requestID, to: destination)
         let data = try Data(contentsOf: destination)
         #expect(EPUBStoredArchive.hasMimetypePrefix(data))
         let stored = String(decoding: data, as: UTF8.self)
+        #expect(stored.contains("<dc:title>Dawn &amp; Dusk</dc:title>"))
+        #expect(stored.contains("<dc:creator>A. Writer</dc:creator>"))
+        #expect(stored.contains("<dc:language>en</dc:language>"))
+        #expect(stored.contains("xml:lang=\"en\" lang=\"en\""))
         let opening = try #require(stored.range(of: "最初の原稿"))
         let ending = try #require(stored.range(of: "最後の原稿"))
         #expect(opening.lowerBound < ending.lowerBound)
@@ -41,7 +57,7 @@ struct WorkspaceBookEPUBTests {
         #expect(session.fileNotice?.contains("書き出しました") == true)
 
         let retry = try stage(session, selected: [first, last])
-        session.startPickingBookExport(retry)
+        try confirmAndPick(retry, in: session)
         await session.writeRequestedExport(retry, to: destination)
         #expect(session.fileNotice?.contains("既に") == true)
         #expect(try Data(contentsOf: destination) == data)
@@ -58,18 +74,21 @@ struct WorkspaceBookEPUBTests {
         let stale = try stage(session, selected: [first, second])
         session.cancelExport(stale)
         let current = try stage(session, selected: [first, second])
-        session.startPickingBookExport(stale)
+        session.startBookExportMetadata(stale)
+        #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
         session.cancelExport(stale)
-        session.startPickingBookExport(current)
+        try confirmAndPick(current, in: session)
+        session.startBookExportMetadata(current)
+        #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == current)
         await session.writeRequestedExport(stale, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
             writeEPUB: { _, _ in Issue.record("A stale permission cannot reach publication.") },
-            renderBookEPUB: { _ in Issue.record("A stale request cannot start rendering."); return Data() }
+            renderBookEPUB: { _, _ in Issue.record("A stale request cannot start rendering."); return Data() }
         ))
         await session.writeRequestedExport(current, to: URL(fileURLWithPath: "/synthetic/book.pdf"), using: .init(
             writeEPUB: { _, _ in Issue.record("A mismatched extension cannot reach the writer.") },
-            renderBookEPUB: { _ in Issue.record("A mismatched extension cannot start rendering."); return Data() }
+            renderBookEPUB: { _, _ in Issue.record("A mismatched extension cannot start rendering."); return Data() }
         ))
         #expect(session.exportRequest == nil)
         #expect(session.fileNotice?.contains(".epub") == true)
@@ -82,13 +101,13 @@ struct WorkspaceBookEPUBTests {
         session.newTab()
         let second = try #require(session.tabs.selectedID)
         let id = try stage(session, selected: [first, second])
-        session.startPickingBookExport(id)
+        try confirmAndPick(id, in: session)
         let suspension = ExportSuspension()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
                     writeEPUB: { _, _ in Issue.record("An expired request cannot publish the archive.") },
-                    renderBookEPUB: { sources in
+                    renderBookEPUB: { sources, _ in
                         #expect(sources.map(\.id) == [first, second])
                         await suspension.pause()
                         return Data()
@@ -123,14 +142,49 @@ struct WorkspaceBookEPUBTests {
         #expect(session.bookPreviewRequest?.id == book.id)
     }
 
-    private func stage(_ session: WorkspaceSession, selected: Set<UUID>) throws -> UUID {
+    @Test(arguments: [false, true])
+    func aChangedNonactiveManuscriptCannotAdvanceConfirmationOrPicker(afterConfirmation: Bool) throws {
+        let session = WorkspaceSession(source: "A")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        let request = try stage(session, selected: [first, second])
+        session.startBookExportMetadata(request)
+        try #require(session.epubMetadataRequestID == request)
+        if afterConfirmation {
+            try #require(session.confirmEPUBMetadata(request, metadata: .standard))
+        }
+        session.applyCommittedSource("新しい版", to: first)
+        let drafts = session.tabs.recoveryDrafts
+
+        if afterConfirmation {
+            session.startPickingEPUBExport(request)
+        } else {
+            #expect(session.confirmEPUBMetadata(request, metadata: .standard) == false)
+        }
+        #expect(session.exportRequest == nil)
+        #expect(session.exportPickerID == nil)
+        #expect(session.fileNotice?.contains("原稿の状態が変わった") == true)
+        #expect(session.tabs.selectedID == second)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
+    private func stage(_ session: WorkspaceSession, selected: Set<UUID>, sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
         session.requestBookPreview()
-        let book = try #require(session.bookPreviewRequest)
+        let book = try #require(session.bookPreviewRequest, sourceLocation: sourceLocation)
         let sources = session.confirmBookPreview(book.id, selected: selected)
-        try #require(sources != nil)
+        try #require(sources != nil, sourceLocation: sourceLocation)
         let prepared = session.prepareBookEPUB(book.id)
-        try #require(prepared)
-        return try #require(session.exportRequest?.id)
+        try #require(prepared, sourceLocation: sourceLocation)
+        return try #require(session.exportRequest?.id, sourceLocation: sourceLocation)
+    }
+
+    private func confirmAndPick(_ id: UUID, in session: WorkspaceSession, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        session.startBookExportMetadata(id)
+        try #require(session.epubMetadataRequestID == id, sourceLocation: sourceLocation)
+        try #require(session.confirmEPUBMetadata(id, metadata: .standard), sourceLocation: sourceLocation)
+        session.startPickingEPUBExport(id)
+        try #require(session.exportPickerID == id, sourceLocation: sourceLocation)
     }
 
     private func temporaryFolder() throws -> URL {

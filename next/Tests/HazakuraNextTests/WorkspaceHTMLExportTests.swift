@@ -133,7 +133,38 @@ struct WorkspaceHTMLExportTests {
         #expect(window.firstResponder === view)
     }
 
-    @Test func nativeCompositionBlocksBookExportHandoffAndDestinationSelection() throws {
+    @Test(arguments: [false, true])
+    func nativeCompositionBlocksSingleEPUBMetadataConfirmationAndDestinationSelection(afterConfirmation: Bool) throws {
+        let (session, window, view) = try nativeExportFixture()
+        defer { window.close() }
+        let selected = try #require(session.tabs.selectedID)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestExport(.epub)
+        let request = try #require(session.epubMetadataRequestID)
+        if afterConfirmation {
+            try #require(session.confirmEPUBMetadata(request, metadata: .standard))
+        }
+        markText(in: view)
+        try #require(view.hasMarkedText() && session.tabs.isComposing == false)
+        let ranges = [view.selectedRange(), view.markedRange()]
+
+        if afterConfirmation {
+            session.startPickingEPUBExport(request)
+        } else {
+            #expect(session.confirmEPUBMetadata(request, metadata: .standard) == false)
+        }
+        #expect(session.exportRequest == nil)
+        #expect(session.exportPickerID == nil)
+        #expect(session.fileNotice?.contains("変換") == true)
+        #expect(session.tabs.selectedID == selected)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(view.hasMarkedText())
+        #expect([view.selectedRange(), view.markedRange()] == ranges)
+        #expect(window.firstResponder === view)
+    }
+
+    @Test(arguments: [false, true])
+    func nativeCompositionBlocksBookExportHandoffAndLaterPicker(afterConfirmation: Bool) throws {
         let (session, window, view) = try nativeExportFixture()
         defer { window.close() }
         let first = try #require(session.tabs.selectedID)
@@ -152,11 +183,20 @@ struct WorkspaceHTMLExportTests {
         view.unmarkText()
         try #require(session.prepareBookEPUB(preview))
         let request = try #require(session.exportRequest?.id)
+        if afterConfirmation {
+            session.startBookExportMetadata(request)
+            try #require(session.confirmEPUBMetadata(request, metadata: .standard))
+        }
         markText(in: view)
-        try #require(view.hasMarkedText() && !session.tabs.isComposing)
-        session.startPickingBookExport(request)
+        try #require(view.hasMarkedText() && session.tabs.isComposing == false)
+        if afterConfirmation {
+            session.startPickingEPUBExport(request)
+        } else {
+            session.startBookExportMetadata(request)
+        }
+        #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
-        #expect(!session.isBusy)
+        #expect(session.isBusy == false)
         #expect(session.fileNotice?.contains("変換") == true)
         #expect(view.hasMarkedText())
     }
@@ -405,21 +445,32 @@ struct WorkspaceHTMLExportTests {
         "file:///synthetic/export.html?draft=1",
         "file:///synthetic/export.html#preview",
         "file:///synthetic%2Fother/export.html",
-    ])
-    func rejectsInvalidDestinationURLsBeforeRendering(_ address: String) async throws {
-        let url = try #require(URL(string: address))
+    ], [WorkspaceSession.ExportFormat.html, .pdf, .epub])
+    func rejectsInvalidDestinationURLsBeforeRendering(_ address: String, _ format: WorkspaceSession.ExportFormat) async throws {
+        let filename = "export.\(format.rawValue)"
+        let url = try #require(URL(string: address.replacingOccurrences(of: "export.html", with: filename)))
         let session = WorkspaceSession(source: "# 原稿")
         let id = try #require(session.tabs.selectedID)
         session.applyCommittedSource("# 未保存の確定原稿", to: id)
         let drafts = session.tabs.recoveryDrafts
-        session.requestExport(.html)
+        session.requestExport(format)
         let request = try #require(session.exportRequest?.id)
+        if format == .epub {
+            try #require(session.confirmEPUBMetadata(request, metadata: .standard))
+            session.startPickingEPUBExport(request)
+        }
+        try #require(session.exportPickerID == request)
 
-        await session.writeRequestedExport(request, to: url,
-                                           using: .init(renderHTML: unexpectedRender, writeHTML: unexpectedWrite))
+        await session.writeRequestedExport(request, to: url, using: .init(
+            renderHTML: unexpectedRender, writeHTML: unexpectedWrite,
+            renderPDF: { _ in Issue.record("An invalid URL cannot start PDF generation."); throw CancellationError() },
+            writePDF: { _, _ in Issue.record("An invalid URL cannot reach the PDF writer.") },
+            renderEPUB: { _, _ in Issue.record("An invalid URL cannot start EPUB generation."); throw CancellationError() },
+            writeEPUB: { _, _ in Issue.record("An invalid URL cannot reach the EPUB writer.") }
+        ))
 
         #expect(session.fileNotice?.contains("ローカルの保存先を選んでください") == true)
-        #expect(session.fileNotice?.contains("export.html") == false)
+        #expect(session.fileNotice?.contains(filename) == false)
         #expect(!session.isBusy && session.canExport)
         #expect(session.tabs.selectedID == id)
         #expect(session.tabs.recoveryDrafts == drafts)
