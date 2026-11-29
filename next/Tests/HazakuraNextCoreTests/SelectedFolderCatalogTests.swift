@@ -242,6 +242,80 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func renameMovesTheListedFileWithoutChangingItsBytes() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let renamed = root.appending(path: "改名後.MD")
+            let bytes = Data([0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0xFF])
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+            let inode = try #require(FileManager.default.attributesOfItem(atPath: original.path)[.systemFileNumber] as? NSNumber)
+
+            let outcome = try await catalog.renameEntry(id, to: "改名後.MD", in: root)
+
+            #expect(outcome == .renamed)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["改名後.MD"])
+            #expect(try Data(contentsOf: renamed) == bytes)
+            #expect(try FileManager.default.attributesOfItem(atPath: renamed.path)[.systemFileNumber] as? NSNumber == inode)
+        }
+    }
+
+    @Test func renameRefusesAnExistingDestinationWithoutChangingEitherFile() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let destination = root.appending(path: "既存.md")
+            let originalBytes = Data("原稿".utf8)
+            let destinationBytes = Data("保全する".utf8)
+            try originalBytes.write(to: original)
+            try destinationBytes.write(to: destination)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first { $0.name == "原稿.md" }?.id)
+
+            await #expect(throws: SelectedFolderCatalog.RenamePreflightError.alreadyExists) {
+                try await catalog.renameEntry(id, to: "既存.md", in: root)
+            }
+            #expect(try Data(contentsOf: original) == originalBytes)
+            #expect(try Data(contentsOf: destination) == destinationBytes)
+        }
+    }
+
+    @Test func renameRefusesAnExternalEditBeforeCommit() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let external = Data("外部で編集した本文".utf8)
+            try Data().write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.renameEntry(id, to: "改名後.md", in: root, beforeRevalidation: {
+                    try external.write(to: original)
+                })
+            }
+            #expect(try Data(contentsOf: original) == external)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["原稿.md"])
+        }
+    }
+
+    @Test func renameReportsUnconfirmedWithoutReversingAPublishedChange() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            let renamed = root.appending(path: "改名後.md")
+            let external = Data("外部で編集した本文".utf8)
+            try Data().write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+
+            let outcome = try catalog.renameEntry(id, to: "改名後.md", in: root, afterCommit: {
+                try external.write(to: renamed)
+            })
+            #expect(outcome == .unconfirmed)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["改名後.md"])
+            #expect(try Data(contentsOf: renamed) == external)
+        }
+    }
+
     @Test func renamePreflightChecksMetadataWithoutChangingTheSourceOrItsName() async throws {
         try await withFixture { root in
             let original = root.appending(path: "原稿.txt")
