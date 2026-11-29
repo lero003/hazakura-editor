@@ -66,6 +66,60 @@ struct MarkdownReaderPageMeasurementTests {
         #expect(chapterPages.pageIndex(containing: heading) == nil)
     }
 
+    @Test func largerReaderTextRemeasuresRowsAndKeepsBlockAnchor() async throws {
+        let source = """
+            # 桜の季節
+
+            \(String(repeating: "日本語の本文は読書幅に合わせて折り返します。", count: 5))
+
+            ~~~swift
+            // 桜が咲く季節
+            let season = "春"
+            print(season)
+            ~~~
+
+            | 季節 | 花 |
+            | --- | --- |
+            | 春 | 桜 |
+            | 夏 | 朝顔 |
+            """
+        let rendered = try await MarkdownPreview.render(source)
+        guard case .rendered(let blocks) = rendered else {
+            Issue.record("Expected rendered blocks, got \(rendered)")
+            return
+        }
+        try #require(blocks.map(\.kind) == [.heading(level: 1), .paragraph, .codeBlock, .table])
+        let anchor = try #require(blocks.firstIndex { $0.kind == .codeBlock })
+        _ = NSApplication.shared
+
+        let viewport = CGSize(width: 400, height: 180)
+        let environment = EnvironmentValues()
+        let standardKey = try #require(MarkdownReaderPagePane.LayoutKey(
+            viewport: viewport, scrollerGutter: 16, environment: environment,
+            includesSourceReveal: false, textSize: .standard
+        ))
+        let largeKey = try #require(MarkdownReaderPagePane.LayoutKey(
+            viewport: viewport, scrollerGutter: 16, environment: environment,
+            includesSourceReveal: false, textSize: .large
+        ))
+        #expect(standardKey != largeKey)
+
+        let standard = try await MarkdownReaderPagePane.measure(blocks, at: standardKey)
+        let reused = try standard.reflow(at: largeKey)
+        #expect(reused == nil)
+        let large = try await MarkdownReaderPagePane.measure(blocks, at: largeKey)
+
+        for measurement in [standard, large] {
+            try #require(measurement.rowHeights.count == blocks.count)
+            #expect(measurement.pages.pages.flatMap(\.range) == Array(blocks.indices))
+            let page = try #require(measurement.pages.pageIndex(containing: anchor))
+            #expect(measurement.pages.pages[page].range.contains(anchor))
+        }
+        for index in blocks.indices {
+            #expect(large.rowHeights[index] > standard.rowHeights[index], "Expected a taller \(blocks[index].kind) row")
+        }
+    }
+
     private func heights(of blocks: [MarkdownPreview.Block], width: CGFloat) throws -> [CGFloat] {
         try blocks.map { block in
             let measured = height(of: MarkdownReaderBlockRow(block: block, isSearchResult: false, reveal: { _ in }), width: width)

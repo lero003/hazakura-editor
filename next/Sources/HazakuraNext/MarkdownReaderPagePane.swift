@@ -11,6 +11,7 @@ struct MarkdownReaderPagePane: View {
     let isCurrent: () -> Bool
     let jump: (Int) -> Void
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
+    var textSize: MarkdownReaderTextSize = .standard
     @Binding var prefersSpread: Bool
 
     @Environment(\.self) private var environment
@@ -27,7 +28,7 @@ struct MarkdownReaderPagePane: View {
         // Reserve scroller space in each column so page content never changes the row proposal.
         return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
                          scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
-                         environment: environment, includesSourceReveal: reveal != nil)
+                         environment: environment, includesSourceReveal: reveal != nil, textSize: textSize)
     }
 
     var body: some View {
@@ -192,6 +193,7 @@ struct MarkdownReaderPagePane: View {
         let pageHeight: CGFloat
         private let rowStyle: RowStyle
         let includesSourceReveal: Bool
+        private let textSize: MarkdownReaderTextSize
 
         private struct RowStyle: Equatable {
             let displayScale: CGFloat
@@ -202,25 +204,28 @@ struct MarkdownReaderPagePane: View {
             let font: Font?
         }
 
-        init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues, includesSourceReveal: Bool = true) {
+        init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues,
+              includesSourceReveal: Bool = true, textSize: MarkdownReaderTextSize = .standard) {
             let width = (viewport.width - scrollerGutter - 2 * Self.padding).rounded(.down)
             let height = (viewport.height - 2 * Self.padding).rounded(.down)
             guard width.isFinite, width > 0, height.isFinite, height > 0 else { return nil }
             rowWidth = width
             pageHeight = height
             self.includesSourceReveal = includesSourceReveal
+            self.textSize = textSize
             rowStyle = RowStyle(displayScale: environment.displayScale, dynamicTypeSize: environment.dynamicTypeSize,
                                 controlSize: environment.controlSize, layoutDirection: environment.layoutDirection,
                                 locale: environment.locale, font: environment.font)
         }
 
         func hasSameRowLayout(as other: Self) -> Bool {
-            rowWidth == other.rowWidth && rowStyle == other.rowStyle && includesSourceReveal == other.includesSourceReveal
+            rowWidth == other.rowWidth && rowStyle == other.rowStyle && textSize == other.textSize &&
+                includesSourceReveal == other.includesSourceReveal
         }
 
         @MainActor func row(_ block: MarkdownPreview.Block, isSearchResult: Bool,
                             reveal: ((MarkdownPreview.HeadingLocation) -> Void)?) -> some View {
-            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal)
+            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal, textSize: textSize)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: rowWidth, alignment: .leading)
                 .environment(\.displayScale, rowStyle.displayScale)

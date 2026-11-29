@@ -272,6 +272,7 @@ private struct BookReadingPane: View {
     @State private var showsPages = false
     @State private var modeID = UUID()
     @State private var prefersSpread = false
+    @State private var textSize = MarkdownReaderTextSize.standard
     @State private var showsSearch = false
     @State private var searchQuery = ""
     @State private var searchRequest: MarkdownReaderSearch.Request?
@@ -284,6 +285,7 @@ private struct BookReadingPane: View {
         let sectionIndex = cursor.sectionIndex
         let viewportID = cursor.viewportID
         let displayedMode = modeID
+        let displayedSize = textSize
         let section = sections[sectionIndex]
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -308,6 +310,7 @@ private struct BookReadingPane: View {
                 Button(showsPages ? "全文を表示" : "ページで読む", action: togglePages)
                     .help("表示中の原稿を全文またはページで表示します。")
             }
+            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: changeTextSize))
             if showsSearch { searchControls }
             Text(verbatim: section.title)
                 .font(.headline)
@@ -316,15 +319,16 @@ private struct BookReadingPane: View {
                 MarkdownReaderPagePane(
                     blocks: section.blocks, readingBlock: cursor.blockIndex ?? 0,
                     jumpID: cursor.jumpID, activeSearchBlock: highlightedBlock(in: section),
-                    isCurrent: { isDisplayed(viewportID, mode: displayedMode) },
+                    isCurrent: { isDisplayed(viewportID, mode: displayedMode) && textSize == displayedSize },
                     jump: { block in
                         guard isDisplayed(viewportID, mode: displayedMode) else { return }
                         cursor.setBlock(block, in: sections, viewportID: viewportID)
-                    }, reveal: nil, prefersSpread: $prefersSpread
+                    }, reveal: nil, textSize: displayedSize, prefersSpread: $prefersSpread
                 )
                 .id(viewportID)
             } else {
                 sectionBody(section, viewportID: viewportID, mode: displayedMode)
+                    .id(displayedMode)
                     .id(viewportID)
             }
         }
@@ -396,7 +400,8 @@ private struct BookReadingPane: View {
                     Text("表示する本文がありません。")
                 } else {
                     ForEach(section.blocks.indices, id: \.self) { index in
-                        MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted, reveal: nil)
+                        MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted,
+                                               reveal: nil, textSize: textSize)
                     }
                 }
             }
@@ -449,6 +454,18 @@ private struct BookReadingPane: View {
     private func move(by delta: Int) {
         guard readerIsCurrent(), cursor.move(by: delta, in: sections) else { return }
         position = ScrollPosition(idType: Int.self)
+    }
+
+    private func changeTextSize(_ size: MarkdownReaderTextSize) {
+        guard readerIsCurrent(), size != textSize else { return }
+        if !showsPages {
+            if position.isPositionedByUser, let block = position.viewID(type: Int.self) {
+                cursor.setBlock(block, in: sections, viewportID: cursor.viewportID)
+            }
+            modeID = UUID()
+            position = cursor.blockIndex.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Int.self)
+        }
+        textSize = size
     }
 
     private func togglePages() {

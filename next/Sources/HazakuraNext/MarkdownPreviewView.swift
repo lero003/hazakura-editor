@@ -163,6 +163,7 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var readingBlock: Int
     @State private var pageJumpID = UUID()
     @State private var prefersSpread = false
+    @State private var textSize = MarkdownReaderTextSize.standard
     @State private var position: ScrollPosition
     @State private var showsSearch = false
     @State private var searchQuery = ""
@@ -236,6 +237,17 @@ private struct MarkdownPreviewReadingPane: View {
         changeViewport(to: viewport.mode == .pages ? .full : .pages, startingAt: readingBlock)
     }
 
+    private func changeTextSize(_ size: MarkdownReaderTextSize) {
+        guard readerIsCurrent(), size != textSize else { return }
+        captureScrollReadingBlock()
+        textSize = size
+        if viewport.mode != .pages {
+            // Reopen the scroll viewport at its current block, not its old pixel offset.
+            viewport = Viewport(mode: viewport.mode)
+            position = ScrollPosition(id: readingBlock, anchor: .top)
+        }
+    }
+
     private func jump(to blockIndex: Int) {
         guard readerIsCurrent(), blocks.indices.contains(blockIndex) else { return }
         let target: ReadingMode
@@ -294,6 +306,7 @@ private struct MarkdownPreviewReadingPane: View {
     var body: some View {
         let submitted = searchRequest
         let displayedViewport = viewport
+        let displayedSize = textSize
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 if !outline.entries.isEmpty {
@@ -321,6 +334,7 @@ private struct MarkdownPreviewReadingPane: View {
                 Button(viewport.mode == .pages ? "全文を表示" : "ページで読む", action: togglePageReading)
                     .help("本文を1ページずつ読みます。ページ表示中は全文に戻ります。")
             }
+            MarkdownReaderTextSizePicker(selection: Binding(get: { textSize }, set: changeTextSize))
             if showsSearch {
                 searchControls
             }
@@ -336,8 +350,8 @@ private struct MarkdownPreviewReadingPane: View {
                 if displayedViewport.mode == .pages {
                     MarkdownReaderPagePane(
                         blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
-                        isCurrent: { viewport.id == displayedViewport.id && readerIsCurrent() },
-                        jump: jump(to:), reveal: reveal, prefersSpread: $prefersSpread
+                        isCurrent: { viewport.id == displayedViewport.id && textSize == displayedSize && readerIsCurrent() },
+                        jump: jump(to:), reveal: reveal, textSize: displayedSize, prefersSpread: $prefersSpread
                     )
                     .id(displayedViewport.id)
                 } else {
@@ -479,7 +493,8 @@ private struct MarkdownPreviewReadingPane: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 // Keep global block IDs even when only one chapter is visible.
                 ForEach(range, id: \.self) { index in
-                    MarkdownReaderBlockRow(block: blocks[index], isSearchResult: index == activeSearchBlock, reveal: reveal)
+                    MarkdownReaderBlockRow(block: blocks[index], isSearchResult: index == activeSearchBlock,
+                                           reveal: reveal, textSize: textSize)
                 }
             }
             .scrollTargetLayout()
@@ -510,10 +525,11 @@ struct MarkdownReaderBlockRow: View {
     let block: MarkdownPreview.Block
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
+    var textSize: MarkdownReaderTextSize = .standard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MarkdownPreviewBlockView(block: block)
+            MarkdownPreviewBlockView(block: block, textSize: textSize)
                 .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
             if let reveal, let location = block.headingLocation {
                 Button("原文の\(location.line)行目へ") { reveal(location) }
@@ -535,6 +551,7 @@ struct MarkdownReaderBlockRow: View {
 
 struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
+    var textSize: MarkdownReaderTextSize = .standard
 
     var body: some View {
         if case .heading(let level) = block.kind {
@@ -578,10 +595,13 @@ struct MarkdownPreviewBlockView: View {
     }
 
     private func markerText(_ markers: [ContainerMarker]) -> some View {
-        Text(verbatim: markers.map(\.symbol).joined(separator: " "))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .accessibilityLabel(Text(verbatim: markers.map(\.label).joined(separator: "、")))
+        let symbols = Text(verbatim: markers.map(\.symbol).joined(separator: " "))
+        return Group {
+            if textSize == .large { symbols.font(textSize.bodyFont) } else { symbols }
+        }
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(Text(verbatim: markers.map(\.label).joined(separator: "、")))
     }
 
     @ViewBuilder
@@ -593,7 +613,7 @@ struct MarkdownPreviewBlockView: View {
         case .codeBlock:
             let text = plainText
             Text(verbatim: text)
-                .font(.body.monospaced())
+                .font(textSize.bodyFont.monospaced())
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -621,7 +641,7 @@ struct MarkdownPreviewBlockView: View {
                     ForEach(table.rows[row].indices, id: \.self) { column in
                         let runs = table.rows[row][column]
                         let isHeader = row == 0
-                        Text(styledText(runs, baseFont: isHeader ? .callout.weight(.semibold) : .callout))
+                        Text(styledText(runs, baseFont: isHeader ? textSize.calloutFont.weight(.semibold) : textSize.calloutFont))
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 3)
@@ -645,10 +665,10 @@ struct MarkdownPreviewBlockView: View {
     private func unsupportedContent(_ kind: MarkdownPreview.Unsupported) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(unsupportedLabel(kind))
-                .font(.callout.weight(.medium))
+                .font(textSize.calloutFont.weight(.medium))
             if !block.runs.isEmpty {
                 Text(verbatim: plainText)
-                    .font(.callout.monospaced())
+                    .font(textSize.calloutFont.monospaced())
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -671,14 +691,8 @@ struct MarkdownPreviewBlockView: View {
     }
 
     private var baseFont: Font {
-        switch block.kind {
-        case .heading(1): .largeTitle.weight(.semibold)
-        case .heading(2): .title.weight(.semibold)
-        case .heading(3): .title2.weight(.semibold)
-        case .heading(4): .title3.weight(.semibold)
-        case .heading: .headline
-        default: .body
-        }
+        if case .heading(let level) = block.kind { return textSize.headingFont(level: level) }
+        return textSize.bodyFont
     }
 
     private func styledText(_ runs: [MarkdownPreview.Run], baseFont: Font) -> AttributedString {
