@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 import System
 
-/// Checks only the listed bytes of the fixed E4B v2 candidate. No path, handle,
-/// or permission to load escapes. The caller establishes asset provenance.
+/// Checks the listed bytes of the fixed E4B v2 candidate. Verification does not
+/// authorize loading. Staging lends a private URL to a cooperating consumer for
+/// one call; the caller establishes asset provenance.
 package enum AssistCoreAIManagedPayload {
     struct FilePin: Sendable {
         let path: String
@@ -66,10 +67,22 @@ package enum AssistCoreAIManagedPayload {
 
     /// Verifies the listed payload through independently opened pack-scoped
     /// descriptors. This cannot enumerate the pack or bind the files to a snapshot.
+    // Match the archive's directoryDestination, not the SDK's merged URL namespace.
+    private static let managedDirectory = "CoreAIModels/gemma-4-e4b-it-int4-provider-v2/"
+
     static func verifyManagedFiles(_ openFile: (String) throws -> FileDescriptor) throws -> Bool {
-        // Match the archive's directoryDestination, not the SDK's merged URL namespace.
-        let directory = "CoreAIModels/gemma-4-e4b-it-int4-provider-v2/"
-        return try verifyManagedFiles(pinnedFiles) { try openFile(directory + $0) }
+        try verifyManagedFiles(pinnedFiles) { try openFile(managedDirectory + $0) }
+    }
+
+    /// The caller supplies a trusted private directory and opens only the
+    /// authorized managed pack. The staged URL is borrowed through `use` only.
+    @concurrent
+    static func withStagedManagedFiles<Result: Sendable>(
+        in parent: URL,
+        openFile: @Sendable (String) throws -> FileDescriptor,
+        use: @Sendable (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withStagedTree(pinnedFiles, in: parent, openFile: { try openFile(managedDirectory + $0) }, use: use)
     }
 
     static func verifyManagedFiles(
@@ -110,7 +123,7 @@ package enum AssistCoreAIManagedPayload {
         return try verifyFiles(files, in: root)
     }
 
-    private static func validateRoot(_ root: URL) throws {
+    static func validateRoot(_ root: URL) throws {
         try Task.checkCancellation()
         // A failed decode is not the same as an absent authority.
         let host = root.host(percentEncoded: false) ?? root.host(percentEncoded: true) ?? ""

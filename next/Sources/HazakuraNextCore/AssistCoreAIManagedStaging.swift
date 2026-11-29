@@ -1,9 +1,175 @@
 import Darwin
+import Foundation
 import System
 
 extension AssistCoreAIManagedPayload {
     enum StagingError: Error, Equatable {
-        case invalidDirectory, alreadyExists, outputUnavailable
+        case invalidDirectory, alreadyExists, outputUnavailable, invalidPayload, cleanupFailed
+    }
+
+    private static let stageDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
+
+    /// `parent` must be a stable, private directory under the caller's control.
+    /// `openFile` transfers an independently opened descriptor for each pin.
+    /// `use` must read only, await all consumers (including loader teardown), and
+    /// not retain the URL or start work that outlives this scope. Cancellation
+    /// does not remove the tree until `use` returns or throws.
+    static func withStagedTree<Result>(
+        _ files: [FilePin], in parent: URL,
+        openFile: (String) throws -> FileDescriptor,
+        use: (URL) async throws -> Result
+    ) async throws -> Result {
+        try validateRoot(parent)
+        guard !files.isEmpty else { throw StagingError.invalidPayload }
+        let paths = try files.map { try $0.pathComponents() }
+        _ = try AssistCoreAIAssetInventory(paths: paths)
+
+        let parentFD = try AssistCoreAIAssetInventory.withoutMaterialization {
+            try openStageDirectory(at: parent)
+        }
+        defer { _ = Darwin.close(parentFD) }
+        try Task.checkCancellation()
+        let leaf = "hazakura-model-stage-" + UUID().uuidString
+        let rootFD = try AssistCoreAIAssetInventory.withoutMaterialization {
+            try createStageDirectory(leaf, in: parentFD)
+        }
+        defer { _ = Darwin.close(rootFD) }
+        let root = parent.appending(component: leaf, directoryHint: .isDirectory)
+
+        var contents = StageContents()
+        defer { contents.closeDirectories() }
+        let result: Result
+        do {
+            try AssistCoreAIAssetInventory.withoutMaterialization {
+                try contents.stage(files, paths: paths, in: rootFD, openFile: openFile)
+                // The loader uses a URL, not the working descriptors. Reopen it
+                // without following aliases and check it names our new directory.
+                let namedFD = try openStageDirectory(at: root)
+                defer { _ = Darwin.close(namedFD) }
+                var opened = stat()
+                var named = stat()
+                guard fstat(rootFD, &opened) == 0, fstat(namedFD, &named) == 0,
+                      opened.st_dev == named.st_dev, opened.st_ino == named.st_ino else {
+                    throw StagingError.invalidDirectory
+                }
+            }
+            try Task.checkCancellation()
+            result = try await use(root)
+            try Task.checkCancellation()
+        } catch {
+            // Preserve the original failure, but do not reuse this tree if the
+            // filesystem refuses removal (or if this process terminates first).
+            _ = contents.discard(rootName: leaf, root: rootFD, in: parentFD)
+            throw error
+        }
+        guard contents.discard(rootName: leaf, root: rootFD, in: parentFD) else { throw StagingError.cleanupFailed }
+        try Task.checkCancellation()
+        return result
+    }
+
+    private struct StageContents {
+        private struct Directory {
+            let name: String
+            let parent: Int32
+            let fd: Int32
+        }
+
+        private var directories: [Directory] = []
+        private var files: [(name: String, parent: Int32, created: stat)] = []
+
+        mutating func stage(
+            _ pins: [FilePin], paths: [[Substring]], in root: Int32,
+            openFile: (String) throws -> FileDescriptor
+        ) throws {
+            var byPath: [String: Int32] = [:]
+            for (pin, path) in zip(pins, paths) {
+                try Task.checkCancellation()
+                var parent = root
+                var key = ""
+                for component in path.dropLast() {
+                    let name = String(component)
+                    key += "/" + name
+                    if let existing = byPath[key] {
+                        parent = existing
+                    } else {
+                        let fd = try createStageDirectory(name, in: parent)
+                        directories.append(Directory(name: name, parent: parent, fd: fd))
+                        byPath[key] = fd
+                        parent = fd
+                    }
+                }
+                let source = try openFile(pin.path)
+                defer { try? source.close() }
+                guard try stageFile(pin, from: source, in: FileDescriptor(rawValue: parent), onCreate: { name, info in
+                    files.append((name, parent, info))
+                }) else { throw StagingError.invalidPayload }
+            }
+        }
+
+        func discard(rootName: String, root: Int32, in parent: Int32) -> Bool {
+            // Unlink only recorded creations that still match, using the
+            // open parents. Do not follow the returned URL or traverse new names.
+            (try? AssistCoreAIAssetInventory.withoutMaterialization {
+                guard matchesDirectory(root, at: rootName, in: parent), directories.allSatisfy({
+                    matchesDirectory($0.fd, at: $0.name, in: $0.parent)
+                }) else { return false }
+                var success = true
+                for file in files {
+                    var named = stat()
+                    if fstatat(file.parent, file.name, &named, AT_SYMLINK_NOFOLLOW) != 0 {
+                        if errno != ENOENT { success = false }
+                    } else if named.st_dev != file.created.st_dev || named.st_ino != file.created.st_ino
+                                || unlinkat(file.parent, file.name, 0) != 0 {
+                        success = false
+                    }
+                }
+                for directory in directories.reversed() {
+                    if unlinkat(directory.parent, directory.name, AT_REMOVEDIR) != 0 { success = false }
+                }
+                if unlinkat(parent, rootName, AT_REMOVEDIR) != 0 { success = false }
+                return success
+            }) ?? false
+        }
+
+        func closeDirectories() {
+            for directory in directories.reversed() { _ = Darwin.close(directory.fd) }
+        }
+
+        private func matchesDirectory(_ fd: Int32, at name: String, in parent: Int32) -> Bool {
+            var info = stat()
+            return fstat(fd, &info) == 0 && matchesLeaf(info, at: name, in: parent)
+        }
+    }
+
+    private static func openStageDirectory(at url: URL) throws -> Int32 {
+        let fd = url.withUnsafeFileSystemRepresentation {
+            $0.map { Darwin.open($0, stageDirectoryFlags) } ?? -1
+        }
+        guard fd >= 0 else { throw StagingError.invalidDirectory }
+        do {
+            try validatePrivateDirectory(fd)
+            return fd
+        } catch {
+            _ = Darwin.close(fd)
+            throw error
+        }
+    }
+
+    private static func createStageDirectory(_ name: String, in parent: Int32) throws -> Int32 {
+        guard mkdirat(parent, name, 0o700) == 0 else {
+            throw errno == EEXIST ? StagingError.alreadyExists : StagingError.outputUnavailable
+        }
+        let fd = openat(parent, name, stageDirectoryFlags)
+        do {
+            guard fd >= 0 else { throw StagingError.invalidDirectory }
+            try validatePrivateDirectory(fd)
+            return fd
+        } catch {
+            // Only remove an empty directory here; no staged contents exist yet.
+            _ = unlinkat(parent, name, AT_REMOVEDIR)
+            if fd >= 0 { _ = Darwin.close(fd) }
+            throw error
+        }
     }
 
     /// Stages one pin into its already-open, private parent directory. The caller
@@ -14,6 +180,13 @@ extension AssistCoreAIManagedPayload {
     /// the caller must own the source offset exclusively while we seek to zero
     /// and read. Call off the main actor for real assets.
     static func stageFile(_ pin: FilePin, from source: FileDescriptor, in directory: FileDescriptor) throws -> Bool {
+        try stageFile(pin, from: source, in: directory, onCreate: { _, _ in })
+    }
+
+    private static func stageFile(
+        _ pin: FilePin, from source: FileDescriptor, in directory: FileDescriptor,
+        onCreate: (String, stat) -> Void
+    ) throws -> Bool {
         try Task.checkCancellation()
         guard let leaf = try pin.pathComponents().last.map(String.init) else {
             throw StagingError.outputUnavailable
@@ -37,6 +210,9 @@ extension AssistCoreAIManagedPayload {
                 _ = Darwin.close(output)
             }
 
+            var created = stat()
+            guard fstat(output, &created) == 0 else { throw StagingError.outputUnavailable }
+            onCreate(leaf, created)
             try validateOutput(output, mode: 0o600, bytes: 0)
             guard let digest = try SelectedFileBytes.hashManagedFile(source.rawValue, exactSize: pin.byteCount, consuming: {
                 try writeAll($0, to: output)
