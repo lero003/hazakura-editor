@@ -28,6 +28,7 @@ struct HazakuraNextLaunchTests {
         #expect(window.isVisible == false)
         #expect(session.recovery == nil)
         #expect(session.recoveryUnavailable)
+        #expect(!session.supportsBookComposition)
         session.requestRecovery()
         #expect(!session.showsRecovery)
         #expect(session.canAddTab)

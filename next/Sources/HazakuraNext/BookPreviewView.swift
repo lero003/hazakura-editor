@@ -8,6 +8,13 @@ struct BookPreviewView: View {
     @State private var orderedTabIDs: [UUID] = []
     @State private var phase = Phase.choosing
     @State private var exportRejected = false
+    @State private var compositionNotice: String?
+    @State private var pendingReplacement: CompositionReplacement?
+
+    private struct CompositionReplacement {
+        let proposedOrder: [UUID]
+        let expected: BookComposition
+    }
 
     private enum Phase {
         case choosing, selectionChanged
@@ -57,11 +64,9 @@ struct BookPreviewView: View {
                     Label("選んだ原稿を確認できませんでした。開いているタブと変換状態を確認してください。", systemImage: "info.circle")
                         .font(.callout)
                 }
+                if session.supportsBookComposition { compositionControls }
                 Button("選んだ原稿を読む") {
-                    switch phase {
-                    case .choosing, .selectionChanged: break
-                    default: return
-                    }
+                    guard canChangeChapterSelection else { return }
                     guard let sources = session.confirmBookPreview(request.id, orderedTabIDs: orderedTabIDs) else {
                         phase = .selectionChanged
                         return
@@ -89,8 +94,89 @@ struct BookPreviewView: View {
         }
     }
 
+    @ViewBuilder
+    private var compositionControls: some View {
+        if let pendingReplacement {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("保存済みの章順を、今の選択で置き換えますか？")
+                HStack {
+                    Button("置き換える") {
+                        self.pendingReplacement = nil
+                        saveComposition(pendingReplacement.proposedOrder, replacing: pendingReplacement.expected)
+                    }
+                    .disabled(session.tabs.isComposing)
+                    Button("置き換えない") { self.pendingReplacement = nil }
+                }
+            }
+            .font(.callout)
+        } else {
+            HStack {
+                Button("保存した章順を読み込む", action: loadComposition)
+                    .disabled(!canChangeChapterSelection)
+                Button("章順を保存", action: requestCompositionSave)
+                    .disabled(!canChangeChapterSelection || !MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count))
+            }
+        }
+        if let compositionNotice {
+            Label { Text(verbatim: compositionNotice) } icon: { Image(systemName: "info.circle") }
+                .font(.callout)
+        }
+    }
+
+    private func loadComposition() {
+        guard canChangeChapterSelection else { return }
+        do {
+            switch try session.loadBookCompositionOrder(request.id) {
+            case .none:
+                compositionNotice = "保存した章順はありません。"
+            case .ready(let order):
+                orderedTabIDs = order
+                phase = .choosing
+                compositionNotice = "章順を読み込みました。原稿と順番を確認してから「選んだ原稿を読む」を押してください。"
+            case .unavailable(let missing, let ambiguous):
+                let chapterList: ([Int]) -> String = { $0.map { String($0 + 1) }.joined(separator: "、") }
+                var details: [String] = []
+                if !missing.isEmpty { details.append("未照合：\(chapterList(missing))章目") }
+                if !ambiguous.isEmpty { details.append("重複：\(chapterList(ambiguous))章目") }
+                compositionNotice = "全章を確認できませんでした（\(details.joined(separator: "／"))）。元のファイルを開き、重複するタブを閉じてからやり直してください。"
+            }
+        } catch { compositionNotice = compositionFailure(error) }
+    }
+
+    private func requestCompositionSave() {
+        guard canChangeChapterSelection else { return }
+        do {
+            if let expected = try session.inspectBookComposition(request.id) {
+                compositionNotice = nil
+                pendingReplacement = CompositionReplacement(proposedOrder: orderedTabIDs, expected: expected)
+            } else {
+                saveComposition(orderedTabIDs, replacing: nil)
+            }
+        } catch { compositionNotice = compositionFailure(error) }
+    }
+
+    private func saveComposition(_ order: [UUID], replacing expected: BookComposition?) {
+        do {
+            try session.saveBookComposition(request.id, orderedTabIDs: order, replacing: expected)
+            compositionNotice = "章順を保存しました。原稿とファイルのアクセス権は保存していません。"
+        } catch { compositionNotice = compositionFailure(error) }
+    }
+
+    private func compositionFailure(_ error: Error) -> String {
+        switch error {
+        case WorkspaceSession.BookCompositionActionError.invalidChapters:
+            "章順を保存するには、別々のファイルを読み取り専用で開き、同じファイルを開いたタブは1つだけにしてください。"
+        case BookCompositionStore.Failure.changed:
+            "保存済みの章順が変わりました。操作をやり直してください。"
+        case BookCompositionStore.Failure.corruptRecord, BookCompositionStore.Failure.unsupportedVersion:
+            "保存済みの章順を読み取れません。記録は変更していません。"
+        default:
+            "章順を操作できませんでした。変換状態を確認し、読書画面を開き直してください。"
+        }
+    }
+
     private var canChangeChapterSelection: Bool {
-        guard session.bookPreviewRequest?.id == request.id, !session.tabs.isComposing else { return false }
+        guard pendingReplacement == nil, session.bookPreviewRequest?.id == request.id, !session.tabs.isComposing else { return false }
         switch phase {
         case .choosing, .selectionChanged: return true
         default: return false

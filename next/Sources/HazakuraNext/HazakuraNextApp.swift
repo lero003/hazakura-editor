@@ -55,7 +55,9 @@ struct HazakuraNextApp {
             let directory = try DraftRecoveryStore.defaultDirectory()
             let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)
             let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: directory))
-            withExtendedLifetime(lease) { run(source: source, recovery: recovery) }
+            let bookStore = Bundle.main.bundleIdentifier == "dev.hazakura.editor.next.dev"
+                ? BookCompositionStore.development() : nil
+            withExtendedLifetime(lease) { run(source: source, recovery: recovery, bookCompositionStore: bookStore) }
         } catch DraftRecoveryStore.StoreError.lockContended {
             // Launch Services brings the running app forward. If invoked directly, a second
             // process must not start editing or delete the running app's recovery records.
@@ -66,9 +68,11 @@ struct HazakuraNextApp {
     }
 
     @MainActor private static func run(
-        source: String, recovery: RecoveryCheckpointQueue?, recoveryUnavailable: Bool = false
+        source: String, recovery: RecoveryCheckpointQueue?, recoveryUnavailable: Bool = false,
+        bookCompositionStore: BookCompositionStore? = nil
     ) {
-        run(delegate: ScratchApplicationDelegate(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable))
+        run(delegate: ScratchApplicationDelegate(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
+                                                 bookCompositionStore: bookCompositionStore))
     }
 
     @MainActor private static func run(delegate: any NSApplicationDelegate) {

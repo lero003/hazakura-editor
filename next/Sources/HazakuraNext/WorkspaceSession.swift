@@ -243,11 +243,14 @@ final class WorkspaceSession {
     private(set) var isDiscarding = false
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
+    private let bookCompositionStore: BookCompositionStore?
 
-    init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false) {
+    init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
+         bookCompositionStore: BookCompositionStore? = nil) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
+        self.bookCompositionStore = bookCompositionStore
     }
 
     var comparisonRequestID: UUID? { comparisonRequest?.id }
@@ -453,9 +456,47 @@ final class WorkspaceSession {
         })
     }
 
-    func confirmBookPreview(_ id: UUID, orderedTabIDs: [UUID]) -> [MarkdownBookPreview.Source]? {
+    enum BookCompositionActionError: Error, Equatable {
+        case unavailable, expired, invalidChapters
+    }
+
+    var supportsBookComposition: Bool { bookCompositionStore != nil }
+
+    private func editableBookSelection(_ id: UUID) -> BookPreviewRequest? {
         guard let request = bookPreviewRequest, request.id == id, confirmedBookInput == nil,
-              !tabs.isComposing, !hasNativeMarkedText, MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count) else { return nil }
+              !tabs.isComposing, !hasNativeMarkedText else { return nil }
+        return request
+    }
+
+    func inspectBookComposition(_ id: UUID) throws -> BookComposition? {
+        guard let store = bookCompositionStore else { throw BookCompositionActionError.unavailable }
+        guard editableBookSelection(id) != nil else { throw BookCompositionActionError.expired }
+        return try store.load()
+    }
+
+    func loadBookCompositionOrder(_ id: UUID) throws -> BookComposition.Resolution? {
+        guard let composition = try inspectBookComposition(id) else { return nil }
+        let resolution = composition.resolve(in: tabs)
+        if case .ready(let ids) = resolution,
+           let request = bookPreviewRequest, !Set(ids).isSubset(of: Set(request.choices.map(\.id))) {
+            throw BookCompositionActionError.expired
+        }
+        return resolution
+    }
+
+    func saveBookComposition(_ id: UUID, orderedTabIDs: [UUID], replacing expected: BookComposition?) throws {
+        guard let store = bookCompositionStore else { throw BookCompositionActionError.unavailable }
+        guard let request = editableBookSelection(id) else { throw BookCompositionActionError.expired }
+        guard Set(orderedTabIDs).isSubset(of: Set(request.choices.map(\.id))),
+              let composition = BookComposition.capture(orderedTabIDs, in: tabs) else {
+            throw BookCompositionActionError.invalidChapters
+        }
+        try store.save(composition, replacing: expected)
+    }
+
+    func confirmBookPreview(_ id: UUID, orderedTabIDs: [UUID]) -> [MarkdownBookPreview.Source]? {
+        guard let request = editableBookSelection(id),
+              MarkdownBookPreview.chapterCount.contains(orderedTabIDs.count) else { return nil }
         let selected = Set(orderedTabIDs)
         guard selected.count == orderedTabIDs.count,
               selected.isSubset(of: Set(request.choices.map(\.id))) else { return nil }

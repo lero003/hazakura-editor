@@ -51,6 +51,7 @@
 | [R1（単一原稿の見開き）](next-native-acceptance.md#r1-reader-spread) | 未測定 | 読み順・端の操作・奇数末尾・狭幅での単ページ化と復帰・検索位置・VoiceOver。 |
 | [R1（複数原稿のページ表示）](next-native-acceptance.md#r1-book-pages) | 未測定 | 原稿境界・空原稿・見開き・横断検索・全文と編集への復帰。 |
 | [R1・R2（複数原稿の章順）](next-native-acceptance.md#r2-book-order) | 未測定 | キーボード・VoiceOverでの並べ替え、読書・検索・EPUBの順序の一致、元のタブ順と原稿の不変。 |
+| [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
 
 | ID・第二世代の別実行対象 | 結果 | 観測結果・再現手順 |

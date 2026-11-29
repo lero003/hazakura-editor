@@ -16,6 +16,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private(set) var exitCleanupTask: Task<Void, Never>?
     private let recovery: RecoveryCheckpointQueue?
     private let recoveryUnavailable: Bool
+    private let bookCompositionStore: BookCompositionStore?
     private let windowTitle: String
     private let presentExit: PresentExit
     private let replyToQuit: ReplyToQuit
@@ -24,6 +25,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         source: String,
         recovery: RecoveryCheckpointQueue? = nil,
         recoveryUnavailable: Bool = false,
+        bookCompositionStore: BookCompositionStore? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
@@ -31,6 +33,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.source = source
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
+        self.bookCompositionStore = bookCompositionStore
         self.windowTitle = windowTitle
         let includesRecovery = recovery != nil
         self.presentExit = presentExit ?? { window, ticket, completion in
@@ -56,7 +59,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     func prepareWindow() -> NSWindow {
         if let window { return window }
-        let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable)
+        let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
+                                       bookCompositionStore: bookCompositionStore)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
