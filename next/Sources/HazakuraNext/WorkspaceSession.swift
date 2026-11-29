@@ -1732,13 +1732,29 @@ final class WorkspaceSession {
                         fileNotice = language.title("保存後の状態を確認できません。原本の版を比較してください。",
                                                     "Could not confirm the state after saving. Compare the original versions.",
                                                     "ほぞんごのじょうたいをかくにんできません。もとのふぁいるとくらべてください。")
-                    } else if let tab = tabs.selectedTab, tab.id == id {
+                    } else {
+                        // The original is already verified. Recovery cleanup must not turn
+                        // that success into a save failure or affect any later edit.
+                        let cleanupFailed: Bool
+                        do {
+                            try await recovery.removeSavedCheckpoint(attempt.draft)
+                            cleanupFailed = false
+                        } catch {
+                            cleanupFailed = true
+                        }
+                        guard window === owner, selectedOriginalAccess[id] === access,
+                              let tab = tabs.selectedTab, tab.id == id else { return }
                         let laterInput = tabs.recoveryDraft(for: id) != nil || tabs.isComposing || hasNativeMarkedText
-                        let message = laterInput
+                        var message = laterInput
                             ? language.title("保存を始めた時点の版を原本に保存しました。その後の入力は未保存です。",
                                              "Saved the version from when the save began. Later input has not been saved.",
                                              "ほぞんをはじめたときのばんをほぞんしました。そのあとのにゅうりょくはまだほぞんしていません。")
                             : language.title("原本に保存しました。", "Saved to the original.", "もとのふぁいるにほぞんしました。")
+                        if cleanupFailed {
+                            message += language.title(" 保存した版の復旧記録が残っている場合があります。",
+                                                      " A recovery copy of the saved version may remain.",
+                                                      " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
+                        }
                         currentFileNotice = .originalSaved(documentID: id, revision: tab.document.revision, message: message)
                     }
                 case .conflict:

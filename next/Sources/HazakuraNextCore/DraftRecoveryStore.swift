@@ -100,7 +100,8 @@ public actor DraftRecoveryStore {
     }
 
     /// Removes only the exact stored ID, revision and UTF-8 bytes. There is no tombstone:
-    /// callers must drain pending checkpoints for this ID before discard and not reuse it.
+    /// the caller must serialize deletion with writes and prevent the retired revision from being
+    /// checkpointed again. A live ID may still checkpoint a strictly newer revision.
     @discardableResult
     public func discard(_ draft: RecoveryDraft) async throws -> Bool {
         try await withLockedDirectory { fd in

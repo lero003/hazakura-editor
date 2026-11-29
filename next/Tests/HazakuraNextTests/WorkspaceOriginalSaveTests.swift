@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import HazakuraNextCore
@@ -24,13 +25,18 @@ struct WorkspaceOriginalSaveTests {
         let committed = session.tabs.applyCommittedSource(edited, to: id)
         let draft = try #require(committed)
         #expect(try await store.drafts().isEmpty)
+        let otherDraft = RecoveryDraft(id: UUID(), revision: 1, source: "別の復旧記録\n")
+        try await store.checkpoint(otherDraft)
         #expect(session.canSaveOriginal)
         #expect(session.canSaveCopy && session.canExport)
         let started = session.requestOriginalSave(write: { attempt, url in
             try #require(attempt.documentID == id && attempt.draft == draft)
             try #require(url == fixture.file)
             let reopened = DraftRecoveryStore(directory: fixture.recoveryDirectory)
-            try #require(try await reopened.drafts() == [draft])
+            let persisted = try await reopened.drafts()
+            #expect(persisted.count == 2)
+            #expect(persisted.contains(draft))
+            #expect(persisted.contains(otherDraft))
             #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
             expectOtherOperationsBlocked(in: session)
             return try await OriginalFileWriter.save(attempt, at: url)
@@ -46,7 +52,8 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.tabs.selectedTab?.document.revision == draft.revision)
         #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
         #expect(session.tabs.recoveryDraft(for: id) == nil)
-        #expect(try await store.drafts() == [draft])
+        #expect(try await store.drafts() == [otherDraft])
+        #expect(!queue.hasCheckpointed(draft))
         #expect(session.canSaveOriginal == false)
         #expect(session.canSaveCopy && session.canExport)
         #expect(session.isSavingOriginal == false && session.isBusy == false)
@@ -67,6 +74,195 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(nextSource.utf8))
         #expect(session.tabs.recoveryDraft(for: id) == nil)
         #expect(session.canSaveOriginal == false)
+    }
+
+    @Test(arguments: [false, true])
+    func verifiedSaveRemainsSuccessfulWhenCleanupCannotRemoveTheCheckpoint(_ storeFailure: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(backend: .init(
+            checkpoint: { try await store.checkpoint($0) },
+            candidates: { try await store.drafts() },
+            discardConfirmed: { _ in Issue.record("Save cleanup must not use broad discard consent.") },
+            discardExact: {
+                if storeFailure { throw DraftRecoveryStore.StoreError.ioFailure }
+                return try await store.discard($0)
+            }
+        ))
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let edited = "か\u{3099}\r\n"
+        let committed = session.tabs.applyCommittedSource(edited, to: id)
+        let draft = try #require(committed)
+        let otherBytes = RecoveryDraft(id: draft.id, revision: draft.revision, source: "が\r\n")
+        try #require(otherBytes != draft)
+        let started = session.requestOriginalSave { attempt, url in
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            if !storeFailure {
+                try #require(try await store.discard(draft))
+                try await store.checkpoint(otherBytes)
+            }
+            return receipt
+        }
+        let save = try #require(started)
+        await save.value
+
+        #expect(try await store.drafts() == [storeFailure ? draft : otherBytes])
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(edited.utf8))
+        #expect(session.tabs.recoveryDraft(for: id) == nil)
+        let notice = try #require(session.fileNotice)
+        #expect(notice.contains("原本に保存しました。"))
+        #expect(notice.contains("復旧記録が残っている場合があります") == storeFailure)
+    }
+
+    @Test func savedCheckpointCleanupDoesNotRetryAFailedLaterEdit() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let savedSource = "原本に保存する本文\r\n"
+        let laterSource = "復旧用の再試行が必要な本文\n"
+        let laterWrites = LaterCheckpointAttempts()
+        let queue = RecoveryCheckpointQueue(backend: .init(
+            checkpoint: { draft in
+                if draft.source == laterSource, await laterWrites.isFirstAttempt() {
+                    throw DraftRecoveryStore.StoreError.ioFailure
+                }
+                try await store.checkpoint(draft)
+            },
+            candidates: { try await store.drafts() },
+            discardConfirmed: { try await store.discardConfirmed($0) },
+            discardExact: { try await store.discard($0) }
+        ))
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let committed = session.tabs.applyCommittedSource(savedSource, to: id)
+        let saved = try #require(committed)
+        let started = session.requestOriginalSave { attempt, url in
+            session.applyCommittedSource(laterSource, to: id)
+            await queue.waitForCurrentWorker()
+            #expect(queue.canRetryFailedCheckpoints)
+            return try await OriginalFileWriter.save(attempt, at: url)
+        }
+        let save = try #require(started)
+        await save.value
+        await queue.waitForCurrentWorker()
+
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(savedSource.utf8))
+        #expect(try await store.drafts() == [saved])
+        #expect(queue.canRetryFailedCheckpoints)
+        #expect(await laterWrites.count == 1)
+        let later = try #require(session.tabs.recoveryDraft(for: id))
+        #expect(later.source == laterSource)
+        queue.retryFailedCheckpoints()
+        await queue.waitForCurrentWorker()
+        #expect(await laterWrites.count == 2)
+        #expect(try await store.drafts() == [later])
+    }
+
+    private actor LaterCheckpointAttempts {
+        private(set) var count = 0
+
+        func isFirstAttempt() -> Bool {
+            count += 1
+            return count == 1
+        }
+    }
+
+    @Test func savingTheOriginalBytesAgainRetiresOnlyThatRecoveryRevision() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let opened = try #require(session.tabs.selectedTab?.document.source)
+        session.applyCommittedSource(opened + "追記", to: id)
+        session.applyCommittedSource(opened, to: id)
+        let saved = try #require(session.tabs.recoveryDraft(for: id))
+        let started = session.requestOriginalSave { attempt, url in
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            guard case .unchanged = receipt.outcome else {
+                Issue.record("Expected byte-identical original, not a replacement.")
+                return receipt
+            }
+            return receipt
+        }
+        let save = try #require(started)
+        await save.value
+
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(try await store.drafts().isEmpty)
+        #expect(!queue.hasCheckpointed(saved))
+        #expect(session.tabs.recoveryDraft(for: id) == nil)
+    }
+
+    enum UnacceptedSave: CaseIterable, Sendable {
+        case conflict, writeFailure, unrelatedReceipt, modelRejected, detached
+    }
+
+    @Test(arguments: UnacceptedSave.allCases)
+    func anUnacceptedSaveLeavesItsExactCheckpoint(_ scenario: UnacceptedSave) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let window = scenario == .detached
+            ? NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true) : nil
+        session.window = window
+        let id = try await openForEditing(fixture.file, in: session)
+        let beforeEdit = session.tabs
+        let differentSource = "同じ版番号の異なる本文\n"
+        let committed = session.tabs.applyCommittedSource("確定した試験用原稿\n", to: id)
+        let saved = try #require(committed)
+        let outside = Data("別プロセスの更新\n".utf8)
+        let started = session.requestOriginalSave { attempt, url in
+            switch scenario {
+            case .conflict:
+                try outside.write(to: url)
+                return try await OriginalFileWriter.save(attempt, at: url)
+            case .writeFailure:
+                throw OriginalFileWriter.SaveError.accessDenied
+            case .unrelatedReceipt:
+                let other = try #require(session.tabs.prepareOriginalSave(for: id))
+                return try await OriginalFileWriter.save(other, at: url)
+            case .modelRejected:
+                let receipt = try await OriginalFileWriter.save(attempt, at: url)
+                var changed = beforeEdit
+                let revision = changed.applyCommittedSource(differentSource, to: id)
+                #expect(revision?.revision == saved.revision)
+                session.tabs = changed
+                return receipt
+            case .detached:
+                let receipt = try await OriginalFileWriter.save(attempt, at: url)
+                try #require(session.window === window && window != nil)
+                session.window = nil
+                return receipt
+            }
+        }
+        let save = try #require(started)
+        await save.value
+
+        #expect(try await store.drafts() == [saved])
+        #expect(queue.hasCheckpointed(saved))
+        let live = try #require(session.tabs.recoveryDraft(for: id))
+        let expectedLive = scenario == .modelRejected
+            ? RecoveryDraft(id: saved.id, revision: saved.revision, source: differentSource) : saved
+        #expect(live == expectedLive)
+        if scenario == .modelRejected {
+            #expect(session.fileNotice?.contains("保存後の状態を確認できません") == true)
+        }
+        switch scenario {
+        case .conflict: #expect(try Data(contentsOf: fixture.file) == outside)
+        case .writeFailure: #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        case .unrelatedReceipt, .modelRejected, .detached:
+            #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(saved.source.utf8))
+        }
     }
 
     @Test func anAcknowledgedRevisionStillRequiresExactStoredBytes() async throws {

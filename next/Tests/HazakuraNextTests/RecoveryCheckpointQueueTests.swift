@@ -450,6 +450,40 @@ struct RecoveryCheckpointQueueTests {
         #expect(await store.candidates() == [target])
     }
 
+    @Test(arguments: [false, true])
+    func savedCheckpointCleanupDoesNotLoseEditsQueuedDuringDeletion(enqueueNewer: Bool) async throws {
+        let deleteGate = Gate()
+        defer { deleteGate.release() }
+        let store = ControlledStore(cleanupGate: deleteGate)
+        let queue = RecoveryCheckpointQueue(backend: .init(
+            checkpoint: store.checkpoint, candidates: { await store.candidates() },
+            discardConfirmed: { _ in Issue.record("Save cleanup must use exact deletion.") },
+            discardExact: store.discardExact
+        ))
+        let saved = draft(1)
+        let newer = draft(2, id: saved.id)
+        var calls = store.calls.makeAsyncIterator()
+        try await queue.checkpointBeforeOriginalSave(saved) {}
+        try #require(await calls.next() == .checkpoint(saved))
+        let cleanup = Task.immediate { @MainActor in try await queue.removeSavedCheckpoint(saved) }
+        try #require(await calls.next() == .discard([saved]))
+        queue.enqueue(saved)
+        if enqueueNewer { queue.enqueue(newer) }
+        // No worker may start until the exact deletion returns.
+        await queue.waitForCurrentWorker()
+        let expectedHistory: [Call] = [.checkpoint(saved), .discard([saved])]
+        #expect(await store.history == expectedHistory)
+        deleteGate.release()
+        try await cleanup.value
+        await queue.waitForCurrentWorker()
+
+        #expect(await store.history == expectedHistory + (enqueueNewer ? [.checkpoint(newer)] : []))
+        #expect(await store.candidates() == (enqueueNewer ? [newer] : []))
+        #expect(!queue.hasCheckpointed(saved))
+        #expect(queue.hasCheckpointed(newer) == enqueueNewer)
+        #expect(await store.overlappingMutations == false)
+    }
+
     @Test func unavailableStoreWarnsOnEnqueueAndDoesNotSilentlyConfirmCleanup() async {
         let queue = RecoveryCheckpointQueue(store: nil)
         let confirmed = draft(1)
@@ -547,6 +581,15 @@ private actor ControlledStore {
                 stored[draft.id] = nil
             }
         }
+    }
+
+    func discardExact(_ draft: RecoveryDraft) async throws -> Bool {
+        begin(.discard([draft]))
+        defer { activeMutations -= 1 }
+        await cleanupGate?.wait()
+        guard stored[draft.id] == draft else { return false }
+        stored[draft.id] = nil
+        return true
     }
 
     private func begin(_ call: Call) {

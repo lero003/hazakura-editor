@@ -43,6 +43,8 @@ final class RecoveryCheckpointQueue {
     // Keep only the latest snapshot per live ID, in first-pending order so edits cannot starve other IDs.
     @ObservationIgnored private var pending: [RecoveryDraft] = []
     @ObservationIgnored private var inFlight: RecoveryDraft?
+    // Also retained across a pause for saved-version cleanup, which is not a retry gesture.
+    @ObservationIgnored private var failedRevisions: [UUID: UInt64] = [:]
     private var worker: Task<Void, Never>?
     private var isCleaningUp = false
 
@@ -141,6 +143,24 @@ final class RecoveryCheckpointQueue {
         }
     }
 
+    /// After a verified original save, retire only the checkpoint for the written snapshot.
+    /// A different pending snapshot belongs to the ordinary worker, even if cleanup fails.
+    func removeSavedCheckpoint(_ draft: RecoveryDraft) async throws {
+        let backend = try requireBackend()
+        guard let discardExact = backend.discardExact else { throw QueueError.storeUnavailable }
+        try await withPausedCheckpoints(backend, retryFailuresOnResume: false) {
+            guard checkpointedRevisions[draft.id] == draft.revision,
+                  !pending.contains(where: { $0.id == draft.id && $0 != draft }) else { return }
+            // A store mismatch (including a newer on-disk version) is a safe no-op.
+            guard try await discardExact(draft) else { return }
+            // Newer edits can enqueue during the await. Drop only an exact repeat, and
+            // account for a committed deletion even if the caller was cancelled meanwhile.
+            pending.removeAll { $0 == draft }
+            checkpointedRevisions[draft.id] = nil
+            if pending.isEmpty { failure = nil }
+        }
+    }
+
     private func requireCurrentCheckpoint(_ draft: RecoveryDraft) throws {
         guard (checkpointedRevisions[draft.id] ?? 0) <= draft.revision,
               !pending.contains(where: { $0.id == draft.id && $0.revision >= draft.revision && $0 != draft }) else {
@@ -154,14 +174,16 @@ final class RecoveryCheckpointQueue {
         }
     }
 
-    private func withPausedCheckpoints(_ backend: Backend, perform operation: () async throws -> Void) async throws {
+    private func withPausedCheckpoints(
+        _ backend: Backend, retryFailuresOnResume: Bool = true, perform operation: () async throws -> Void
+    ) async throws {
         guard !isCleaningUp else { throw QueueError.cleanupInProgress }
         try Task.checkCancellation()
         // Reserve before suspension. Edits can still queue without starting another write.
         isCleaningUp = true
         defer {
             isCleaningUp = false
-            startWorkerIfNeeded(backend)
+            startWorkerIfNeeded(backend, retryFailures: retryFailuresOnResume)
         }
         await worker?.value
         try Task.checkCancellation()
@@ -195,8 +217,20 @@ final class RecoveryCheckpointQueue {
         return backend
     }
 
-    private func startWorkerIfNeeded(_ backend: Backend) {
-        guard worker == nil, !isCleaningUp, !pending.isEmpty else { return }
+    private func canCheckpoint(_ draft: RecoveryDraft) -> Bool {
+        failedRevisions[draft.id] != draft.revision
+    }
+
+    private func startWorkerIfNeeded(_ backend: Backend, retryFailures: Bool = true) {
+        guard worker == nil, !isCleaningUp else { return }
+        if retryFailures {
+            failedRevisions.removeAll()
+        } else {
+            // Keep only failures for versions still in the backlog after the pause.
+            let pendingIDs = Set(pending.map(\.id))
+            failedRevisions = failedRevisions.filter { pendingIDs.contains($0.key) }
+        }
+        guard pending.contains(where: canCheckpoint) else { return }
         // A synchronous editor callback hands off to this single app-owned asynchronous worker.
         worker = Task { await drain(backend) }
     }
@@ -205,14 +239,12 @@ final class RecoveryCheckpointQueue {
         defer { worker = nil }
         // Do not retry a failed version in the same worker. A newer revision or another
         // draft can still make progress without waiting for another keystroke.
-        var failedRevisions: [UUID: UInt64] = [:]
-        let eligible: (RecoveryDraft) -> Bool = { failedRevisions[$0.id] != $0.revision }
-        while !isCleaningUp, pending.contains(where: eligible) {
+        while !isCleaningUp, pending.contains(where: canCheckpoint) {
             // Coalesce before selecting a snapshot. Sustained typing still makes progress.
             if checkpointInterval > .zero {
                 do { try await Task.sleep(for: checkpointInterval) } catch { return }
             }
-            guard !isCleaningUp, let index = pending.firstIndex(where: eligible) else { break }
+            guard !isCleaningUp, let index = pending.firstIndex(where: canCheckpoint) else { break }
             let draft = pending.remove(at: index)
             inFlight = draft
             defer { inFlight = nil }
