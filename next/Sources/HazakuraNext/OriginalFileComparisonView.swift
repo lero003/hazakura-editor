@@ -65,7 +65,7 @@ struct OriginalComparisonSummary: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(diskStatusLabel).fontWeight(.medium)
             if before != selected {
-                Text("文字コードまたはBOMが異なります（開いた時点：\(encodingLabel(before))、今回選択：\(encodingLabel(selected))）。")
+                Text("文字コードまたはBOMが異なります（開いた時点：\(before.displayName)、今回選択：\(selected.displayName)）。")
             }
             switch comparison.draftByteStatus {
             case .compared(let matchesBaseline, let matchesDisk):
@@ -79,17 +79,6 @@ struct OriginalComparisonSummary: View {
             }
         }
         .font(.callout)
-    }
-
-    private func encodingLabel(_ encoding: SelectedTextFile.Encoding) -> String {
-        switch encoding {
-        case .utf8: "UTF-8（BOMなし）"
-        case .utf8BOM: "UTF-8（BOM付き）"
-        case .utf16LE: "UTF-16 LE（BOM付き）"
-        case .utf16BE: "UTF-16 BE（BOM付き）"
-        case .legacyJapanese(.shiftJIS): "Shift-JIS"
-        case .legacyJapanese(.eucJP): "EUC-JP"
-        }
     }
 
     private var diskStatusLabel: LocalizedStringKey {

@@ -33,6 +33,76 @@ struct WorkspaceCopySaveTests {
         #expect(session.tabs.recoveryDrafts.count == 1)
     }
 
+    @Test(arguments: [SelectedTextFile.Encoding.utf8, .utf8BOM, .utf16LE, .utf16BE, .legacyJapanese(.shiftJIS), .legacyJapanese(.eucJP)])
+    func explicitCopyEncodingWritesExactBytesWithoutChangingTheDefault(_ encoding: SelectedTextFile.Encoding) async throws {
+        let folder = try makeCopyFixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = folder.appending(path: "original.md")
+        let destination = folder.appending(path: "copy.md")
+        let initial = Data([0xEF, 0xBB, 0xBF]) + Data("開いた原文\n".utf8)
+        try initial.write(to: original)
+        let snapshot = try await SelectedTextFile.read(from: original)
+        let session = WorkspaceSession(source: "原稿")
+        session.tabs.openReadOnly(snapshot)
+        session.requestSaveCopy(encoding: encoding)
+        #expect(session.saveCopyRequest == nil)
+        session.makeEditableCopy()
+        let copy = try #require(session.tabs.selectedID)
+        let source = "日\r\n#\r"
+        session.applyCommittedSource(source, to: copy)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSaveCopy(encoding: encoding)
+        let request = try #require(session.saveCopyRequest)
+        #expect(request.encoding == encoding)
+        session.requestSaveCopy(encoding: .utf8BOM)
+        #expect(session.saveCopyRequest?.id == request.id)
+        await session.writeRequestedCopy(request.id, to: destination)
+        let expected: Data
+        switch encoding {
+        case .legacyJapanese(.shiftJIS): expected = Data([0x93, 0xFA, 0x0D, 0x0A, 0x23, 0x0D])
+        case .legacyJapanese(.eucJP): expected = Data([0xC6, 0xFC, 0x0D, 0x0A, 0x23, 0x0D])
+        default: expected = try markedBytes(source, encoding: encoding)
+        }
+        #expect(try Data(contentsOf: destination) == expected)
+        #expect(try Data(contentsOf: original) == initial)
+        #expect(session.tabs.selectedTab?.copyOrigin?.format.encoding == .utf8BOM)
+        #expect(session.tabs.selectedID == copy && session.tabs.recoveryDrafts == drafts)
+        #expect(session.selectedCopySaveStatus == .currentRevision)
+
+        session.requestSaveCopy(encoding: encoding)
+        let collision = try #require(session.saveCopyRequest?.id)
+        await session.writeRequestedCopy(collision, to: original)
+        #expect(session.fileNotice?.contains("既にあります") == true)
+        #expect(try Data(contentsOf: original) == initial)
+        #expect(session.tabs.recoveryDrafts == drafts && session.selectedCopySaveStatus == .currentRevision)
+        session.requestSaveCopy()
+        #expect(session.saveCopyRequest?.encoding == .utf8BOM)
+    }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP], ["日🌸\r\n", "日\u{7F}\r\n"])
+    func unrepresentableExplicitEncodingDoesNotCreateAFileOrLoseTheDraft(
+        _ encoding: SelectedTextFile.LegacyJapaneseEncoding, _ source: String
+    ) async throws {
+        let folder = try makeCopyFixtureFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let destination = folder.appending(path: "copy.md")
+        let session = WorkspaceSession(source: "原稿")
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: id)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSaveCopy(encoding: .legacyJapanese(encoding))
+        let request = try #require(session.saveCopyRequest)
+        await session.writeRequestedCopy(request.id, to: destination)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
+        #expect(session.fileNotice?.contains(name) == true)
+        #expect(session.fileNotice?.contains("テキストとして扱えない") == true)
+        #expect(session.tabs.selectedID == id && session.tabs.recoveryDrafts == drafts)
+        #expect(session.selectedCopySaveStatus == nil && !session.isBusy)
+        session.requestSaveCopy()
+        #expect(session.saveCopyRequest?.encoding == .utf8)
+    }
+
     @Test func savedCopyStatusFollowsTheExactRevisionInItsOwnTab() async throws {
         let session = WorkspaceSession(source: "下書き")
         let id = try #require(session.tabs.selectedID)
@@ -113,22 +183,28 @@ struct WorkspaceCopySaveTests {
         let destination = URL(fileURLWithPath: "/synthetic/never-written.md")
         let writer = CopyWriterProbe()
         session.tabs.setComposing(true, in: draftID)
-        session.requestSaveCopy()
+        session.requestSaveCopy(encoding: .utf16BE)
         #expect(session.saveCopyRequest == nil)
         session.tabs.setComposing(false, in: draftID)
-        session.requestSaveCopy()
+        session.requestSaveCopy(encoding: .utf16BE)
         let cancelled = try #require(session.saveCopyRequest?.id)
         session.cancelSaveCopy(cancelled)
         session.requestSaveCopy()
-        let active = try #require(session.saveCopyRequest?.id)
+        let active = try #require(session.saveCopyRequest)
+        #expect(active.encoding == .utf8)
         await session.writeRequestedCopy(cancelled, to: destination, using: { await writer.record($0, $1, $2) })
-        #expect(session.saveCopyRequest?.id == active)
+        #expect(session.saveCopyRequest?.id == active.id)
+        session.cancelSaveCopy(active.id)
+        session.requestSaveCopy(encoding: .utf8BOM)
+        let stale = try #require(session.saveCopyRequest?.id)
         // Even a late native callback must not save under an older confirmation.
         session.applyCommittedSource("新しい原文", to: draftID)
-        await session.writeRequestedCopy(active, to: destination, using: { await writer.record($0, $1, $2) })
+        let drafts = session.tabs.recoveryDrafts
+        await session.writeRequestedCopy(stale, to: destination, using: { await writer.record($0, $1, $2) })
         #expect(await writer.calls().isEmpty)
         #expect(session.saveCopyRequest == nil)
         #expect(session.fileNotice != nil)
+        #expect(session.tabs.selectedID == draftID && session.tabs.recoveryDrafts == drafts)
         #expect(session.tabs.selectedTab?.document.source == "新しい原文")
     }
 
@@ -174,7 +250,7 @@ struct WorkspaceCopySaveTests {
         let drafts = session.tabs.recoveryDrafts
         let destination = URL(fileURLWithPath: "/synthetic/copy.md")
         let writer = CopyWriterProbe()
-        session.requestSaveCopy()
+        session.requestSaveCopy(encoding: .utf16LE)
         let request = try #require(session.saveCopyRequest?.id)
         markText(in: view)
         try #require(view.hasMarkedText() && !session.tabs.isComposing)

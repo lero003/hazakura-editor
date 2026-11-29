@@ -1108,13 +1108,13 @@ final class WorkspaceSession {
         return tab.document.revision == written ? .currentRevision : .earlierRevision
     }
 
-    func requestSaveCopy() {
+    func requestSaveCopy(encoding: SelectedTextFile.Encoding? = nil) {
         guard canSaveCopy, let selected = tabs.selectedTab else { return }
         exitNotice = nil
         fileNotice = nil
         saveCopyRequest = SaveCopyRequest(documentID: selected.id, revision: selected.document.revision,
                                           source: selected.document.source,
-                                          encoding: selected.copyOrigin?.format.encoding ?? .utf8)
+                                          encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8)
     }
 
     func prepareSaveCopyDestination(_ requestID: UUID) -> Bool {
@@ -1145,7 +1145,11 @@ final class WorkspaceSession {
         } catch is CancellationError {
             // The writer only reports cancellation before publishing the new file.
         } catch {
-            fileNotice = "コピーを保存できませんでした。\(Self.copyWriteFailure(error))"
+            if case .legacyJapanese = request.encoding, error as? SelectedTextCopyWriter.WriteError == .invalidText {
+                fileNotice = "\(request.encoding.displayName)で表せない文字、またはテキストとして扱えない文字が含まれています。原稿は変更していません。"
+            } else {
+                fileNotice = "コピーを保存できませんでした。\(Self.copyWriteFailure(error))"
+            }
         }
     }
 

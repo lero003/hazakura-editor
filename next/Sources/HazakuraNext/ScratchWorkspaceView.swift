@@ -9,7 +9,7 @@ struct ScratchWorkspaceView: View {
     @State private var openPanel: NSOpenPanel?
     @State private var savePanel: NSSavePanel?
 
-    private enum SavePurpose { case copy, bookEPUB, export(WorkspaceSession.ExportFormat) }
+    private enum SavePurpose { case copy(SelectedTextFile.Encoding), bookEPUB, export(WorkspaceSession.ExportFormat) }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?)
         case reopen(SelectedTextFile.LegacyJapaneseEncoding?)
@@ -155,8 +155,8 @@ struct ScratchWorkspaceView: View {
         .task(id: saveID) {
             if let saveID {
                 defer { session.cancelSaveCopy(saveID) }
-                guard session.prepareSaveCopyDestination(saveID) else { return }
-                await withSelectedDestination(for: .copy) { destination in
+                guard session.prepareSaveCopyDestination(saveID), let request = session.saveCopyRequest else { return }
+                await withSelectedDestination(for: .copy(request.encoding)) { destination in
                     await session.writeRequestedCopy(saveID, to: destination)
                 }
             }
@@ -459,9 +459,9 @@ struct ScratchWorkspaceView: View {
               let window = session.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
         let panel = NSSavePanel()
         switch purpose {
-        case .copy:
+        case let .copy(encoding):
             panel.title = "原稿のコピーを保存"
-            panel.message = "既存のファイルは置き換えません。新しいファイル名を選んでください。"
+            panel.message = "\(encoding.displayName)で保存します。既存のファイルは置き換えません。新しいファイル名を選んでください。"
             panel.prompt = "コピーを保存"
             panel.nameFieldStringValue = "原稿-コピー.md"
             panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }

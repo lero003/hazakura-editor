@@ -210,6 +210,13 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand("編集用コピーを開く", #selector(makeEditableCopy(_:)), "", to: file)
         addCommand("原本の版を比較…", #selector(compareOriginal(_:)), "", to: file)
         addCommand("コピーを保存…", #selector(saveCopy(_:)), "S", to: file)
+        let copyEncodings = addMenu("文字コードを指定してコピーを保存", to: file)
+        for (index, encoding) in Self.copyEncodings.enumerated() {
+            let item = copyEncodings.addItem(withTitle: "\(encoding.displayName)で保存…",
+                                             action: #selector(saveEncodedCopy(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+        }
         addCommand("HTMLを書き出す…", #selector(exportHTML(_:)), "", to: file)
         addCommand("PDFを書き出す…", #selector(exportPDF(_:)), "", to: file)
         addCommand("EPUBを書き出す…", #selector(exportEPUB(_:)), "", to: file)
@@ -293,6 +300,15 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
+
+    private static let copyEncodings: [SelectedTextFile.Encoding] = [
+        .utf8, .utf8BOM, .utf16LE, .utf16BE, .legacyJapanese(.shiftJIS), .legacyJapanese(.eucJP),
+    ]
+
+    @objc private func saveEncodedCopy(_ sender: NSMenuItem) {
+        guard Self.copyEncodings.indices.contains(sender.tag) else { return }
+        menuSession?.requestSaveCopy(encoding: Self.copyEncodings[sender.tag])
+    }
     @objc private func exportHTML(_ sender: Any?) { menuSession?.requestExport(.html) }
     @objc private func exportPDF(_ sender: Any?) { menuSession?.requestExport(.pdf) }
     @objc private func exportEPUB(_ sender: Any?) { menuSession?.requestExport(.epub) }
@@ -353,6 +369,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
+        case #selector(saveEncodedCopy(_:)):
+            Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true
         case #selector(exportHTML(_:)), #selector(exportPDF(_:)), #selector(exportEPUB(_:)): menuSession?.canExport == true
         case #selector(searchSource(_:)): menuSession?.canRequestSourceSearch == true
         case #selector(jumpToSourceLine(_:)): menuSession?.canRequestLineJump == true
