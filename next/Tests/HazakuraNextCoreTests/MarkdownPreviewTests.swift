@@ -51,8 +51,12 @@ struct MarkdownPreviewTests {
                            [NSRange(location: offset(lineIndex: 13, prefix: "> - "), length: 3),
                             NSRange(location: offset(lineIndex: 13, prefix: "> - ### 引用\t"), length: 1)],
                            []])
-        #expect(ranges.flatMap { $0 }.compactMap { Range($0, in: source).map { String(source[$0]) } }
-                == ["##", "##", "----", "###", "#"])
+        let flatRanges = ranges.flatMap { $0 }
+        let markers: [String] = try flatRanges.map { range in
+            let sourceRange = try #require(Range(range, in: source))
+            return String(source[sourceRange])
+        }
+        #expect(markers == ["##", "##", "----", "###", "#"])
     }
 
     @Test(arguments: ["## a##", "## a \\##", "## a\u{00A0}##", "## a ##\u{00A0}", "## a ## b", "## `a ##`"])
