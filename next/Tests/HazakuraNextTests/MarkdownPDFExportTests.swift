@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
@@ -72,6 +73,54 @@ struct MarkdownPDFExportTests {
         #expect(text.contains("TableHeader") && text.contains("LinkLabel") && text.contains("ImageLabel"))
         #expect(compact.contains("7.ParentItem") && compact.contains("NestedItem") && compact.contains("8.NextItem"))
         #expect(!text.contains("never-load") && !text.contains("never-read"))
+    }
+
+    @Test func paperProbeLeavesInkClearOfCaptureEdgesOnEveryPage() async throws {
+        // Include an italic overhang, a combining mark, and repeated lines that
+        // reach the top and bottom of multiple columns.
+        let paragraphs = (0..<72).map { "_j_ _f_ か\u{3099} 境界 \($0)" }.joined(separator: "\n\n")
+        let source = paragraphs + "\n\n| Header | TableEdgeMarker |\n| --- | --- |\n| 左 | 右 |"
+        let data = try await MarkdownPDFExport.renderPaperProbe(source: source)
+        let document = try #require(PDFDocument(data: data))
+        try #require(document.pageCount > 1)
+        for index in 0..<document.pageCount {
+            let page = try #require(document.page(at: index))
+            let ink = try inkBounds(of: page)
+            // The paper margin is 48 pt. Check quiet space *inside* the capture
+            // on all four sides, not just the paper margin added by assembly.
+            #expect(ink.minX >= 52 && ink.maxX <= 543, "page \(index + 1): \(ink)")
+            #expect(ink.minY >= 52 && ink.maxY <= 790, "page \(index + 1): \(ink)")
+            #expect(ink.minX < 68, "the paragraph should render near the left edge")
+            if index == document.pageCount - 1 {
+                #expect(page.string?.contains("TableEdgeMarker") == true)
+                #expect(ink.maxX > 530, "the table should render near the right edge")
+            }
+        }
+    }
+
+    private func inkBounds(of page: PDFPage) throws -> CGRect {
+        let bounds = page.bounds(for: .mediaBox)
+        try #require(bounds == CGRect(x: 0, y: 0, width: 595, height: 842))
+        let width = Int(bounds.width), height = Int(bounds.height)
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                             bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(bounds)
+        context.drawPDFPage(try #require(page.pageRef))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for row in 0..<height {
+            for x in 0..<width where pixels[row * context.bytesPerRow + x] < 192 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                let y = height - 1 - row
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        try #require(minX <= maxX && minY <= maxY, "expected visible ink")
+        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
     @Test func paperProbeRejectsExcessPagesAndOverflowingElements() async {

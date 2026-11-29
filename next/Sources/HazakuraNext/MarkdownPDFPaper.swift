@@ -9,6 +9,9 @@ enum MarkdownPDFPaper {
     private static let margin: CGFloat = 48
     static let tile = CGRect(x: 0, y: 0, width: paper.width - margin * 2, height: paper.height - margin * 2)
     static let pageLimit = 16
+    // DOM geometry measures layout, not ink. Leave room for ordinary glyph overhang
+    // inside each capture, without narrowing or shifting the PDF capture itself.
+    private static let inkInset = 8
 
     static func captureRect(at index: Int) -> CGRect {
         tile.offsetBy(dx: CGFloat(index) * paper.width, dy: 0)
@@ -20,11 +23,12 @@ enum MarkdownPDFPaper {
         (() => {
             const width = \(Int(tile.width)), height = \(Int(tile.height));
             const stride = \(Int(paper.width)), pageLimit = \(pageLimit);
+            const inset = \(inkInset), flowWidth = width - 2 * inset, flowHeight = height - 2 * inset;
             const style = document.createElement('style');
             style.textContent = `
                 html,body { margin:0; padding:0 }
-                body { width:${width}px; height:${height}px; line-height:1.375;
-                       column-count:1; column-width:${width}px; column-gap:${stride-width}px; column-fill:auto }
+                body { margin:${inset}px 0 0 ${inset}px; width:${flowWidth}px; height:${flowHeight}px; line-height:1.375;
+                       column-count:1; column-width:${flowWidth}px; column-gap:${stride-flowWidth}px; column-fill:auto }
                 h1,h2,h3,h4,h5,h6 { break-after:avoid-column }
                 tr { break-inside:avoid-column }
             `;
@@ -40,8 +44,9 @@ enum MarkdownPDFPaper {
                     if (rect.width === 0 || rect.height === 0) continue;
                     const index = Math.floor(rect.left / stride);
                     if (![rect.left,rect.right,rect.top,rect.bottom].every(Number.isFinite) ||
-                        index < 0 || index >= pageLimit || rect.right > index * stride + width ||
-                        rect.top < 0 || rect.bottom > height) return false;
+                        index < 0 || index >= pageLimit || rect.left < index * stride + inset ||
+                        rect.right > index * stride + width - inset ||
+                        rect.top < inset || rect.bottom > height - inset) return false;
                     seen.add(index);
                 }
                 return true;
@@ -57,7 +62,7 @@ enum MarkdownPDFPaper {
                     const rects = node.getClientRects();
                     // A row too tall to fit its own page is unsupported. WebKit can
                     // report multiple fragments even when the whole row fits on paper.
-                    if (node.localName === 'tr' && Array.from(rects).reduce((sum, rect) => sum + rect.height, 0) > height)
+                    if (node.localName === 'tr' && Array.from(rects).reduce((sum, rect) => sum + rect.height, 0) > flowHeight)
                         return 0;
                     if (!fits(rects)) return 0;
                 }
