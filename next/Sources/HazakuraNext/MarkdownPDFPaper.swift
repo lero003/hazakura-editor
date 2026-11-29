@@ -38,6 +38,9 @@ enum MarkdownPDFPaper {
                        column-count:1; column-width:${flowWidth}px; column-gap:${stride-flowWidth}px; column-fill:auto }
                 h1,h2,h3,h4,h5,h6 { break-after:avoid-column }
                 tr { break-inside:avoid-column }
+                /* Trailing block spacing can create an empty overflow column. It
+                   separates no content, so leave the paper inset as the end margin. */
+                body > :last-child { margin-block-end:0 }
             `;
             document.head.append(style);
             // Outside list markers do not appear in text ranges or scrollWidth.

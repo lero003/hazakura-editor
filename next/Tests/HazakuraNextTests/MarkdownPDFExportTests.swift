@@ -13,14 +13,27 @@ struct MarkdownPDFExportTests {
     // No app window, file picker or external viewer. The end-to-end test writes
     // only to a fresh temporary directory, using the default renderer and writer.
     enum PaperFixture: CaseIterable {
-        case original, shorterCode, fewerParagraphs
+        case original, shorterCode, fewerParagraphs, trailingMarginAtColumnEnd
 
-        var paragraphCount: Int { self == .fewerParagraphs ? 75 : 275 }
-        var codeCharacterCount: Int { self == .shorterCode ? 12 : 150 }
+        var paragraphCount: Int {
+            switch self {
+            case .original, .shorterCode: 275
+            case .fewerParagraphs: 75
+            case .trailingMarginAtColumnEnd: 276
+            }
+        }
+
+        var codeCharacterCount: Int {
+            switch self {
+            case .original, .fewerParagraphs: 150
+            case .shorterCode: 12
+            case .trailingMarginAtColumnEnd: 72
+            }
+        }
     }
 
-    // Keep the CI regression fixture and vary one factor at a time. Each variant
-    // must still write multiple paper pages without losing the code text.
+    // Keep the CI regression and its controls, and cover the trailing-margin
+    // overflow reproduced locally. Every variant must preserve the full text.
     @Test(arguments: PaperFixture.allCases)
     func exportsPaginatedPaperWithoutPublishingActiveReferences(_ fixture: PaperFixture) async throws {
         let source = "# StartMarker\n\n"
@@ -69,7 +82,11 @@ struct MarkdownPDFExportTests {
             let page = try #require(document.page(at: index))
             #expect(page.bounds(for: .mediaBox) == CGRect(x: 0, y: 0, width: 595, height: 842))
             #expect(page.annotations.isEmpty)
-            return try #require(page.string)
+            let pageText = try #require(page.string)
+            if index == document.pageCount - 1 {
+                #expect(pageText.contains("EndMarker"), "The last page must contain the manuscript ending, not just trailing spacing.")
+            }
+            return pageText
         }.joined(separator: "\n")
         for label in ["StartMarker", "LinkLabel", "ImageLabel", "TableHeaderMarker", "TableCellMarker", "CodeEndMarker", "EndMarker"] {
             #expect(text.contains(label))
