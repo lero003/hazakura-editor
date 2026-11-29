@@ -196,7 +196,7 @@ struct ScratchWorkspaceView: View {
         .task(id: folderID) {
             if let folderID {
                 if session.hasSidebarRenameRequest {
-                    await session.renameSidebarEntry(folderID)
+                    await session.renameSidebarEntry(folderID, chooseParent: { try await chooseParentForSidebarRename(folderID) })
                 } else if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
                     await pickFolderForMarkdownCreation(folderID, folder: folder.catalog, parent: parent?.catalog, name: name)
                 } else {
@@ -766,6 +766,27 @@ struct ScratchWorkspaceView: View {
             case .sidebar, .sidebarCreate, .sidebarRename: throw CancellationError()
             }
         }
+    }
+
+    private func chooseParentForSidebarRename(_ id: UUID) async throws -> SelectedOpenAccess? {
+        guard case let .sidebarRename(folder, parent?, entry, name, _)? = session.folderCatalogPresentation(for: id),
+              let language = session.folderCatalogLanguage(for: id) else { return nil }
+        let parentName = language.folderLabel(for: parent.catalog.folderName)
+        let folderName = language.folderLabel(for: folder.catalog.folderName)
+        let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: true)
+        panel.title = language.title("親フォルダを選び直す", "Choose the Parent Folder Again", "おやのふぉるだをえらびなおす")
+        panel.message = language.title(
+            "親の「\(parentName)」を選び直すと、子の「\(folderName)」にある「\(entry.name)」を「\(name)」に変更します。",
+            "Select the parent folder “\(parentName)” again to rename “\(entry.name)” in its subfolder “\(folderName)” to “\(name)”.",
+            "おやの「\(parentName)」をえらびなおすと、こふぉるだ「\(folderName)」の「\(entry.name)」を「\(name)」にかえます。"
+        )
+        panel.prompt = language.title("親フォルダを選択", "Select Parent Folder", "おやのふぉるだをえらぶ")
+        // AppKit may still attach this panel when its completion runs. Detach
+        // this panel only; the session rejects any other attached sheet.
+        defer { if panel.sheetParent != nil { panel.orderOut(nil) } }
+        return try await chooseOpenAccess(panel, isCurrent: {
+            session.canReceiveSidebarRenameSelection(id) && session.window?.isVisible == true
+        })
     }
 
     private func pickFolderForMarkdownCreation(

@@ -109,6 +109,99 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    enum ChildRenameSelection: CaseIterable, Sendable {
+        case retainedRoot, selectedParent, wrongParent, cancelled, paneRetired, composing
+    }
+
+    @Test(arguments: ChildRenameSelection.allCases)
+    func sidebarChildRenameUsesOnlyTheListedParentAndKeepsTheDraft(_ selection: ChildRenameSelection) async throws {
+        try await withFixture { root, _ in
+            let parent = selection == .retainedRoot ? root : root.appending(path: "部", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let original = child.appending(path: "章の原稿.md")
+            let name = "改名後.md"
+            let destination = child.appending(path: name)
+            let bytes = Data("# 章\r\n".utf8)
+            try bytes.write(to: original)
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の本文", to: draftID)
+            let recovery = session.tabs.recoveryDrafts
+            let rootReport = try await selectRootForRename(root, in: session)
+            if selection == .retainedRoot {
+                // A child refresh replaces the parent's report ID, not its manuscript listing.
+                let rootEntry = try #require(rootReport.catalog.entries.first { $0.name == "原稿.md" })
+                let presentation = try #require(session.workspaceDocumentsPresentationID)
+                try #require(session.requestSidebarRename(reportID: rootReport.id, presentationID: presentation,
+                                                          entryID: rootEntry.id, name: "未確認.md"))
+                let request = try #require(session.folderCatalogRequest)
+                await session.renameSidebarEntry(request, using: { _, _, _, _, _ in .unconfirmed })
+            } else {
+                let row = try #require(rootReport.catalog.subfolders.first { $0.name == "部" })
+                try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
+                let id = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(id) { try await rootReport.catalog.readSubfolder(row.id, from: root) }
+            }
+            let parentReport = try #require(session.sidebarFolderCatalog)
+            let row = try #require(parentReport.catalog.subfolders.first { $0.name == "章" })
+            try #require(session.requestSidebarSubfolder(reportID: parentReport.id, childID: row.id))
+            let childID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(childID) { try await parentReport.catalog.readSubfolder(row.id, from: parent) }
+            let childReport = try #require(session.sidebarFolderCatalog)
+            let entry = try #require(childReport.catalog.entries.first)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(session.requestSidebarRename(reportID: childReport.id, presentationID: presentation,
+                                                      entryID: entry.id, name: name))
+            let request = try #require(session.folderCatalogRequest)
+            await session.renameSidebarEntry(request, chooseParent: {
+                switch selection {
+                case .retainedRoot:
+                    Issue.record("An immediate child must reuse its explicitly selected parent.")
+                    return nil
+                case .selectedParent: return SelectedOpenAccess(droppedURL: parent)
+                case .wrongParent: return SelectedOpenAccess(droppedURL: root)
+                case .cancelled: return nil
+                case .paneRetired:
+                    session.workspaceDocumentsLayoutChanged(width: 639)
+                    session.workspaceDocumentsLayoutChanged(width: 900)
+                    return SelectedOpenAccess(droppedURL: parent)
+                case .composing:
+                    session.tabs.setComposing(true, in: draftID)
+                    return SelectedOpenAccess(droppedURL: parent)
+                }
+            })
+            if selection == .composing { session.tabs.setComposing(false, in: draftID) }
+
+            #expect(!session.isBusy && session.folderCatalogRequest == nil)
+            #expect(session.tabs.selectedID == draftID && session.tabs.recoveryDrafts == recovery)
+            if selection == .retainedRoot || selection == .selectedParent {
+                #expect(!FileManager.default.fileExists(atPath: original.path))
+                #expect(try Data(contentsOf: destination) == bytes)
+                let updated = try #require(session.sidebarFolderCatalog)
+                #expect(updated.id == request && updated.catalog.names == [name])
+                session.returnToSidebarParent(from: updated.id)
+                let updatedParent = try #require(session.sidebarFolderCatalog)
+                #expect(updatedParent.id != parentReport.id)
+                if selection == .retainedRoot {
+                    let rootEntry = try #require(updatedParent.catalog.entries.first { $0.name == "原稿.md" })
+                    #expect(!session.canOfferSidebarRename(reportID: updatedParent.id, presentationID: presentation, entry: rootEntry))
+                }
+                try #require(session.requestSidebarSubfolder(reportID: updatedParent.id, childID: row.id))
+                let reopen = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(reopen) { try await updatedParent.catalog.readSubfolder(row.id, from: parent) }
+                #expect(session.sidebarFolderCatalog?.catalog.names == [name])
+            } else {
+                #expect(try Data(contentsOf: original) == bytes)
+                #expect(!FileManager.default.fileExists(atPath: destination.path))
+                #expect(session.sidebarFolderCatalog?.id == childReport.id)
+            }
+        }
+    }
+
     enum RenameTabMatch: CaseIterable, Sendable {
         case readOnlyIdentity, editableIdentity, editableSourceName, editableDestinationName
     }
@@ -188,10 +281,10 @@ struct WorkspaceFolderCatalogTests {
             let name = "改名後.md"
             try #require(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: entry.id, name: name))
             let request = try #require(session.folderCatalogRequest)
-            await session.renameSidebarEntry(request, using: { catalog, id, name, url in
+            await session.renameSidebarEntry(request, using: { catalog, _, id, name, url in
                 #expect(session.isBusy)
                 #expect(session.requestSidebarRefresh(reportID: report.id) == false)
-                await session.renameSidebarEntry(request, using: { _, _, _, _ in
+                await session.renameSidebarEntry(request, using: { _, _, _, _, _ in
                     Issue.record("A running rename must not invoke another writer.")
                     return .unconfirmed
                 })
@@ -242,7 +335,7 @@ struct WorkspaceFolderCatalogTests {
                 session.workspaceDocumentsLayoutChanged(width: 639)
                 session.workspaceDocumentsLayoutChanged(width: 900)
             }
-            await session.renameSidebarEntry(request, using: { _, _, _, _ in
+            await session.renameSidebarEntry(request, using: { _, _, _, _, _ in
                 Issue.record("A retired presentation or unconfirmed input must not reach the writer.")
                 return .unconfirmed
             })

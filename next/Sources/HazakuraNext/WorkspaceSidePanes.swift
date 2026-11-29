@@ -223,7 +223,7 @@ struct WorkspaceOpenDocumentsPane: View {
                         if let presentationID = session.workspaceDocumentsPresentationID {
                             ForEach(report.catalog.entries) { entry in
                                 let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
-                                if session.canReuseSidebarRootAccess, entry.supportsRename {
+                                if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
                                     SidebarRenameRow(session: session, entry: entry, reportID: report.id,
                                                      presentationID: presentationID, language: language, row: row)
                                         .id([report.id, presentationID])

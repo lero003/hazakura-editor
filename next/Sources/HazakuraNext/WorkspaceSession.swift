@@ -111,7 +111,8 @@ final class WorkspaceSession {
         case sidebarRootRefresh(FolderCatalogReport)
         case sidebarChildRefresh(parent: FolderCatalogReport, child: FolderCatalogReport)
         case sidebarCreate(folder: FolderCatalogReport, parent: FolderCatalogReport?, name: String, presentationID: UUID)
-        case sidebarRename(root: FolderCatalogReport, entry: SelectedFolderCatalog.Entry, name: String, presentationID: UUID)
+        case sidebarRename(folder: FolderCatalogReport, parent: FolderCatalogReport?, entry: SelectedFolderCatalog.Entry,
+                           name: String, presentationID: UUID)
     }
 
     private struct FolderCatalogRequest {
@@ -346,7 +347,9 @@ final class WorkspaceSession {
     private var pendingFolderCatalog: FolderCatalogRequest?
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
-    private var sidebarFolderTrail: [FolderCatalogReport] = []
+    private var sidebarFolderTrail: [FolderCatalogReport] = [] {
+        didSet { sidebarRenameNeedsRefresh.formIntersection(sidebarFolderTrail.map(\.id)) }
+    }
     // Only the URL from the sidebar's explicit root selection is retained. Child
     // reports and the independent list never confer access of their own.
     @ObservationIgnored private var sidebarRootAccess: SelectedOpenAccess?
@@ -359,7 +362,7 @@ final class WorkspaceSession {
     }
     var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
-    private var sidebarRenameNeedsRefresh: UUID?
+    private var sidebarRenameNeedsRefresh: Set<UUID> = []
     var hasSidebarRenameRequest: Bool {
         if case .sidebarRename? = pendingFolderCatalog?.presentation { return true }
         return false
@@ -1321,21 +1324,23 @@ final class WorkspaceSession {
     }
 
     func canOfferSidebarRename(reportID: UUID, presentationID: UUID, entry: SelectedFolderCatalog.Entry) -> Bool {
-        canReuseSidebarRootAccess && sidebarFolderCatalog?.id == reportID && sidebarRenameNeedsRefresh != reportID &&
+        (canReturnToSidebarParent || canReuseSidebarRootAccess) && window != nil &&
+            sidebarFolderCatalog?.id == reportID && !sidebarRenameNeedsRefresh.contains(reportID) &&
             isCurrentDocumentsPresentation(presentationID) && entry.supportsRename && !isBusy && !tabs.isComposing
     }
 
     @discardableResult
     func requestSidebarRename(reportID: UUID, presentationID: UUID, entryID: Data, name: String) -> Bool {
-        guard canRequestFolderCatalog, let root = sidebarFolderCatalog, root.id == reportID,
-              let entry = root.catalog.entries.first(where: { $0.id == entryID }),
+        guard canRequestFolderCatalog, let folder = sidebarFolderCatalog, folder.id == reportID,
+              let entry = folder.catalog.entries.first(where: { $0.id == entryID }),
               canOfferSidebarRename(reportID: reportID, presentationID: presentationID, entry: entry),
               entry.acceptsRename(to: name), !entry.id.elementsEqual(name.utf8) else { return false }
         guard !renameTouchesOpenFile(entry, to: name) else {
             showSidebarRenameOpenFileNotice(savedMenuLanguage)
             return false
         }
-        enqueueFolderCatalog(.sidebarRename(root: root, entry: entry, name: name, presentationID: presentationID))
+        enqueueFolderCatalog(.sidebarRename(folder: folder, parent: sidebarFolderTrail.dropLast().last,
+                                            entry: entry, name: name, presentationID: presentationID))
         return true
     }
 
@@ -1406,9 +1411,9 @@ final class WorkspaceSession {
         switch request.presentation {
         case let .sidebarChild(parent, _):
             guard sidebarFolderCatalog?.id == parent.id else { return nil }
-        case let .sidebarRootRefresh(root), let .sidebarRename(root, _, _, _):
+        case let .sidebarRootRefresh(root):
             guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
-        case let .sidebarCreate(folder, parent, _, _):
+        case let .sidebarCreate(folder, parent, _, _), let .sidebarRename(folder, parent, _, _, _):
             guard sidebarFolderCatalog?.id == folder.id,
                   sidebarFolderTrail.dropLast().last?.id == parent?.id else { return nil }
         case let .sidebarChildRefresh(parent, child):
@@ -1425,39 +1430,56 @@ final class WorkspaceSession {
         pendingFolderCatalog = nil
     }
 
-    func renameSidebarEntry(_ id: UUID) async {
-        await renameSidebarEntry(id) { catalog, entryID, name, url in
-            try await catalog.renameEntry(entryID, to: name, in: url)
-        }
+    func canReceiveSidebarRenameSelection(_ id: UUID) -> Bool {
+        guard folderInputIsCommitted,
+              case let .sidebarRename(_, _, _, _, presentationID)? = folderCatalogPresentation(for: id) else { return false }
+        return isCurrentDocumentsPresentation(presentationID)
     }
 
     func renameSidebarEntry(
-        _ id: UUID,
-        using rename: @MainActor (SelectedFolderCatalog, Data, String, URL) async throws -> SelectedFolderCatalog.RenameOutcome
+        _ id: UUID, chooseParent: @MainActor () async throws -> SelectedOpenAccess? = { nil },
+        using rename: @MainActor (SelectedFolderCatalog, SelectedFolderCatalog?, Data, String, URL) async throws
+            -> SelectedFolderCatalog.RenameOutcome = { folder, parent, entryID, name, url in
+                if let parent {
+                    try await parent.renameEntry(entryID, to: name, inListedChild: folder, from: url)
+                } else {
+                    try await folder.renameEntry(entryID, to: name, in: url)
+                }
+            }
     ) async {
         guard activeFolderReadID == nil, let language = folderCatalogLanguage(for: id),
-              case let .sidebarRename(root, entry, name, presentationID)? = pendingFolderCatalog?.presentation else { return }
+              case let .sidebarRename(folder, parent, entry, name, _)? = folderCatalogPresentation(for: id) else { return }
         activeFolderReadID = id
         defer {
             activeFolderReadID = nil
             cancelFolderCatalog(id)
         }
-        guard !Task.isCancelled, folderInputIsCommitted, isCurrentDocumentsPresentation(presentationID),
-              folderCatalogPresentation(for: id) != nil, let owner = window, owner.attachedSheet == nil,
-              let access = sidebarRootAccess else { return }
-        // Recheck on the turn that hands the verified row to the worker. Pending and
-        // running work both exclude other file operations without locking unrelated text input.
+        guard !Task.isCancelled, canReceiveSidebarRenameSelection(id),
+              let owner = window, owner.attachedSheet == nil else { return }
+        // Only reuse the retained selection when it names the exact parent (or the
+        // root itself). A deeper parent must be explicitly selected for this request.
+        let retainedAccess = sidebarFolderTrail.count <= 2 ? sidebarRootAccess : nil
+        let access: SelectedOpenAccess
+        if let retainedAccess {
+            access = retainedAccess
+        } else {
+            guard parent != nil, let picked = try? await chooseParent() else { return }
+            access = picked
+        }
+        defer { withExtendedLifetime(access) {} }
+        func stillOwnsResult() -> Bool {
+            window === owner && (retainedAccess == nil || sidebarRootAccess === retainedAccess) &&
+                folderCatalogPresentation(for: id) != nil
+        }
+        guard !Task.isCancelled, stillOwnsResult(), canReceiveSidebarRenameSelection(id), owner.attachedSheet == nil else { return }
+        // Recheck after selection, on the turn that hands the verified row to the worker.
         guard !renameTouchesOpenFile(entry, to: name) else {
             showSidebarRenameOpenFileNotice(language)
             return
         }
-        defer { withExtendedLifetime(access) {} }
-        func stillOwnsResult() -> Bool {
-            window === owner && sidebarRootAccess === access && folderCatalogPresentation(for: id) != nil
-        }
         let outcome: SelectedFolderCatalog.RenameOutcome
         do {
-            outcome = try await rename(root.catalog, entry.id, name, access.url)
+            outcome = try await rename(folder.catalog, parent?.catalog, entry.id, name, access.url)
         } catch is CancellationError {
             return // The writer only throws cancellation before the syscall.
         } catch {
@@ -1469,7 +1491,7 @@ final class WorkspaceSession {
                                         "The destination matches an existing name. Choose a distinct name, not just a different capitalization.",
                                         "かえたいなまえは、すでにあるなまえとくべつできません。おおもじ・こもじだけではなく、べつのなまえをいれてください。")
             case SelectedFolderCatalog.ScanError.selectionChanged, SelectedFolderCatalog.ScanError.entryNotListed:
-                sidebarRenameNeedsRefresh = root.id
+                sidebarRenameNeedsRefresh.insert(folder.id)
                 reason = language.title("一覧の内容が変わりました。更新してからお試しください。",
                                         "The list changed. Refresh it before trying again.",
                                         "いちらんのないようがかわりました。こうしんしてからおためしください。")
@@ -1484,17 +1506,30 @@ final class WorkspaceSession {
         }
         guard stillOwnsResult() else { return }
         // A verified change or an uncertain outcome retires this report for mutations.
-        sidebarRenameNeedsRefresh = root.id
+        sidebarRenameNeedsRefresh.insert(folder.id)
         guard outcome == .renamed else {
             fileNotice = language.title("名前の変更結果を確認できませんでした。再試行せず、一覧を更新して確認してください。",
                                         "Could not verify the rename. Refresh the list to check the result before trying again.",
                                         "なまえをかえたけっかをたしかめられませんでした。やりなおすまえに、いちらんをこうしんしてかくにんしてください。")
             return
         }
-        let refreshed = try? await root.catalog.refresh(from: access.url)
+        let refreshed: SelectedFolderCatalog? = if let parent {
+            try? await parent.catalog.refreshSubfolder(folder.catalog, from: access.url)
+        } else {
+            try? await folder.catalog.refresh(from: access.url)
+        }
         guard stillOwnsResult() else { return }
-        if let refreshed, !Task.isCancelled {
-            sidebarFolderTrail = [FolderCatalogReport(id: id, catalog: refreshed, language: root.language)]
+        var didRefresh = false
+        if let refreshed, !Task.isCancelled, folderInputIsCommitted {
+            let report = FolderCatalogReport(id: id, catalog: refreshed, language: folder.language)
+            if let parent {
+                didRefresh = replaceSidebarChildReport(report, replacing: folder, in: parent)
+            } else {
+                sidebarFolderTrail = [report]
+                didRefresh = true
+            }
+        }
+        if didRefresh {
             fileNotice = language.title("名前を「\(name)」に変更しました。", "Renamed to “\(name)”.", "なまえを「\(name)」にかえました。")
         } else {
             fileNotice = language.title("名前を変更しましたが、一覧を更新できませんでした。",
@@ -1597,7 +1632,6 @@ final class WorkspaceSession {
     func dismissSidebarFolderCatalog(_ id: UUID) {
         guard canRequestFolderCatalog, sidebarFolderCatalog?.id == id else { return }
         sidebarRootAccess = nil
-        sidebarRenameNeedsRefresh = nil
         sidebarFolderTrail = []
     }
 
@@ -1605,7 +1639,6 @@ final class WorkspaceSession {
         pendingFolderCatalog = nil
         folderCatalogReport = nil
         sidebarRootAccess = nil
-        sidebarRenameNeedsRefresh = nil
         sidebarFolderTrail = []
         folderEntryOpening = nil
     }
@@ -1793,6 +1826,8 @@ final class WorkspaceSession {
         guard sidebarFolderCatalog?.id == child.id, sidebarFolderTrail.dropLast().last?.id == parent.id,
               let updatedParent = parent.catalog.updatingSubfolder(child.catalog, with: updated.catalog) else { return false }
         let parentReport = FolderCatalogReport(id: UUID(), catalog: updatedParent, language: parent.language)
+        // Updating one child row does not refresh the parent's manuscript entries.
+        if sidebarRenameNeedsRefresh.contains(parent.id) { sidebarRenameNeedsRefresh.insert(parentReport.id) }
         sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [parentReport, updated])
         return true
     }

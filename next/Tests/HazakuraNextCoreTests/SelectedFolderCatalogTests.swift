@@ -360,6 +360,137 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func renameInListedChildPreservesBytesAndIdentityAndAllowsExplicitRefresh() async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            // The parent may contain the same source or destination name. Neither is a rename target.
+            let rootBytes = Data("親の本文".utf8)
+            try rootBytes.write(to: target.parent.appending(path: "原稿.md"))
+            try rootBytes.write(to: target.parent.appending(path: "改名後.MD"))
+            let root = try await target.root.refresh(from: target.parent)
+            let inode = try #require(FileManager.default.attributesOfItem(atPath: target.source.path)[.systemFileNumber] as? NSNumber)
+
+            let outcome = try await root.renameEntry(target.id, to: "改名後.MD", inListedChild: target.catalog, from: target.parent)
+
+            #expect(outcome == .renamed)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: target.child.path) == ["改名後.MD"])
+            #expect(try Data(contentsOf: target.destination) == target.bytes)
+            #expect(try FileManager.default.attributesOfItem(atPath: target.destination.path)[.systemFileNumber] as? NSNumber == inode)
+            for name in ["原稿.md", "改名後.MD"] {
+                #expect(try Data(contentsOf: target.parent.appending(path: name)) == rootBytes)
+            }
+            let updated = try await root.refreshSubfolder(target.catalog, from: target.parent)
+            #expect(updated.names == ["改名後.MD"])
+            let updatedRoot = try #require(root.updatingSubfolder(target.catalog, with: updated))
+            #expect(try await updatedRoot.readSubfolder(target.rowID, from: target.parent).names == updated.names)
+        }
+    }
+
+    @Test func renameInListedChildRequiresTheReselectedParentAndItsListedChild() async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let directlySelected = try await SelectedFolderCatalog.read(from: target.child, includingSubfolders: true)
+            let other = try await listedChildRenameFixture(in: fixture.appending(path: "別の作業領域", directoryHint: .isDirectory))
+            for (catalog, selection) in [(directlySelected, target.parent), (other.catalog, target.parent), (target.catalog, target.child)] {
+                await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                    try await target.root.renameEntry(target.id, to: "改名後.MD", inListedChild: catalog, from: selection)
+                }
+            }
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await target.catalog.renameEntry(target.id, to: "改名後.MD", in: target.child)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: target.child.path) == ["原稿.md"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: other.child.path) == ["原稿.md"])
+        }
+    }
+
+    @Test func childRenameUsesItsReselectedImmediateParentEvenWhenThatParentWasListed() async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let ancestor = try await SelectedFolderCatalog.read(from: fixture, includingSubfolders: true)
+            let parentRowID = try #require(ancestor.subfolders.first?.id)
+            let parent = try await ancestor.readSubfolder(parentRowID, from: fixture)
+            let child = try await parent.readSubfolder(target.rowID, from: target.parent)
+
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await parent.renameEntry(target.id, to: "改名後.MD", inListedChild: child, from: fixture)
+            }
+            #expect(try Data(contentsOf: target.source) == target.bytes)
+
+            let outcome = try await parent.renameEntry(target.id, to: "改名後.MD", inListedChild: child, from: target.parent)
+            #expect(outcome == .renamed)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: target.child.path) == ["改名後.MD"])
+            #expect(try Data(contentsOf: target.destination) == target.bytes)
+        }
+    }
+
+    private enum ChildRenamePrecommitChange: CaseIterable {
+        case parentVersion, childMoved, fileVersion, destinationAppeared
+    }
+
+    @Test(arguments: ChildRenamePrecommitChange.allCases)
+    private func childRenameRevalidatesAtCommit(_ change: ChildRenamePrecommitChange) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let fm = FileManager.default
+            let elsewhere = fixture.appending(path: "移動済み", directoryHint: .isDirectory)
+            let external = Data("並行変更".utf8)
+            let rename = {
+                try target.root.renameEntry(target.id, to: "改名後.MD", inListedChild: target.catalog, from: target.parent,
+                                            beforeRevalidation: {
+                    switch change {
+                    case .parentVersion: try external.write(to: target.parent.appending(path: "追加.md"))
+                    case .childMoved:
+                        try fm.moveItem(at: target.child, to: elsewhere)
+                        try fm.createSymbolicLink(at: target.child, withDestinationURL: elsewhere)
+                    case .fileVersion: try external.write(to: target.source)
+                    case .destinationAppeared: try external.write(to: target.destination, options: .withoutOverwriting)
+                    }
+                })
+            }
+            if change == .destinationAppeared {
+                #expect(throws: SelectedFolderCatalog.RenamePreflightError.alreadyExists) { try rename() }
+                #expect(try Data(contentsOf: target.destination) == external)
+            } else {
+                #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) { try rename() }
+                #expect(fm.fileExists(atPath: target.destination.path) == false)
+            }
+            let source = change == .childMoved ? elsewhere.appending(path: "原稿.md") : target.source
+            #expect(try Data(contentsOf: source) == (change == .fileVersion ? external : target.bytes))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func childRenameRejectsSharedWritePermissionsOnEitherDirectory(_ sharedParent: Bool) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture) { parent, child in
+                try FileManager.default.setAttributes([.posixPermissions: 0o770], ofItemAtPath: sharedParent ? parent.path : child.path)
+            }
+            await #expect(throws: SelectedFolderCatalog.RenamePreflightError.accessDenied) {
+                try await target.root.renameEntry(target.id, to: "改名後.MD", inListedChild: target.catalog, from: target.parent)
+            }
+            #expect(try Data(contentsOf: target.source) == target.bytes)
+            #expect(FileManager.default.fileExists(atPath: target.destination.path) == false)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func childRenameKeepsPublishedChangeButDoesNotConfirmAMovedDirectory(_ movedParent: Bool) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let fm = FileManager.default
+            let elsewhere = fixture.appending(path: "移動済み", directoryHint: .isDirectory)
+            let outcome = try target.root.renameEntry(target.id, to: "改名後.MD", inListedChild: target.catalog, from: target.parent,
+                                                       afterCommit: {
+                try fm.moveItem(at: movedParent ? target.parent : target.child, to: elsewhere)
+            })
+            let movedChild = movedParent ? elsewhere.appending(path: "章 #1", directoryHint: .isDirectory) : elsewhere
+            #expect(outcome == .unconfirmed)
+            #expect(try fm.contentsOfDirectory(atPath: movedChild.path) == ["改名後.MD"])
+            #expect(try Data(contentsOf: movedChild.appending(path: "改名後.MD")) == target.bytes)
+        }
+    }
+
     @Test func renamePreflightChecksMetadataWithoutChangingTheSourceOrItsName() async throws {
         try await withFixture { root in
             let original = root.appending(path: "原稿.txt")
@@ -991,6 +1122,36 @@ struct SelectedFolderCatalogTests {
             let id = try #require(catalog.entries.first?.id)
             await #expect(throws: fixture.1) { try await catalog.readEntry(id, from: folder) }
         }
+    }
+
+    private struct ChildRenameFixture {
+        let parent: URL
+        let child: URL
+        let root: SelectedFolderCatalog
+        let catalog: SelectedFolderCatalog
+        let rowID: Data
+        let id: Data
+        let bytes: Data
+
+        var source: URL { child.appending(path: "原稿.md") }
+        var destination: URL { child.appending(path: "改名後.MD") }
+    }
+
+    private func listedChildRenameFixture(
+        in fixture: URL, prepare: (URL, URL) throws -> Void = { _, _ in }
+    ) async throws -> ChildRenameFixture {
+        let parent = fixture.appending(path: "親", directoryHint: .isDirectory)
+        let child = parent.appending(path: "章 #1", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let bytes = Data([0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0xFF])
+        try bytes.write(to: child.appending(path: "原稿.md"))
+        try prepare(parent, child)
+        let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+        let rowID = try #require(root.subfolders.first?.id)
+        let catalog = try await root.readSubfolder(rowID, from: parent)
+        let id = try #require(catalog.entries.first?.id)
+        return ChildRenameFixture(parent: parent, child: child, root: root, catalog: catalog, rowID: rowID, id: id, bytes: bytes)
     }
 
     private func withFixture(_ body: (URL) async throws -> Void) async throws {

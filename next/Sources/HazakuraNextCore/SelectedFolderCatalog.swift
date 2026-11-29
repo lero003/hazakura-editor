@@ -162,9 +162,11 @@ public struct SelectedFolderCatalog: Sendable {
         guard let index = subfolderIndex(identifying: child),
               subfolders[index].version == child.rootVersion else { throw ScanError.selectionChanged }
         try withListedSubfolder(subfolders[index], from: parent, allowsNewVersion: false) {
-            parentFD, childFD, _, _, revalidate in
+            parentFD, childFD, _, childInfo, revalidate in
             try Self.requireTrustedCreationFolder(parentFD)
-            try Self.createEmptyFile(named: name, in: childFD, beforeCommit: beforeCommit, revalidate: revalidate)
+            try Self.createEmptyFile(named: name, in: childFD, beforeCommit: beforeCommit) {
+                try revalidate(ObservedVersion(childInfo))
+            }
         }
     }
 
@@ -207,7 +209,7 @@ public struct SelectedFolderCatalog: Sendable {
     func preflightRename(_ id: Data, to proposedName: String, in selectedRoot: URL,
                          beforeRevalidation: () throws -> Void) throws {
         try withValidatedRootRename(id, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
-            _, _, _, _, _, _ in
+            _, _, _, _, _ in
         }
     }
 
@@ -227,32 +229,71 @@ public struct SelectedFolderCatalog: Sendable {
     func renameEntry(_ id: Data, to proposedName: String, in selectedRoot: URL,
                      beforeRevalidation: () throws -> Void = {}, afterCommit: () throws -> Void = {}) throws -> RenameOutcome {
         try withValidatedRootRename(id, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
-            fd, stream, path, leaf, source, volume in
-            // The destination is protected atomically. The source is not conditional on its
-            // checked version; a noncooperating writer can still win between check and syscall.
-            guard renameatx_np(fd, leaf, fd, proposedName, UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)) == 0 else {
-                switch errno {
-                case EEXIST: throw RenamePreflightError.alreadyExists
-                case ENOENT, ELOOP, ENOTDIR, ESTALE: throw ScanError.selectionChanged
-                case EIO: return .unconfirmed // An I/O error does not establish that no name changed.
-                default: throw RenamePreflightError.accessDenied
-                }
-            }
-
-            do { try afterCommit() } catch { return .unconfirmed }
-            // Rename changes ctime. Verify the identity and remaining observable version
-            // fields and bracket the exact-name observation with the directory's new version.
-            var former = stat(), destination = stat(), folder = stat()
-            guard fstat(fd, &folder) == 0,
-                  rootVersion.identifiesSameObject(as: ObservedVersion(folder)),
-                  (try? Self.hasExactLeaf(Data(proposedName.utf8), in: stream)) == true,
-                  fstatat(fd, leaf, &former, AT_SYMLINK_NOFOLLOW_ANY) != 0, errno == ENOENT,
-                  fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0,
-                  Self.matchesAfterRename(destination, expected: source),
-                  Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
-                  Self.folderMatches(ObservedVersion(folder), at: path, pinned: fd) else { return .unconfirmed }
-            return .renamed
+            fd, stream, leaf, source, revalidate in
+            try Self.commitRename(leaf, to: proposedName, in: fd, stream: stream, source: source,
+                                  folderVersion: rootVersion, afterCommit: afterCommit, revalidate: revalidate)
         }
+    }
+
+    /// Rename only a listed file in the direct child of the explicitly selected parent.
+    /// The caller holds the parent grant; no child URL or filesystem access is retained here.
+    @concurrent
+    package func renameEntry(_ id: Data, to proposedName: String, inListedChild child: Self,
+                             from selectedParent: URL) async throws -> RenameOutcome {
+        try renameEntry(id, to: proposedName, inListedChild: child, from: selectedParent, beforeRevalidation: {})
+    }
+
+    func renameEntry(_ id: Data, to proposedName: String, inListedChild child: Self, from selectedParent: URL,
+                     beforeRevalidation: () throws -> Void = {}, afterCommit: () throws -> Void = {}) throws -> RenameOutcome {
+        try Task.checkCancellation()
+        let entry = try child.renameCandidate(id, to: proposedName)
+        guard let rootVolume, let index = subfolderIndex(identifying: child),
+              subfolders[index].version == child.rootVersion else { throw ScanError.selectionChanged }
+        return try withListedSubfolder(subfolders[index], from: selectedParent, allowsNewVersion: false) {
+            parentFD, childFD, stream, childInfo, revalidate in
+            func revalidateChild(_ version: ObservedVersion) throws {
+                try Self.requireTrustedRenameFolder(parentFD)
+                try revalidate(version)
+            }
+            return try Self.withValidatedRename(entry, to: proposedName, in: childFD, stream: stream,
+                                                folder: childInfo, volume: rootVolume,
+                                                beforeRevalidation: beforeRevalidation, revalidate: revalidateChild) { leaf, source in
+                try Self.commitRename(leaf, to: proposedName, in: childFD, stream: stream, source: source,
+                                      folderVersion: child.rootVersion, afterCommit: afterCommit, revalidate: revalidateChild)
+            }
+        }
+    }
+
+    private typealias RevalidateFolder = (ObservedVersion) throws -> Void
+
+    private static func commitRename(
+        _ leaf: UnsafePointer<CChar>, to proposedName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
+        source: stat, folderVersion: ObservedVersion, afterCommit: () throws -> Void, revalidate: RevalidateFolder
+    ) throws -> RenameOutcome {
+        // The destination is protected atomically. The source is not conditional on its
+        // checked version; a noncooperating writer can still win between check and syscall.
+        guard renameatx_np(fd, leaf, fd, proposedName, UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)) == 0 else {
+            switch errno {
+            case EEXIST: throw RenamePreflightError.alreadyExists
+            case ENOENT, ELOOP, ENOTDIR, ESTALE: throw ScanError.selectionChanged
+            case EIO: return .unconfirmed // An I/O error does not establish that no name changed.
+            default: throw RenamePreflightError.accessDenied
+            }
+        }
+
+        do { try afterCommit() } catch { return .unconfirmed }
+        // Rename changes ctime. Verify the identity and remaining observable version
+        // fields and bracket the exact-name observation with the directory's new version.
+        var former = stat(), destination = stat(), folder = stat()
+        guard fstat(fd, &folder) == 0 else { return .unconfirmed }
+        let freshVersion = ObservedVersion(folder)
+        guard folderVersion.identifiesSameObject(as: freshVersion),
+              (try? hasExactLeaf(Data(proposedName.utf8), in: stream)) == true,
+              fstatat(fd, leaf, &former, AT_SYMLINK_NOFOLLOW_ANY) != 0, errno == ENOENT,
+              fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+              matchesAfterRename(destination, expected: source),
+              (try? revalidate(freshVersion)) != nil else { return .unconfirmed }
+        return .renamed
     }
 
     private static func matchesAfterRename(_ actual: stat, expected: stat) -> Bool {
@@ -263,55 +304,79 @@ public struct SelectedFolderCatalog: Sendable {
             actual.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
     }
 
-    private func withValidatedRootRename<Result>(
-        _ id: Data, to proposedName: String, in selectedRoot: URL, beforeRevalidation: () throws -> Void,
-        _ body: (Int32, UnsafeMutablePointer<DIR>, UnsafePointer<CChar>, UnsafePointer<CChar>, stat, RealVolume) throws -> Result
-    ) throws -> Result {
-        try Task.checkCancellation()
+    private func renameCandidate(_ id: Data, to proposedName: String) throws -> Entry {
         // Listing a filename does not widen the existing metadata-only rename scope.
         guard let entry = entries.first(where: { $0.id == id }), entry.supportsRename else {
             throw ScanError.entryNotListed
         }
         guard entry.acceptsRename(to: proposedName) else { throw RenamePreflightError.invalidName }
+        return entry
+    }
+
+    private func withValidatedRootRename<Result>(
+        _ id: Data, to proposedName: String, in selectedRoot: URL, beforeRevalidation: () throws -> Void,
+        _ body: (Int32, UnsafeMutablePointer<DIR>, UnsafePointer<CChar>, stat, RevalidateFolder) throws -> Result
+    ) throws -> Result {
+        try Task.checkCancellation()
+        let entry = try renameCandidate(id, to: proposedName)
         guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
         return try Self.withFolderPath(selectedRoot) { path, _ in
             try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, stream, info in
                 guard ObservedVersion(info) == rootVersion, Self.realVolume(of: fd) == rootVolume else {
                     throw ScanError.selectionChanged
                 }
-                var source = id
-                source.append(0)
-                return try source.withUnsafeBytes { raw in
-                    guard let leaf = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
-                    func requireSourceVersion() throws -> stat {
-                        var current = stat()
-                        guard fstatat(fd, leaf, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0,
-                              current.st_mode & S_IFMT == S_IFREG, current.st_dev == info.st_dev,
-                              ObservedVersion(current) == entry.version else { throw ScanError.selectionChanged }
-                        guard current.st_flags & UInt32(SF_DATALESS) == 0, current.st_nlink == 1,
-                              current.st_uid == geteuid() else { throw RenamePreflightError.accessDenied }
-                        return current
-                    }
-                    guard try Self.hasExactLeaf(id, in: stream) else { throw ScanError.selectionChanged }
-                    _ = try requireSourceVersion()
-                    try beforeRevalidation()
-                    try Task.checkCancellation()
-                    do { _ = try SelectedTextCopyWriter.trustedParentInfo(fd) }
-                    catch { throw RenamePreflightError.accessDenied }
-                    guard try Self.hasExactLeaf(id, in: stream),
-                          Self.realVolume(at: leaf, relativeTo: fd) == rootVolume else { throw ScanError.selectionChanged }
-                    var destination = stat()
-                    if fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0 {
-                        throw RenamePreflightError.alreadyExists
-                    }
-                    guard errno == ENOENT else { throw RenamePreflightError.accessDenied }
+                func revalidate(_ version: ObservedVersion) throws {
                     guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
-                          Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
-                    let checkedSource = try requireSourceVersion()
-                    try Task.checkCancellation()
-                    return try body(fd, stream, path, leaf, checkedSource, rootVolume)
+                          Self.folderMatches(version, at: path, pinned: fd) else { throw ScanError.selectionChanged }
+                }
+                return try Self.withValidatedRename(entry, to: proposedName, in: fd, stream: stream,
+                                                    folder: info, volume: rootVolume, beforeRevalidation: beforeRevalidation,
+                                                    revalidate: revalidate) { leaf, source in
+                    try body(fd, stream, leaf, source, revalidate)
                 }
             }
+        }
+    }
+
+    private static func requireTrustedRenameFolder(_ fd: Int32) throws {
+        do { _ = try SelectedTextCopyWriter.trustedParentInfo(fd) }
+        catch { throw RenamePreflightError.accessDenied }
+    }
+
+    private static func withValidatedRename<Result>(
+        _ entry: Entry, to proposedName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
+        folder: stat, volume: RealVolume, beforeRevalidation: () throws -> Void, revalidate: RevalidateFolder,
+        _ body: (UnsafePointer<CChar>, stat) throws -> Result
+    ) throws -> Result {
+        var source = entry.id
+        source.append(0)
+        return try source.withUnsafeBytes { raw in
+            guard let leaf = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
+            func requireSourceVersion() throws -> stat {
+                var current = stat()
+                guard fstatat(fd, leaf, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                      current.st_mode & S_IFMT == S_IFREG, current.st_dev == folder.st_dev,
+                      ObservedVersion(current) == entry.version else { throw ScanError.selectionChanged }
+                guard current.st_flags & UInt32(SF_DATALESS) == 0, current.st_nlink == 1,
+                      current.st_uid == geteuid() else { throw RenamePreflightError.accessDenied }
+                return current
+            }
+            guard try hasExactLeaf(entry.id, in: stream) else { throw ScanError.selectionChanged }
+            _ = try requireSourceVersion()
+            try beforeRevalidation()
+            try Task.checkCancellation()
+            try requireTrustedRenameFolder(fd)
+            guard try hasExactLeaf(entry.id, in: stream),
+                  realVolume(at: leaf, relativeTo: fd) == volume else { throw ScanError.selectionChanged }
+            var destination = stat()
+            if fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0 {
+                throw RenamePreflightError.alreadyExists
+            }
+            guard errno == ENOENT else { throw RenamePreflightError.accessDenied }
+            try revalidate(ObservedVersion(folder))
+            let checkedSource = try requireSourceVersion()
+            try Task.checkCancellation()
+            return try body(leaf, checkedSource)
         }
     }
 
@@ -403,23 +468,24 @@ public struct SelectedFolderCatalog: Sendable {
     private func scanSubfolder(_ child: Subfolder, from parent: URL, allowsNewVersion: Bool,
                                beforePathRevalidation: () throws -> Void) throws -> Self {
         try withListedSubfolder(child, from: parent, allowsNewVersion: allowsNewVersion) {
-            _, childFD, childStream, version, revalidate in
+            _, childFD, childStream, childInfo, revalidate in
+            let version = ObservedVersion(childInfo)
             let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
                                        version: version, includingSubfolders: true, listedLeafID: child.id)
             try Task.checkCancellation()
             try beforePathRevalidation()
             try Task.checkCancellation()
-            try revalidate()
+            try revalidate(version)
             try Task.checkCancellation()
             return result
         }
     }
 
-    // Keep both descriptors live through the operation. The revalidation closure is
-    // synchronous and must run before delivering a scan or committing a mutation.
+    // Keep both descriptors live. Revalidation always binds the original parent and
+    // exact child name, but can take the child's fresh version after a rename.
     private func withListedSubfolder<Result>(
         _ child: Subfolder, from parent: URL, allowsNewVersion: Bool,
-        _ body: (Int32, Int32, UnsafeMutablePointer<DIR>, ObservedVersion, () throws -> Void) throws -> Result
+        _ body: (Int32, Int32, UnsafeMutablePointer<DIR>, stat, RevalidateFolder) throws -> Result
     ) throws -> Result {
         try Self.withFolderPath(parent) { path, _ in
             var namedParent = stat()
@@ -449,11 +515,12 @@ public struct SelectedFolderCatalog: Sendable {
                         guard ObservedVersion(opened) == namedVersion, Self.realVolume(of: childFD) == volume else {
                             throw ScanError.selectionChanged
                         }
-                        return try body(parentFD, childFD, childStream, namedVersion) {
-                            guard try Self.hasExactLeaf(child.id, in: parentStream),
+                        return try body(parentFD, childFD, childStream, opened) { version in
+                            guard namedVersion.identifiesSameObject(as: version),
+                                  try Self.hasExactLeaf(child.id, in: parentStream),
                                   Self.realVolume(at: name, relativeTo: parentFD) == volume,
                                   Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
-                                  Self.folderMatches(namedVersion, at: name, relativeTo: parentFD, pinned: childFD),
+                                  Self.folderMatches(version, at: name, relativeTo: parentFD, pinned: childFD),
                                   Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
                                 throw ScanError.selectionChanged
                             }
