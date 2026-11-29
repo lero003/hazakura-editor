@@ -19,11 +19,13 @@ struct WorkspaceAssistRescueTests {
         try #require(fixture.editor.window == nil)
         try #require(session.hasUnconfirmedAssistEdit)
         #expect(session.currentAssistRescueReceiptID() == nil)
+        session.exitNotice = try #require(session.assistCloseNotice)
 
         session.requestAssistRescueCopy()
         let request = try #require(session.saveCopyRequest)
         #expect(request.documentID == fixture.documentID)
         #expect(request.encoding == .utf8BOM)
+        #expect(request.isAssistRescue)
         try #require(session.prepareSaveCopyDestination(request.id))
         #expect(session.currentAssistRescueReceiptID() == nil)
 
@@ -39,6 +41,7 @@ struct WorkspaceAssistRescueTests {
         #expect(await writer.calls == [WriterProbe.Call(bytes: Data(fixture.nativeSource.utf8), encoding: .utf8BOM, url: destination)])
         #expect(session.saveCopyRequest == nil)
         #expect(session.currentAssistRescueReceiptID() == request.id)
+        #expect(session.exitNotice == nil)
         #expect(session.fileNotice == "救出用のコピーを保存しました。元の原稿と復旧記録は変更していません。")
         #expect(session.hasUnconfirmedAssistEdit)
         #expect(session.tabs.selectedID == siblingID)
@@ -384,6 +387,7 @@ struct WorkspaceAssistRescueTests {
 
         session.requestSaveCopy(encoding: .utf8BOM)
         let request = try #require(session.saveCopyRequest)
+        #expect(request.isAssistRescue == false)
         try #require(session.prepareSaveCopyDestination(request.id))
         let writer = WriterProbe()
         await session.writeRequestedCopy(request.id, to: destination, using: { await writer.record($0, $1, $2) })
@@ -394,7 +398,25 @@ struct WorkspaceAssistRescueTests {
         #expect(session.hasUnconfirmedAssistEdit)
     }
 
-    @Test func onlyCurrentRescueReceiptClosesTheProtectedTabWithADirtySiblingSelected() async throws {
+    @Test func cancellingRescueClosePreservesTheTabProtectionAndReceipt() async throws {
+        let fixture = try ProtectedEdit(dirtyModel: false)
+        let session = fixture.session
+        let receiptID = try await saveRescue(in: session)
+        let presentedID = try #require(session.currentAssistRescueReceiptID())
+        try #require(presentedID == receiptID)
+        try #require(session.hasUnconfirmedAssistEdit)
+
+        #expect(session.completeAssistRescueCloseConfirmation(presentedID, approved: false) == false)
+
+        #expect(session.tabs.tabs.map(\.id) == [fixture.documentID])
+        #expect(session.tabs.selectedID == fixture.documentID)
+        #expect(session.hasUnconfirmedAssistEdit)
+        #expect(session.currentAssistRescueReceiptID() == presentedID)
+        #expect(session.pendingDiscard == nil)
+        #expect(fixture.editor.string.utf8.elementsEqual(fixture.nativeSource.utf8))
+    }
+
+    @Test func approvingStaleRescueDoesNotCloseAndFreshApprovalClosesOnlyTheProtectedTab() async throws {
         let fixture = try ProtectedEdit(dirtyModel: false)
         let session = fixture.session
         try #require(fixture.modelRevision == 0)
@@ -407,28 +429,33 @@ struct WorkspaceAssistRescueTests {
         let siblingDraft = try #require(session.tabs.recoveryDraft(for: siblingID))
         let originalTabIDs = session.tabs.tabs.map(\.id)
 
-        let staleID = try await saveRescue(in: session)
-        try #require(session.currentAssistRescueReceiptID() == staleID)
-        let currentID = try await saveRescue(in: session)
-        try #require(staleID != currentID)
-        try #require(session.currentAssistRescueReceiptID() == currentID)
+        let firstReceiptID = try await saveRescue(in: session)
+        let presentedID = try #require(session.currentAssistRescueReceiptID())
+        try #require(presentedID == firstReceiptID)
+        // A second successful copy of the same bytes supersedes the receipt shown by the first prompt.
+        let latestReceiptID = try await saveRescue(in: session)
+        try #require(presentedID != latestReceiptID)
+        try #require(session.currentAssistRescueReceiptID() == latestReceiptID)
 
-        #expect(session.closeAfterAssistRescue(UUID()) == false)
-        #expect(session.closeAfterAssistRescue(staleID) == false)
+        #expect(session.completeAssistRescueCloseConfirmation(UUID(), approved: true) == false)
+        #expect(session.completeAssistRescueCloseConfirmation(presentedID, approved: true) == false)
         #expect(session.tabs.tabs.map(\.id) == originalTabIDs)
         #expect(session.tabs.selectedID == siblingID)
         #expect(session.hasUnconfirmedAssistEdit)
-        #expect(session.currentAssistRescueReceiptID() == currentID)
+        #expect(session.currentAssistRescueReceiptID() == latestReceiptID)
         #expect(session.pendingDiscard == nil)
+        #expect(fixture.editor.string.utf8.elementsEqual(fixture.nativeSource.utf8))
 
-        #expect(session.closeAfterAssistRescue(currentID))
+        let newlyPresentedID = try #require(session.currentAssistRescueReceiptID())
+        try #require(newlyPresentedID == latestReceiptID)
+        #expect(session.completeAssistRescueCloseConfirmation(newlyPresentedID, approved: true))
         #expect(session.tabs.tabs.map(\.id) == [siblingID])
         #expect(session.tabs.selectedID == siblingID)
         #expect(session.pendingDiscard == nil)
         #expect(session.hasUnconfirmedAssistEdit == false)
         #expect(session.currentAssistRescueReceiptID() == nil)
 
-        #expect(session.closeAfterAssistRescue(currentID) == false)
+        #expect(session.completeAssistRescueCloseConfirmation(newlyPresentedID, approved: true) == false)
         let remainingDraft = try #require(session.tabs.recoveryDraft(for: siblingID))
         #expect(remainingDraft.id == siblingDraft.id)
         #expect(remainingDraft.revision == siblingDraft.revision)

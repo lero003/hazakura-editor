@@ -17,6 +17,11 @@ final class WorkspaceSession {
         fileprivate let basis: Basis
         let source: String
         let encoding: SelectedTextFile.Encoding
+
+        var isAssistRescue: Bool {
+            if case .assistRescue = basis { return true }
+            return false
+        }
     }
 
     enum ExportFormat: String, Sendable {
@@ -184,6 +189,12 @@ final class WorkspaceSession {
     }
     private var assistCommit: AssistCommit?
     var hasUnconfirmedAssistEdit: Bool { assistCommit != nil }
+    var canOfferAssistRescue: Bool { assistCommit?.isApplying == false && !isBusy && !tabs.isComposing }
+    var hasAssistRescueReceipt: Bool { assistCommit?.rescueReceipt != nil }
+    var assistRescueTargetTitle: String? {
+        guard let id = assistCommit?.documentID, let tab = tabs.tabs.first(where: { $0.id == id }) else { return nil }
+        return Self.title(for: tab)
+    }
     private var canOutputSelectedSource: Bool {
         guard let id = tabs.selectedID else { return false }
         return assistCommit?.documentID != id
@@ -1326,12 +1337,20 @@ final class WorkspaceSession {
         return receipt.id
     }
 
+    @discardableResult
+    func completeAssistRescueCloseConfirmation(_ receiptID: UUID, approved: Bool) -> Bool {
+        approved && closeAfterAssistRescue(receiptID)
+    }
+
     /// Call only after the user confirms closing the tab for this particular rescue copy.
     /// This closes the divergent editing surface, rather than unlocking it for normal editing.
     @discardableResult
     func closeAfterAssistRescue(_ receiptID: UUID) -> Bool {
         guard currentAssistRescueReceiptID() == receiptID, let commit = assistCommit,
-              let receipt = commit.rescueReceipt else { return false }
+              let receipt = commit.rescueReceipt else {
+            exitNotice = "救出後に原稿の状態が変わったため、タブは閉じていません。"
+            return false
+        }
         if let draft = tabs.recoveryDraft(for: commit.documentID),
            !SourceEquality.matches(draft.source, receipt.source),
            recoveryUnavailable || recovery?.hasCheckpointed(draft) != true {
@@ -1349,6 +1368,7 @@ final class WorkspaceSession {
     func requestAssistRescueCopy() {
         guard !isBusy, window?.attachedSheet == nil,
               let commit = assistCommit, canReadAssistRescueSource(commit) else { return }
+        exitNotice = nil
         fileNotice = nil
         // A separate BOM preserves a leading U+FEFF as part of the rescued body.
         saveCopyRequest = SaveCopyRequest(documentID: commit.documentID, basis: .assistRescue(commitID: commit.id),

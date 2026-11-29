@@ -8,8 +8,18 @@ struct ScratchWorkspaceView: View {
     let session: WorkspaceSession
     @State private var openPanel: NSOpenPanel?
     @State private var savePanel: NSSavePanel?
+    @State private var rescueClosePrompt: RescueClosePrompt?
+    @State private var rescueCloseAlert: NSAlert?
 
-    private enum SavePurpose { case copy(SelectedTextFile.Encoding), bookEPUB, export(WorkspaceSession.ExportFormat) }
+    private struct RescueClosePrompt: Identifiable {
+        let id = UUID()
+        let receiptID: UUID
+        let windowID: ObjectIdentifier
+    }
+
+    private enum SavePurpose {
+        case copy(SelectedTextFile.Encoding), assistRescue, bookEPUB, export(WorkspaceSession.ExportFormat)
+    }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?)
         case reopen(SelectedTextFile.LegacyJapaneseEncoding?)
@@ -78,6 +88,9 @@ struct ScratchWorkspaceView: View {
                             session.cancelOriginalComparison(compareID)
                         }
                     }
+                }
+                if session.hasUnconfirmedAssistEdit {
+                    assistRescueActions
                 }
                 if let status = session.selectedCopySaveStatus {
                     Label(status == .currentRevision ? "この版のコピーを作成済み" : "以前の版のコピーを作成済み",
@@ -158,10 +171,14 @@ struct ScratchWorkspaceView: View {
             if let saveID {
                 defer { session.cancelSaveCopy(saveID) }
                 guard session.prepareSaveCopyDestination(saveID), let request = session.saveCopyRequest else { return }
-                await withSelectedDestination(for: .copy(request.encoding)) { destination in
+                let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request.encoding)
+                await withSelectedDestination(for: purpose) { destination in
                     await session.writeRequestedCopy(saveID, to: destination)
                 }
             }
+        }
+        .task(id: rescueClosePrompt?.id) { [rescueClosePrompt] in
+            if let rescueClosePrompt { await confirmAssistRescueClose(rescueClosePrompt) }
         }
         .task(id: exportID) {
             if let exportID {
@@ -196,6 +213,12 @@ struct ScratchWorkspaceView: View {
             if let id = session.appearanceSettingsRequest?.id { session.dismissAppearanceSettings(id) }
             if let id = session.assistReviewSample?.id { session.dismissAssistReviewSample(id) }
             if let id = session.exportRequest?.id { session.cancelExport(id) }
+            let alertWindow = rescueCloseAlert?.window
+            rescueClosePrompt = nil
+            rescueCloseAlert = nil
+            if let alertWindow, let parent = alertWindow.sheetParent, parent.attachedSheet === alertWindow {
+                parent.endSheet(alertWindow, returnCode: .alertFirstButtonReturn)
+            }
             openPanel = nil
             savePanel = nil
             open?.cancel(nil)
@@ -307,6 +330,70 @@ struct ScratchWorkspaceView: View {
                 : "読み取り専用 — 開いた時点の原文です。編集用コピーは別のタブに作れます。"
         }
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
+    }
+
+    private var assistRescueActions: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Assist採用後の本文を確認できていません。元に戻すか、救出用のコピーを保存してください。",
+                  systemImage: "exclamationmark.triangle")
+            HStack {
+                Button("本文の救出コピーを保存…") {
+                    guard let window = session.window, window.isVisible, window.isKeyWindow else { return }
+                    session.requestAssistRescueCopy()
+                }
+                if session.hasAssistRescueReceipt {
+                    Button("救出内容を確認して閉じる…") {
+                        guard rescueClosePrompt == nil, let window = session.window,
+                              window.isVisible, window.isKeyWindow else { return }
+                        guard let receiptID = session.currentAssistRescueReceiptID() else {
+                            session.exitNotice = "救出後の本文を照合できません。変換を確定または取り消し、必要なら救出コピーを保存し直してください。"
+                            return
+                        }
+                        rescueClosePrompt = RescueClosePrompt(receiptID: receiptID, windowID: ObjectIdentifier(window))
+                    }
+                }
+            }
+            .disabled(!session.canOfferAssistRescue || rescueClosePrompt != nil)
+        }
+    }
+
+    private func confirmAssistRescueClose(_ prompt: RescueClosePrompt) async {
+        defer {
+            if rescueClosePrompt?.id == prompt.id { rescueClosePrompt = nil }
+        }
+        guard !Task.isCancelled, rescueClosePrompt?.id == prompt.id, rescueCloseAlert == nil,
+              let window = session.window, ObjectIdentifier(window) == prompt.windowID,
+              window.isVisible, window.isKeyWindow,
+              session.currentAssistRescueReceiptID() == prompt.receiptID,
+              let title = session.assistRescueTargetTitle else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "「\(title)」のタブを閉じますか？"
+        alert.informativeText = "必要な本文が救出コピーにあることを確認した場合だけ閉じてください。このタブの編集履歴は失われますが、救出コピーと復旧記録は変更しません。"
+        let cancel = alert.addButton(withTitle: "キャンセル")
+        cancel.keyEquivalent = "\u{1B}"
+        let close = alert.addButton(withTitle: "確認してタブを閉じる")
+        close.keyEquivalent = ""
+        close.hasDestructiveAction = true
+        rescueCloseAlert = alert
+        defer {
+            if rescueCloseAlert === alert { rescueCloseAlert = nil }
+        }
+        let answer = await alert.beginSheetModal(for: window)
+        let approved = answer == .alertSecondButtonReturn
+        if approved {
+            // The modal response can arrive before AppKit finishes detaching the sheet.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        guard !Task.isCancelled, rescueClosePrompt?.id == prompt.id, rescueCloseAlert === alert,
+              session.window === window, window.isVisible else { return }
+        if approved, window.attachedSheet != nil || alert.window.sheetParent != nil {
+            session.exitNotice = "確認画面の終了を確かめられなかったため、タブは閉じていません。"
+            return
+        }
+        session.completeAssistRescueCloseConfirmation(prompt.receiptID, approved: approved)
     }
 
     private func epubExportActions(_ request: WorkspaceSession.ExportRequest) -> some View {
@@ -489,6 +576,12 @@ struct ScratchWorkspaceView: View {
             panel.message = "\(encoding.displayName)で保存します。既存のファイルは置き換えません。新しいファイル名を選んでください。"
             panel.prompt = "コピーを保存"
             panel.nameFieldStringValue = "原稿-コピー.md"
+            panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
+        case .assistRescue:
+            panel.title = "本文の救出コピーを保存"
+            panel.message = "保持中の本文をBOM付きUTF-8で保存します。既存ファイルは置き換えません。保存してもタブは閉じません。"
+            panel.prompt = "救出コピーを保存"
+            panel.nameFieldStringValue = "原稿-救出.md"
             panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
         case .export(.html):
             panel.title = "HTMLを書き出す"
