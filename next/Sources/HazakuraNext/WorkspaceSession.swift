@@ -1123,21 +1123,77 @@ final class WorkspaceSession {
     }
 
     func requestSourceReplacement(_ id: UUID, reportID: UUID, matchID: Int, text: String) -> Bool {
+        requestSourceReplacement(id, reportID: reportID, scope: .match(matchID), text: text)
+    }
+
+    func requestAllSourceReplacements(_ id: UUID, reportID: UUID, text: String) -> Bool {
+        requestSourceReplacement(id, reportID: reportID, scope: .all, text: text)
+    }
+
+    private enum SourceReplacementScope {
+        case match(Int), all
+    }
+
+    private func requestSourceReplacement(_ id: UUID, reportID: UUID, scope: SourceReplacementScope, text: String) -> Bool {
         guard canReplaceSourceSearchMatch, let request = sourceSearchRequest, request.id == id,
               pendingSourceReplacement == nil,
               (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
               let report = sourceSearchReport, report.id == reportID,
-              let match = report.results.matches.first(where: { $0.id == matchID }),
-              let source = tabs.selectedTab?.document.source, SourceSearch.canUseReplacement(text),
-              let range = Range(match.range, in: source),
-              !source[range].utf8.elementsEqual(text.utf8) else { return false }
-        let result = String(source[..<range.lowerBound] + text + source[range.upperBound...])
-        guard result.utf8.count <= SelectedTextFile.byteLimit else { return false }
+              let source = tabs.selectedTab?.document.source, SourceSearch.canUseReplacement(text) else { return false }
+        let matches: [SourceSearch.Match]
+        switch scope {
+        case .match(let matchID):
+            guard let match = report.results.matches.first(where: { $0.id == matchID }) else { return false }
+            matches = [match]
+        case .all:
+            guard !report.results.hasMore else { return false }
+            matches = report.results.matches
+        }
+        guard let edit = Self.makeSourceReplacement(request: request, source: source, matches: matches, text: text) else {
+            return false
+        }
         if case .sourceReplacementRejected = currentFileNotice { currentFileNotice = nil }
-        pendingSourceReplacement = SourceReplacement(request: request, source: source, range: match.range,
-                                                     text: text, result: result)
+        pendingSourceReplacement = edit
         dismissSourceSearch(id)
         return true
+    }
+
+    private static func makeSourceReplacement(
+        request: SourceNavigationRequest, source: String, matches: [SourceSearch.Match], text: String
+    ) -> SourceReplacement? {
+        guard let first = matches.first else { return nil }
+        let units = source.utf16
+        var cursor = source.startIndex
+        var offset = 0
+        var start: String.Index?
+        var replacement = ""
+        var changed = false
+        for match in matches {
+            let range = match.range
+            guard range.location >= offset, range.length > 0,
+                  let lowerUnit = units.index(cursor, offsetBy: range.location - offset, limitedBy: units.endIndex),
+                  let upperUnit = units.index(lowerUnit, offsetBy: range.length, limitedBy: units.endIndex),
+                  let lower = String.Index(lowerUnit, within: source),
+                  let upper = String.Index(upperUnit, within: source) else { return nil }
+            if start == nil {
+                start = lower
+            } else {
+                replacement.append(contentsOf: source[cursor..<lower])
+            }
+            if !source[lower..<upper].utf8.elementsEqual(text.utf8) { changed = true }
+            replacement.append(contentsOf: text)
+            cursor = upper
+            offset = range.location + range.length
+        }
+        guard changed, let start else { return nil }
+        // Keep the gaps byte-for-byte and submit one native replacement so Undo and
+        // recovery observe one committed edit, not a series of partial mutations.
+        var result = String(source[..<start])
+        result.append(contentsOf: replacement)
+        result.append(contentsOf: source[cursor...])
+        guard result.utf8.count <= SelectedTextFile.byteLimit else { return nil }
+        let span = NSRange(location: first.range.location, length: offset - first.range.location)
+        return SourceReplacement(request: request, source: source, range: span, text: replacement, result: result)
     }
 
     /// Called from the active native editor after the sheet has detached and the window is key again.

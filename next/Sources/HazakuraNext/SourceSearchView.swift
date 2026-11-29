@@ -33,7 +33,7 @@ struct SourceSearchView: View {
                 if showsReplacement {
                     TextField("置換後の文字列", text: $replacement)
                         .onChange(of: replacement) { rejectedReplacement = false }
-                    Text("一覧から1件を指定します。空欄ならその一致箇所を削除します（最大512バイト、改行なし）。")
+                    Text("1件ずつ、または一致する全件を置換できます。空欄なら対象の一致箇所を削除します（最大512バイト、改行なし）。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -73,7 +73,22 @@ struct SourceSearchView: View {
         if report.results.matches.isEmpty {
             Text("一致する箇所はありません。")
         } else {
-            Text(report.results.hasMore ? "先頭の64件を表示しています。" : "一致：\(report.results.matches.count)件")
+            let count = report.results.matches.count
+            Text(report.results.hasMore ? "先頭の\(count)件を表示しています。" : "一致：\(count)件")
+            if showsReplacement && session.canReplaceSourceSearchMatch {
+                if report.results.hasMore {
+                    Text("全件を置換するには、検索する文字列を絞り込んでください。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else if count > 1 {
+                    Button(replacement.isEmpty ? "全\(count)件を削除" : "全\(count)件を置換") {
+                        rejectedReplacement = !session.requestAllSourceReplacements(
+                            request.id, reportID: report.id, text: replacement
+                        )
+                    }
+                    .disabled(!SourceSearch.canUseReplacement(replacement))
+                }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(report.results.matches.enumerated()), id: \.element.id) { index, match in

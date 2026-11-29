@@ -143,13 +143,15 @@ struct WorkspaceSourceSearchTests {
         #expect(session.readySourceRevealID == nil)
     }
 
-    @Test(arguments: ["Moon", ""])
-    func replacesOnlyTheChosenMatchAndUsesNativeUndo(_ replacement: String) async throws {
+    @Test(arguments: ["Moon", ""], [false, true])
+    func replacementUsesOneNativeEditAndUndo(_ replacement: String, all: Bool) async throws {
         _ = NSApplication.shared
-        let source = "桜\r\n花と花\n"
+        let source = "桜\r\n花と🌸か\u{3099}\r花\n"
         let session = WorkspaceSession(source: source)
         let id = try #require(session.tabs.selectedID)
+        var commits = 0
         let coordinator = TextKitEditor.Coordinator(canEdit: { session.canEditSource }) { source in
+            commits += 1
             session.applyCommittedSource(source, to: id)
         }
         let scroll = TextKitEditor.makeScrollView(initialText: source, documentID: id, coordinator: coordinator)
@@ -165,26 +167,68 @@ struct WorkspaceSourceSearchTests {
         let request = try #require(session.sourceSearchRequest)
         let report = try #require(await session.searchSource(request.id, query: "花"))
         let match = try #require(report.results.matches.last)
+        func approve() -> Bool {
+            if all { return session.requestAllSourceReplacements(request.id, reportID: report.id, text: replacement) }
+            return session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: replacement)
+        }
         window.simulatedSheet = NSWindow()
-        try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: replacement))
+        try #require(approve())
         let pending = try #require(session.readySourceReplacementID)
         session.performSourceReplacement(pending, documentID: id, in: editor)
         #expect(session.readySourceReplacementID == pending)
-        #expect(editor.string == source)
+        #expect(editor.string.utf8.elementsEqual(source.utf8))
         window.simulatedSheet = nil
         #expect(session.tabs.selectedTab?.document.source == source)
-        #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: replacement))
+        #expect(!approve())
         session.performSourceReplacement(pending, documentID: id, in: editor)
-        let expected = "桜\r\n花と" + replacement + "\n"
+        let first = all ? replacement : "花"
+        let expected = "桜\r\n\(first)と🌸か\u{3099}\r\(replacement)\n"
+        #expect(commits == 1)
         #expect(editor.string.utf8.elementsEqual(expected.utf8))
         #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
-        #expect(session.tabs.recoveryDraft(for: id)?.source == expected)
+        #expect(session.tabs.recoveryDraft(for: id)?.source.utf8.elementsEqual(expected.utf8) == true)
         #expect(session.readySourceReplacementID == nil)
         let undo = try #require(editor.undoManager)
         try #require(undo.canUndo)
         undo.undo()
         #expect(editor.string.utf8.elementsEqual(source.utf8))
         #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(!undo.canUndo)
+        if all {
+            try #require(undo.canRedo)
+            undo.redo()
+            #expect(editor.string.utf8.elementsEqual(expected.utf8))
+        }
+    }
+
+    @Test(arguments: [64, 65])
+    func replaceAllRequiresACompleteCurrentReport(_ count: Int) async throws {
+        let source = String(repeating: "花 ", count: count)
+        let session = WorkspaceSession(source: source)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let obsolete = try #require(await session.searchSource(request.id, query: "花"))
+        let report = try #require(await session.searchSource(request.id, query: "花"))
+        #expect(report.results.matches.count == 64)
+        #expect(!session.requestAllSourceReplacements(request.id, reportID: obsolete.id, text: "桜"))
+        #expect(!session.requestAllSourceReplacements(request.id, reportID: report.id, text: "花"))
+        #expect(!session.requestAllSourceReplacements(request.id, reportID: report.id, text: "\u{2028}"))
+        let accepted = session.requestAllSourceReplacements(request.id, reportID: report.id, text: "桜")
+        #expect(accepted == (count == 64))
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect((session.readySourceReplacementID != nil) == accepted)
+    }
+
+    @Test func replaceAllRejectsAnOversizedResultWithoutConsumingTheSearch() async throws {
+        let source = "!!" + String(repeating: "a", count: SelectedTextFile.byteLimit - 2)
+        let session = WorkspaceSession(source: source)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "!"))
+        #expect(!session.requestAllSourceReplacements(request.id, reportID: report.id, text: "桜"))
+        #expect(session.sourceSearchRequest?.id == request.id)
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect(session.readySourceReplacementID == nil)
     }
 
     @Test func replacementRejectsStaleReportsAndIsRetiredWhenTheSourceChanges() async throws {
