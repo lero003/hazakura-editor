@@ -86,17 +86,17 @@ struct OriginalComparisonSummary: View {
                 let original = before.displayName(in: language)
                 let disk = selected.displayName(in: language)
                 Text(language.title(
-                    "文字コードまたはBOMが異なります（開いた時点：\(original)、今回選択：\(disk)）。",
-                    "The text encoding or BOM differs (as opened: \(original); selected disk version: \(disk)).",
-                    "もじこーどかBOMがちがいます（ひらいたとき：\(original)、こんかいえらんだはん：\(disk)）。"
+                    "文字コードまたはBOMが異なります（基準版：\(original)、今回選択：\(disk)）。",
+                    "The text encoding or BOM differs (baseline: \(original); selected disk version: \(disk)).",
+                    "もじこーどかBOMがちがいます（きじゅんばん：\(original)、こんかいえらんだはん：\(disk)）。"
                 ))
             }
             switch comparison.draftByteStatus {
             case .compared(let matchesBaseline, let matchesDisk):
                 Text(language.title(
-                    "編集版は、開いた時点の文字コードとBOMで保存した場合のバイト列で比較します。",
+                    "編集版は、基準版の文字コードとBOMで保存した場合のバイト列で比較します。",
                     "The comparison uses the draft’s bytes as they would be saved with the original file’s text encoding and BOM.",
-                    "へんしゅうばんは、ひらいたときのもじこーどとBOMでほぞんしたばあいのばいとをくらべます。"
+                    "へんしゅうばんは、きじゅんばんのもじこーどとBOMでほぞんしたばあいのばいとをくらべます。"
                 ))
                     .foregroundStyle(.secondary)
                 let original = matchLabel(matchesBaseline)
@@ -108,15 +108,15 @@ struct OriginalComparisonSummary: View {
                 ))
             case .tooLarge:
                 Text(language.title(
-                    "編集版は、開いた時点の文字コードとBOMで保存すると上限（2 MiB）を超えるため、バイト比較できません。",
+                    "編集版は、基準版の文字コードとBOMで保存すると上限（2 MiB）を超えるため、バイト比較できません。",
                     "Saving the draft with the original file’s encoding and BOM would exceed the 2 MiB limit for byte comparison.",
-                    "ひらいたときのもじこーどとBOMでほぞんすると、へんしゅうばんが2 MiBをこえるため、ばいとをくらべられません。"
+                    "きじゅんばんのもじこーどとBOMでほぞんすると、へんしゅうばんが2 MiBをこえるため、ばいとをくらべられません。"
                 ))
             case .unavailable:
                 Text(language.title(
-                    "編集版を開いた時点の保存形式でバイト列にできなかったため、バイト比較できません。",
+                    "編集版を基準版の保存形式でバイト列にできなかったため、バイト比較できません。",
                     "The draft can’t be compared byte for byte because it can’t be encoded in the original file’s format.",
-                    "ひらいたときのけいしきでは、へんしゅうばんをばいとにできなかったため、ばいとをくらべられません。"
+                    "きじゅんばんのけいしきでは、へんしゅうばんをばいとにできなかったため、ばいとをくらべられません。"
                 ))
             }
         }
@@ -128,15 +128,15 @@ struct OriginalComparisonSummary: View {
         switch comparison.diskStatus {
         case .unchanged:
             language.title(
-                "今回選択したディスク版は、開いた時点の原本と一致します。",
-                "The selected disk version matches the original as opened.",
-                "こんかいえらんだでぃすくばんは、ひらいたときのもとのげんこうとおなじです。"
+                "今回選択したディスク版は、基準版の原本と一致します。",
+                "The selected disk version matches the original baseline.",
+                "こんかいえらんだでぃすくばんは、きじゅんばんのもとのげんこうとおなじです。"
             )
         case .modified:
             language.title(
-                "今回選択したディスク版は、開いた時点の原本から変わっています。",
-                "The selected disk version differs from the original as opened.",
-                "こんかいえらんだでぃすくばんは、ひらいたときのもとのげんこうとちがいます。"
+                "今回選択したディスク版は、基準版の原本から変わっています。",
+                "The selected disk version differs from the original baseline.",
+                "こんかいえらんだでぃすくばんは、きじゅんばんのもとのげんこうとちがいます。"
             )
         case .differentIdentity:
             language.title(
@@ -157,8 +157,8 @@ enum ComparisonLineDiffPair: Hashable, CaseIterable {
 
     func title(in language: WorkspaceMenuLanguage) -> String {
         switch self {
-        case .baselineToDisk: language.title("開いた時点 → ディスク版", "Original → Disk", "ひらいたとき → でぃすくばん")
-        case .baselineToDraft: language.title("開いた時点 → 編集版", "Original → Draft", "ひらいたとき → へんしゅうばん")
+        case .baselineToDisk: language.title("基準版 → ディスク版", "Original → Disk", "きじゅんばん → でぃすくばん")
+        case .baselineToDraft: language.title("基準版 → 編集版", "Original → Draft", "きじゅんばん → へんしゅうばん")
         case .diskToDraft: language.title("ディスク版 → 編集版", "Disk → Draft", "でぃすくばん → へんしゅうばん")
         }
     }
@@ -246,7 +246,7 @@ private struct ComparisonVersionPreview: View {
         let file = selectedFile
         VStack(alignment: .leading, spacing: 12) {
             Picker(language.title("表示する版", "Version to Read", "よむはん"), selection: $version) {
-                Text(language.title("開いた時点の原文", "Original as Opened", "ひらいたときのげんぶん")).tag(Version.baseline)
+                Text(language.title("基準版の原文", "Baseline", "きじゅんばんのげんぶん")).tag(Version.baseline)
                 Text(language.title("今回選択したディスク版", "Selected Disk Version", "こんかいえらんだでぃすくばん")).tag(Version.disk)
                 Text(language.title("比較時点の編集版", "Draft at Comparison", "くらべたときのへんしゅうばん")).tag(Version.draft)
             }

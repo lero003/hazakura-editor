@@ -190,6 +190,8 @@ final class WorkspaceSession {
                 activeAssistReview?.cancel()
                 latestAppliedAssist = nil
                 appliedAssistReview = nil
+                if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
+                selectedOriginalAccess.removeAll()
             }
         }
     }
@@ -279,6 +281,10 @@ final class WorkspaceSession {
             for id in copyWrittenRevisions.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 copyWrittenRevisions[id] = nil
             }
+            for id in selectedOriginalAccess.keys where !tabs.tabs.contains(where: { $0.id == id }) {
+                selectedOriginalAccess[id] = nil
+                unverifiedOriginalSaves[id] = nil
+            }
             // Includes tabs opened/closed through picker, recovery, and other non-tab-button paths.
             if let request = lineJumpRequest, !matchesSourceNavigation(request) {
                 dismissLineJump(request.id)
@@ -306,8 +312,27 @@ final class WorkspaceSession {
         let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
         let replacingTabID: UUID?
         let language: WorkspaceMenuLanguage
+        var forEditing = false
     }
 
+    private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
+    private var unverifiedOriginalSaves: [UUID: String] = [:]
+    var selectedOriginalSaveWarning: String? {
+        guard let id = tabs.selectedID else { return nil }
+        return unverifiedOriginalSaves[id]
+    }
+    private var originalSaveAttemptID: UUID?
+    @ObservationIgnored private var originalSaveTask: Task<Void, Never>?
+    private(set) var canCancelOriginalSave = false
+    var isSavingOriginal: Bool { originalSaveAttemptID != nil }
+
+    var cancellableOriginalSaveID: UUID? { canCancelOriginalSave ? originalSaveAttemptID : nil }
+
+    func cancelOriginalSave(_ id: UUID) {
+        guard cancellableOriginalSaveID == id else { return }
+        canCancelOriginalSave = false
+        originalSaveTask?.cancel()
+    }
     private var pendingOpen: OpenRequest?
     var openRequest: UUID? { pendingOpen?.id }
     private enum OpenPhase { case choosing, reading }
@@ -372,17 +397,21 @@ final class WorkspaceSession {
     private enum FileNotice {
         case ordinary(String)
         case blockedByComposition(String)
-
-        var message: String {
-            switch self {
-            case .ordinary(let message), .blockedByComposition(let message): message
-            }
-        }
+        case originalSaved(documentID: UUID, revision: UInt64, message: String)
     }
 
     private var currentFileNotice: FileNotice?
     private(set) var fileNotice: String? {
-        get { currentFileNotice?.message }
+        get {
+            switch currentFileNotice {
+            case .ordinary(let message), .blockedByComposition(let message): return message
+            case .originalSaved(let id, let revision, let message):
+                guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
+                      !tabs.isComposing else { return nil }
+                return message
+            case nil: return nil
+            }
+        }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
     var fileCompositionNotice: String? {
@@ -424,7 +453,7 @@ final class WorkspaceSession {
     var isBusy: Bool { pendingDiscard != nil || hasExclusiveOperation }
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
     private var hasOperationBesidesComparisonReport: Bool {
-        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
+        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || isSavingOriginal || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             showsRecovery || isDiscarding
@@ -736,6 +765,7 @@ final class WorkspaceSession {
                 ? language.title("比較時：\(file.name)", "Disk snapshot: \(file.name)", "くらべたとき：\(file.name)")
                 : file.name
         }
+        if let original = tab.originalSaveBaseline { return original.name }
         if let origin = tab.copyOrigin {
             return language.title("\(origin.name) のコピー", "Copy of \(origin.name)", "\(origin.name) のこぴー")
         }
@@ -1066,14 +1096,18 @@ final class WorkspaceSession {
         return reveal.range
     }
 
-    var canOfferOriginalComparison: Bool { canOfferTabBarActions && tabs.selectedTab?.copyOrigin != nil }
+    private var selectedComparisonBaseline: SelectedTextFile? {
+        tabs.selectedTab?.originalSaveBaseline ?? tabs.selectedTab?.copyOrigin?.baseline
+    }
+
+    var canOfferOriginalComparison: Bool { canOfferTabBarActions && selectedComparisonBaseline != nil }
 
     var canCompareOriginal: Bool {
         canOfferOriginalComparison && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
     func canOfferPaneOriginalComparison(for revision: MarkdownPreviewRevision) -> Bool {
-        canOfferMarkdownPaneAction(for: revision) && tabs.selectedTab?.copyOrigin != nil
+        canOfferMarkdownPaneAction(for: revision) && selectedComparisonBaseline != nil
     }
 
     func requestOriginalComparison(fromPane revision: MarkdownPreviewRevision) {
@@ -1086,11 +1120,11 @@ final class WorkspaceSession {
     }
 
     private func requestOriginalComparison(in presentation: ComparisonPresentation) {
-        guard canCompareOriginal, let selected = tabs.selectedTab, let origin = selected.copyOrigin else { return }
+        guard canCompareOriginal, let selected = tabs.selectedTab, let baseline = selectedComparisonBaseline else { return }
         fileNotice = nil
         exitNotice = nil
         comparisonRequest = ComparisonRequest(presentation: presentation, documentID: selected.id,
-                                              revision: selected.document.revision, baseline: origin.baseline,
+                                              revision: selected.document.revision, baseline: baseline,
                                               draftSource: selected.document.source, language: savedMenuLanguage)
     }
 
@@ -1623,6 +1657,113 @@ final class WorkspaceSession {
                            "りんくではなくふぁいるそのものをえらび、よみとるけんげんがあるかたしかめてください。")
         }
     }
+    var canSaveOriginal: Bool {
+        guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
+              let tab = tabs.selectedTab, selectedOriginalAccess[tab.id] != nil,
+              unverifiedOriginalSaves[tab.id] == nil else { return false }
+        return tabs.recoveryDraft(for: tab.id) != nil
+    }
+
+    @discardableResult
+    func requestOriginalSave(
+        write: @escaping @MainActor (ScratchTabs.OriginalSaveAttempt, URL) async throws -> OriginalFileWriter.Receipt = {
+            try await OriginalFileWriter.save($0, at: $1)
+        }
+    ) -> Task<Void, Never>? {
+        guard canSaveOriginal, let recovery, let id = tabs.selectedID, let access = selectedOriginalAccess[id],
+              let attempt = tabs.prepareOriginalSave(for: id) else { return nil }
+        let owner = window
+        let language = savedMenuLanguage
+        // Reserve on the command's turn, before any other action can start or close this tab.
+        originalSaveAttemptID = attempt.id
+        canCancelOriginalSave = true
+        fileNotice = nil
+        exitNotice = nil
+        let task = Task {
+            defer {
+                originalSaveTask = nil
+                canCancelOriginalSave = false
+                originalSaveAttemptID = nil
+            }
+            @MainActor func requireCurrentTarget() throws {
+                try Task.checkCancellation()
+                guard originalSaveAttemptID == attempt.id, window === owner, window?.attachedSheet == nil,
+                      tabs.selectedID == id, selectedOriginalAccess[id] === access, canOutputSelectedSource,
+                      !tabs.isComposing, !hasNativeMarkedText, tabs.recoveryDraft(for: id) == attempt.draft else {
+                    throw CancellationError()
+                }
+            }
+            do {
+                try await recovery.checkpointBeforeOriginalSave(attempt.draft, revalidate: requireCurrentTarget)
+                try requireCurrentTarget()
+            } catch is CancellationError {
+                if window === owner {
+                    fileNotice = language.title("原稿の状態が変わったか、中止されたため、原本は保存していません。",
+                                                "Original not saved because the draft changed or the save was cancelled.",
+                                                "げんこうがかわったか、ちゅうしされたため、もとのふぁいるはほぞんしていません。")
+                }
+                return
+            } catch {
+                if window === owner {
+                    fileNotice = language.title("この版を復旧用に退避できなかったため、原本は保存していません。",
+                                                "Original not saved because this revision could not be protected for recovery.",
+                                                "このばんをふっきゅうようにのこせなかったため、もとのふぁいるはほぞんしていません。")
+                }
+                return
+            }
+            // Cancellation is offered during recovery preparation only. A replacement may
+            // already have committed by the time the writer returns.
+            canCancelOriginalSave = false
+            do {
+                // The same selection is held through the actual writer, even if the window detaches.
+                let receipt = try await write(attempt, access.url)
+                guard window === owner, originalSaveAttemptID == attempt.id,
+                      selectedOriginalAccess[id] === access else { return }
+                guard receipt.attemptID == attempt.id else {
+                    fileNotice = language.title("保存結果を確認できません。原本の版を比較してください。",
+                                                "Could not confirm the save result. Compare the original versions.",
+                                                "ほぞんけっかをかくにんできません。もとのふぁいるとくらべてください。")
+                    return
+                }
+                let accepted = tabs.recordOriginalSave(attempt, receipt: receipt)
+                switch receipt.outcome {
+                case .saved, .unchanged:
+                    if !accepted {
+                        fileNotice = language.title("保存後の状態を確認できません。原本の版を比較してください。",
+                                                    "Could not confirm the state after saving. Compare the original versions.",
+                                                    "ほぞんごのじょうたいをかくにんできません。もとのふぁいるとくらべてください。")
+                    } else if let tab = tabs.selectedTab, tab.id == id {
+                        let laterInput = tabs.recoveryDraft(for: id) != nil || tabs.isComposing || hasNativeMarkedText
+                        let message = laterInput
+                            ? language.title("保存を始めた時点の版を原本に保存しました。その後の入力は未保存です。",
+                                             "Saved the version from when the save began. Later input has not been saved.",
+                                             "ほぞんをはじめたときのばんをほぞんしました。そのあとのにゅうりょくはまだほぞんしていません。")
+                            : language.title("原本に保存しました。", "Saved to the original.", "もとのふぁいるにほぞんしました。")
+                        currentFileNotice = .originalSaved(documentID: id, revision: tab.document.revision, message: message)
+                    }
+                case .conflict:
+                    fileNotice = language.title("原本が変わったため、保存しませんでした。原本の版を比較してください。",
+                                                "Original changed; nothing was saved. Compare the original versions.",
+                                                "もとのふぁいるがかわったため、ほぞんしませんでした。もとのふぁいるとくらべてください。")
+                case .unverifiedAfterReplacement(let directory):
+                    let name = directory.lastPathComponent
+                    unverifiedOriginalSaves[id] = language.title(
+                        "置き換え後の原本を確認できないため、このタブからの原本保存を停止しました。原本と同じフォルダの「\(name)」に置き換え前のファイルが残っている場合があります。原本の版を比較してください。",
+                        "Could not verify the original after replacement. Saving to it from this tab is disabled. The folder “\(name)” next to the original may contain the displaced file. Compare the original versions.",
+                        "おきかえごのもとのふぁいるをかくにんできないため、このたぶからのもとのふぁいるへのほぞんをとめました。もとのふぁいるとおなじふぉるだの「\(name)」におきかえまえのふぁいるがのこっているばあいがあります。もとのふぁいるとくらべてください。"
+                    )
+                }
+            } catch {
+                guard window === owner else { return }
+                fileNotice = language.title("原本に保存できませんでした。編集内容は残っています。",
+                                            "Could not save to the original. Your edits are still open.",
+                                            "もとのふぁいるにほぞんできませんでした。へんしゅうしたないようはのこっています。")
+            }
+        }
+        originalSaveTask = task
+        return task
+    }
+
     var canMakeEditableCopy: Bool { canAddTab && tabs.selectedTab?.isReadOnly == true }
     var canSaveCopy: Bool {
         canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText &&
@@ -1651,7 +1792,7 @@ final class WorkspaceSession {
         fileNotice = nil
         saveCopyRequest = SaveCopyRequest(documentID: selected.id, basis: .document(revision: selected.document.revision),
                                           source: selected.document.source,
-                                          encoding: encoding ?? selected.copyOrigin?.format.encoding ?? .utf8,
+                                          encoding: encoding ?? selected.originalSaveBaseline?.format.encoding ?? selected.copyOrigin?.format.encoding ?? .utf8,
                                           language: savedMenuLanguage)
     }
 
@@ -2269,6 +2410,18 @@ final class WorkspaceSession {
         enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: nil, language: savedMenuLanguage))
     }
 
+    var supportsEditableOriginals: Bool { recovery != nil && !recoveryUnavailable }
+    var canOpenForEditing: Bool { supportsEditableOriginals && canAddTab }
+
+    func requestOpenForEditing() {
+        guard canOpenForEditing else { return }
+        enqueueOpen(OpenRequest(legacyEncoding: nil, replacingTabID: nil, language: savedMenuLanguage, forEditing: true))
+    }
+
+    func isOpeningForEditing(_ id: UUID) -> Bool {
+        pendingOpen?.id == id && pendingOpen?.forEditing == true
+    }
+
     var canReopenSelectedFile: Bool {
         guard let tab = tabs.selectedTab else { return false }
         return tab.isReadOnly && !tab.isComparisonSnapshot && canChangeTab
@@ -2311,7 +2464,31 @@ final class WorkspaceSession {
     func openSelectedFile(
         _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
     ) async {
+        guard !isOpeningForEditing(request) else { return }
+        await finishOpen(request) { encoding in
+            guard let file = try await read(encoding) else { return nil }
+            return (file, nil)
+        }
+    }
+
+    func openSelectedFileForEditing(
+        _ request: UUID, choose: () async throws -> SelectedOpenAccess?
+    ) async {
+        guard isOpeningForEditing(request), supportsEditableOriginals else { return }
+        let owner = window
+        await finishOpen(request) { _ in
+            guard let access = try await choose(), window === owner, beginOpenRead(request) else { return nil }
+            let file = try await SelectedTextFile.read(from: access.url)
+            return (file, access)
+        }
+    }
+
+    private func finishOpen(
+        _ request: UUID,
+        read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> (SelectedTextFile, SelectedOpenAccess?)?
+    ) async {
         guard let pendingOpen, pendingOpen.id == request, activeOpen == nil else { return }
+        let owner = window
         let language = pendingOpen.language
         activeOpen = (.choosing, language)
         defer {
@@ -2321,8 +2498,18 @@ final class WorkspaceSession {
         guard canContinueOpen(request) else { return }
         do {
             // The editor may have regained focus and started composing during the read.
-            guard let file = try await read(pendingOpen.legacyEncoding), canContinueOpen(request) else { return }
-            if let replacingID = pendingOpen.replacingTabID {
+            guard let (file, access) = try await read(pendingOpen.legacyEncoding),
+                  window === owner, canContinueOpen(request) else { return }
+            if pendingOpen.forEditing {
+                guard let access, supportsEditableOriginals else { return }
+                guard let id = tabs.openEditable(file) else {
+                    fileNotice = language.title("同じ原本がすでに開いているか、タブが上限に達しています。",
+                                                "The original is already open for editing, or the tab limit has been reached.",
+                                                "おなじもとのふぁいるがすでにひらいているか、たぶがいっぱいです。")
+                    return
+                }
+                selectedOriginalAccess[id] = access
+            } else if let replacingID = pendingOpen.replacingTabID {
                 switch (pendingOpen.legacyEncoding, file.format.encoding) {
                 case let (.some(requested), .legacyJapanese(actual)) where requested == actual:
                     break
@@ -2350,7 +2537,7 @@ final class WorkspaceSession {
         } catch is CancellationError {
             return
         } catch {
-            guard canContinueOpen(request) else { return }
+            guard window === owner, canContinueOpen(request) else { return }
             let failure = pendingOpen.replacingTabID == nil
                 ? language.title("開けませんでした。", "Could not open the file. ", "ひらけませんでした。")
                 : language.title("読み直せませんでした。", "Could not reopen the file. ", "よみなおせませんでした。")

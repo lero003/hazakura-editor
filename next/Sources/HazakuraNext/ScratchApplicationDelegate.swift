@@ -223,8 +223,12 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu(language.fileMenu, to: bar)
+        let supportsEditableOriginals = session?.supportsEditableOriginals ?? (recovery != nil && !recoveryUnavailable)
         addCommand(language.title("新規タブ", "New Tab", "あたらしいたぶ"), #selector(newTab(_:)), "t", to: file)
-        addCommand(language.openFile, #selector(openFile(_:)), "o", to: file)
+        if supportsEditableOriginals {
+            addCommand(language.title("開く…", "Open…", "ひらく…"), #selector(openForEditing(_:)), "o", to: file)
+        }
+        addCommand(language.openFile, #selector(openFile(_:)), supportsEditableOriginals ? "" : "o", to: file)
         let openEncodings = addMenu(language.openWithEncoding, to: file)
         addCommand(language.title("Shift-JISで開く…", "Open as Shift-JIS…", "Shift-JISでひらく…"), #selector(openShiftJIS(_:)), "", to: openEncodings)
         addCommand(language.title("EUC-JPで開く…", "Open as EUC-JP…", "EUC-JPでひらく…"), #selector(openEUCJP(_:)), "", to: openEncodings)
@@ -235,6 +239,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("フォルダの原稿一覧…", "List Manuscripts in Folder…", "ふぉるだのげんこういちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
+        if supportsEditableOriginals {
+            addCommand(language.title("原本に保存", "Save to Original", "もとのふぁいるにほぞん"), #selector(saveOriginal(_:)), "s", to: file)
+        }
         addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
@@ -324,6 +331,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func closeTab(_ sender: Any?) { menuSession?.requestTabClose() }
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
     @objc private func selectNextTab(_ sender: Any?) { menuSession?.cycleTab(.next) }
+    @objc private func openForEditing(_ sender: Any?) { menuSession?.requestOpenForEditing() }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
@@ -333,6 +341,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
+    @objc private func saveOriginal(_ sender: Any?) { menuSession?.requestOriginalSave() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
 
     private static let copyEncodings: [SelectedTextFile.Encoding] = [
@@ -409,6 +418,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
+        case #selector(openForEditing(_:)): menuSession?.canOpenForEditing == true
         case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
             menuSession?.canReopenSelectedFile == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
@@ -416,6 +426,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(showFolderCatalog(_:)): menuSession?.canRequestFolderCatalog == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
+        case #selector(saveOriginal(_:)): menuSession?.canSaveOriginal == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
         case #selector(saveEncodedCopy(_:)):
             Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true

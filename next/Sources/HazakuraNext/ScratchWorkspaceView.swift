@@ -54,7 +54,14 @@ struct ScratchWorkspaceView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(banner)
-                    if let readID = session.cancellableOpenReadID {
+                    if let saveAttemptID = session.cancellableOriginalSaveID {
+                        let language = session.savedMenuLanguage
+                        Button(language.title("保存準備を中止", "Cancel Save Preparation", "ほぞんのじゅんびをちゅうし")) {
+                            guard let window = session.window, window.isVisible, window.isKeyWindow,
+                                  window.attachedSheet == nil else { return }
+                            session.cancelOriginalSave(saveAttemptID)
+                        }
+                    } else if let readID = session.cancellableOpenReadID {
                         Button(openLanguage.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
                             guard let window = session.window, window.isVisible, window.isKeyWindow,
                                   window.attachedSheet == nil else { return }
@@ -99,6 +106,9 @@ struct ScratchWorkspaceView: View {
                             session.cancelOriginalComparison(compareID)
                         }
                     }
+                }
+                if let warning = session.selectedOriginalSaveWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
                 }
                 if let notice = session.assistSystemNotice {
                     Label(notice, systemImage: "text.badge.checkmark")
@@ -181,16 +191,7 @@ struct ScratchWorkspaceView: View {
         }
         .frame(minWidth: 450, minHeight: 300)
         .task(id: openID) {
-            if let openID {
-                await session.openSelectedFile(openID) { encoding in
-                    let language = openLanguage
-                    let purpose: OpenPurpose = session.isReopeningFile(openID)
-                        ? .reopen(encoding, language) : .open(encoding, language)
-                    return try await readThroughOpenPanel(for: purpose, beforeRead: {
-                        session.beginOpenRead(openID)
-                    }) { session.openRequest == openID }
-                }
-            }
+            if let openID { await presentRequestedOpen(openID) }
         }
         .task(id: folderID) {
             if let folderID {
@@ -426,6 +427,10 @@ struct ScratchWorkspaceView: View {
                 "「\(name)」をひらくには、いちらんをとったふぉるだをえらびなおしてください。"
             )
         }
+        if session.isSavingOriginal {
+            return session.savedMenuLanguage.title("原本に保存しています…", "Saving to the original file…",
+                                                   "もとのふぁいるにほぞんしています…")
+        }
         if let request = session.saveCopyRequest {
             return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
                                           "あたらしいふぁいるにこぴーをほぞんしています…")
@@ -469,6 +474,13 @@ struct ScratchWorkspaceView: View {
             return tab.isComparisonSnapshot
                 ? "読み取り専用 — 比較時のディスク版です。比較後の変更は反映されません。"
                 : "読み取り専用 — 開いた時点の原文です。編集用コピーは別のタブに作れます。"
+        }
+        if session.tabs.selectedTab?.originalSaveBaseline != nil {
+            return session.savedMenuLanguage.title(
+                "原本を編集中 — ⌘Sで原本に保存、⌘⇧Sで新しいファイルにコピーを保存します。",
+                "Editing the original — press ⌘S to save to it or ⌘⇧S to save a copy as a new file.",
+                "もとのふぁいるをへんしゅうちゅう — ⌘S でもとのふぁいるにほぞん、⌘⇧S であたらしいふぁいるにこぴーをほぞんします。"
+            )
         }
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
     }
@@ -557,10 +569,32 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func readThroughOpenPanel(
-        for purpose: OpenPurpose, comparisonID: UUID? = nil,
-        beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
-    ) async throws -> SelectedTextFile? {
+    private func presentRequestedOpen(_ id: UUID) async {
+        if session.isOpeningForEditing(id) {
+            await session.openSelectedFileForEditing(id) {
+                let language = openLanguage
+                let panel = Self.makeTextFilePanel()
+                panel.title = language.title("編集する原稿を選ぶ", "Choose a File to Edit", "へんしゅうするげんこうをえらぶ")
+                panel.message = language.title(
+                    "選んだ原稿を編集できます。原本への保存は「原本に保存」（⌘S）を選んだときだけ行います。",
+                    "The selected file will open for editing. To write changes to it, choose Save to Original (⌘S).",
+                    "えらんだげんこうをへんしゅうできます。もとのふぁいるには「もとのふぁいるにほぞん」（⌘S）をえらんだときだけかきこみます。"
+                )
+                panel.prompt = language.title("開く", "Open", "ひらく")
+                return try await chooseOpenAccess(panel) { session.isOpeningForEditing(id) }
+            }
+        } else {
+            await session.openSelectedFile(id) { encoding in
+                let language = openLanguage
+                let purpose: OpenPurpose = session.isReopeningFile(id) ? .reopen(encoding, language) : .open(encoding, language)
+                return try await readThroughOpenPanel(for: purpose, beforeRead: {
+                    session.beginOpenRead(id)
+                }) { session.openRequest == id }
+            }
+        }
+    }
+
+    private static func makeTextFilePanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
         panel.canChooseFiles = true
@@ -569,6 +603,14 @@ struct ScratchWorkspaceView: View {
         panel.resolvesAliases = false
         panel.canDownloadUbiquitousContents = false
         panel.canResolveUbiquitousConflicts = false
+        return panel
+    }
+
+    private func readThroughOpenPanel(
+        for purpose: OpenPurpose, comparisonID: UUID? = nil,
+        beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
+    ) async throws -> SelectedTextFile? {
+        let panel = Self.makeTextFilePanel()
         let legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?
         switch purpose {
         case let .compare(encoding):
@@ -581,9 +623,9 @@ struct ScratchWorkspaceView: View {
                                                "Select the original again. It will be read using \(name), the same encoding used to open it.",
                                                "くらべるもとのげんこうをえらびなおしてください。ひらいたときとおなじ \(name) でよみとります。")
             } else {
-                panel.message = language.title("開いた時点と比べるファイルを選び直してください。ファイルは読み取るだけです。",
-                                               "Select the file to compare with the version you opened. The file will not be modified.",
-                                               "ひらいたときのげんこうとくらべるふぁいるをえらびなおしてください。ふぁいるはよみとるだけです。")
+                panel.message = language.title("基準版と比べるファイルを選び直してください。ファイルは読み取るだけです。",
+                                               "Select the file to compare with the baseline. The file will not be modified.",
+                                               "きじゅんばんとくらべるふぁいるをえらびなおしてください。ふぁいるはよみとるだけです。")
             }
             panel.prompt = language.title("比較", "Compare", "くらべる")
         case let .reopen(encoding, language):
@@ -760,21 +802,35 @@ struct ScratchWorkspaceView: View {
         return panel
     }
 
-    private func withChosenOpenURL<Result>(
+    private func chooseOpenAccess(
         _ panel: NSOpenPanel, comparisonID: UUID? = nil, folderEntryID: UUID? = nil,
-        isCurrent: () -> Bool, read: (URL) async throws -> Result
-    ) async throws -> Result? {
+        isCurrent: () -> Bool
+    ) async throws -> SelectedOpenAccess? {
         guard !Task.isCancelled, isCurrent(), openPanel == nil, let window = session.window,
               window.isKeyWindow, window.attachedSheet == nil else { return nil }
         activeOpenPanel = OpenPanelPresentation(panel: panel, comparisonID: comparisonID, folderEntryID: folderEntryID)
         let answer = await panel.beginSheetModal(for: window)
         if openPanel === panel { activeOpenPanel = nil }
         guard answer == .OK, let url = panel.url else { return nil }
-        // Release the panel's temporary access even if the request became stale or was cancelled.
-        defer { url.stopAccessingSecurityScopedResource() }
+        // Own the panel's grant before any stale or cancelled callback can exit.
+        let access = SelectedOpenAccess(url: url)
         guard isCurrent(), session.window === window else { return nil }
         try Task.checkCancellation()
-        let result = try await read(url)
+        return access
+    }
+
+    private func withChosenOpenURL<Result>(
+        _ panel: NSOpenPanel, comparisonID: UUID? = nil, folderEntryID: UUID? = nil,
+        isCurrent: () -> Bool, read: (URL) async throws -> Result
+    ) async throws -> Result? {
+        guard let window = session.window,
+              let access = try await chooseOpenAccess(panel, comparisonID: comparisonID, folderEntryID: folderEntryID,
+                                                      isCurrent: isCurrent) else { return nil }
+        // Read-only and folder operations borrow the grant only for this operation.
+        defer { withExtendedLifetime(access) {} }
+        guard session.window === window, isCurrent() else { return nil }
+        try Task.checkCancellation()
+        let result = try await read(access.url)
         guard session.window === window, isCurrent() else { return nil }
         try Task.checkCancellation()
         return result
@@ -891,18 +947,7 @@ struct ScratchWorkspaceView: View {
                 .help("退避された原稿を確認する")
             }
 
-            Button {
-                session.requestOpen()
-            } label: {
-                Label(session.savedMenuLanguage.openFile, systemImage: "folder")
-                    .labelStyle(.iconOnly)
-            }
-            .help(session.savedMenuLanguage.title(
-                "テキストを読み取り専用で開く（⌘O）",
-                "Open a text file as read-only (⌘O)",
-                "てきすとをよみとりせんようでひらく（⌘O）"
-            ))
-            .disabled(!session.tabs.canCreateTab)
+            openFileButton
 
             if session.tabs.selectedTab?.isReadOnly == true {
                 Button {
@@ -926,15 +971,15 @@ struct ScratchWorkspaceView: View {
                     "げんこうをあたらしいふぁいるにほぞん（⌘⇧S）"
                 ))
                 .disabled(session.tabs.selectedTab?.isReadOnly != false)
-                if session.tabs.selectedTab?.copyOrigin != nil {
+                if session.tabs.selectedTab?.copyOrigin != nil || session.tabs.selectedTab?.originalSaveBaseline != nil {
                     Button {
                         session.requestOriginalComparison()
                     } label: {
                         Label(session.savedMenuLanguage.compareOriginal, systemImage: "arrow.left.arrow.right").labelStyle(.iconOnly)
                     }
-                    .help(session.savedMenuLanguage.title("ファイルを選び直し、開いた時点・ディスク・編集中の原稿を比較する",
-                                                          "Select the file again to compare the opened, disk, and edited versions.",
-                                                          "ふぁいるをえらびなおし、ひらいたとき・いまのふぁいる・へんしゅうしたげんこうをくらべます。"))
+                    .help(session.savedMenuLanguage.title("ファイルを選び直し、基準版・ディスク版・編集版を比較する",
+                                                          "Select the file again to compare the baseline, disk, and edited versions.",
+                                                          "ふぁいるをえらびなおし、きじゅんばん・いまのふぁいる・へんしゅうしたげんこうをくらべます。"))
                 }
             }
 
@@ -967,6 +1012,26 @@ struct ScratchWorkspaceView: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .disabled(!session.canOfferTabBarActions)
+    }
+
+    private var openFileButton: some View {
+        let language = session.savedMenuLanguage
+        let editable = session.supportsEditableOriginals
+        let title = editable ? language.title("開く…", "Open…", "ひらく…") : language.openFile
+        let help = editable
+            ? language.title("テキストを編集用に開く（⌘O）", "Open a text file for editing (⌘O)", "てきすとをへんしゅうようにひらく（⌘O）")
+            : language.title("テキストを読み取り専用で開く（⌘O）", "Open a text file as read-only (⌘O)", "てきすとをよみとりせんようでひらく（⌘O）")
+        return Button {
+            if editable {
+                session.requestOpenForEditing()
+            } else {
+                session.requestOpen()
+            }
+        } label: {
+            Label(title, systemImage: "folder").labelStyle(.iconOnly)
+        }
+        .help(help)
+        .disabled(!session.tabs.canCreateTab)
     }
 
     private func tabButton(for tab: ScratchTabs.Tab) -> some View {
