@@ -286,6 +286,138 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func trashHandsOffOnlyTheListedFileAndVerifiesTheMove(_ inChild: Bool) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let source = inChild ? target.source : target.parent.appending(path: "原稿.md")
+            if !inChild { try target.bytes.write(to: source) }
+            let root = try await SelectedFolderCatalog.read(from: target.parent, includingSubfolders: true)
+            let id = try #require((inChild ? target.catalog : root).entries.first?.id)
+            let destination = fixture.appending(path: "simulated-trash.md")
+            let outcome = try root.trashEntry(id, inListedChild: inChild ? target.catalog : nil, from: target.parent) { url in
+                var expectedPath = target.parent.withUnsafeFileSystemRepresentation { path in
+                    path.map { Data(bytes: $0, count: strlen($0)) } ?? Data()
+                }
+                if expectedPath.last != UInt8(ascii: "/") { expectedPath.append(UInt8(ascii: "/")) }
+                if inChild {
+                    expectedPath.append(target.rowID)
+                    expectedPath.append(UInt8(ascii: "/"))
+                }
+                expectedPath.append(id)
+                let handedOffPath = url.withUnsafeFileSystemRepresentation { path in
+                    path.map { Data(bytes: $0, count: strlen($0)) }
+                }
+                #expect(handedOffPath == expectedPath)
+                try FileManager.default.moveItem(at: url, to: destination)
+                return destination
+            }
+            #expect(outcome == .trashed)
+            #expect(!FileManager.default.fileExists(atPath: source.path))
+            #expect(try Data(contentsOf: destination) == target.bytes)
+            if !inChild { #expect(try Data(contentsOf: target.source) == target.bytes) }
+        }
+    }
+
+    @Test func trashDoesNotHandOffAnExternallyEditedFile() async throws {
+        try await withFixture { root in
+            let original = root.appending(path: "原稿.md")
+            try Data("最初".utf8).write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let id = try #require(catalog.entries.first?.id)
+            let changed = Data("外部で変更".utf8)
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try catalog.trashEntry(id, from: root, beforeRevalidation: { try changed.write(to: original) }) { _ in
+                    Issue.record("Must not request an OS move")
+                    return nil
+                }
+            }
+            #expect(try Data(contentsOf: original) == changed)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func trashDoesNotUndoOrRetryAnUnconfirmedMove(_ throwsAfterMoving: Bool) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let destination = fixture.appending(path: "simulated-trash.md")
+            var calls = 0
+            let outcome = try target.root.trashEntry(target.id, inListedChild: target.catalog, from: target.parent) { url in
+                calls += 1
+                try FileManager.default.moveItem(at: url, to: destination)
+                if throwsAfterMoving { throw CocoaError(.fileWriteUnknown) }
+                return nil
+            }
+            #expect(outcome == .unconfirmed)
+            #expect(calls == 1)
+            #expect(!FileManager.default.fileExists(atPath: target.source.path))
+            #expect(try Data(contentsOf: destination) == target.bytes)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func trashRequiresSourceToBeGoneAndDestinationToBeTheSameFile(_ movesSource: Bool) async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let moved = fixture.appending(path: "moved.md")
+            let unrelated = fixture.appending(path: "unrelated.md")
+            try target.bytes.write(to: unrelated)
+            var calls = 0
+            let outcome = try target.root.trashEntry(target.id, inListedChild: target.catalog, from: target.parent) { url in
+                calls += 1
+                guard movesSource else { return url }
+                try FileManager.default.moveItem(at: url, to: moved)
+                return unrelated
+            }
+            #expect(outcome == .unconfirmed)
+            #expect(calls == 1)
+            let remaining = movesSource ? moved : target.source
+            #expect(try Data(contentsOf: remaining) == target.bytes)
+            #expect(try Data(contentsOf: unrelated) == target.bytes)
+        }
+    }
+
+    @Test func trashDoesNotConfirmAMoveAfterTheChildChangesLocation() async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture)
+            let moved = fixture.appending(path: "moved.md")
+            let movedChild = target.parent.appending(path: "別の章", directoryHint: .isDirectory)
+            let outcome = try target.root.trashEntry(target.id, inListedChild: target.catalog, from: target.parent) { url in
+                try FileManager.default.moveItem(at: url, to: moved)
+                try FileManager.default.moveItem(at: target.child, to: movedChild)
+                return moved
+            }
+            #expect(outcome == .unconfirmed)
+            #expect(try Data(contentsOf: moved) == target.bytes)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: movedChild.path).isEmpty)
+        }
+    }
+
+    @Test func trashRefusesAStaleChildAndAnIneligibleListedFile() async throws {
+        try await withFixture { fixture in
+            let target = try await listedChildRenameFixture(in: fixture) { _, child in
+                try Data("{}".utf8).write(to: child.appending(path: "設定.json"))
+            }
+            let ineligible = try #require(target.catalog.entries.first { $0.name == "設定.json" }?.id)
+            #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                try target.root.trashEntry(ineligible, inListedChild: target.catalog, from: target.parent) { _ in
+                    Issue.record("Must not move a file outside the operation's scope")
+                    return nil
+                }
+            }
+            let movedChild = target.parent.appending(path: "別の章", directoryHint: .isDirectory)
+            let eligible = try #require(target.catalog.entries.first { $0.name == "原稿.md" }?.id)
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try target.root.trashEntry(eligible, inListedChild: target.catalog, from: target.parent,
+                                           beforeRevalidation: { try FileManager.default.moveItem(at: target.child, to: movedChild) }) { _ in
+                    Issue.record("Must not move a file after its folder changed")
+                    return nil
+                }
+            }
+            #expect(try Data(contentsOf: movedChild.appending(path: "原稿.md")) == target.bytes)
+        }
+    }
+
     @Test func renameMovesTheListedFileWithoutChangingItsBytes() async throws {
         try await withFixture { root in
             let original = root.appending(path: "原稿.md")

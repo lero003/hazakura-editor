@@ -208,7 +208,9 @@ public struct SelectedFolderCatalog: Sendable {
 
     func preflightRename(_ id: Data, to proposedName: String, in selectedRoot: URL,
                          beforeRevalidation: () throws -> Void) throws {
-        try withValidatedRootRename(id, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
+        try Task.checkCancellation()
+        let entry = try renameCandidate(id, to: proposedName)
+        try withValidatedRootMutation(entry, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
             _, _, _, _, _ in
         }
     }
@@ -228,7 +230,9 @@ public struct SelectedFolderCatalog: Sendable {
 
     func renameEntry(_ id: Data, to proposedName: String, in selectedRoot: URL,
                      beforeRevalidation: () throws -> Void = {}, afterCommit: () throws -> Void = {}) throws -> RenameOutcome {
-        try withValidatedRootRename(id, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
+        try Task.checkCancellation()
+        let entry = try renameCandidate(id, to: proposedName)
+        return try withValidatedRootMutation(entry, to: proposedName, in: selectedRoot, beforeRevalidation: beforeRevalidation) {
             fd, stream, leaf, source, revalidate in
             try Self.commitRename(leaf, to: proposedName, in: fd, stream: stream, source: source,
                                   folderVersion: rootVersion, afterCommit: afterCommit, revalidate: revalidate)
@@ -252,15 +256,106 @@ public struct SelectedFolderCatalog: Sendable {
         return try withListedSubfolder(subfolders[index], from: selectedParent, allowsNewVersion: false) {
             parentFD, childFD, stream, childInfo, revalidate in
             func revalidateChild(_ version: ObservedVersion) throws {
-                try Self.requireTrustedRenameFolder(parentFD)
+                try Self.requireTrustedMutationFolder(parentFD)
                 try revalidate(version)
             }
-            return try Self.withValidatedRename(entry, to: proposedName, in: childFD, stream: stream,
+            return try Self.withValidatedMutation(entry, to: proposedName, in: childFD, stream: stream,
                                                 folder: childInfo, volume: rootVolume,
                                                 beforeRevalidation: beforeRevalidation, revalidate: revalidateChild) { leaf, source in
                 try Self.commitRename(leaf, to: proposedName, in: childFD, stream: stream, source: source,
                                       folderVersion: child.rootVersion, afterCommit: afterCommit, revalidate: revalidateChild)
             }
+        }
+    }
+
+    package enum TrashOutcome: Equatable, Sendable {
+        case trashed, unconfirmed
+    }
+
+    /// The caller holds the selected folder access. This never falls back to deletion.
+    @concurrent
+    package func trashEntry(_ id: Data, inListedChild child: Self? = nil, from selectedParent: URL) async throws -> TrashOutcome {
+        try trashEntry(id, inListedChild: child, from: selectedParent) { source in
+            var resultingURL: NSURL?
+            try FileManager.default.trashItem(at: source, resultingItemURL: &resultingURL)
+            return resultingURL as URL?
+        }
+    }
+
+    func trashEntry(_ id: Data, inListedChild child: Self? = nil, from selectedParent: URL,
+                    beforeRevalidation: () throws -> Void = {}, moveToTrash: (URL) throws -> URL?) throws -> TrashOutcome {
+        try Task.checkCancellation()
+        let catalog = child ?? self
+        guard let entry = catalog.entries.first(where: { $0.id == id }), entry.supportsRename else {
+            throw ScanError.entryNotListed
+        }
+        func commit(_ fd: Int32, _ leaf: UnsafePointer<CChar>, _ source: stat,
+                    _ revalidate: RevalidateFolder) throws -> TrashOutcome {
+            // Foundation takes a URL rather than the pinned FD. Rejoin the exact listed bytes,
+            // and do not hand off a URL if Foundation's filesystem representation differs.
+            let url = try Self.withFolderPath(selectedParent) { parentPath, _ in
+                var bytes = Data(bytes: parentPath, count: strlen(parentPath))
+                if bytes.last != UInt8(ascii: "/") { bytes.append(UInt8(ascii: "/")) }
+                if let childName = child?.listedLeafID {
+                    bytes.append(childName)
+                    bytes.append(UInt8(ascii: "/"))
+                }
+                bytes.append(entry.id)
+                bytes.append(0)
+                return try bytes.withUnsafeBytes { raw in
+                    guard let path = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.invalidLocation }
+                    let url = URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
+                    let matches = url.withUnsafeFileSystemRepresentation { roundTrip in
+                        roundTrip.map { strcmp(path, $0) == 0 } ?? false
+                    }
+                    guard matches else { throw ScanError.selectionChanged }
+                    return url
+                }
+            }
+            try revalidate(catalog.rootVersion)
+            try Self.withFolderPath(url) { path, _ in
+                var named = stat()
+                guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == catalog.rootVolume,
+                      fstatat(AT_FDCWD, path, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                      ObservedVersion(named) == ObservedVersion(source) else { throw ScanError.selectionChanged }
+            }
+            try Task.checkCancellation()
+            // No public URL-based API can bind that call to the checked inode/version.
+            // An error or an unverified return URL does not justify repeating the move.
+            guard let destination = try? moveToTrash(url) else { return .unconfirmed }
+            var former = stat(), directory = stat()
+            guard fstat(fd, &directory) == 0 else { return .unconfirmed }
+            let freshVersion = ObservedVersion(directory)
+            guard catalog.rootVersion.identifiesSameObject(as: freshVersion),
+                  fstatat(fd, leaf, &former, AT_SYMLINK_NOFOLLOW_ANY) != 0, errno == ENOENT,
+                  (try? Self.withFolderPath(destination) { path, _ in
+                      var moved = stat()
+                      return Self.realVolume(at: path, relativeTo: AT_FDCWD) == catalog.rootVolume &&
+                          fstatat(AT_FDCWD, path, &moved, AT_SYMLINK_NOFOLLOW_ANY) == 0 &&
+                          Self.matchesAfterMove(moved, expected: source)
+                  }) == true,
+                  (try? revalidate(freshVersion)) != nil else { return .unconfirmed }
+            return .trashed
+        }
+        if let child {
+            guard let rootVolume, let index = subfolderIndex(identifying: child),
+                  subfolders[index].version == child.rootVersion else { throw ScanError.selectionChanged }
+            return try withListedSubfolder(subfolders[index], from: selectedParent, allowsNewVersion: false) {
+                parentFD, childFD, stream, info, revalidate in
+                func revalidateChild(_ version: ObservedVersion) throws {
+                    try Self.requireTrustedMutationFolder(parentFD)
+                    try revalidate(version)
+                }
+                return try Self.withValidatedMutation(entry, to: nil, in: childFD, stream: stream,
+                                                      folder: info, volume: rootVolume,
+                                                      beforeRevalidation: beforeRevalidation, revalidate: revalidateChild) { leaf, source in
+                    try commit(childFD, leaf, source, revalidateChild)
+                }
+            }
+        }
+        return try withValidatedRootMutation(entry, to: nil, in: selectedParent,
+                                             beforeRevalidation: beforeRevalidation) { fd, _, leaf, source, revalidate in
+            try commit(fd, leaf, source, revalidate)
         }
     }
 
@@ -291,12 +386,12 @@ public struct SelectedFolderCatalog: Sendable {
               (try? hasExactLeaf(Data(proposedName.utf8), in: stream)) == true,
               fstatat(fd, leaf, &former, AT_SYMLINK_NOFOLLOW_ANY) != 0, errno == ENOENT,
               fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0,
-              matchesAfterRename(destination, expected: source),
+              matchesAfterMove(destination, expected: source),
               (try? revalidate(freshVersion)) != nil else { return .unconfirmed }
         return .renamed
     }
 
-    private static func matchesAfterRename(_ actual: stat, expected: stat) -> Bool {
+    private static func matchesAfterMove(_ actual: stat, expected: stat) -> Bool {
         SelectedTextFile.Version(actual).identifiesSameObject(as: SelectedTextFile.Version(expected)) &&
             actual.st_mode == expected.st_mode && actual.st_flags == expected.st_flags &&
             actual.st_nlink == expected.st_nlink && actual.st_uid == expected.st_uid && actual.st_gid == expected.st_gid &&
@@ -313,12 +408,11 @@ public struct SelectedFolderCatalog: Sendable {
         return entry
     }
 
-    private func withValidatedRootRename<Result>(
-        _ id: Data, to proposedName: String, in selectedRoot: URL, beforeRevalidation: () throws -> Void,
+    private func withValidatedRootMutation<Result>(
+        _ entry: Entry, to proposedName: String?, in selectedRoot: URL, beforeRevalidation: () throws -> Void,
         _ body: (Int32, UnsafeMutablePointer<DIR>, UnsafePointer<CChar>, stat, RevalidateFolder) throws -> Result
     ) throws -> Result {
         try Task.checkCancellation()
-        let entry = try renameCandidate(id, to: proposedName)
         guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
         return try Self.withFolderPath(selectedRoot) { path, _ in
             try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, stream, info in
@@ -329,7 +423,7 @@ public struct SelectedFolderCatalog: Sendable {
                     guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
                           Self.folderMatches(version, at: path, pinned: fd) else { throw ScanError.selectionChanged }
                 }
-                return try Self.withValidatedRename(entry, to: proposedName, in: fd, stream: stream,
+                return try Self.withValidatedMutation(entry, to: proposedName, in: fd, stream: stream,
                                                     folder: info, volume: rootVolume, beforeRevalidation: beforeRevalidation,
                                                     revalidate: revalidate) { leaf, source in
                     try body(fd, stream, leaf, source, revalidate)
@@ -338,13 +432,13 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    private static func requireTrustedRenameFolder(_ fd: Int32) throws {
+    private static func requireTrustedMutationFolder(_ fd: Int32) throws {
         do { _ = try SelectedTextCopyWriter.trustedParentInfo(fd) }
         catch { throw RenamePreflightError.accessDenied }
     }
 
-    private static func withValidatedRename<Result>(
-        _ entry: Entry, to proposedName: String, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
+    private static func withValidatedMutation<Result>(
+        _ entry: Entry, to proposedName: String?, in fd: Int32, stream: UnsafeMutablePointer<DIR>,
         folder: stat, volume: RealVolume, beforeRevalidation: () throws -> Void, revalidate: RevalidateFolder,
         _ body: (UnsafePointer<CChar>, stat) throws -> Result
     ) throws -> Result {
@@ -365,14 +459,16 @@ public struct SelectedFolderCatalog: Sendable {
             _ = try requireSourceVersion()
             try beforeRevalidation()
             try Task.checkCancellation()
-            try requireTrustedRenameFolder(fd)
+            try requireTrustedMutationFolder(fd)
             guard try hasExactLeaf(entry.id, in: stream),
                   realVolume(at: leaf, relativeTo: fd) == volume else { throw ScanError.selectionChanged }
-            var destination = stat()
-            if fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0 {
-                throw RenamePreflightError.alreadyExists
+            if let proposedName {
+                var destination = stat()
+                if fstatat(fd, proposedName, &destination, AT_SYMLINK_NOFOLLOW_ANY) == 0 {
+                    throw RenamePreflightError.alreadyExists
+                }
+                guard errno == ENOENT else { throw RenamePreflightError.accessDenied }
             }
-            guard errno == ENOENT else { throw RenamePreflightError.accessDenied }
             try revalidate(ObservedVersion(folder))
             let checkedSource = try requireSourceVersion()
             try Task.checkCancellation()
