@@ -77,10 +77,17 @@ struct WorkspacePaneDivider: View {
 
     private var direction: CGFloat { pane == .documents ? 1 : -1 }
     var body: some View {
-        let language = pane == .documents ? session.savedMenuLanguage : .japanese
+        let language = session.savedMenuLanguage
         let label = pane == .documents
             ? language.title("原稿一覧の幅", "Manuscript List Width", "げんこういちらんのはば")
-            : "プレビューの幅"
+            : language.title("プレビューの幅", "Preview Width", "ぷれびゅーのはば")
+        let help = pane == .documents
+            ? language.title("ドラッグまたは左右キーで\(label)を調整",
+                             "Drag or use the Left and Right Arrow keys to adjust the manuscript list width.",
+                             "どらっぐするか、ひだり・みぎきーでげんこういちらんのはばをかえます。")
+            : language.title("ドラッグまたは左右キーで\(label)を調整",
+                             "Drag or use the Left and Right Arrow keys to adjust the preview width.",
+                             "どらっぐするか、ひだり・みぎきーでぷれびゅーのはばをかえます。")
         let points = Int(width.rounded())
         Rectangle()
             .fill(Color.clear)
@@ -116,9 +123,7 @@ struct WorkspacePaneDivider: View {
                 @unknown default: break
                 }
             }
-            .help(language.title("ドラッグまたは左右キーで\(label)を調整",
-                                 "Drag or use the Left and Right Arrow keys to adjust the manuscript list width.",
-                                 "どらっぐするか、ひだり・みぎきーでげんこういちらんのはばをかえます。"))
+            .help(help)
             .disabled(!session.canOfferTabBarActions)
     }
 
@@ -426,79 +431,97 @@ struct WorkspaceMarkdownPane: View {
     @State private var followsEdits = false
 
     var body: some View {
+        let report = session.paneComparisonReport
+        let language = report?.language ?? session.savedMenuLanguage
         Group {
-            if let report = session.paneComparisonReport {
+            if let report {
                 WorkspaceOriginalComparisonPane(report: report, session: session)
                     .id(report.id)
             } else {
-                preview
+                preview(language: language)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(session.paneComparisonReport?.language.title("右ペイン", "Right Pane", "みぎのぺいん") ?? "右ペイン"))
+        .accessibilityLabel(language.title("右ペイン", "Right Pane", "みぎのぺいん"))
     }
 
-    private var preview: some View {
+    private func preview(language: WorkspaceMenuLanguage) -> some View {
         let current = state.currentSnapshot(in: session)
         let revision = session.markdownPreviewRevision
         let canOfferAction = revision.map { session.canOfferMarkdownPaneAction(for: $0) } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("プレビュー")
+                Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 if !followsEdits {
-                    Button("更新") {
+                    Button(language.title("更新", "Refresh", "こうしん")) {
                         if let revision { state.refresh(for: revision, in: session) }
                     }
-                    .accessibilityLabel("右のMarkdownプレビューを更新")
+                    .accessibilityLabel(language.title("右のMarkdownプレビューを更新", "Refresh Right Markdown Preview",
+                                                       "みぎの Markdown ぷれびゅーをこうしん"))
                     .disabled(current != nil || !canOfferAction)
                 }
             }
-            Toggle("編集に追随", isOn: Binding(get: { followsEdits }, set: { enabled in
+            Toggle(language.title("編集に追随", "Follow Edits", "へんしゅうにあわせてこうしん"),
+                   isOn: Binding(get: { followsEdits }, set: { enabled in
                 guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
                 state = WorkspaceMarkdownPaneState()
                 followsEdits = enabled
             }))
             .disabled(!canOfferAction)
-            .help("入力が確定し、編集が落ち着いてからプレビューを更新する")
-            Button("読書表示で開く…") {
+            .help(language.title(
+                "入力が確定し、編集が落ち着いてからプレビューを更新する",
+                "Update the preview after input is committed and editing pauses.",
+                "にゅうりょくがかくていし、へんしゅうがひとだんらくしてから、ぷれびゅーをこうしんします。"
+            ))
+            Button(language.title("読書表示で開く…", "Open in Reader…", "どくしょひょうじでひらく…")) {
                 if let revision { session.requestMarkdownPreview(fromPane: revision) }
             }
             .disabled(!canOfferAction)
-            .help("選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う")
-            Button(session.savedMenuLanguage.compareOriginal) {
+            .help(language.title(
+                "選択中の確定原稿を読み取り専用で開き、目次・章・本文検索を使う",
+                "Open the selected manuscript’s committed text read-only, with a table of contents, chapters, and text search.",
+                "えらんだげんこうのかくていしたほんぶんを、よみとりせんようでひらきます。もくじ・しょう・ほんぶんのけんさくがつかえます。"
+            ))
+            Button(language.compareOriginal) {
                 if let revision { session.requestOriginalComparison(fromPane: revision) }
             }
             .disabled(revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true)
-            .help(session.savedMenuLanguage.title("原本を選び直し、このペインに行差分を表示する",
-                                                  "Select the original again to show line differences in this pane.",
-                                                  "もとのげんこうをえらびなおし、ここにぎょうのちがいをひょうじします。"))
+            .help(language.title("原本を選び直し、このペインに行差分を表示する",
+                                 "Select the original again to show line differences in this pane.",
+                                 "もとのげんこうをえらびなおし、ここにぎょうのちがいをひょうじします。"))
             Divider()
             if followsEdits, let revision = session.markdownPreviewRevision {
-                WorkspaceLiveMarkdownPane(revision: revision, session: session)
+                WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language)
                     .id(revision)
             } else if followsEdits {
-                Text("表示する原稿がありません。")
+                Text(language.title("表示する原稿がありません。", "No manuscript to show.", "ひょうじするげんこうがありません。"))
                     .font(.callout).foregroundStyle(.secondary)
             } else if let snapshot = current, let revision {
-                Text(verbatim: snapshot.title).font(.callout).lineLimit(1)
-                WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session)
+                if let title = session.markdownPaneTitle(for: revision, language: language) {
+                    Text(verbatim: title).font(.callout).lineLimit(1)
+                }
+                WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session, language: language)
                     .id(snapshot.id)
             } else {
                 Text(state.needsRefresh || state.snapshot != nil
-                    ? "原稿が変わりました。「更新」で確定原稿を表示します。"
-                    : "「更新」で選択中の確定原稿を表示します。")
+                    ? language.title("原稿が変わりました。「更新」で確定原稿を表示します。",
+                                     "The manuscript changed. Choose Refresh to preview the committed text.",
+                                     "げんこうがかわりました。「こうしん」でかくていしたげんこうをひょうじします。")
+                    : language.title("「更新」で選択中の確定原稿を表示します。",
+                                     "Choose Refresh to preview the selected manuscript’s committed text.",
+                                     "「こうしん」で、えらんだげんこうのかくていしたほんぶんをひょうじします。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Markdownプレビュー")
+        .accessibilityLabel(language.title("Markdownプレビュー", "Markdown Preview", "Markdownぷれびゅー"))
     }
 }
 
@@ -560,7 +583,6 @@ private struct WorkspaceOriginalComparisonPane: View {
 
 @MainActor
 struct WorkspaceLiveMarkdownPreview {
-    let title: String
     let result: MarkdownPreview.Result
 
     static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
@@ -592,23 +614,28 @@ struct WorkspaceLiveMarkdownPreview {
             result = .unavailable(.parseFailed)
         }
         guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
-        return Self(title: snapshot.title, result: result)
+        return Self(result: result)
     }
 }
 
 private struct WorkspaceLiveMarkdownPane: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
     @State private var output: WorkspaceLiveMarkdownPreview?
 
     var body: some View {
         let mayRender = session.canOfferMarkdownPaneAction(for: revision)
         VStack(alignment: .leading, spacing: 8) {
             if let output, session.markdownPreviewRevision == revision {
-                Text(verbatim: output.title).font(.callout).lineLimit(1)
-                WorkspaceMarkdownResultView(result: output.result)
+                if let title = session.markdownPaneTitle(for: revision, language: language) {
+                    Text(verbatim: title).font(.callout).lineLimit(1)
+                }
+                WorkspaceMarkdownResultView(result: output.result, language: language)
             } else {
-                Text("確定した原稿のプレビューを待っています…")
+                Text(language.title("確定した原稿のプレビューを待っています…",
+                                    "Waiting to preview the committed text…",
+                                    "かくていしたげんこうのぷれびゅーをまっています…"))
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -625,14 +652,15 @@ private struct WorkspaceMarkdownPaneBody: View {
     let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
     @State private var result: MarkdownPreview.Result?
 
     var body: some View {
         Group {
             if let result {
-                WorkspaceMarkdownResultView(result: result)
+                WorkspaceMarkdownResultView(result: result, language: language)
             } else {
-                ProgressView("プレビューを作成しています…")
+                ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
             }
         }
         .task(priority: .userInitiated) {
@@ -653,11 +681,13 @@ private struct WorkspaceMarkdownPaneBody: View {
 
 private struct WorkspaceMarkdownResultView: View {
     let result: MarkdownPreview.Result
+    let language: WorkspaceMenuLanguage
 
     var body: some View {
         switch result {
         case .rendered(let blocks) where blocks.isEmpty:
-            Text("表示する本文がありません。").foregroundStyle(.secondary)
+            Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
+                .foregroundStyle(.secondary)
         case .rendered(let blocks):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -669,11 +699,19 @@ private struct WorkspaceMarkdownResultView: View {
                 .textSelection(.enabled)
             }
         case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
-            Text("原稿がプレビューの上限を超えています。原文は編集ペインで確認できます。")
-                .foregroundStyle(.secondary)
+            Text(language.title(
+                "原稿がプレビューの上限を超えています。原文は編集ペインで確認できます。",
+                "The manuscript exceeds the preview limits. You can still read the source in the editor.",
+                "げんこうがぷれびゅーのじょうげんをこえています。げんぶんはへんしゅうぺいんでかくにんできます。"
+            ))
+            .foregroundStyle(.secondary)
         case .unavailable(.parseFailed):
-            Text("Markdownを読み取れませんでした。原文は編集ペインで確認できます。")
-                .foregroundStyle(.secondary)
+            Text(language.title(
+                "Markdownを読み取れませんでした。原文は編集ペインで確認できます。",
+                "Could not parse the Markdown. You can still read the source in the editor.",
+                "Markdownをよみとれませんでした。げんぶんはへんしゅうぺいんでかくにんできます。"
+            ))
+            .foregroundStyle(.secondary)
         }
     }
 }

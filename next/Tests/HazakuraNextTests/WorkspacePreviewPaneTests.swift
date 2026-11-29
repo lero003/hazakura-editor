@@ -264,6 +264,42 @@ struct WorkspacePreviewPaneTests {
         #expect(preview.needsRefresh == false)
     }
 
+    @Test func paneLanguageChangesKeepTheManualSnapshotAndAcceptTheInFlightLiveResult() async throws {
+        let domain = "dev.hazakura.pane-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        let session = WorkspaceSession(source: "# か\u{3099}\r\n本文", appearanceStore: store)
+        session.workspacePreviewLayoutChanged(width: 900)
+        let revision = try #require(session.markdownPreviewRevision)
+        var pane = WorkspaceMarkdownPaneState()
+        pane.refresh(for: revision, in: session)
+        let original = try #require(pane.currentSnapshot(in: session))
+
+        #expect(session.markdownPaneTitle(for: revision, language: session.savedMenuLanguage) == "原稿 1")
+        store.saveMenuLanguage(.english)
+        #expect(session.markdownPaneTitle(for: revision, language: session.savedMenuLanguage) == "Manuscript 1")
+        store.saveMenuLanguage(.kana)
+        #expect(session.markdownPaneTitle(for: revision, language: session.savedMenuLanguage) == "げんこう 1")
+        let stillCurrent = try #require(pane.currentSnapshot(in: session))
+        #expect(stillCurrent.id == original.id)
+        #expect(stillCurrent.source.utf8.elementsEqual(original.source.utf8))
+
+        let live = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, wait: {}, render: { source in
+            #expect(source.utf8.elementsEqual(original.source.utf8))
+            store.saveMenuLanguage(.english)
+            return try await MarkdownPreview.render(source)
+        })
+        let expected = try await MarkdownPreview.render(original.source)
+        #expect(live?.result == expected)
+        #expect(session.markdownPaneTitle(for: revision, language: session.savedMenuLanguage) == "Manuscript 1")
+
+        session.workspacePreviewLayoutChanged(width: 799)
+        session.workspacePreviewLayoutChanged(width: 900)
+        #expect(session.markdownPaneTitle(for: revision, language: session.savedMenuLanguage) == nil)
+        #expect(pane.currentSnapshot(in: session) == nil)
+    }
+
     @Test func livePreviewSkipsOldRevisionsBeforeRenderingAndUsesTheLatestCommittedSource() async throws {
         let session = sessionWithVisiblePreview(source: "# 初版")
         let document = try #require(session.tabs.selectedID)

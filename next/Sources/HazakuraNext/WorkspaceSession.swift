@@ -841,6 +841,12 @@ final class WorkspaceSession {
                                        revision: selected.document.revision)
     }
 
+    // Resolve only the label at presentation time; a language change need not invalidate the parsed snapshot.
+    func markdownPaneTitle(for revision: MarkdownPreviewRevision, language: WorkspaceMenuLanguage) -> String? {
+        guard markdownPreviewRevision == revision, let selected = tabs.selectedTab else { return nil }
+        return Self.title(for: selected, language: language)
+    }
+
     // Shared observable conditions for controls or tasks tied to a particular right-pane revision.
     func canOfferMarkdownPaneAction(for revision: MarkdownPreviewRevision) -> Bool {
         canOfferTabBarActions && paneComparisonReport == nil && markdownPreviewRevision == revision
