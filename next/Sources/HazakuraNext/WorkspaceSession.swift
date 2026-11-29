@@ -244,13 +244,15 @@ final class WorkspaceSession {
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
     private let bookCompositionStore: BookCompositionStore?
+    private let appearanceStore: AppearancePreferenceStore?
 
     init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
-         bookCompositionStore: BookCompositionStore? = nil) {
+         bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
         self.bookCompositionStore = bookCompositionStore
+        self.appearanceStore = appearanceStore
     }
 
     var comparisonRequestID: UUID? { comparisonRequest?.id }
@@ -427,15 +429,28 @@ final class WorkspaceSession {
 
     var canSetAppearance: Bool { window != nil && canStartPresentationAction }
 
+    // Called while constructing a new window, before any editor interaction. Never writes preferences.
+    func restoreAppearance() {
+        guard let window, let appearanceStore else { return }
+        Self.applyAppearance(appearanceStore.load(), to: window)
+    }
+
     func setAppearance(_ choice: Appearance) {
-        guard let window, canSetAppearance else { return }
+        guard let window, canSetAppearance, Self.applyAppearance(choice, to: window) else { return }
+        appearanceStore?.save(choice)
+    }
+
+    @discardableResult
+    private static func applyAppearance(_ choice: Appearance, to window: NSWindow) -> Bool {
         switch choice {
         case .system:
             window.appearance = nil
         case .light, .dark:
             let name: NSAppearance.Name = choice == .light ? .aqua : .darkAqua
-            if let appearance = NSAppearance(named: name) { window.appearance = appearance }
+            guard let appearance = NSAppearance(named: name) else { return false }
+            window.appearance = appearance
         }
+        return true
     }
 
     static func title(for tab: ScratchTabs.Tab) -> String {

@@ -17,6 +17,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let recovery: RecoveryCheckpointQueue?
     private let recoveryUnavailable: Bool
     private let bookCompositionStore: BookCompositionStore?
+    private let appearanceStore: AppearancePreferenceStore?
     private let windowTitle: String
     private let presentExit: PresentExit
     private let replyToQuit: ReplyToQuit
@@ -26,6 +27,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         recovery: RecoveryCheckpointQueue? = nil,
         recoveryUnavailable: Bool = false,
         bookCompositionStore: BookCompositionStore? = nil,
+        appearanceStore: AppearancePreferenceStore? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
@@ -34,6 +36,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
         self.bookCompositionStore = bookCompositionStore
+        self.appearanceStore = appearanceStore
         self.windowTitle = windowTitle
         let includesRecovery = recovery != nil
         self.presentExit = presentExit ?? { window, ticket, completion in
@@ -60,7 +63,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func prepareWindow() -> NSWindow {
         if let window { return window }
         let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
-                                       bookCompositionStore: bookCompositionStore)
+                                       bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -70,6 +73,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.window = window
         self.session = session
         session.window = window
+        session.restoreAppearance()
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.isRestorable = false

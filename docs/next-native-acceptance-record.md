@@ -54,6 +54,7 @@
 | [R1・R2（複数原稿の章順）](next-native-acceptance.md#r2-book-order) | 未測定 | キーボード・VoiceOverでの並べ替え、読書・検索・EPUBの順序の一致、元のタブ順と原稿の不変。 |
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
+| [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 通常終了・再起動後の復元とシステム設定への追従、章順・退避の不変、権限検証版との分離。 |
 
 | ID・第二世代の別実行対象 | 結果 | 観測結果・再現手順 |
 |---|---|---|
