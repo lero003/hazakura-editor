@@ -11,12 +11,16 @@ package enum SelectedFileBytes {
 
     @concurrent
     package static func readCover(from url: URL) async throws -> Data {
+        try readLocalFile(from: url, byteLimit: coverByteLimit)
+    }
+
+    static func readLocalFile(from url: URL, byteLimit: Int) throws -> Data {
         try withSelectedDescriptor(from: url) { fd, before, revalidate in
             // A file URL with an empty host can still select a mounted network volume.
             var volume = statfs()
             guard fstatfs(fd, &volume) == 0 else { throw ReadError.accessDenied }
             guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ReadError.invalidLocation }
-            let (bytes, version) = try readPinned(fd, before: before, byteLimit: coverByteLimit)
+            let (bytes, version) = try readPinned(fd, before: before, byteLimit: byteLimit)
             try revalidate(version)
             return bytes
         }
