@@ -402,10 +402,21 @@ struct AssistReviewHandoffTests {
         }
 
         static func prepare(_ handoff: AssistReviewHandoff, candidate: String) async throws -> AssistProposalFlow.Review {
-            let coordinator = AssistGenerationCoordinator(backend: {
-                .init(requestID: $0.requestID, result: .success(candidate))
-            })
-            return try await handoff.prepare(using: coordinator, deadline: ContinuousClock().now.advanced(by: .seconds(5)))
+            // These tests exercise the sheet and target lifecycle, not the generation deadline.
+            // Keep the clock still even if a busy runner delays the synthetic response.
+            let now = ContinuousClock().now
+            let timer = AsyncStream<Void>.makeStream()
+            defer { timer.continuation.finish() }
+            let coordinator = AssistGenerationCoordinator(
+                backend: { .init(requestID: $0.requestID, result: .success(candidate)) },
+                now: { now },
+                sleepUntil: { _ in
+                    var iterator = timer.stream.makeAsyncIterator()
+                    _ = await iterator.next()
+                    throw CancellationError()
+                }
+            )
+            return try await handoff.prepare(using: coordinator, deadline: now.advanced(by: .seconds(1)))
         }
 
         func openReview() async throws -> (AssistReviewHandoff, AssistProposalFlow.Review, NSWindow) {
