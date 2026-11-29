@@ -8,6 +8,8 @@ let package = Package(
         .executable(name: "HazakuraNext", targets: ["HazakuraNext"]),
         .executable(name: "HazakuraNextModelProbe", targets: ["HazakuraNextModelProbe"]),
         .executable(name: "HazakuraNextLayoutProbe", targets: ["HazakuraNextLayoutProbe"]),
+        .executable(name: "HazakuraNextCoreAIProbeHost", targets: ["HazakuraNextCoreAIProbeHost"]),
+        .executable(name: "HazakuraNextCoreAIProbeService", targets: ["HazakuraNextCoreAIProbeService"]),
     ],
     targets: [
         .target(name: "HazakuraNextCore"),
@@ -18,6 +20,8 @@ let package = Package(
         ),
         .executableTarget(name: "HazakuraNextModelProbe"),
         .executableTarget(name: "HazakuraNextLayoutProbe", dependencies: ["HazakuraNextEditor"]),
+        .executableTarget(name: "HazakuraNextCoreAIProbeHost", dependencies: ["HazakuraNextCore"]),
+        .executableTarget(name: "HazakuraNextCoreAIProbeService", dependencies: ["HazakuraNextCore"]),
         .testTarget(name: "HazakuraNextLayoutProbeTests", dependencies: ["HazakuraNextLayoutProbe"]),
         .testTarget(name: "HazakuraNextModelProbeTests", dependencies: ["HazakuraNextModelProbe"]),
         .testTarget(name: "HazakuraNextCoreTests", dependencies: ["HazakuraNextCore"]),

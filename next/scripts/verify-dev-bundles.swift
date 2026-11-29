@@ -6,9 +6,11 @@ struct DevelopmentBundle {
     let name: String
     let id: String
     let entitlementKeys: Set<String>
+    var executable = "HazakuraNext"
+    var packageType = "APPL"
+    var hasProbeService = false
 
-    func verify(in products: URL) throws {
-        let url = products.appending(path: name + ".app", directoryHint: .isDirectory)
+    func verify(at url: URL) throws {
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == id else {
             throw Failure(reason: "\(name): missing bundle or unexpected Info.plist identifier")
         }
@@ -36,7 +38,8 @@ struct DevelopmentBundle {
 
         guard let signedPlist = info[kSecCodeInfoPList as String] as? [String: Any],
               signedPlist["CFBundleIdentifier"] as? String == id,
-              signedPlist["CFBundleExecutable"] as? String == "HazakuraNext" else {
+              signedPlist["CFBundleExecutable"] as? String == executable,
+              signedPlist["CFBundlePackageType"] as? String == packageType else {
             throw Failure(reason: "\(name): unexpected secured Info.plist")
         }
 
@@ -60,14 +63,30 @@ struct DevelopmentBundle {
             throw Failure(reason: "\(name): unexpected signed entitlements")
         }
 
-        // These development bundles contain a single executable, not a distribution payload.
+        if hasProbeService {
+            guard let backgroundOnly = signedPlist["LSBackgroundOnly"] as? NSNumber,
+                  CFGetTypeID(backgroundOnly) == CFBooleanGetTypeID(), backgroundOnly.boolValue,
+                  signedPlist["LSMinimumSystemVersion"] as? String == "26.0" else {
+                throw Failure(reason: "\(name): expected a background-only macOS 26 probe host")
+            }
+        }
+        if packageType == "XPC!" {
+            guard let config = signedPlist["XPCService"] as? [String: String],
+                  config == ["ServiceType": "Application"], signedPlist["MachServices"] == nil else {
+                throw Failure(reason: "\(name): expected an application-scoped XPC service")
+            }
+        }
+
+        // Each bundle contains a single executable. Only the probe host contains a service.
+        var expectedContents: Set<String> = ["Info.plist", "MacOS", "_CodeSignature"]
+        if hasProbeService { expectedContents.insert("XPCServices") }
         let contents = url.appending(path: "Contents", directoryHint: .isDirectory)
         let files = FileManager.default
         let bundleNames = try files.contentsOfDirectory(atPath: url.path)
         let contentsNames = try files.contentsOfDirectory(atPath: contents.path)
         let executableNames = try files.contentsOfDirectory(atPath: contents.appending(path: "MacOS").path)
-        guard bundleNames == ["Contents"], Set(contentsNames) == ["Info.plist", "MacOS", "_CodeSignature"],
-              executableNames == ["HazakuraNext"], bundle.executableURL?.lastPathComponent == "HazakuraNext" else {
+        guard bundleNames == ["Contents"], Set(contentsNames) == expectedContents,
+              executableNames == [executable], bundle.executableURL?.lastPathComponent == executable else {
             throw Failure(reason: "\(name): unexpected development bundle contents")
         }
         print("Verified \(id)")
@@ -83,10 +102,27 @@ func stop(_ message: String, status: Int32) -> Never {
     exit(status)
 }
 
-guard CommandLine.arguments.count == 2, !CommandLine.arguments[1].isEmpty else {
-    stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path>", status: 2)
+func verifyProbe(at app: URL) throws {
+    let sandboxOnly: Set<String> = ["com.apple.security.app-sandbox"]
+    let host = DevelopmentBundle(name: "Core AI probe host", id: "dev.hazakura.editor.next.core-ai-probe.dev",
+                                 entitlementKeys: sandboxOnly, executable: "HazakuraNextCoreAIProbeHost", hasProbeService: true)
+    let service = DevelopmentBundle(name: "Core AI probe service", id: "dev.hazakura.editor.next.core-ai-probe.service.dev",
+                                    entitlementKeys: sandboxOnly, executable: "HazakuraNextCoreAIProbeService", packageType: "XPC!")
+    try host.verify(at: app)
+    let services = app.appending(path: "Contents/XPCServices", directoryHint: .isDirectory)
+    let serviceName = service.id + ".xpc"
+    guard try FileManager.default.contentsOfDirectory(atPath: services.path) == [serviceName] else {
+        throw Failure(reason: "Core AI probe: expected exactly one embedded service")
+    }
+    let serviceURL = services.appending(path: serviceName, directoryHint: .isDirectory)
+    try service.verify(at: serviceURL)
+    guard let hostArch = Bundle(url: app)?.executableArchitectures,
+          hostArch == Bundle(url: serviceURL)?.executableArchitectures else {
+        throw Failure(reason: "Core AI probe: host and service architectures differ")
+    }
 }
-let products = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+
+let args = Array(CommandLine.arguments.dropFirst())
 let expected = [
     DevelopmentBundle(name: "Hazakura Editor Next", id: "dev.hazakura.editor.next.dev", entitlementKeys: []),
     DevelopmentBundle(name: "Hazakura Editor Next Assist Demo", id: "dev.hazakura.editor.next.assist-demo.dev", entitlementKeys: []),
@@ -94,7 +130,16 @@ let expected = [
                       entitlementKeys: ["com.apple.security.app-sandbox", "com.apple.security.files.user-selected.read-write"]),
 ]
 do {
-    for bundle in expected { try bundle.verify(in: products) }
+    if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
+        try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
+    } else if args.count == 1, !args[0].isEmpty, !args[0].hasPrefix("--") {
+        let products = URL(fileURLWithPath: args[0], isDirectory: true)
+        for bundle in expected {
+            try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
+        }
+    } else {
+        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path>", status: 2)
+    }
 } catch let failure as Failure {
     stop(failure.reason, status: 1)
 } catch {
