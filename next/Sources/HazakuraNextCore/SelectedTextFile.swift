@@ -7,16 +7,32 @@ public struct SelectedTextFile: Sendable {
 
     public enum ReadError: Error, Equatable {
         case invalidLocation, accessDenied, notRegularFile, notDownloaded, tooLarge
-        case invalidUTF8, invalidUTF16, unsupportedEncoding, nonTextControls, changedWhileReading
+        case invalidUTF8, invalidUTF16, invalidLegacyEncoding, unsupportedEncoding, nonTextControls, changedWhileReading
     }
 
-    /// Only `.utf8` is unmarked; all other encodings include their leading byte-order mark.
+    /// Available only when explicitly requested, never as fallback detection.
+    public enum LegacyJapaneseEncoding: Equatable, Sendable {
+        case shiftJIS, eucJP
+
+        var foundationEncoding: String.Encoding {
+            self == .shiftJIS ? .shiftJIS : .japaneseEUC
+        }
+
+        func decode(_ bytes: Data) -> String? {
+            guard !SelectedTextFile.hasConflictingUnicodeMark(bytes),
+                  let text = String(data: bytes, encoding: foundationEncoding),
+                  !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse }) else { return nil }
+            return text
+        }
+    }
+
     public enum Encoding: Equatable, Sendable {
         case utf8, utf8BOM, utf16LE, utf16BE
+        case legacyJapanese(LegacyJapaneseEncoding)
 
         var byteOrderMark: [UInt8] {
             switch self {
-            case .utf8: []
+            case .utf8, .legacyJapanese: []
             case .utf8BOM: [0xEF, 0xBB, 0xBF]
             case .utf16LE: [0xFF, 0xFE]
             case .utf16BE: [0xFE, 0xFF]
@@ -85,8 +101,14 @@ public struct SelectedTextFile: Sendable {
         try read(from: url, beforePathRevalidation: {})
     }
 
+    @concurrent
+    package static func read(from url: URL, legacyEncoding: LegacyJapaneseEncoding) async throws -> SelectedTextFile {
+        try read(from: url, legacyEncoding: legacyEncoding, beforePathRevalidation: {})
+    }
+
     // Per-read, module-internal test seam. The selected descriptor is still pinned here.
-    static func read(from url: URL, beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
+    static func read(from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil,
+                     beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
         try Task.checkCancellation()
         let host = url.host(percentEncoded: false) ?? ""
         let path = url.path(percentEncoded: false)
@@ -113,7 +135,7 @@ public struct SelectedTextFile: Sendable {
 
         var before = stat()
         guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
-        return try readPinned(fd, name: url.lastPathComponent, before: before) { version in
+        return try readPinned(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding) { version in
             try beforePathRevalidation()
             try Task.checkCancellation()
             // The pinned fd alone cannot tell if the selected path was removed or redirected.
@@ -131,7 +153,8 @@ public struct SelectedTextFile: Sendable {
     /// Read only the caller's pinned descriptor, without acquiring a path or permission.
     /// The caller owns the descriptor and revalidates its selection before delivery.
     static func readPinned(
-        _ fd: Int32, name: String, before: stat, revalidate: (Version) throws -> Void
+        _ fd: Int32, name: String, before: stat, legacyEncoding: LegacyJapaneseEncoding? = nil,
+        revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
         guard before.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
         try requireDownloaded(before)
@@ -160,7 +183,17 @@ public struct SelectedTextFile: Sendable {
         guard after.st_mode & S_IFMT == S_IFREG, bytes.count == after.st_size,
               Version(after) == version else { throw ReadError.changedWhileReading }
         try Task.checkCancellation()
-        let (source, encoding) = try decode(bytes)
+        let source: String
+        let encoding: Encoding
+        if let legacyEncoding {
+            guard let decoded = legacyEncoding.decode(bytes),
+                  decoded.data(using: legacyEncoding.foundationEncoding, allowLossyConversion: false) == bytes else {
+                throw ReadError.invalidLegacyEncoding
+            }
+            (source, encoding) = (decoded, .legacyJapanese(legacyEncoding))
+        } else {
+            (source, encoding) = try decodeUnicode(bytes)
+        }
         // Inspect decoded text, whose ASCII scalar values are single UTF-8 bytes.
         // Allow tab and line separators only; reject DEL and other ASCII controls.
         guard !source.utf8.contains(where: { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }) else {
@@ -177,12 +210,29 @@ public struct SelectedTextFile: Sendable {
         guard info.st_flags & UInt32(SF_DATALESS) == 0 else { throw ReadError.notDownloaded }
     }
 
-    private static func decode(_ bytes: Data) throws -> (String, Encoding) {
-        // UTF-32 LE shares the first two bytes of UTF-16 LE. Reject both UTF-32 marks first.
-        if bytes.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || bytes.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
-            throw ReadError.unsupportedEncoding
+    private static func hasUTF32Mark(_ bytes: Data) -> Bool {
+        bytes.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || bytes.starts(with: [0x00, 0x00, 0xFE, 0xFF])
+    }
+
+    private static func markedUnicodeEncoding(_ bytes: Data) -> Encoding? {
+        [Encoding.utf8BOM, .utf16LE, .utf16BE].first { bytes.starts(with: $0.byteOrderMark) }
+    }
+
+    private static func hasConflictingUnicodeMark(_ bytes: Data) -> Bool {
+        if hasUTF32Mark(bytes) { return true }
+        guard let marked = markedUnicodeEncoding(bytes) else { return false }
+        if marked == .utf8BOM {
+            // The same three bytes can start valid EUC-JP. Only give the UTF-8 BOM
+            // priority when the following body is itself valid UTF-8.
+            return String(validating: bytes.dropFirst(marked.byteOrderMark.count), as: UTF8.self) != nil
         }
-        let encoding = [Encoding.utf8BOM, .utf16LE, .utf16BE].first { bytes.starts(with: $0.byteOrderMark) } ?? .utf8
+        return true
+    }
+
+    private static func decodeUnicode(_ bytes: Data) throws -> (String, Encoding) {
+        // UTF-32 LE shares the first two bytes of UTF-16 LE. Reject both UTF-32 marks first.
+        guard !hasUTF32Mark(bytes) else { throw ReadError.unsupportedEncoding }
+        let encoding = markedUnicodeEncoding(bytes) ?? .utf8
         let body = bytes.dropFirst(encoding.byteOrderMark.count)
         switch encoding {
         case .utf8, .utf8BOM:
@@ -199,6 +249,8 @@ public struct SelectedTextFile: Sendable {
             // Validate rather than replace malformed surrogates; strip only the file's leading mark.
             guard let source = String(validating: units, as: UTF16.self) else { throw ReadError.invalidUTF16 }
             return (source, encoding)
+        case .legacyJapanese:
+            throw ReadError.unsupportedEncoding // The detector selects only Unicode formats.
         }
     }
 

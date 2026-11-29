@@ -154,6 +154,10 @@ public enum SelectedTextCopyWriter {
             let unitLimit = limit / 2
             guard source.utf16.prefix(unitLimit + 1).count <= unitLimit else { throw WriteError.tooLarge }
             bodyEncoding = encoding == .utf16LE ? .utf16LittleEndian : .utf16BigEndian
+        case let .legacyJapanese(legacy):
+            // Each code unit of text that round-trips in these codecs needs at least one byte.
+            guard source.utf16.prefix(limit + 1).count <= limit else { throw WriteError.tooLarge }
+            bodyEncoding = legacy.foundationEncoding
         }
         // Without a separate BOM, reopening would consume this body scalar as the format marker.
         if encoding == .utf8, source.unicodeScalars.first?.value == 0xFEFF {
@@ -163,6 +167,12 @@ public enum SelectedTextCopyWriter {
         guard !source.utf8.contains(where: { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }),
               let body = source.data(using: bodyEncoding, allowLossyConversion: false) else {
             throw WriteError.invalidText
+        }
+        guard body.count <= limit else { throw WriteError.tooLarge }
+        if case let .legacyJapanese(legacy) = encoding {
+            guard let decoded = legacy.decode(body), decoded.utf8.elementsEqual(source.utf8) else {
+                throw WriteError.invalidText
+            }
         }
         return mark.isEmpty ? body : Data(mark) + body
     }

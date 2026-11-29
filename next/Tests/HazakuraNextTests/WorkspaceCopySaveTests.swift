@@ -361,7 +361,12 @@ struct WorkspaceCopySaveTests {
         case .utf8BOM: Data([0xEF, 0xBB, 0xBF]) + Data(source.utf8)
         case .utf16LE: Data([0xFF, 0xFE]) + (try #require(source.data(using: .utf16LittleEndian)))
         case .utf16BE: Data([0xFE, 0xFF]) + (try #require(source.data(using: .utf16BigEndian)))
+        case .legacyJapanese: throw FixtureError.expectedUnicode
         }
+    }
+
+    private enum FixtureError: Error {
+        case expectedUnicode
     }
 
     @Test(arguments: [SelectedTextCopyWriter.WriteError.alreadyExists, .ambiguousLeadingBOM])

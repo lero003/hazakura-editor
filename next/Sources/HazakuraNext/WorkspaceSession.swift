@@ -1053,6 +1053,7 @@ final class WorkspaceSession {
         switch error as? SelectedTextFile.ReadError {
         case .tooLarge: "2 MiB以下のテキストを選んでください。"
         case .invalidUTF8, .invalidUTF16: "文字コードが不正です。UTF-8またはBOM付きUTF-16のテキストを選んでください。"
+        case .invalidLegacyEncoding: "指定した文字コードで原稿のバイト列を保ったまま読み込めません。"
         case .unsupportedEncoding: "対応する文字コードはUTF-8とBOM付きUTF-16です。"
         case .nonTextControls: "テキストとして扱えない制御文字が含まれています。"
         case .changedWhileReading: "読み込み中にファイルが更新されました。もう一度選んでください。"

@@ -31,6 +31,99 @@ struct SelectedTextFileTests {
         }
     }
 
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func readsAndCopiesExplicitJapaneseEncodingWithoutChangingBytes(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withFixture { folder in
+            let url = folder.appending(path: "原稿.txt")
+            let copy = folder.appending(path: "控え.txt")
+            let japanese: [UInt8] = encoding == .shiftJIS
+                ? [0x93, 0xFA, 0x96, 0x7B, 0x8C, 0xEA, 0xB6]
+                : [0xC6, 0xFC, 0xCB, 0xDC, 0xB8, 0xEC, 0x8E, 0xB6]
+            let original = Data(japanese + [13, 10, 65, 10, 66, 13])
+            try original.write(to: url)
+            await #expect(throws: SelectedTextFile.ReadError.invalidUTF8) {
+                try await SelectedTextFile.read(from: url)
+            }
+            let other: SelectedTextFile.LegacyJapaneseEncoding = encoding == .shiftJIS ? .eucJP : .shiftJIS
+            await #expect(throws: SelectedTextFile.ReadError.invalidLegacyEncoding) {
+                try await SelectedTextFile.read(from: url, legacyEncoding: other)
+            }
+            let file = try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            #expect(file.format.encoding == .legacyJapanese(encoding))
+            #expect(file.format.lineEndings == .mixed)
+            #expect(file.source.utf8.elementsEqual("日本語ｶ\r\nA\nB\r".utf8))
+            #expect(file.originalBytes == original)
+
+            try await SelectedTextCopyWriter.write(source: file.source + "!", encoding: file.format.encoding, to: copy)
+            #expect(try Data(contentsOf: copy) == original + Data([0x21]))
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func rejectsInvalidExplicitJapaneseBytesAndRecognizableBOMs(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withFixture { folder in
+            let url = folder.appending(path: "原稿.txt")
+            let broken: [[UInt8]] = encoding == .shiftJIS ? [[0x82], [0xFA, 0x40], [0xF0, 0x40]] : [[0xA4], [0x8E, 0x20]]
+            for raw in broken + [[0xEF, 0xBB, 0xBF, 0x61], [0xFE, 0xFF, 0, 0x61]] {
+                let bytes = Data(raw)
+                try bytes.write(to: url)
+                await #expect(throws: SelectedTextFile.ReadError.invalidLegacyEncoding) {
+                    try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+                }
+                #expect(try Data(contentsOf: url) == bytes)
+            }
+            try Data([65, 0, 66]).write(to: url)
+            await #expect(throws: SelectedTextFile.ReadError.nonTextControls) {
+                try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            }
+        }
+    }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func rejectsJapaneseCopyWhenSourceCannotRoundTrip(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withFixture { folder in
+            let copy = folder.appending(path: "控え.txt")
+            let candidates = encoding == .shiftJIS ? ["原稿🌸", "原稿−"] : ["原稿🌸"]
+            for candidate in candidates {
+                await #expect(throws: SelectedTextCopyWriter.WriteError.invalidText) {
+                    try await SelectedTextCopyWriter.write(source: candidate, encoding: .legacyJapanese(encoding), to: copy)
+                }
+                #expect(!FileManager.default.fileExists(atPath: copy.path))
+            }
+        }
+    }
+
+    @Test func readsEUCJPBytesThatOnlyLookLikeAUTF8BOM() async throws {
+        try await withFixture { folder in
+            let url = folder.appending(path: "原稿.txt")
+            let copy = folder.appending(path: "控え.txt")
+            let bytes = Data([0xEF, 0xBB, 0xBF, 0xA1])
+            try bytes.write(to: url)
+            let file = try await SelectedTextFile.read(from: url, legacyEncoding: .eucJP)
+            #expect(file.originalBytes == bytes)
+            #expect(file.format.encoding == .legacyJapanese(.eucJP))
+            try await SelectedTextCopyWriter.write(source: file.source, encoding: file.format.encoding, to: copy)
+            #expect(try Data(contentsOf: copy) == bytes)
+        }
+    }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func countsEncodedBytesBeforePublishingAJapaneseCopy(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withFixture { folder in
+            let copy = folder.appending(path: "控え.txt")
+            let maximum = String(repeating: "日", count: SelectedTextFile.byteLimit / 2)
+            await #expect(throws: SelectedTextCopyWriter.WriteError.tooLarge) {
+                try await SelectedTextCopyWriter.write(source: maximum + "!", encoding: .legacyJapanese(encoding), to: copy)
+            }
+            #expect(!FileManager.default.fileExists(atPath: copy.path))
+            try await SelectedTextCopyWriter.write(source: maximum, encoding: .legacyJapanese(encoding), to: copy)
+            let file = try await SelectedTextFile.read(from: copy, legacyEncoding: encoding)
+            #expect(file.originalBytes.count == SelectedTextFile.byteLimit)
+            #expect(file.source.utf8.elementsEqual(maximum.utf8))
+        }
+    }
+
     private enum UTF16ByteOrder: CaseIterable {
         case little, big
 
