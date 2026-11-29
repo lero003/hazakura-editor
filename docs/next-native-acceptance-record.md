@@ -55,6 +55,7 @@
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
 | [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 設定のメニューとショートカット、取消と明示保存、再起動後の復元とシステム設定への追従、IME・VoiceOver・フォーカス、章順・退避の不変、権限検証版との分離。 |
+| [R3（左右ペインの既定値）](next-native-acceptance.md#r3-side-pane-defaults) | 未測定 | 左右別の保存と取消、現ウィンドウ・幅の不変、再起動後の表示、一時変更と狭幅・集中表示からの復帰、権限検証版との分離。 |
 
 | ID・第二世代の別実行対象 | 結果 | 観測結果・再現手順 |
 |---|---|---|

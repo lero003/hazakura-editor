@@ -6,8 +6,9 @@ import Testing
 @MainActor
 struct AppearanceSettingsTests {
     @Test func explicitApprovalAppliesAndPersistsChoiceAndSystemReset() throws {
-        let seededRecord = ["appearance": "light", "readerTextSize": "large", "unrelated": "keep"]
-        let fixture = try Fixture(initialRecord: seededRecord)
+        var record = ["appearance": "light", "readerTextSize": "large", "unrelated": "keep",
+                      "documentsPaneVisibility": "hidden"]
+        let fixture = try Fixture(initialRecord: record)
         defer { fixture.close() }
         let session = fixture.session
         try #require(session.canRequestAppearanceSettings)
@@ -18,31 +19,38 @@ struct AppearanceSettingsTests {
         #expect(change.initialReaderTextSize == .large)
         #expect(session.isBusy)
         #expect(fixture.window.appearance?.name == .aqua)
-        #expect(fixture.record == seededRecord)
+        #expect(fixture.record == record)
 
         #expect(session.confirmAppearanceSettings(change.id, choice: .dark,
-                                                  readerTextSize: change.initialReaderTextSize))
+                                                  readerTextSize: change.initialReaderTextSize,
+                                                  hiddenSidePanes: change.initialHiddenSidePanes))
         #expect(session.appearanceSettingsRequest == nil)
         #expect(session.isBusy == false)
         #expect(fixture.window.appearance?.name == .darkAqua)
-        #expect(fixture.record == ["appearance": "dark", "readerTextSize": "large", "unrelated": "keep"])
+        record["appearance"] = "dark"
+        #expect(fixture.record == record)
         #expect(session.confirmAppearanceSettings(change.id, choice: .light,
-                                                  readerTextSize: change.initialReaderTextSize) == false)
+                                                  readerTextSize: change.initialReaderTextSize,
+                                                  hiddenSidePanes: change.initialHiddenSidePanes) == false)
 
         session.requestAppearanceSettings()
         let reset = try #require(session.appearanceSettingsRequest)
         #expect(reset.initialChoice == .dark)
         #expect(reset.initialReaderTextSize == .large)
         #expect(session.confirmAppearanceSettings(reset.id, choice: .system,
-                                                  readerTextSize: reset.initialReaderTextSize))
+                                                  readerTextSize: reset.initialReaderTextSize,
+                                                  hiddenSidePanes: reset.initialHiddenSidePanes))
         #expect(session.appearanceSettingsRequest == nil)
         #expect(session.isBusy == false)
         #expect(fixture.window.appearance == nil)
-        #expect(fixture.record == ["readerTextSize": "large", "unrelated": "keep"])
+        record.removeValue(forKey: "appearance")
+        #expect(fixture.record == record)
     }
 
-    @Test func readerTextSizePersistsAcrossSessionsAndResetLeavesAppearanceUntouched() throws {
-        let fixture = try Fixture()
+    @Test func readerTextSizePersistsAcrossSessionsAndResetPreservesOtherPreferences() throws {
+        var record = Fixture.initialRecord
+        record["previewPaneVisibility"] = "hidden"
+        let fixture = try Fixture(initialRecord: record)
         defer { fixture.close() }
         let session = fixture.session
         #expect(session.readerTextSizeDefault == .standard)
@@ -50,11 +58,14 @@ struct AppearanceSettingsTests {
         session.requestAppearanceSettings()
         let change = try #require(session.appearanceSettingsRequest)
         #expect(change.initialReaderTextSize == .standard)
-        #expect(fixture.record == Fixture.initialRecord)
-        #expect(session.confirmAppearanceSettings(change.id, choice: .dark, readerTextSize: .large))
+        #expect(fixture.record == record)
+        #expect(session.confirmAppearanceSettings(change.id, choice: .dark, readerTextSize: .large,
+                                                  hiddenSidePanes: change.initialHiddenSidePanes))
         #expect(session.readerTextSizeDefault == .large)
         #expect(fixture.window.appearance?.name == .darkAqua)
-        #expect(fixture.record == ["appearance": "dark", "readerTextSize": "large", "unrelated": "keep"])
+        record["appearance"] = "dark"
+        record["readerTextSize"] = "large"
+        #expect(fixture.record == record)
 
         let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
         #expect(store.loadReaderTextSize() == .large)
@@ -66,17 +77,19 @@ struct AppearanceSettingsTests {
         let reset = try #require(reopened.appearanceSettingsRequest)
         #expect(reset.initialChoice == .dark)
         #expect(reset.initialReaderTextSize == .large)
-        #expect(reopened.confirmAppearanceSettings(reset.id, choice: reset.initialChoice, readerTextSize: .standard))
+        #expect(reopened.confirmAppearanceSettings(reset.id, choice: reset.initialChoice, readerTextSize: .standard,
+                                                   hiddenSidePanes: reset.initialHiddenSidePanes))
         #expect(reopened.readerTextSizeDefault == .standard)
         #expect(store.loadReaderTextSize() == .standard)
         #expect(fixture.window.appearance?.name == .darkAqua)
-        #expect(fixture.record == ["appearance": "dark", "unrelated": "keep"])
+        record.removeValue(forKey: "readerTextSize")
+        #expect(fixture.record == record)
     }
 
-    enum UnrecognizedReaderSize: CaseIterable, Sendable { case missing, unknownString, wrongType }
+    enum UnrecognizedPreference: CaseIterable, Sendable { case missing, unknownString, wrongType }
 
-    @Test(arguments: UnrecognizedReaderSize.allCases)
-    func unrecognizedReaderTextSizeUsesStandardWithoutRewritingIt(_ input: UnrecognizedReaderSize) throws {
+    @Test(arguments: UnrecognizedPreference.allCases)
+    func unrecognizedReaderTextSizeUsesStandardWithoutRewritingIt(_ input: UnrecognizedPreference) throws {
         var record: [String: Any] = Fixture.initialRecord
         switch input {
         case .missing: break
@@ -95,7 +108,8 @@ struct AppearanceSettingsTests {
         #expect(fixture.rawRecord == NSDictionary(dictionary: record))
 
         #expect(session.confirmAppearanceSettings(request.id, choice: .dark,
-                                                  readerTextSize: request.initialReaderTextSize))
+                                                  readerTextSize: request.initialReaderTextSize,
+                                                  hiddenSidePanes: request.initialHiddenSidePanes))
         record["appearance"] = "dark"
         #expect(fixture.rawRecord == NSDictionary(dictionary: record))
     }
@@ -109,14 +123,107 @@ struct AppearanceSettingsTests {
         #expect(request.initialChoice == .system)
         #expect(request.initialReaderTextSize == .standard)
 
-        #expect(session.confirmAppearanceSettings(request.id, choice: request.initialChoice, readerTextSize: .large))
+        #expect(session.confirmAppearanceSettings(request.id, choice: request.initialChoice, readerTextSize: .large,
+                                                  hiddenSidePanes: request.initialHiddenSidePanes))
         #expect(fixture.window.appearance == nil)
         #expect(session.readerTextSizeDefault == .large)
         #expect(fixture.record == ["appearance": "future-appearance", "readerTextSize": "large", "unrelated": "keep"])
     }
 
+    @Test func paneDefaultsSeedFromStorageAndApplyOnlyToNewSessions() throws {
+        var record = Fixture.initialRecord
+        record["readerTextSize"] = "large"
+        let fixture = try Fixture(initialRecord: record)
+        defer { fixture.close() }
+        let session = fixture.session
+        try #require(session.showsSidePane(.documents))
+        try #require(session.showsSidePane(.preview))
+
+        session.toggleSidePane(.documents)
+        try #require(session.showsSidePane(.documents) == false)
+        #expect(session.workspacePaneLayout(width: 700).previewWidth == nil)
+        #expect(fixture.record == record)
+
+        session.requestAppearanceSettings()
+        let change = try #require(session.appearanceSettingsRequest)
+        #expect(change.initialHiddenSidePanes.isEmpty)
+        try #require(session.confirmAppearanceSettings(change.id, choice: change.initialChoice,
+                                                        readerTextSize: change.initialReaderTextSize,
+                                                        hiddenSidePanes: [.documents, .preview]))
+        record["documentsPaneVisibility"] = "hidden"
+        record["previewPaneVisibility"] = "hidden"
+        #expect(fixture.record == record)
+        #expect(session.showsSidePane(.documents) == false)
+        #expect(session.workspacePaneLayout(width: 900).previewWidth != nil)
+
+        session.requestAppearanceSettings()
+        let next = try #require(session.appearanceSettingsRequest)
+        #expect(next.initialHiddenSidePanes == [.documents, .preview])
+
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        let reopened = WorkspaceSession(source: "# 別の原稿", appearanceStore: store)
+        #expect(reopened.showsSidePane(.documents) == false)
+        #expect(reopened.showsSidePane(.preview) == false)
+    }
+
+    @Test(arguments: WorkspaceSession.SidePane.allCases)
+    func resettingOnePaneDefaultRemovesOnlyItsKey(_ pane: WorkspaceSession.SidePane) throws {
+        var record = ["appearance": "light", "readerTextSize": "large", "unrelated": "keep",
+                      "documentsPaneVisibility": "hidden", "previewPaneVisibility": "hidden"]
+        let fixture = try Fixture(initialRecord: record)
+        defer { fixture.close() }
+        let session = fixture.session
+        session.requestAppearanceSettings()
+        let reset = try #require(session.appearanceSettingsRequest)
+        let otherPane: WorkspaceSession.SidePane = pane == .documents ? .preview : .documents
+        #expect(reset.initialHiddenSidePanes == [.documents, .preview])
+
+        #expect(session.confirmAppearanceSettings(reset.id, choice: reset.initialChoice,
+                                                  readerTextSize: reset.initialReaderTextSize,
+                                                  hiddenSidePanes: [otherPane]))
+        record.removeValue(forKey: pane == .documents ? "documentsPaneVisibility" : "previewPaneVisibility")
+        #expect(fixture.record == record)
+        #expect(session.showsSidePane(pane) == false)
+
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        let reopened = WorkspaceSession(source: "# 別の原稿", appearanceStore: store)
+        #expect(reopened.showsSidePane(pane))
+        #expect(reopened.showsSidePane(otherPane) == false)
+    }
+
+    @Test(arguments: UnrecognizedPreference.allCases, WorkspaceSession.SidePane.allCases)
+    func unrecognizedPaneDefaultsAutoShowAndPreserveTheUnchangedKey(
+        _ input: UnrecognizedPreference, _ pane: WorkspaceSession.SidePane
+    ) throws {
+        var record: [String: Any] = Fixture.initialRecord
+        for key in ["documentsPaneVisibility", "previewPaneVisibility"] {
+            switch input {
+            case .missing: break
+            case .unknownString: record[key] = "Hidden"
+            case .wrongType: record[key] = Data("hidden".utf8)
+            }
+        }
+        let fixture = try Fixture(initialRecord: record)
+        defer { fixture.close() }
+        let session = fixture.session
+        #expect(session.showsSidePane(.documents))
+        #expect(session.showsSidePane(.preview))
+        session.requestAppearanceSettings()
+        let request = try #require(session.appearanceSettingsRequest)
+        #expect(request.initialHiddenSidePanes.isEmpty)
+        #expect(fixture.rawRecord == NSDictionary(dictionary: record))
+
+        #expect(session.confirmAppearanceSettings(request.id, choice: request.initialChoice,
+                                                  readerTextSize: request.initialReaderTextSize,
+                                                  hiddenSidePanes: [pane]))
+        record[pane == .documents ? "documentsPaneVisibility" : "previewPaneVisibility"] = "hidden"
+        #expect(fixture.rawRecord == NSDictionary(dictionary: record))
+    }
+
     @Test func cancellationLeavesChoiceUntouchedAndExpiresOnlyItsOwnRequest() throws {
-        let fixture = try Fixture()
+        var record = Fixture.initialRecord
+        record["documentsPaneVisibility"] = "hidden"
+        let fixture = try Fixture(initialRecord: record)
         defer { fixture.close() }
         let session = fixture.session
 
@@ -131,19 +238,23 @@ struct AppearanceSettingsTests {
         #expect(session.isBusy == false)
         #expect(fixture.window.appearance?.name == .aqua)
         #expect(session.readerTextSizeDefault == .standard)
-        #expect(fixture.record == Fixture.initialRecord)
+        #expect(fixture.record == record)
 
         session.requestAppearanceSettings()
         let current = try #require(session.appearanceSettingsRequest)
         try #require(current.id != cancelled.id)
         #expect(current.initialReaderTextSize == .standard)
+        #expect(current.initialHiddenSidePanes == [.documents])
         session.dismissAppearanceSettings(cancelled.id)
-        #expect(session.confirmAppearanceSettings(cancelled.id, choice: .dark, readerTextSize: .large) == false)
+        #expect(session.confirmAppearanceSettings(cancelled.id, choice: .dark, readerTextSize: .large,
+                                                  hiddenSidePanes: [.preview]) == false)
         #expect(session.appearanceSettingsRequest?.id == current.id)
         #expect(session.isBusy)
         #expect(fixture.window.appearance?.name == .aqua)
         #expect(session.readerTextSizeDefault == .standard)
-        #expect(fixture.record == Fixture.initialRecord)
+        #expect(session.showsSidePane(.documents) == false)
+        #expect(session.showsSidePane(.preview))
+        #expect(fixture.record == record)
     }
 
     enum Composition: CaseIterable, Sendable { case model, native }
@@ -189,7 +300,8 @@ struct AppearanceSettingsTests {
         let request = try #require(session.appearanceSettingsRequest)
         try beginComposition()
         let marked = editor.markedRange()
-        #expect(session.confirmAppearanceSettings(request.id, choice: .dark, readerTextSize: .large) == false)
+        #expect(session.confirmAppearanceSettings(request.id, choice: .dark, readerTextSize: .large,
+                                                  hiddenSidePanes: [.documents, .preview]) == false)
         #expect(editor.markedRange() == marked)
         #expect(session.tabs.isComposing == (composition == .model))
         #expect(fixture.window.appearance?.name == .aqua)
@@ -199,6 +311,8 @@ struct AppearanceSettingsTests {
         endComposition()
         #expect(fixture.window.appearance?.name == .aqua)
         #expect(session.readerTextSizeDefault == .standard)
+        #expect(session.showsSidePane(.documents))
+        #expect(session.showsSidePane(.preview))
         #expect(fixture.record == Fixture.initialRecord)
     }
 
@@ -216,6 +330,8 @@ struct AppearanceSettingsTests {
             #expect(session.appearanceSettingsRequest == nil)
             #expect(session.isBusy == false)
         }
+        #expect(withoutStore.showsSidePane(.documents))
+        #expect(withoutStore.showsSidePane(.preview))
         #expect(fixture.window.appearance?.name == .aqua)
         #expect(fixture.record == Fixture.initialRecord)
     }

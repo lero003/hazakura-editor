@@ -5,6 +5,7 @@ struct AppearanceSettingsView: View {
     let request: WorkspaceSession.AppearanceSettingsRequest
     @State private var choice: WorkspaceSession.Appearance
     @State private var readerTextSize: MarkdownReaderTextSize
+    @State private var hiddenSidePanes: Set<WorkspaceSession.SidePane>
     @State private var saveRejected = false
 
     init(session: WorkspaceSession, request: WorkspaceSession.AppearanceSettingsRequest) {
@@ -12,6 +13,7 @@ struct AppearanceSettingsView: View {
         self.request = request
         _choice = State(initialValue: request.initialChoice)
         _readerTextSize = State(initialValue: request.initialReaderTextSize)
+        _hiddenSidePanes = State(initialValue: request.initialHiddenSidePanes)
     }
 
     var body: some View {
@@ -30,6 +32,20 @@ struct AppearanceSettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            GroupBox("次のウィンドウのペイン") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
+                        Toggle(pane.title, isOn: Binding(get: { !hiddenSidePanes.contains(pane) }, set: { visible in
+                            if visible { hiddenSidePanes.remove(pane) }
+                            else { hiddenSidePanes.insert(pane) }
+                        }))
+                    }
+                    Text("今のウィンドウの表示・幅は変わりません。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if saveRejected {
                 Label("設定を保存できませんでした。変換を確定するか、設定を開き直してください。", systemImage: "info.circle")
                     .font(.callout)
@@ -39,10 +55,12 @@ struct AppearanceSettingsView: View {
                 Button("キャンセル") { session.dismissAppearanceSettings(request.id) }
                     .keyboardShortcut(.cancelAction)
                 Button("保存") {
-                    saveRejected = !session.confirmAppearanceSettings(request.id, choice: choice, readerTextSize: readerTextSize)
+                    saveRejected = !session.confirmAppearanceSettings(
+                        request.id, choice: choice, readerTextSize: readerTextSize, hiddenSidePanes: hiddenSidePanes
+                    )
                 }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(session.tabs.isComposing)
+                .keyboardShortcut(.defaultAction)
+                .disabled(session.tabs.isComposing)
             }
         }
         .padding(20)

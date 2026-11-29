@@ -228,7 +228,7 @@ final class WorkspaceSession {
     // Window-local presentation, independent of the selected document and its recovery state.
     private(set) var isLMode = false
     private(set) var isZenMode = false
-    private var hiddenSidePanes: Set<SidePane> = []
+    private var hiddenSidePanes: Set<SidePane>
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
@@ -254,6 +254,7 @@ final class WorkspaceSession {
         self.recoveryUnavailable = recoveryUnavailable
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        hiddenSidePanes = appearanceStore?.loadHiddenSidePanes() ?? []
     }
 
     var comparisonRequestID: UUID? { comparisonRequest?.id }
@@ -433,6 +434,7 @@ final class WorkspaceSession {
         let id = UUID()
         let initialChoice: Appearance
         let initialReaderTextSize: MarkdownReaderTextSize
+        let initialHiddenSidePanes: Set<SidePane>
     }
 
     var readerTextSizeDefault: MarkdownReaderTextSize { appearanceStore?.loadReaderTextSize() ?? .standard }
@@ -441,8 +443,11 @@ final class WorkspaceSession {
     var canRequestAppearanceSettings: Bool { appearanceStore != nil && canSetAppearance }
 
     func requestAppearanceSettings() {
-        guard canRequestAppearanceSettings else { return }
-        appearanceSettingsRequest = AppearanceSettingsRequest(initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault)
+        guard canRequestAppearanceSettings, let appearanceStore else { return }
+        appearanceSettingsRequest = AppearanceSettingsRequest(
+            initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
+            initialHiddenSidePanes: appearanceStore.loadHiddenSidePanes()
+        )
     }
 
     func dismissAppearanceSettings(_ id: UUID) {
@@ -450,12 +455,18 @@ final class WorkspaceSession {
         appearanceSettingsRequest = nil
     }
 
-    func confirmAppearanceSettings(_ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize) -> Bool {
+    func confirmAppearanceSettings(
+        _ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize, hiddenSidePanes: Set<SidePane>
+    ) -> Bool {
         guard let request = appearanceSettingsRequest, request.id == id, let appearanceStore, let window,
               !tabs.isComposing, !hasNativeMarkedText else { return false }
         // A fallback shown for an unrecognized record isn't itself a request to overwrite that record.
         if choice != request.initialChoice, !applyAndSaveAppearance(choice, to: window) { return false }
         if readerTextSize != request.initialReaderTextSize { appearanceStore.saveReaderTextSize(readerTextSize) }
+        // Save defaults independently; the layout and temporary choices of this window stay intact.
+        for pane in request.initialHiddenSidePanes.symmetricDifference(hiddenSidePanes) {
+            appearanceStore.saveSidePane(pane, hidden: hiddenSidePanes.contains(pane))
+        }
         dismissAppearanceSettings(id)
         return true
     }

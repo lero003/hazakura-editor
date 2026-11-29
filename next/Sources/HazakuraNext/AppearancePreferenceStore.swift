@@ -45,4 +45,24 @@ struct AppearancePreferenceStore {
         case .large: defaults.set("large", forKey: Self.readerTextSizeKey)
         }
     }
+
+    func loadHiddenSidePanes() -> Set<WorkspaceSession.SidePane> {
+        let domainValues = defaults.persistentDomain(forName: domain)
+        return Set(WorkspaceSession.SidePane.allCases.filter { pane in
+            domainValues?[Self.visibilityKey(for: pane)] as? String == "hidden"
+        })
+    }
+
+    func saveSidePane(_ pane: WorkspaceSession.SidePane, hidden: Bool) {
+        let key = Self.visibilityKey(for: pane)
+        if hidden { defaults.set("hidden", forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+    }
+
+    private static func visibilityKey(for pane: WorkspaceSession.SidePane) -> String {
+        switch pane {
+        case .documents: "documentsPaneVisibility"
+        case .preview: "previewPaneVisibility"
+        }
+    }
 }
