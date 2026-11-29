@@ -36,7 +36,8 @@ struct WorkspaceBookEPUBTests {
         try #require(session.epubMetadataRequestID == requestID)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(requestID) == nil)
-        try #require(session.confirmEPUBMetadata(requestID, metadata: metadata))
+        let cover = try await EPUBCover.prepare(EPUBCoverTests.raster(width: 32, height: 48, type: .png))
+        try #require(session.confirmEPUBMetadata(requestID, metadata: metadata, cover: cover))
         #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(requestID) == nil)
@@ -50,6 +51,8 @@ struct WorkspaceBookEPUBTests {
         #expect(stored.contains("<dc:creator>A. Writer</dc:creator>"))
         #expect(stored.contains("<dc:language>en</dc:language>"))
         #expect(stored.contains("xml:lang=\"en\" lang=\"en\""))
+        #expect(stored.contains("properties=\"cover-image\""))
+        #expect(data.range(of: cover.jpeg) != nil)
         let opening = try #require(stored.range(of: "最初の原稿"))
         let ending = try #require(stored.range(of: "最後の原稿"))
         #expect(opening.lowerBound < ending.lowerBound)
@@ -84,11 +87,11 @@ struct WorkspaceBookEPUBTests {
         #expect(session.exportPickerID == current)
         await session.writeRequestedExport(stale, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
             writeEPUB: { _, _ in Issue.record("A stale permission cannot reach publication.") },
-            renderBookEPUB: { _, _ in Issue.record("A stale request cannot start rendering."); return Data() }
+            renderBookEPUB: { _, _, _ in Issue.record("A stale request cannot start rendering."); return Data() }
         ))
         await session.writeRequestedExport(current, to: URL(fileURLWithPath: "/synthetic/book.pdf"), using: .init(
             writeEPUB: { _, _ in Issue.record("A mismatched extension cannot reach the writer.") },
-            renderBookEPUB: { _, _ in Issue.record("A mismatched extension cannot start rendering."); return Data() }
+            renderBookEPUB: { _, _, _ in Issue.record("A mismatched extension cannot start rendering."); return Data() }
         ))
         #expect(session.exportRequest == nil)
         #expect(session.fileNotice?.contains(".epub") == true)
@@ -107,7 +110,7 @@ struct WorkspaceBookEPUBTests {
             group.addTask {
                 await session.writeRequestedExport(id, to: URL(fileURLWithPath: "/synthetic/book.epub"), using: .init(
                     writeEPUB: { _, _ in Issue.record("An expired request cannot publish the archive.") },
-                    renderBookEPUB: { sources, _ in
+                    renderBookEPUB: { sources, _, _ in
                         #expect(sources.map(\.id) == [first, second])
                         await suspension.pause()
                         return Data()

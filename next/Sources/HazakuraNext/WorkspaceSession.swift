@@ -36,7 +36,11 @@ final class WorkspaceSession {
         let format: ExportFormat
         fileprivate let input: Input
         fileprivate var phase: Phase = .picking
-        fileprivate var epubMetadata: MarkdownEPUBExport.Metadata?
+        fileprivate struct EPUBDetails {
+            let metadata: MarkdownEPUBExport.Metadata
+            let cover: EPUBCover?
+        }
+        fileprivate var epubDetails: EPUBDetails?
 
         var waitsForBookMetadata: Bool { phase == .waitingForBookMetadata }
         var waitsForDestination: Bool { phase == .waitingForDestination }
@@ -51,9 +55,9 @@ final class WorkspaceSession {
         var writeHTML: @Sendable (String, URL) async throws -> Void = SelectedTextCopyWriter.writeHTML
         var renderPDF: @MainActor (String) async throws -> Data = MarkdownPDFExport.render
         var writePDF: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writePDF
-        var renderEPUB: @Sendable (String, MarkdownEPUBExport.Metadata) async throws -> Data = MarkdownEPUBExport.render
+        var renderEPUB: @Sendable (String, MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.render
         var writeEPUB: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writeEPUB
-        var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source], MarkdownEPUBExport.Metadata) async throws -> Data = MarkdownEPUBExport.renderBook
+        var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source], MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.renderBook
     }
 
     enum ComparisonPresentation { case sheet, pane }
@@ -1208,10 +1212,10 @@ final class WorkspaceSession {
         exportRequest?.phase = .waitingForMetadata
     }
 
-    func confirmEPUBMetadata(_ id: UUID, metadata: MarkdownEPUBExport.Metadata) -> Bool {
+    func confirmEPUBMetadata(_ id: UUID, metadata: MarkdownEPUBExport.Metadata, cover: EPUBCover? = nil) -> Bool {
         guard let request = exportRequest, request.id == id, request.phase == .waitingForMetadata else { return false }
         guard validateExportSource(request) else { cancelEPUBMetadata(id); return false }
-        exportRequest?.epubMetadata = metadata
+        exportRequest?.epubDetails = .init(metadata: metadata, cover: cover)
         exportRequest?.phase = .waitingForDestination
         return true
     }
@@ -1223,7 +1227,7 @@ final class WorkspaceSession {
 
     func startPickingEPUBExport(_ id: UUID) {
         guard let request = exportRequest, request.id == id, request.waitsForDestination,
-              request.epubMetadata != nil, window?.attachedSheet == nil else { return }
+              request.epubDetails != nil, window?.attachedSheet == nil else { return }
         guard validateExportSource(request) else { cancelExport(id); return }
         exportRequest?.phase = .picking
     }
@@ -1282,9 +1286,9 @@ final class WorkspaceSession {
 
         switch request.input {
         case .book(let book):
-            guard let metadata = request.epubMetadata else { return }
+            guard let details = request.epubDetails else { return }
             await renderAndWriteExport(request, to: destination, render: {
-                try await operations.renderBookEPUB(book.sources, metadata)
+                try await operations.renderBookEPUB(book.sources, details.metadata, details.cover)
             }, write: operations.writeEPUB)
         case .document(_, _, let source):
             switch request.format {
@@ -1297,9 +1301,9 @@ final class WorkspaceSession {
                     try await operations.renderPDF(source)
                 }, write: operations.writePDF)
             case .epub:
-                guard let metadata = request.epubMetadata else { return }
+                guard let details = request.epubDetails else { return }
                 await renderAndWriteExport(request, to: destination, render: {
-                    try await operations.renderEPUB(source, metadata)
+                    try await operations.renderEPUB(source, details.metadata, details.cover)
                 }, write: operations.writeEPUB)
             }
         }

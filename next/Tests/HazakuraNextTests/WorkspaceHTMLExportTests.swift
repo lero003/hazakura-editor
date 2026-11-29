@@ -465,7 +465,7 @@ struct WorkspaceHTMLExportTests {
             renderHTML: unexpectedRender, writeHTML: unexpectedWrite,
             renderPDF: { _ in Issue.record("An invalid URL cannot start PDF generation."); throw CancellationError() },
             writePDF: { _, _ in Issue.record("An invalid URL cannot reach the PDF writer.") },
-            renderEPUB: { _, _ in Issue.record("An invalid URL cannot start EPUB generation."); throw CancellationError() },
+            renderEPUB: { _, _, _ in Issue.record("An invalid URL cannot start EPUB generation."); throw CancellationError() },
             writeEPUB: { _, _ in Issue.record("An invalid URL cannot reach the EPUB writer.") }
         ))
 

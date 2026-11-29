@@ -31,6 +31,10 @@ struct WorkspaceEPUBExportTests {
         let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 月", author: "花子 <編集者>", language: .japanese)
         session.requestExport(.epub)
         let first = try #require(session.exportRequest)
+        let coverURL = folder.appending(path: "元の表紙.png")
+        let png = try EPUBCoverTests.raster(width: 32, height: 48, type: .png)
+        try png.write(to: coverURL)
+        let cover = try await EPUBCover.read(from: coverURL)
         #expect(session.epubMetadataRequestID == first.id)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(first.id) == nil)
@@ -42,7 +46,7 @@ struct WorkspaceEPUBExportTests {
         #expect(session.epubMetadataRequestID == first.id)
         await session.writeRequestedExport(first.id, to: destination)
         #expect(FileManager.default.fileExists(atPath: destination.path) == false)
-        try #require(session.confirmEPUBMetadata(first.id, metadata: metadata))
+        try #require(session.confirmEPUBMetadata(first.id, metadata: metadata, cover: cover))
         #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(first.id) == nil)
@@ -62,6 +66,10 @@ struct WorkspaceEPUBExportTests {
         #expect(stored.contains("<dc:language>ja</dc:language>"))
         #expect(stored.contains("xml:lang=\"ja\" lang=\"ja\""))
         #expect(stored.contains("末尾の本文"))
+        #expect(stored.contains("properties=\"cover-image\""))
+        #expect(!stored.contains("元の表紙.png"))
+        #expect(bytes.range(of: cover.jpeg) != nil)
+        #expect(try Data(contentsOf: coverURL) == png)
         #expect(stored.contains("選択していない原稿") == false)
         #expect(session.fileNotice?.contains("EPUBを書き出しました") == true)
 
@@ -69,6 +77,12 @@ struct WorkspaceEPUBExportTests {
         await session.writeRequestedExport(retry, to: destination)
         #expect(session.fileNotice?.contains("既に") == true)
         #expect(try Data(contentsOf: destination) == bytes)
+        let withoutCover = folder.appending(path: "表紙なし.epub")
+        let restarted = try requestAndPickEPUB(in: session)
+        await session.writeRequestedExport(restarted, to: withoutCover)
+        let restartedBytes = try Data(contentsOf: withoutCover)
+        #expect(restartedBytes.range(of: Data("cover.jpg".utf8)) == nil)
+        #expect(restartedBytes.range(of: cover.jpeg) == nil)
         #expect(try Data(contentsOf: original) == Data(committed.utf8))
         #expect(session.tabs.selectedID == documentID)
         #expect(session.tabs.selectedTab?.document.revision == revision)
@@ -76,7 +90,8 @@ struct WorkspaceEPUBExportTests {
         #expect(session.canExport)
     }
 
-    @Test func aCancelledMetadataRequestCannotAdvanceOrDismissANewerRequest() throws {
+    @Test func aCancelledMetadataRequestCannotAdvanceOrDismissANewerRequest() async throws {
+        let cover = try await EPUBCover.prepare(EPUBCoverTests.raster(width: 32, height: 48, type: .png))
         let session = WorkspaceSession(source: "# 原稿")
         session.requestExport(.epub)
         let stale = try #require(session.epubMetadataRequestID)
@@ -89,7 +104,7 @@ struct WorkspaceEPUBExportTests {
         session.requestExport(.epub)
         let current = try #require(session.epubMetadataRequestID)
         #expect(current != stale)
-        #expect(session.confirmEPUBMetadata(stale, metadata: .standard) == false)
+        #expect(session.confirmEPUBMetadata(stale, metadata: .standard, cover: cover) == false)
         session.cancelEPUBMetadata(stale)
         session.startPickingEPUBExport(stale)
         #expect(session.epubMetadataRequestID == current)
@@ -151,7 +166,7 @@ struct WorkspaceEPUBExportTests {
         let session = WorkspaceSession(source: "# 原稿")
         let id = try requestAndPickEPUB(in: session)
         let destination = URL(fileURLWithPath: "/synthetic/export.pdf")
-        await session.writeRequestedExport(id, to: destination, using: .init(renderEPUB: { _, _ in
+        await session.writeRequestedExport(id, to: destination, using: .init(renderEPUB: { _, _, _ in
             Issue.record("A mismatched extension cannot start EPUB generation.")
             throw CancellationError()
         }, writeEPUB: { _, _ in Issue.record("A mismatched extension cannot reach the writer.") }))
@@ -167,7 +182,7 @@ struct WorkspaceEPUBExportTests {
         let suspension = ExportSuspension()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                await session.writeRequestedExport(request, to: destination, using: .init(renderEPUB: { _, _ in
+                await session.writeRequestedExport(request, to: destination, using: .init(renderEPUB: { _, _, _ in
                     await suspension.pause()
                     return Data()
                 }, writeEPUB: { _, _ in Issue.record("An obsolete EPUB must not reach the writer.") }))

@@ -243,8 +243,9 @@ struct ScratchWorkspaceView: View {
         }, set: { request in
             if request == nil, let epubMetadataID { session.cancelEPUBMetadata(epubMetadataID) }
         })) { request in
-            EPUBMetadataSheet(accept: { session.confirmEPUBMetadata(request.id, metadata: $0) },
-                              cancel: { session.cancelEPUBMetadata(request.id) })
+            EPUBMetadataSheet(accept: { session.confirmEPUBMetadata(request.id, metadata: $0, cover: $1) },
+                              cancel: { session.cancelEPUBMetadata(request.id) },
+                              isCurrent: { session.epubMetadataRequestID == request.id })
         }
         .sheet(item: Binding(get: { session.assistReviewSample }, set: { sample in
             if sample == nil, let assistSampleID { session.dismissAssistReviewSample(assistSampleID) }
