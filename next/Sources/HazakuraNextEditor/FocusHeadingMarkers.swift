@@ -1,7 +1,7 @@
 import AppKit
 import HazakuraNextCore
 
-/// Draws only verified heading syntax without changing the backing text storage.
+/// Presents verified headings without modifying the Markdown characters.
 @MainActor
 final class FocusHeadingMarkers {
     private static let ownedMarker = NSAttributedString.Key("HazakuraNext.FocusHeadingMarker")
@@ -9,6 +9,10 @@ final class FocusHeadingMarkers {
     private var needsProjection = true
     private var needsCleanup = false
     private var markers: [(offsets: NSRange, range: NSTextRange)] = []
+    // The plain-text storage otherwise uses the uniform editor font. Match our
+    // distinct font in the current storage rather than retaining pre-edit offsets.
+    private var appliedBodyFont: NSFont?
+    var hasBodyFont: Bool { appliedBodyFont != nil }
     private(set) var update: Task<Void, Never>?
 
     func installValidator(in manager: NSTextLayoutManager) {
@@ -18,20 +22,23 @@ final class FocusHeadingMarkers {
         }
     }
 
-    func configure(in view: NSTextView, enabled: Bool) {
+    func configure(in view: MarkdownTextView, enabled: Bool) {
         if self.enabled != enabled {
             self.enabled = enabled
             invalidate(in: view)
+        } else if !enabled {
+            clearBodyFont(in: view)
         }
         schedule(in: view)
     }
 
-    func invalidate(in view: NSTextView) {
+    func invalidate(in view: MarkdownTextView) {
         discardProjection()
         clearOwnedColor(in: view)
+        clearBodyFont(in: view)
     }
 
-    func sourceWillProcess(in view: NSTextView) {
+    func sourceWillProcess(in view: MarkdownTextView) {
         // Storage has changed but TextKit has not processed the new coordinates yet.
         discardProjection()
         schedule(in: view)
@@ -64,25 +71,61 @@ final class FocusHeadingMarkers {
         if !owned.isEmpty { view.needsDisplay = true }
     }
 
-    func schedule(in view: NSTextView) {
+    func clearBodyFont(in view: MarkdownTextView) {
+        guard let appliedBodyFont, !view.isChangingHeadingFont, !view.hasMarkedText(), let baseFont = view.presentationFont,
+              let storage = view.textContentStorage?.textStorage else { return }
+        var ranges: [NSRange] = []
+        storage.enumerateAttribute(.font, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if value as? NSFont == appliedBodyFont { ranges.append(range) }
+        }
+        if !ranges.isEmpty {
+            guard view.updateHeadingFontAttributes({ storage in
+                for range in ranges { storage.addAttribute(.font, value: baseFont, range: range) }
+            }) else { return }
+        }
+        if view.typingAttributes[.font] as? NSFont == appliedBodyFont {
+            view.typingAttributes[.font] = baseFont
+        }
+        self.appliedBodyFont = nil
+    }
+
+    private func applyBodyFont(_ blocks: [MarkdownPreview.Block], in view: MarkdownTextView) {
+        guard appliedBodyFont == nil, let baseFont = view.presentationFont else { return }
+        let ranges = blocks.compactMap { $0.headingLocation?.plainBodyRange }
+        guard !ranges.isEmpty else { return }
+        let font = NSFont.systemFont(ofSize: baseFont.pointSize + 4, weight: .semibold)
+        // Attribute notifications can synchronously retire the current display.
+        appliedBodyFont = font
+        if !view.updateHeadingFontAttributes({ storage in
+            for range in ranges { storage.addAttribute(.font, value: font, range: range) }
+        }) { appliedBodyFont = nil }
+    }
+
+    func schedule(in view: MarkdownTextView) {
         guard enabled, needsProjection, update == nil else { return }
         update = Task { [weak self, weak view] in
+            defer { if !Task.isCancelled { self?.update = nil } }
             // Enter after storage processing. Then coalesce input before starting a parse.
             guard !Task.isCancelled else { return }
-            if let view { self?.clearOwnedColor(in: view) }
+            if let view, !view.isProcessingEdit {
+                self?.clearOwnedColor(in: view)
+                self?.clearBodyFont(in: view)
+            }
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard !Task.isCancelled else { return }
-            guard view?.window != nil, view?.hasMarkedText() == false, let source = view?.string else {
-                self?.update = nil
-                return
-            }
+            guard view?.window != nil, view?.hasMarkedText() == false, let source = view?.string else { return }
             let result = try? await MarkdownPreview.render(source)
             guard !Task.isCancelled, let self else { return }
-            update = nil
-            guard enabled, let view, view.window != nil, !view.hasMarkedText(),
+            guard enabled, let view, view.window != nil, !view.isProcessingEdit, !view.hasMarkedText(),
                   SourceEquality.matches(view.string, source) else { return }
             needsProjection = false
             guard case let .rendered(blocks) = result, let manager = view.textLayoutManager else { return }
+            applyBodyFont(blocks, in: view)
+            guard !Task.isCancelled, enabled, view.window != nil, !view.hasMarkedText(),
+                  SourceEquality.matches(view.string, source) else {
+                clearBodyFont(in: view)
+                return
+            }
             let origin = manager.documentRange.location
             markers = blocks.lazy.flatMap { $0.headingLocation?.markerRanges ?? [] }.compactMap { marker in
                 guard let start = manager.location(origin, offsetBy: marker.location),

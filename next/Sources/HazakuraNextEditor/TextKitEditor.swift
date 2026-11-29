@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 // This storage is owned and edited by the main-actor AppKit view. Its delegate
 // callback is synchronous, but the legacy protocol has no actor annotation.
-private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate {
+final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate {
     weak var editorCoordinator: TextKitEditor.Coordinator?
     private lazy var editorUndoManager = EditorUndoManager(textView: self)
     private var documentID: UUID?
@@ -14,6 +14,8 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
+    private(set) var isChangingHeadingFont = false
+    private var needsLayoutAfterHeadingFont = false
     let headingMarkers = FocusHeadingMarkers()
     var presentationFont: NSFont?
 
@@ -21,7 +23,40 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
         headingMarkers.configure(in: self, enabled: isActive && !isDismantled && window != nil
                                  && (enclosingScrollView as? EditorScrollView)?.isFocusLayout == true)
     }
-    var isProcessingEdit: Bool { textInputDepth > 0 || reviewedEditValidation != nil }
+    var isProcessingEdit: Bool { textInputDepth > 0 || reviewedEditValidation != nil || isChangingHeadingFont }
+
+    /// Attribute changes can enter AppKit's undo history even on a plain-text view.
+    func updateHeadingFontAttributes(_ update: (NSTextStorage) -> Void) -> Bool {
+        guard !isChangingHeadingFont, !hasMarkedText(),
+              let content = textContentStorage, let storage = content.textStorage else { return false }
+        let undo = undoManager
+        guard undo?.isUndoing != true, undo?.isRedoing != true else { return false }
+        isChangingHeadingFont = true
+        undo?.disableUndoRegistration()
+        defer {
+            undo?.enableUndoRegistration()
+            isChangingHeadingFont = false
+            if needsLayoutAfterHeadingFont {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.needsLayoutAfterHeadingFont else { return }
+                    self.needsLayoutAfterHeadingFont = false
+                    (self.enclosingScrollView as? EditorScrollView)?.applyEditorLayout()
+                }
+            }
+        }
+        content.performEditingTransaction {
+            storage.beginEditing()
+            update(storage)
+            storage.endEditing()
+        }
+        return true
+    }
+
+    fileprivate func deferLayoutDuringHeadingFontUpdate() -> Bool {
+        guard isChangingHeadingFont else { return false }
+        needsLayoutAfterHeadingFont = true
+        return true
+    }
 
     static func make(documentID: UUID?) -> MarkdownTextView {
         let textView = MarkdownTextView(usingTextLayoutManager: true)
@@ -42,7 +77,7 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
     }
 
     private func canReview(in window: NSWindow, undo: UndoManager) -> Bool {
-        !isDismantled && isActive && !isReadOnly && isEditable && allowsUndo
+        !isDismantled && !isChangingHeadingFont && isActive && !isReadOnly && isEditable && allowsUndo
             && textInputDepth == 0 && !hasMarkedText() && selectedRanges.count == 1
             && self.window === window && window.firstResponder === self && window.attachedSheet == nil
             // AppKit registers Undo inside shouldChangeText, after invoking a custom delegate.
@@ -111,9 +146,12 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
     }
 
     private var policyAllowsEdits: Bool { editorCoordinator?.canEdit() ?? true }
-    private var canMutate: Bool { !isDismantled && reviewedEditValidation == nil && isEditable && policyAllowsEdits }
+    private var canMutate: Bool {
+        !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && isEditable && policyAllowsEdits
+    }
     fileprivate var canApplyUndo: Bool {
-        isActive && !isDismantled && reviewedEditValidation == nil && !isReadOnly && !hasMarkedText() && policyAllowsEdits
+        isActive && !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil
+            && !isReadOnly && !hasMarkedText() && policyAllowsEdits
     }
     fileprivate var canRevealSource: Bool {
         guard isActive, isSelectable, !isProcessingEdit, !hasMarkedText(),
@@ -122,7 +160,7 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
     }
     // AppKit can reinsert the existing characters from inside unmarkText().
     private var canContinueTextInput: Bool {
-        !isDismantled && isEditable && (textInputDepth > 0 || policyAllowsEdits)
+        !isDismantled && !isChangingHeadingFont && isEditable && (textInputDepth > 0 || policyAllowsEdits)
     }
 
     override var undoManager: UndoManager? { isReadOnly ? nil : editorUndoManager }
@@ -153,19 +191,37 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
         updateHeadingMarkers()
     }
 
+    // Removing a font can synchronously notify observers. Do not continue an edit
+    // with offsets from before that notification if the native target has changed.
+    fileprivate func afterClearingHeadingFont(_ clear: () -> Void) -> Bool {
+        guard headingMarkers.hasBodyFont else { clear(); return true }
+        let originalWindow = window
+        let source = string
+        let selections = selectedRanges
+        clear()
+        return !headingMarkers.hasBodyFont && window === originalWindow && selectedRanges == selections
+            && SourceEquality.matches(string, source)
+    }
+
+    private func retireHeadingPresentationForInput() -> Bool {
+        let targetUnchanged = afterClearingHeadingFont { headingMarkers.invalidate(in: self) }
+        // A native preflight need not be followed by a character edit.
+        headingMarkers.schedule(in: self)
+        return targetUnchanged
+    }
+
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard !isChangingHeadingFont, reviewedEditValidation != nil || canContinueTextInput else { return false }
+        if replacementStrings != nil {
+            // Remove presentation fonts before AppKit captures attributed text for Undo.
+            guard retireHeadingPresentationForInput() else { return false }
+        }
         if let validate = reviewedEditValidation {
             guard validate(affectedRanges, replacementStrings) else { return false }
         } else {
             guard canContinueTextInput else { return false }
         }
-        let accepted = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
-        if accepted, replacementStrings != nil {
-            headingMarkers.invalidate(in: self)
-            // AppKit can ask for permission without following through with a character edit.
-            headingMarkers.schedule(in: self)
-        }
-        return accepted
+        return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
 
     func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
@@ -192,7 +248,9 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard canMutate else { return }
-        if !hasMarkedText() { headingMarkers.invalidate(in: self) }
+        if !hasMarkedText() {
+            guard retireHeadingPresentationForInput(), canMutate else { return }
+        }
         textInputDepth += 1
         defer { finishTextInput() }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -200,6 +258,9 @@ private final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageD
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         guard reviewedEditValidation == nil, canContinueTextInput else { return }
+        if !hasMarkedText() {
+            guard retireHeadingPresentationForInput(), reviewedEditValidation == nil, canContinueTextInput else { return }
+        }
         textInputDepth += 1
         defer { finishTextInput() }
         super.insertText(string, replacementRange: replacementRange)
@@ -245,6 +306,7 @@ private final class EditorScrollView: NSScrollView {
 
     func applyEditorLayout() {
         guard let textView = documentView as? MarkdownTextView,
+              !textView.deferLayoutDuringHeadingFontUpdate(),
               !textView.isProcessingEdit, !textView.hasMarkedText(),
               let container = textView.textContainer else { return }
         var inset = Self.normalInset
@@ -260,6 +322,9 @@ private final class EditorScrollView: NSScrollView {
         // The plain-text editor's font changes native layout, not the Markdown buffer.
         let font = isFocusLayout ? Self.readingFont : Self.normalFont
         if textView.presentationFont != font {
+            textView.headingMarkers.invalidate(in: textView)
+            guard documentView === textView,
+                  font == (isFocusLayout ? Self.readingFont : Self.normalFont) else { return }
             textView.presentationFont = font
             textView.font = font
         }
@@ -283,14 +348,20 @@ private final class EditorUndoManager: UndoManager {
 
     override func undo() {
         guard canApply else { return }
-        if super.canUndo, let textView { textView.headingMarkers.invalidate(in: textView) }
+        if super.canUndo, let textView {
+            guard textView.afterClearingHeadingFont({ textView.headingMarkers.invalidate(in: textView) }),
+                  canApply, super.canUndo else { textView.updateHeadingMarkers(); return }
+        }
         super.undo()
         textView?.updateHeadingMarkers()
     }
 
     override func redo() {
         guard canApply else { return }
-        if super.canRedo, let textView { textView.headingMarkers.invalidate(in: textView) }
+        if super.canRedo, let textView {
+            guard textView.afterClearingHeadingFont({ textView.headingMarkers.invalidate(in: textView) }),
+                  canApply, super.canRedo else { textView.updateHeadingMarkers(); return }
+        }
         super.redo()
         textView?.updateHeadingMarkers()
     }
