@@ -67,7 +67,7 @@ struct ScratchWorkspaceView: View {
                                   window.attachedSheet == nil else { return }
                             session.cancelOpenRead(readID)
                         }
-                    } else if let folderID, !session.isCreatingSidebarMarkdown {
+                    } else if let folderID, !session.isCreatingSidebarMarkdown, !session.hasSidebarRenameRequest {
                         let language = session.folderCatalogLanguage(for: folderID) ?? .japanese
                         Button(language.title("中止", "Cancel", "ちゅうし")) {
                             guard session.folderCatalogRequest == folderID else { return }
@@ -195,7 +195,9 @@ struct ScratchWorkspaceView: View {
         }
         .task(id: folderID) {
             if let folderID {
-                if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
+                if session.hasSidebarRenameRequest {
+                    await session.renameSidebarEntry(folderID)
+                } else if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
                     await pickFolderForMarkdownCreation(folderID, folder: folder.catalog, parent: parent?.catalog, name: name)
                 } else {
                     await session.readFolderCatalog(folderID, chooseSidebarRoot: {
@@ -410,6 +412,9 @@ struct ScratchWorkspaceView: View {
                 : language.title("フォルダを選び直して作成先を確認してください。",
                                  "Choose the folder again to confirm where to create the manuscript.",
                                  "ふぉるだをえらびなおして、つくるばしょをかくにんしてください。")
+        }
+        if session.hasSidebarRenameRequest, let language = folderLanguage {
+            return language.title("名前を変更しています…", "Renaming file…", "なまえをかえています…")
         }
         if folderID != nil {
             return (folderLanguage ?? .japanese).title(
@@ -743,7 +748,7 @@ struct ScratchWorkspaceView: View {
                 "おなじ「\(name)」をえらぶと、ふぉるだのすぐしたのいちらんをこうしんします。げんこうのほんぶんはひらきません。"
             )
             panel.prompt = language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
-        case .sidebarCreate:
+        case .sidebarCreate, .sidebarRename:
             return nil
         case .sheet:
             panel = Self.makeInitialFolderPanel(language: language, sidebar: false)
@@ -758,7 +763,7 @@ struct ScratchWorkspaceView: View {
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
-            case .sidebar, .sidebarCreate: throw CancellationError()
+            case .sidebar, .sidebarCreate, .sidebarRename: throw CancellationError()
             }
         }
     }

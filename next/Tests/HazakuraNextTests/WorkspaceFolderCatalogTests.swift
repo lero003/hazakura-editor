@@ -67,6 +67,205 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func sidebarRenameUsesTheRetainedRootAndReplacesOnlyTheReport() async throws {
+        try await withFixture { root, _ in
+            let source = root.appending(path: "原稿.md")
+            let name = "改名後.md"
+            let destination = root.appending(path: name)
+            let bytes = try Data(contentsOf: source)
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の原稿\r\n", to: draftID)
+            let drafts = session.tabs.recoveryDrafts
+            try #require(drafts.count == 1)
+            let report = try await selectRootForRename(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let previousPresentation = try #require(session.workspaceDocumentsPresentationID)
+            session.workspaceDocumentsLayoutChanged(width: 639)
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(presentation != previousPresentation)
+
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: previousPresentation, entryID: entry.id, name: name) == false)
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: entry.id, name: "../範囲外.md") == false)
+            try #require(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: entry.id, name: name))
+            let request = try #require(session.folderCatalogRequest)
+            await session.renameSidebarEntry(request)
+
+            #expect(FileManager.default.fileExists(atPath: source.path) == false)
+            #expect(try Data(contentsOf: destination) == bytes)
+            let updated = try #require(session.sidebarFolderCatalog)
+            #expect(updated.id != report.id)
+            #expect(Set(updated.catalog.names) == [name, "補足.txt"])
+            let renamedEntry = try #require(updated.catalog.entries.first { $0.name == name })
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: renamedEntry.id, name: "次.md") == false)
+            #expect(session.requestSidebarRename(reportID: updated.id, presentationID: presentation, entryID: entry.id, name: "次.md") == false)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.tabs.tabs.map(\.id) == [draftID] && session.tabs.selectedID == draftID)
+            #expect(session.tabs.recoveryDrafts == drafts)
+        }
+    }
+
+    enum RenameTabMatch: CaseIterable, Sendable {
+        case readOnlyIdentity, editableIdentity, editableSourceName, editableDestinationName
+    }
+
+    @Test(arguments: RenameTabMatch.allCases)
+    func sidebarRenameRefusesAnOpenTabMatchingTheSourceOrAnEditablePath(_ match: RenameTabMatch) async throws {
+        try await withFixture { root, _ in
+            let source = root.appending(path: "Note.md")
+            let destination = root.appending(path: "Renamed.md")
+            let parked = root.appending(path: "old-original.md")
+            let openName = switch match {
+            case .readOnlyIdentity, .editableIdentity: "other-name.md"
+            case .editableSourceName: "NOTE.md"
+            case .editableDestinationName: "RENAMED.md"
+            }
+            let openURL = root.appending(path: openName)
+            try FileManager.default.moveItem(at: root.appending(path: "原稿.md"), to: openURL)
+            let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: root.appending(path: "recovery")))
+            let session = WorkspaceSession(source: "初稿", recovery: recovery)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            if match == .readOnlyIdentity {
+                session.requestOpen()
+                let request = try #require(session.openRequest)
+                await session.openSelectedFile(request) { _ in try await SelectedTextFile.read(from: openURL) }
+            } else {
+                try #require(session.requestDroppedFile(openURL, from: draftID))
+                let request = try #require(session.openRequest)
+                await session.readDroppedFile(request)
+            }
+            let opened = try #require(session.tabs.selectedTab)
+            try #require(opened.id != draftID)
+            try #require(opened.isReadOnly == (match == .readOnlyIdentity))
+            let openedFile = try #require(opened.selectedFile ?? opened.originalSaveBaseline)
+            switch match {
+            case .readOnlyIdentity, .editableIdentity:
+                try FileManager.default.moveItem(at: openURL, to: source)
+            case .editableSourceName, .editableDestinationName:
+                // The editable tab retains an old path, but its observed file is no longer there.
+                try FileManager.default.moveItem(at: openURL, to: parked)
+                try Data("different file\r\n".utf8).write(to: source)
+            }
+            let originalBytes = try Data(contentsOf: source)
+            let report = try await selectRootForRename(root, in: session)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let entry = try #require(report.catalog.entries.first { $0.name == source.lastPathComponent })
+            let identityMatches = match == .readOnlyIdentity || match == .editableIdentity
+            try #require(entry.identifiesSameFile(as: openedFile) == identityMatches)
+            if opened.isReadOnly == false {
+                let edit = session.tabs.applyCommittedSource("未保存の編集\r\n", to: opened.id)
+                try #require(edit != nil)
+            }
+            let drafts = session.tabs.recoveryDrafts
+            let openDocument = session.tabs.selectedTab?.document.source
+
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: entry.id, name: destination.lastPathComponent) == false)
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(try Data(contentsOf: source) == originalBytes)
+            #expect(FileManager.default.fileExists(atPath: destination.path) == false)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(session.tabs.tabs.map(\.id) == [draftID, opened.id] && session.tabs.selectedID == opened.id)
+            #expect(session.tabs.selectedTab?.document.source == openDocument && session.tabs.recoveryDrafts == drafts)
+        }
+    }
+
+    @Test func sidebarRenameDoesNotReenterOrAllowRetryUntilAnUnconfirmedReportIsRefreshed() async throws {
+        try await withFixture { root, _ in
+            let session = WorkspaceSession(source: "初稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let report = try await selectRootForRename(root, in: session)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let name = "改名後.md"
+            try #require(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: entry.id, name: name))
+            let request = try #require(session.folderCatalogRequest)
+            await session.renameSidebarEntry(request, using: { catalog, id, name, url in
+                #expect(session.isBusy)
+                #expect(session.requestSidebarRefresh(reportID: report.id) == false)
+                await session.renameSidebarEntry(request, using: { _, _, _, _ in
+                    Issue.record("A running rename must not invoke another writer.")
+                    return .unconfirmed
+                })
+                let outcome = try await catalog.renameEntry(id, to: name, in: url)
+                try #require(outcome == .renamed)
+                return .unconfirmed
+            })
+
+            #expect(session.folderCatalogRequest == nil && session.isBusy == false)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(session.fileNotice != nil)
+            let otherEntry = try #require(report.catalog.entries.first { $0.name == "補足.txt" })
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: otherEntry.id, name: "次.txt") == false)
+            #expect(try Data(contentsOf: root.appending(path: name)) == Data("# 原稿\r\n".utf8))
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: entry.name).path) == false)
+
+            try #require(session.requestSidebarRefresh(reportID: report.id))
+            let refresh = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(refresh) {
+                Issue.record("Refreshing after an unconfirmed rename must still use the retained root.")
+                return nil
+            }
+            let updated = try #require(session.sidebarFolderCatalog)
+            #expect(updated.id == refresh)
+            let renamed = try #require(updated.catalog.entries.first { $0.name == name })
+            #expect(session.requestSidebarRename(reportID: report.id, presentationID: presentation, entryID: renamed.id, name: "次.md") == false)
+            #expect(session.requestSidebarRename(reportID: updated.id, presentationID: presentation, entryID: renamed.id, name: "次.md"))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sidebarRenameRechecksInputAndVisibilityBeforeCallingWriter(_ startsComposition: Bool) async throws {
+        try await withFixture { root, _ in
+            let session = WorkspaceSession(source: "未保存の原稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let report = try await selectRootForRename(root, in: session)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let entry = try #require(report.catalog.entries.first { $0.name == "原稿.md" })
+            try #require(session.requestSidebarRename(reportID: report.id, presentationID: presentation,
+                                                        entryID: entry.id, name: "改名後.md"))
+            let request = try #require(session.folderCatalogRequest)
+            if startsComposition {
+                let selectedID = try #require(session.tabs.selectedID)
+                session.tabs.setComposing(true, in: selectedID)
+            } else {
+                session.workspaceDocumentsLayoutChanged(width: 639)
+                session.workspaceDocumentsLayoutChanged(width: 900)
+            }
+            await session.renameSidebarEntry(request, using: { _, _, _, _ in
+                Issue.record("A retired presentation or unconfirmed input must not reach the writer.")
+                return .unconfirmed
+            })
+            #expect(session.folderCatalogRequest == nil && !session.isBusy)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(try Data(contentsOf: root.appending(path: entry.name)) == Data("# 原稿\r\n".utf8))
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "改名後.md").path))
+        }
+    }
+
+    private func selectRootForRename(_ root: URL, in session: WorkspaceSession) async throws -> WorkspaceSession.FolderCatalogReport {
+        session.workspaceDocumentsLayoutChanged(width: 900)
+        session.requestFolderCatalog(in: .sidebar)
+        let id = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(id, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) {
+            Issue.record("The sidebar must list the explicitly selected root.")
+            return nil
+        }
+        let report = try #require(session.sidebarFolderCatalog)
+        try #require(report.id == id)
+        return report
+    }
+
     @Test func aChangedRootDoesNotFallBackToOpeningItsReplacement() async throws {
         try await withFixture { folder, _ in
             let root = folder.appending(path: "selected", directoryHint: .isDirectory)

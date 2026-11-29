@@ -222,7 +222,14 @@ struct WorkspaceOpenDocumentsPane: View {
                         }
                         if let presentationID = session.workspaceDocumentsPresentationID {
                             ForEach(report.catalog.entries) { entry in
-                                folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
+                                let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
+                                if session.canReuseSidebarRootAccess, entry.supportsRename {
+                                    SidebarRenameRow(session: session, entry: entry, reportID: report.id,
+                                                     presentationID: presentationID, language: language, row: row)
+                                        .id([report.id, presentationID])
+                                } else {
+                                    row
+                                }
                             }
                         }
                     }
@@ -355,6 +362,62 @@ struct WorkspaceOpenDocumentsPane: View {
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityValue(Text(tab.isReadOnly ? language.title("読み取り専用", "Read-only", "よみとりせんよう") : ""))
         .disabled(selected)
+    }
+}
+
+private struct SidebarRenameRow<Row: View>: View {
+    let session: WorkspaceSession
+    let entry: SelectedFolderCatalog.Entry
+    let reportID: UUID
+    let presentationID: UUID
+    let language: WorkspaceMenuLanguage
+    let row: Row
+    @State private var newName: String?
+    @FocusState private var nameIsFocused: Bool
+
+    var body: some View {
+        let available = session.canOfferSidebarRename(reportID: reportID, presentationID: presentationID, entry: entry)
+        let title = language.title("名前を変更…", "Rename…", "なまえをかえる…")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                row
+                Button {
+                    guard session.canRequestFolderCatalog, available else { return }
+                    newName = entry.name
+                } label: {
+                    Image(systemName: "pencil")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(language.title("「\(entry.name)」の名前を変更", "Rename “\(entry.name)”",
+                                                        "「\(entry.name)」のなまえをかえる")))
+                .help(title)
+                .disabled(!available || newName != nil)
+            }
+            if let name = newName {
+                TextField(language.title("新しい名前", "New Name", "あたらしいなまえ"), text: Binding(
+                    get: { newName ?? "" }, set: { if newName != nil { newName = $0 } }
+                ))
+                .focused($nameIsFocused)
+                .onAppear { nameIsFocused = true }
+                .onExitCommand {
+                    guard nameIsFocused, session.folderInputIsCommitted else { return }
+                    closeNameField()
+                }
+                Button(language.title("変更する", "Rename", "なまえをかえる")) {
+                    guard let currentName = newName,
+                          session.requestSidebarRename(reportID: reportID, presentationID: presentationID,
+                                                       entryID: entry.id, name: currentName) else { return }
+                    closeNameField()
+                }
+                .disabled(!available || !entry.acceptsRename(to: name) || entry.id.elementsEqual(name.utf8))
+                Button(language.title("キャンセル", "Cancel", "とりけす"), action: closeNameField)
+            }
+        }
+    }
+
+    private func closeNameField() {
+        nameIsFocused = false
+        newName = nil
     }
 }
 

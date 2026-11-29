@@ -8,6 +8,24 @@ public struct SelectedFolderCatalog: Sendable {
         public let id: Data
         public let name: String
         fileprivate let version: ObservedVersion
+
+        package func identifiesSameFile(as file: SelectedTextFile) -> Bool {
+            version.identifiesSameObject(as: file.version)
+        }
+
+        private var renameExtension: String? {
+            guard let suffix = SelectedFolderCatalog.asciiExtension(of: id),
+                  ["md", "markdown", "txt"].contains(suffix) else { return nil }
+            return suffix
+        }
+
+        package var supportsRename: Bool { renameExtension != nil }
+
+        package func acceptsRename(to name: String) -> Bool {
+            guard let renameExtension else { return false }
+            return SelectedFolderCatalog.isValidNewLeaf(name) &&
+                SelectedFolderCatalog.asciiExtension(of: name.utf8) == renameExtension
+        }
     }
 
     public struct Subfolder: Identifiable, Sendable {
@@ -251,13 +269,10 @@ public struct SelectedFolderCatalog: Sendable {
     ) throws -> Result {
         try Task.checkCancellation()
         // Listing a filename does not widen the existing metadata-only rename scope.
-        guard let entry = entries.first(where: { $0.id == id }),
-              let originalExtension = Self.asciiExtension(of: entry.id),
-              ["md", "markdown", "txt"].contains(originalExtension) else { throw ScanError.entryNotListed }
-        guard Self.isValidNewLeaf(proposedName),
-              Self.asciiExtension(of: proposedName.utf8) == originalExtension else {
-            throw RenamePreflightError.invalidName
+        guard let entry = entries.first(where: { $0.id == id }), entry.supportsRename else {
+            throw ScanError.entryNotListed
         }
+        guard entry.acceptsRename(to: proposedName) else { throw RenamePreflightError.invalidName }
         guard listedLeafID == nil, let rootVolume else { throw ScanError.selectionChanged }
         return try Self.withFolderPath(selectedRoot) { path, _ in
             try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, stream, info in
@@ -679,7 +694,11 @@ public struct SelectedFolderCatalog: Sendable {
         private let group: gid_t
 
         func identifiesSameObject(as other: Self) -> Bool {
-            version.identifiesSameObject(as: other.version)
+            identifiesSameObject(as: other.version)
+        }
+
+        func identifiesSameObject(as other: SelectedTextFile.Version) -> Bool {
+            version.identifiesSameObject(as: other)
         }
 
         init(_ info: stat) {
