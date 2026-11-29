@@ -582,9 +582,16 @@ struct WorkspaceOriginalComparisonTests {
     }
 
     @Test func cancellingAnInFlightReadDoesNotOverlapOrPublishALateComparison() async throws {
-        try await withOriginal { _, baseline, session, _ in
+        let domain = "dev.hazakura.compare-cancel-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.english)
+        try await withOriginal(appearanceStore: store) { _, baseline, session, _ in
             session.requestOriginalComparison()
             let id = try #require(session.comparisonRequestID)
+            store.saveMenuLanguage(.kana)
+            #expect(ScratchWorkspaceView(session: session).banner == "Comparing with the original…")
             let began = AsyncStream<Void>.makeStream()
             let release = AsyncStream<Void>.makeStream()
             defer { began.continuation.finish(); release.continuation.finish() }
@@ -602,15 +609,19 @@ struct WorkspaceOriginalComparisonTests {
             }
             session.cancelOriginalComparison(id)
             #expect(session.isBusy)
+            #expect(session.originalComparisonLanguage(for: id) == nil)
+            #expect(ScratchWorkspaceView(session: session).banner == "Comparison canceled. Waiting for the operation to finish…")
             session.requestOriginalComparison()
             #expect(session.comparisonRequestID == nil)
             release.continuation.finish()
             await reading.value
             #expect(session.comparisonReport == nil)
+            #expect(session.fileNotice == nil)
             #expect(!session.isBusy)
 
             session.requestOriginalComparison()
             let nextID = try #require(session.comparisonRequestID)
+            #expect(session.originalComparisonLanguage(for: nextID) == .kana)
             await session.readOriginalComparison(nextID) { _ in baseline }
             session.dismissOriginalComparison(id)
             #expect(session.comparisonReport?.id == nextID)
@@ -683,6 +694,38 @@ struct WorkspaceOriginalComparisonTests {
             #expect(session.comparisonReport == nil)
             #expect(session.fileNotice != nil)
             #expect(session.tabs.selectedTab?.document.source == "手元の編集")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func comparisonFailureKeepsTheRequestLanguageInTheBanner(_ composing: Bool) async throws {
+        let domain = "dev.hazakura.compare-failure-language-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(.kana)
+        try await withOriginal(appearanceStore: store) { url, baseline, session, documentID in
+            let draft = "手元の編集👩‍💻\r\n"
+            session.applyCommittedSource(draft, to: documentID)
+            let recovery = session.tabs.recoveryDrafts
+            session.requestOriginalComparison()
+            let id = try #require(session.comparisonRequestID)
+            store.saveMenuLanguage(.english)
+
+            await session.readOriginalComparison(id) { _ in
+                if composing { session.tabs.setComposing(true, in: documentID) }
+                throw SelectedTextFile.ReadError.changedWhileReading
+            }
+
+            let expected = composing
+                ? "へんかんをかくていするか、とりけしてから、もういちどげんぽんをくらべてください。"
+                : "くらべるふぁいるをよみとれませんでした。よみこみちゅうにふぁいるがかわりました。もういちどえらんでください。"
+            #expect(ScratchWorkspaceView(session: session).banner == expected)
+            #expect(!session.isBusy && session.tabs.isComposing == composing)
+            #expect(session.comparisonReport == nil && session.paneComparisonReport == nil)
+            #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(draft.utf8) == true)
+            #expect(session.tabs.recoveryDrafts == recovery)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
         }
     }
 

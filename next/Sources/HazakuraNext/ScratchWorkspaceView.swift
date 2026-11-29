@@ -88,8 +88,8 @@ struct ScratchWorkspaceView: View {
                                   window.attachedSheet == nil else { return }
                             session.cancelExportRendering(renderID)
                         }
-                    } else if let compareID {
-                        Button("比較を中止") {
+                    } else if let compareID, let language = session.originalComparisonLanguage(for: compareID) {
+                        Button(language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
                             guard let window = session.window, window.isVisible, window.isKeyWindow,
                                   window.attachedSheet == nil else { return }
                             session.cancelOriginalComparison(compareID)
@@ -356,7 +356,8 @@ struct ScratchWorkspaceView: View {
     var banner: String {
         let isComposing = session.tabs.isComposing
         let exportRequest = session.exportRequest
-        let compositionLanguage = exportRequest?.language ?? openLanguage
+        let comparisonLanguage = session.comparisonOperationLanguage
+        let compositionLanguage = exportRequest?.language ?? comparisonLanguage ?? openLanguage
         let compositionNotice = compositionLanguage.title(
             "タブ操作や終了の前に、変換を確定またはキャンセルしてください。",
             "Confirm or cancel text composition before using tabs or quitting.",
@@ -378,7 +379,13 @@ struct ScratchWorkspaceView: View {
             )
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
-        if isComposing { return session.exportCompositionNotice ?? compositionNotice }
+        if session.isFinishingCancelledComparison, let language = comparisonLanguage {
+            let waitingNotice = language.title("比較を中止しました。処理の終了を待っています…",
+                                               "Comparison canceled. Waiting for the operation to finish…",
+                                               "ひかくをちゅうししました。しょりがおわるのをまっています…")
+            return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
+        }
+        if isComposing { return session.fileCompositionNotice ?? compositionNotice }
         if session.openRequest != nil {
             return openLanguage.title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
         }
@@ -422,8 +429,9 @@ struct ScratchWorkspaceView: View {
             return language.title("新しいファイルに\(formatName)を書き出しています…", "Exporting \(formatName) to a new file…",
                                   "あたらしいふぁいるに \(formatName) をかきだしています…")
         }
-        if session.comparisonRequestID != nil { return "原本を比較しています…" }
-        if session.isFinishingCancelledComparison { return "比較を中止しました。処理の終了を待っています…" }
+        if let language = comparisonLanguage {
+            return language.title("原本を比較しています…", "Comparing with the original…", "げんぽんとくらべています…")
+        }
         if let notice = session.exitNotice { return notice }
         if session.isDiscarding { return "復旧記録を確認しています…" }
         if let notice = session.fileNotice { return notice }

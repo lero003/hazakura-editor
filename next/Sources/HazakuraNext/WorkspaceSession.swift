@@ -332,7 +332,7 @@ final class WorkspaceSession {
     private(set) var exportRequest: ExportRequest?
     @ObservationIgnored private var cancelActiveExportRenderer: (() -> Void)?
     private var comparisonRequest: ComparisonRequest?
-    private var readingComparisonID: UUID?
+    private var readingComparison: (id: UUID, language: WorkspaceMenuLanguage)?
     private(set) var comparisonReport: ComparisonReport?
     // Presentation only: unlike the sheet, this does not reserve the editing slot.
     private(set) var paneComparisonReport: ComparisonReport?
@@ -366,11 +366,11 @@ final class WorkspaceSession {
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
     private enum FileNotice {
         case ordinary(String)
-        case exportBlockedByComposition(String)
+        case blockedByComposition(String)
 
         var message: String {
             switch self {
-            case .ordinary(let message), .exportBlockedByComposition(let message): message
+            case .ordinary(let message), .blockedByComposition(let message): message
             }
         }
     }
@@ -380,8 +380,8 @@ final class WorkspaceSession {
         get { currentFileNotice?.message }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
-    var exportCompositionNotice: String? {
-        guard case .exportBlockedByComposition(let message) = currentFileNotice else { return nil }
+    var fileCompositionNotice: String? {
+        guard case .blockedByComposition(let message) = currentFileNotice else { return nil }
         return message
     }
     private var isWritingCopy = false
@@ -411,7 +411,8 @@ final class WorkspaceSession {
     }
 
     var comparisonRequestID: UUID? { comparisonRequest?.id }
-    var isFinishingCancelledComparison: Bool { comparisonRequest == nil && readingComparisonID != nil }
+    var comparisonOperationLanguage: WorkspaceMenuLanguage? { comparisonRequest?.language ?? readingComparison?.language }
+    var isFinishingCancelledComparison: Bool { comparisonRequest == nil && readingComparison != nil }
     private var hasFolderCatalogOperation: Bool {
         folderCatalogRequest != nil || activeFolderReadID != nil || folderCatalogReport != nil || folderEntryOpening != nil
     }
@@ -419,7 +420,7 @@ final class WorkspaceSession {
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
     private var hasOperationBesidesComparisonReport: Bool {
         openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
-            comparisonRequest != nil || readingComparisonID != nil || markdownPreview != nil || bookPreviewRequest != nil ||
+            comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             showsRecovery || isDiscarding
     }
@@ -481,7 +482,7 @@ final class WorkspaceSession {
 
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
-            readingComparisonID == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
+            readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
             assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil
     }
     private var canStartPresentationAction: Bool {
@@ -1153,7 +1154,7 @@ final class WorkspaceSession {
     }
 
     func canReadComparisonSelection(_ id: UUID) -> Bool {
-        guard readingComparisonID == id, let request = comparisonRequest, request.id == id else { return false }
+        guard readingComparison?.id == id, let request = comparisonRequest, request.id == id else { return false }
         return canFinishOriginalComparison(request)
     }
 
@@ -1171,10 +1172,10 @@ final class WorkspaceSession {
         _ id: UUID, using readSelected: @MainActor (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?,
         compare: @MainActor (SelectedTextFile, SelectedTextFile, String) async -> OriginalFileComparison
     ) async {
-        guard let request = comparisonRequest, request.id == id, readingComparisonID == nil else { return }
-        readingComparisonID = id
+        guard let request = comparisonRequest, request.id == id, readingComparison == nil else { return }
+        readingComparison = (id, request.language)
         defer {
-            readingComparisonID = nil
+            readingComparison = nil
             cancelOriginalComparison(id)
         }
         guard !Task.isCancelled, validateComparisonSource(request) else { return }
@@ -1202,7 +1203,10 @@ final class WorkspaceSession {
             // Cancelling the picker or the read must not publish a comparison.
         } catch {
             guard canFinishOriginalComparison(request) else { return }
-            fileNotice = "比較先を読み取れませんでした。\(Self.readFailure(error))"
+            let language = request.language
+            let prefix = language.title("比較先を読み取れませんでした。", "Could not read the file for comparison. ",
+                                        "くらべるふぁいるをよみとれませんでした。")
+            fileNotice = prefix + Self.readFailure(error, language: language)
         }
     }
 
@@ -1217,13 +1221,20 @@ final class WorkspaceSession {
     }
 
     private func validateComparisonSource(_ request: ComparisonRequest) -> Bool {
+        let language = request.language
         guard !tabs.isComposing, !hasNativeMarkedText else {
-            fileNotice = "変換を確定またはキャンセルしてから、もう一度原本を比較してください。"
+            currentFileNotice = .blockedByComposition(language.title(
+                "変換を確定またはキャンセルしてから、もう一度原本を比較してください。",
+                "Confirm or cancel text composition, then compare with the original again.",
+                "へんかんをかくていするか、とりけしてから、もういちどげんぽんをくらべてください。"
+            ))
             return false
         }
         guard let selected = tabs.selectedTab, selected.id == request.documentID,
               selected.document.revision == request.revision else {
-            fileNotice = "手元の原稿が変わったため、比較をやり直してください。"
+            fileNotice = language.title("手元の原稿が変わったため、比較をやり直してください。",
+                                        "The draft changed. Compare with the original again.",
+                                        "てもとのげんこうがかわったため、もういちどくらべてください。")
             return false
         }
         return true
@@ -1966,7 +1977,7 @@ final class WorkspaceSession {
             return false
         }
         guard !tabs.isComposing, !hasNativeMarkedText else {
-            currentFileNotice = .exportBlockedByComposition(language.title(
+            currentFileNotice = .blockedByComposition(language.title(
                 "原稿の変換を確定またはキャンセルしてから、もう一度\(name)を書き出してください。",
                 "Confirm or cancel text composition, then try exporting \(name) again.",
                 "げんこうのへんかんをかくていするか、とりけしてから、もういちど\(name)をかきだしてください。"
