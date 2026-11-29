@@ -24,7 +24,10 @@ let package = Package(
         .executableTarget(name: "HazakuraNextCoreAIProbeService", dependencies: ["HazakuraNextCore"]),
         .testTarget(name: "HazakuraNextLayoutProbeTests", dependencies: ["HazakuraNextLayoutProbe"]),
         .testTarget(name: "HazakuraNextModelProbeTests", dependencies: ["HazakuraNextModelProbe"]),
-        .testTarget(name: "HazakuraNextCoreTests", dependencies: ["HazakuraNextCore"]),
+        .testTarget(
+            name: "HazakuraNextCoreTests", dependencies: ["HazakuraNextCore"],
+            resources: [.copy("Fixtures/Gemma4E4BV2Descriptor.json")]
+        ),
         .testTarget(name: "HazakuraNextEditorTests", dependencies: ["HazakuraNextEditor"]),
         .testTarget(name: "HazakuraNextTests", dependencies: ["HazakuraNext", "HazakuraNextCore"]),
     ]
