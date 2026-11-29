@@ -169,6 +169,30 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.isEmpty)
     }
 
+    @Test func workspaceCommandRequiresTheActiveEditableTextKitSelection() throws {
+        let fixture = try Fixture(recovery: CheckpointRecorder().makeQueue(), systemCandidate: "新しい文")
+        let host = fixture.window
+        host.reportsVisible = true
+        defer { host.contentView = nil }
+        let controller = WorkspaceAssistController(session: fixture.session)
+        try #require(controller.canRequest)
+
+        let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 40))
+        other.string = "別の入力欄"
+        host.contentView?.addSubview(other)
+        try #require(host.makeFirstResponder(other))
+        other.setSelectedRange(NSRange(location: 0, length: 1))
+        try #require(host.firstResponder === other && other.selectedRange().length == 1)
+        #expect(!controller.canRequest)
+
+        try #require(host.makeFirstResponder(fixture.editor))
+        fixture.editor.setSelectedRange(Fixture.selection)
+        #expect(controller.canRequest)
+        fixture.editor.isEditable = false
+        #expect(!controller.canRequest)
+        fixture.expectUnchanged()
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func workspaceControllerRetainsCloseWhenCompletionLeavesSheetAttached(_ detachesLater: Bool) async throws {
         let checkpoints = CheckpointRecorder()

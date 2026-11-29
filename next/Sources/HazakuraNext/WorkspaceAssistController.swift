@@ -1,5 +1,6 @@
 import AppKit
 import HazakuraNextCore
+import HazakuraNextEditor
 import SwiftUI
 
 /// Presentation for one normal workspace. The shared execution slot and the edit contract live elsewhere.
@@ -34,9 +35,8 @@ final class WorkspaceAssistController: NSObject {
         guard let session, let host = session.window, host.attachedSheet == nil,
               run == nil || canRetireDiscardedRun,
               session.assistSystemCoordinator != nil, !session.isBusy, session.canEditSource, !session.hasUnconfirmedAssistEdit, !session.tabs.isComposing,
-              session.tabs.selectedTab?.isReadOnly == false,
-              let editor = session.window?.firstResponder as? NSTextView, !editor.hasMarkedText() else { return false }
-        return editor.selectedRange().length > 0
+              let tab = session.tabs.selectedTab, !tab.isReadOnly else { return false }
+        return TextKitEditor.hasReviewedSelection(in: host, documentID: tab.id)
     }
 
     private var canRetireDiscardedRun: Bool {

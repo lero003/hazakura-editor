@@ -342,18 +342,31 @@ public struct TextKitEditor: NSViewRepresentable {
         return view.string
     }
 
+    /// Menu availability only: don't read the buffer or scan the selection's bytes here.
+    @MainActor
+    package static func hasReviewedSelection(in window: NSWindow, documentID: UUID) -> Bool {
+        focusedReviewedSelection(in: window, documentID: documentID) != nil
+    }
+
     /// Snapshot one non-empty selection in the matching, focused native buffer.
     /// Callers gate production window visibility and key status, and revalidate before applying.
     @MainActor
     package static func captureReviewedSelection(in window: NSWindow, documentID: UUID)
         -> (source: String, range: NSRange, editor: NSTextView)? {
-        guard let view = window.firstResponder as? MarkdownTextView,
-              view.reviewedEditUndoManager(in: window, for: documentID) != nil else { return nil }
-        let ranges = view.selectedRanges
-        guard ranges.count == 1, let range = ranges.first?.rangeValue else { return nil }
+        guard let (view, range) = focusedReviewedSelection(in: window, documentID: documentID) else { return nil }
         let source = view.string
         guard reviewedCharacterRange(range, in: source) != nil else { return nil }
         return (source, range, view)
+    }
+
+    @MainActor
+    private static func focusedReviewedSelection(in window: NSWindow, documentID: UUID) -> (MarkdownTextView, NSRange)? {
+        guard let view = window.firstResponder as? MarkdownTextView,
+              view.reviewedEditUndoManager(in: window, for: documentID) != nil else { return nil }
+        let ranges = view.selectedRanges
+        guard ranges.count == 1, let range = ranges.first?.rangeValue,
+              range.location != NSNotFound, range.length > 0 else { return nil }
+        return (view, range)
     }
 
     /// Apply a previously reviewed target without touching the model or replacing the native buffer.
