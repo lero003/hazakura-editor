@@ -222,6 +222,7 @@ final class WorkspaceSession {
     private(set) var paneComparisonReport: ComparisonReport?
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
+    private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
     private var confirmedBookInput: BookExportInput?
     private(set) var assistReviewSample: AssistReviewSample?
     // Window-local presentation, independent of the selected document and its recovery state.
@@ -265,7 +266,8 @@ final class WorkspaceSession {
     private var hasOperationBesidesComparisonReport: Bool {
         openRequest != nil || openPhase != nil || hasFolderCatalogOperation || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparisonID != nil || markdownPreview != nil || bookPreviewRequest != nil ||
-            assistReviewSample != nil || lineJumpRequest != nil || sourceSearchRequest != nil || showsRecovery || isDiscarding
+            assistReviewSample != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
+            showsRecovery || isDiscarding
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }
 
@@ -335,7 +337,7 @@ final class WorkspaceSession {
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparisonID == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
-            assistReviewSample == nil && lineJumpRequest == nil && sourceSearchRequest == nil
+            assistReviewSample == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil
     }
     private var canStartPresentationAction: Bool {
         !isBusy && window?.attachedSheet == nil && !tabs.isComposing && !hasNativeMarkedText
@@ -427,7 +429,31 @@ final class WorkspaceSession {
         }
     }
 
+    struct AppearanceSettingsRequest: Identifiable {
+        let id = UUID()
+        let initialChoice: Appearance
+    }
+
     var canSetAppearance: Bool { window != nil && canStartPresentationAction }
+    var canRequestAppearanceSettings: Bool { appearanceStore != nil && canSetAppearance }
+
+    func requestAppearanceSettings() {
+        guard canRequestAppearanceSettings else { return }
+        appearanceSettingsRequest = AppearanceSettingsRequest(initialChoice: appearance)
+    }
+
+    func dismissAppearanceSettings(_ id: UUID) {
+        guard appearanceSettingsRequest?.id == id else { return }
+        appearanceSettingsRequest = nil
+    }
+
+    func confirmAppearanceSettings(_ id: UUID, choice: Appearance) -> Bool {
+        guard appearanceSettingsRequest?.id == id, appearanceStore != nil, let window,
+              !tabs.isComposing, !hasNativeMarkedText,
+              applyAndSaveAppearance(choice, to: window) else { return false }
+        dismissAppearanceSettings(id)
+        return true
+    }
 
     // Called while constructing a new window, before any editor interaction. Never writes preferences.
     func restoreAppearance() {
@@ -436,8 +462,15 @@ final class WorkspaceSession {
     }
 
     func setAppearance(_ choice: Appearance) {
-        guard let window, canSetAppearance, Self.applyAppearance(choice, to: window) else { return }
+        guard let window, canSetAppearance else { return }
+        applyAndSaveAppearance(choice, to: window)
+    }
+
+    @discardableResult
+    private func applyAndSaveAppearance(_ choice: Appearance, to window: NSWindow) -> Bool {
+        guard Self.applyAppearance(choice, to: window) else { return false }
         appearanceStore?.save(choice)
+        return true
     }
 
     @discardableResult

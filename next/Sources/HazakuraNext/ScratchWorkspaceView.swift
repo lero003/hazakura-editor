@@ -31,6 +31,7 @@ struct ScratchWorkspaceView: View {
         let lineJumpID = session.lineJumpRequest?.id
         let sourceSearchID = session.sourceSearchRequest?.id
         let bookID = session.bookPreviewRequest?.id
+        let appearanceSettingsID = session.appearanceSettingsRequest?.id
         let assistSampleID = session.assistReviewSample?.id
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
@@ -192,6 +193,7 @@ struct ScratchWorkspaceView: View {
             if let id = session.markdownPreview?.id { session.dismissMarkdownPreview(id) }
             session.cancelSourceNavigation()
             if let id = session.bookPreviewRequest?.id { session.dismissBookPreview(id) }
+            if let id = session.appearanceSettingsRequest?.id { session.dismissAppearanceSettings(id) }
             if let id = session.assistReviewSample?.id { session.dismissAssistReviewSample(id) }
             if let id = session.exportRequest?.id { session.cancelExport(id) }
             openPanel = nil
@@ -234,6 +236,11 @@ struct ScratchWorkspaceView: View {
             ) { location in
                 session.requestMarkdownReveal(preview.id, offset: location.utf16Offset)
             }
+        }
+        .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
+            if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
+        })) { request in
+            AppearanceSettingsView(session: session, request: request)
         }
         .sheet(item: Binding(get: { session.bookPreviewRequest }, set: { book in
             if book == nil, let bookID { session.dismissBookPreview(bookID) }

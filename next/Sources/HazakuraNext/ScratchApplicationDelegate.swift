@@ -107,6 +107,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         session?.invalidateTabDiscard()
         session?.clearFolderCatalog()
         if let id = session?.bookPreviewRequest?.id { session?.dismissBookPreview(id) }
+        if let id = session?.appearanceSettingsRequest?.id { session?.dismissAppearanceSettings(id) }
         session?.window = nil
         window = nil
         session = nil
@@ -200,6 +201,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func makeMainMenu() -> NSMenu {
         let bar = NSMenu()
         let app = addMenu("Hazakura Editor Next", to: bar)
+        if appearanceStore != nil {
+            addCommand("設定…", #selector(openAppearanceSettings(_:)), ",", to: app)
+            app.addItem(.separator())
+        }
         app.addItem(withTitle: "Hazakura Editor Next を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())
         app.addItem(withTitle: "Hazakura Editor Next を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -336,6 +341,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
               let session = menuSession, session.window === window else { return }
         session.setAppearance(choice)
     }
+    @objc private func openAppearanceSettings(_ sender: Any?) { menuSession?.requestAppearanceSettings() }
     @objc private func showAssistReviewSample(_ sender: Any?) { menuSession?.requestAssistReviewSample() }
     @objc private func undo(_ sender: Any?) { activeUndoManager?.undo() }
     @objc private func redo(_ sender: Any?) { activeUndoManager?.redo() }
@@ -367,6 +373,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return menuSession === session && session.canSetAppearance
         }
         return switch item.action {
+        case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
         case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
