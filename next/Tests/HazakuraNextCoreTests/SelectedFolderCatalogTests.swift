@@ -114,6 +114,100 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func createEmptyMarkdownInListedChildOnlyCreatesInsideThatChild() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let original = child.appending(path: "既存.md")
+            let originalBytes = Data("既存本文".utf8)
+            try originalBytes.write(to: original)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let opened = try await root.readSubfolder(row.id, from: parent)
+            let name = "新規.md"
+            let newFile = child.appending(path: name)
+
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.createEmptyMarkdown(named: name, inListedChild: opened, from: child)
+            }
+            let unlisted = try await SelectedFolderCatalog.read(from: child, includingSubfolders: true)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.createEmptyMarkdown(named: name, inListedChild: unlisted, from: parent)
+            }
+            await #expect(throws: SelectedFolderCatalog.CreateError.alreadyExists) {
+                try await root.createEmptyMarkdown(named: "既存.md", inListedChild: opened, from: parent)
+            }
+            #expect(FileManager.default.fileExists(atPath: newFile.path) == false)
+            try await root.createEmptyMarkdown(named: name, inListedChild: opened, from: parent)
+            #expect(try Data(contentsOf: newFile).isEmpty)
+            #expect(try Data(contentsOf: original) == originalBytes)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == ["章"])
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await root.createEmptyMarkdown(named: "別の新規.md", inListedChild: opened, from: parent)
+            }
+            let refreshed = try await root.refreshSubfolder(opened, from: parent)
+            let updatedParent = try #require(root.updatingSubfolder(opened, with: refreshed))
+            #expect(try await updatedParent.readSubfolder(row.id, from: parent).names.contains(name))
+        }
+    }
+
+    @Test func createEmptyMarkdownInListedChildRechecksAfterItIsMoved() async throws {
+        try await withFixture { fixture in
+            let parent = fixture.appending(path: "原稿", directoryHint: .isDirectory)
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            let elsewhere = fixture.appending(path: "移動済み", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let opened = try await root.readSubfolder(row.id, from: parent)
+
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try root.createEmptyMarkdown(named: "新規.md", inListedChild: opened, from: parent, beforeCommit: {
+                    try FileManager.default.moveItem(at: child, to: elsewhere)
+                    try FileManager.default.createSymbolicLink(at: child, withDestinationURL: elsewhere)
+                })
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: child.path) == elsewhere.path)
+        }
+    }
+
+    @Test func createEmptyMarkdownInListedChildRechecksTheUnchangedChildsParentVersion() async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let opened = try await root.readSubfolder(row.id, from: parent)
+            let unrelated = parent.appending(path: "同時に追加された原稿.md")
+            let bytes = Data("別の操作で追加された本文".utf8)
+
+            #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try root.createEmptyMarkdown(named: "新規.md", inListedChild: opened, from: parent, beforeCommit: {
+                    try bytes.write(to: unrelated, options: .withoutOverwriting)
+                })
+            }
+            #expect(try Data(contentsOf: unrelated) == bytes)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: child.path).isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func createEmptyMarkdownInListedChildRefusesSharedWritePermissions(_ sharedParent: Bool) async throws {
+        try await withFixture { parent in
+            let child = parent.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o770], ofItemAtPath: sharedParent ? parent.path : child.path)
+            let root = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
+            let row = try #require(root.subfolders.first)
+            let opened = try await root.readSubfolder(row.id, from: parent)
+            await #expect(throws: SelectedFolderCatalog.CreateError.accessDenied) {
+                try await root.createEmptyMarkdown(named: "新規.md", inListedChild: opened, from: parent)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: child.path).isEmpty)
+        }
+    }
+
     @Test func createEmptyMarkdownRefusesAGroupWritableRoot() async throws {
         try await withFixture { root in
             try FileManager.default.setAttributes([.posixPermissions: 0o770], ofItemAtPath: root.path)

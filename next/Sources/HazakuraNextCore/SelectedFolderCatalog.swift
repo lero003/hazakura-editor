@@ -117,26 +117,56 @@ public struct SelectedFolderCatalog: Sendable {
                 guard ObservedVersion(info) == rootVersion, Self.realVolume(of: fd) == rootVolume else {
                     throw ScanError.selectionChanged
                 }
-                do {
-                    _ = try SelectedTextCopyWriter.trustedParentInfo(fd)
-                } catch {
-                    throw CreateError.accessDenied
+                try Self.createEmptyFile(named: name, in: fd, beforeCommit: beforeCommit) {
+                    guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
+                          Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
                 }
-                try beforeCommit()
-                try Task.checkCancellation()
-                guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
-                      Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
-                try Task.checkCancellation()
-                // Zero bytes are published all at once by exclusive creation. There is no
-                // staged content or cleanup, and a late cancellation must not imply failure.
-                let created = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
-                guard created >= 0 else {
-                    if errno == EEXIST { throw CreateError.alreadyExists }
-                    throw CreateError.accessDenied
-                }
-                _ = Darwin.close(created)
             }
         }
+    }
+
+    /// Create in an expanded child only through a fresh selection of its listed parent.
+    @concurrent
+    package func createEmptyMarkdown(named name: String, inListedChild child: Self, from parent: URL) async throws {
+        try createEmptyMarkdown(named: name, inListedChild: child, from: parent, beforeCommit: {})
+    }
+
+    func createEmptyMarkdown(named name: String, inListedChild child: Self, from parent: URL,
+                             beforeCommit: () throws -> Void) throws {
+        try Task.checkCancellation()
+        guard Self.isValidNewMarkdownName(name) else { throw CreateError.invalidName }
+        guard let index = subfolderIndex(identifying: child),
+              subfolders[index].version == child.rootVersion else { throw ScanError.selectionChanged }
+        try withListedSubfolder(subfolders[index], from: parent, allowsNewVersion: false) {
+            parentFD, childFD, _, _, revalidate in
+            try Self.requireTrustedCreationFolder(parentFD)
+            try Self.createEmptyFile(named: name, in: childFD, beforeCommit: beforeCommit, revalidate: revalidate)
+        }
+    }
+
+    private static func requireTrustedCreationFolder(_ fd: Int32) throws {
+        do {
+            _ = try SelectedTextCopyWriter.trustedParentInfo(fd)
+        } catch {
+            throw CreateError.accessDenied
+        }
+    }
+
+    private static func createEmptyFile(named name: String, in fd: Int32, beforeCommit: () throws -> Void,
+                                        revalidate: () throws -> Void) throws {
+        try requireTrustedCreationFolder(fd)
+        try beforeCommit()
+        try Task.checkCancellation()
+        try revalidate()
+        try Task.checkCancellation()
+        // The exclusive creation publishes zero bytes all at once. The checks are not a lock;
+        // if a directory moves after validation the descriptor still refers to the original.
+        let created = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
+        guard created >= 0 else {
+            if errno == EEXIST { throw CreateError.alreadyExists }
+            throw CreateError.accessDenied
+        }
+        _ = Darwin.close(created) // No subsequent check can turn publication into a failure.
     }
 
     /// Requires the folder URL from a fresh explicit picker selection. The caller owns that
@@ -226,6 +256,25 @@ public struct SelectedFolderCatalog: Sendable {
 
     private func scanSubfolder(_ child: Subfolder, from parent: URL, allowsNewVersion: Bool,
                                beforePathRevalidation: () throws -> Void) throws -> Self {
+        try withListedSubfolder(child, from: parent, allowsNewVersion: allowsNewVersion) {
+            _, childFD, childStream, version, revalidate in
+            let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
+                                       version: version, includingSubfolders: true, listedLeafID: child.id)
+            try Task.checkCancellation()
+            try beforePathRevalidation()
+            try Task.checkCancellation()
+            try revalidate()
+            try Task.checkCancellation()
+            return result
+        }
+    }
+
+    // Keep both descriptors live through the operation. The revalidation closure is
+    // synchronous and must run before delivering a scan or committing a mutation.
+    private func withListedSubfolder<Result>(
+        _ child: Subfolder, from parent: URL, allowsNewVersion: Bool,
+        _ body: (Int32, Int32, UnsafeMutablePointer<DIR>, ObservedVersion, () throws -> Void) throws -> Result
+    ) throws -> Result {
         try Self.withFolderPath(parent) { path, _ in
             var namedParent = stat()
             guard fstatat(AT_FDCWD, path, &namedParent, AT_SYMLINK_NOFOLLOW_ANY) == 0,
@@ -254,20 +303,15 @@ public struct SelectedFolderCatalog: Sendable {
                         guard ObservedVersion(opened) == namedVersion, Self.realVolume(of: childFD) == volume else {
                             throw ScanError.selectionChanged
                         }
-                        let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
-                                                   version: namedVersion, includingSubfolders: true, listedLeafID: child.id)
-                        try Task.checkCancellation()
-                        try beforePathRevalidation()
-                        try Task.checkCancellation()
-                        guard try Self.hasExactLeaf(child.id, in: parentStream),
-                              Self.realVolume(at: name, relativeTo: parentFD) == volume,
-                              Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
-                              Self.folderMatches(namedVersion, at: name, relativeTo: parentFD, pinned: childFD),
-                              Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
-                            throw ScanError.selectionChanged
+                        return try body(parentFD, childFD, childStream, namedVersion) {
+                            guard try Self.hasExactLeaf(child.id, in: parentStream),
+                                  Self.realVolume(at: name, relativeTo: parentFD) == volume,
+                                  Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
+                                  Self.folderMatches(namedVersion, at: name, relativeTo: parentFD, pinned: childFD),
+                                  Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
+                                throw ScanError.selectionChanged
+                            }
                         }
-                        try Task.checkCancellation()
-                        return result
                     }
                 }
             }
