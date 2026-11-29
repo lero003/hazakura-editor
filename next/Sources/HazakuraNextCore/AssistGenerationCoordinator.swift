@@ -1,10 +1,12 @@
 import Foundation
 
-/// Share one instance across callers. Returning from the backend must mean that
-/// execution has ended, or that its connection is definitively gone.
+/// Share one instance across callers. A backend must not return until its execution
+/// has ended (or was never started). Losing the connection alone does not establish this.
 @MainActor
 package final class AssistGenerationCoordinator {
     package typealias Backend = @Sendable (AssistGenerationRequest) async -> AssistGenerationResponse?
+    package typealias TransportLossReporter = @Sendable () async -> Void
+    package typealias ReportingBackend = @Sendable (AssistGenerationRequest, @escaping TransportLossReporter) async -> AssistGenerationResponse?
     private typealias Waiter = CheckedContinuation<AssistGenerationResponse, any Error>
 
     private struct Execution {
@@ -16,20 +18,32 @@ package final class AssistGenerationCoordinator {
     }
 
     private let slot = AssistGenerationSlot()
-    private let backend: Backend
+    private let backend: ReportingBackend
     private let now: @MainActor () -> ContinuousClock.Instant
     private let sleepUntil: @MainActor (ContinuousClock.Instant) async throws -> Void
     private var active: Execution?
 
     /// The sleeper must return at or after the deadline, or throw on cancellation.
-    package init(
+    package convenience init(
         backend: @escaping Backend,
         now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock().now },
         sleepUntil: @escaping @MainActor (ContinuousClock.Instant) async throws -> Void = {
             try await ContinuousClock().sleep(until: $0)
         }
     ) {
-        self.backend = backend
+        self.init(reportingBackend: { request, _ in await backend(request) }, now: now, sleepUntil: sleepUntil)
+    }
+
+    /// Await the reporter on transport loss so it is handled before any subsequent return.
+    /// The backend must keep observing for actual termination even if cancellation is requested.
+    package init(
+        reportingBackend: @escaping ReportingBackend,
+        now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock().now },
+        sleepUntil: @escaping @MainActor (ContinuousClock.Instant) async throws -> Void = {
+            try await ContinuousClock().sleep(until: $0)
+        }
+    ) {
+        backend = reportingBackend
         self.now = now
         self.sleepUntil = sleepUntil
     }
@@ -80,7 +94,9 @@ package final class AssistGenerationCoordinator {
             if Task.isCancelled {
                 response = .init(requestID: request.requestID, result: .failure(.cancelled))
             } else {
-                response = await backend(request)
+                response = await backend(request) { [weak self] in
+                    await self?.transportLost(ticket)
+                }
             }
             await finish(ticket, response: response)
         }
@@ -100,6 +116,11 @@ package final class AssistGenerationCoordinator {
 
     private func expire(_ ticket: AssistGenerationSlot.Ticket) {
         guard let response = slot.expire(ticket, now: now()) else { return }
+        stopWaiting(response)
+    }
+
+    private func transportLost(_ ticket: AssistGenerationSlot.Ticket) {
+        guard let response = slot.interrupt(ticket, now: now()) else { return }
         stopWaiting(response)
     }
 

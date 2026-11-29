@@ -14,7 +14,8 @@ package struct AssistCoreAIJob: Sendable {
 }
 
 /// Dispatches an explicit backend choice within the caller's shared generation slot.
-/// Returning from an endpoint must mean it has finished, or its connection is gone.
+/// Returning from an endpoint must mean execution has ended or was never started.
+/// Connection loss alone is not sufficient.
 package struct AssistGenerationBackends: Sendable {
     package typealias CoreAI = @Sendable (AssistCoreAIJob) async -> AssistGenerationResponse?
 

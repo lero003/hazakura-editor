@@ -50,8 +50,15 @@ package final class AssistGenerationSlot {
         return .init(requestID: requestID, result: .failure(.timedOut))
     }
 
-    /// Call only after confirmed backend return or disconnection, never merely after task cancellation.
-    /// A nil response represents a disconnect. Sample `now` at delivery, not in the backend.
+    /// Transport loss invalidates publication but does not establish that execution ended.
+    package func interrupt(_ ticket: Ticket, now: ContinuousClock.Instant) -> AssistGenerationResponse? {
+        guard case .running(let active, let requestID, let deadline) = phase, active == ticket else { return nil }
+        phase = .draining(ticket)
+        return .init(requestID: requestID, result: .failure(now >= deadline ? .timedOut : .interrupted))
+    }
+
+    /// Call only after confirmed backend termination, not after cancellation or transport loss alone.
+    /// A nil response means there is no usable terminal reply. Sample `now` at delivery.
     package func finish(
         _ ticket: Ticket, response: AssistGenerationResponse?, now: ContinuousClock.Instant
     ) -> AssistGenerationResponse? {

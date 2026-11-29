@@ -142,6 +142,76 @@ struct AssistGenerationCoordinatorTests {
         #expect(held.received == [initial.requestID, other.requestID])
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [-1, 0, 1])
+    func transportLossStopsTheWaitButKeepsTheSlotUntilTheWorkerReturns(_ millisecondsFromDeadline: Int) async throws {
+        let first = try makeRequest(source: "選択", backend: .coreAI(.gemma4E4BProviderV2))
+        let nextRequest = try makeRequest(source: "次の選択", backend: .systemDefault)
+        let held = GatedBackend(heldRequestID: first.requestID)
+        let nextWorker = GatedBackend(heldRequestID: nextRequest.requestID)
+        let callbacks = AsyncStream<@Sendable () async -> Void>.makeStream()
+        let clock = ManualDeadline()
+        let delayedTimer = clock.now.advanced(by: .seconds(100))
+        let coordinator = AssistGenerationCoordinator(
+            reportingBackend: { request, reportTransportLoss in
+                if request.requestID == first.requestID {
+                    callbacks.continuation.yield(reportTransportLoss)
+                    return await held.generate(request)
+                }
+                return await nextWorker.generate(request)
+            },
+            now: { clock.now }, sleepUntil: { _ in try await clock.sleep(until: delayedTimer) }
+        )
+        let deadline = clock.now.advanced(by: .seconds(1))
+        let initial = launch(coordinator, request: first, deadline: deadline)
+        defer {
+            initial.task.cancel()
+            held.release()
+            nextWorker.release()
+            callbacks.continuation.finish()
+            clock.close()
+        }
+
+        let reportLoss = try await next(from: callbacks.stream)
+        _ = try await next(from: held.started.stream)
+        // Simulate the clock passing the deadline before the timer's callback can run.
+        clock.advance(to: deadline.advanced(by: .milliseconds(millisecondsFromDeadline)))
+        await reportLoss()
+        await reportLoss()
+        let stopped = try await next(from: initial.response).get()
+        #expect(stopped.requestID == first.requestID)
+        #expect(stopped.result == .failure(millisecondsFromDeadline >= 0 ? .timedOut : .interrupted))
+        #expect(coordinator.isBusy)
+        let cancel = try await next(from: held.cancelled.stream)
+        #expect(cancel.id == first.requestID)
+
+        let nextDeadline = deadline.advanced(by: .seconds(1))
+        let competing = launch(coordinator, request: nextRequest, deadline: nextDeadline)
+        defer { competing.task.cancel() }
+        let rejected = try await next(from: competing.response)
+        #expect(throws: AssistGenerationSlot.StartError.busy) { try rejected.get() }
+        #expect(nextWorker.received.isEmpty)
+
+        let drained = AsyncStream<Void>.makeStream()
+        let observer = Task {
+            await coordinator.waitForCurrentExecutionToEnd()
+            drained.continuation.yield(())
+            drained.continuation.finish()
+        }
+        defer { observer.cancel() }
+        held.release() // Deliberately returns a success after transport loss.
+        _ = try await next(from: drained.stream)
+        #expect(!coordinator.isBusy)
+
+        let retry = launch(coordinator, request: nextRequest, deadline: nextDeadline)
+        defer { retry.task.cancel() }
+        _ = try await next(from: nextWorker.started.stream)
+        await reportLoss() // A callback from the old worker must not affect the new one.
+        nextWorker.release()
+        let reply = try await next(from: retry.response).get()
+        #expect(reply.requestID == nextRequest.requestID)
+        #expect(reply.result == .success("候補：\(nextRequest.selectedSource)"))
+    }
+
     private func makeRequest(source: String, backend: AssistGenerationRequest.Backend = .syntheticFixture) throws -> AssistGenerationRequest {
         let tabs = ScratchTabs(source: source)
         let selection = NSRange(location: 0, length: source.utf16.count)

@@ -53,6 +53,7 @@ struct AssistGenerationSlotTests {
         #expect(result.requestID == request.requestID)
         #expect(result.result == .failure(.cancelled))
         #expect(slot.cancel(ticket) == nil)
+        #expect(slot.interrupt(ticket, now: beforeDeadline) == nil)
         #expect(slot.expire(ticket, now: deadline) == nil)
         #expect(slot.isBusy)
         try expectBusyStart(slot, request: request, deadline: afterDeadline, now: deadline)
@@ -61,7 +62,7 @@ struct AssistGenerationSlotTests {
         #expect(slot.isBusy == false)
     }
 
-    @Test func expiryIsInclusiveAndHoldsSlotUntilConfirmedDisconnect() throws {
+    @Test func expiryIsInclusiveAndHoldsSlotUntilConfirmedTermination() throws {
         let slot = AssistGenerationSlot()
         let request = try makeRequest()
         let ticket = try slot.start(request, deadline: deadline, now: startTime)
@@ -73,6 +74,7 @@ struct AssistGenerationSlotTests {
         #expect(result.result == .failure(.timedOut))
         #expect(slot.expire(ticket, now: afterDeadline) == nil)
         #expect(slot.cancel(ticket) == nil)
+        #expect(slot.interrupt(ticket, now: afterDeadline) == nil)
         #expect(slot.isBusy)
         try expectBusyStart(slot, request: request, deadline: afterDeadline, now: deadline)
 
@@ -96,7 +98,7 @@ struct AssistGenerationSlotTests {
     }
 
     @Test(arguments: [false, true])
-    func disconnectOrWrongResponseIDIsInterrupted(_ includesMismatchedReply: Bool) throws {
+    func terminalReturnWithoutUsableReplyIsInterrupted(_ includesMismatchedReply: Bool) throws {
         let slot = AssistGenerationSlot()
         let request = try makeRequest()
         let otherRequest = try makeRequest()
@@ -140,6 +142,7 @@ struct AssistGenerationSlotTests {
         for stale in [old, foreign] {
             #expect(slot.cancel(stale) == nil)
             #expect(slot.expire(stale, now: deadline) == nil)
+            #expect(slot.interrupt(stale, now: deadline) == nil)
             #expect(slot.finish(stale, response: response, now: deadline) == nil)
             #expect(slot.isBusy)
         }
