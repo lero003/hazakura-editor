@@ -14,7 +14,7 @@ package enum AssistCoreAIManagedPayload {
                 && digest.map { String(format: "%02x", $0) }.joined() == sha256
         }
 
-        fileprivate func fileURL(in root: URL) throws -> URL {
+        func pathComponents() throws -> [Substring] {
             let components = path.split(separator: "/", omittingEmptySubsequences: false)
             guard !components.isEmpty, components.allSatisfy({ component in
                 !component.isEmpty && component != "." && component != ".."
@@ -25,7 +25,7 @@ package enum AssistCoreAIManagedPayload {
                         }
                     }
             }) else { throw SelectedTextFile.ReadError.invalidLocation }
-            return components.reduce(root) { $0.appending(component: String($1), directoryHint: .notDirectory) }
+            return components
         }
     }
 
@@ -63,13 +63,29 @@ package enum AssistCoreAIManagedPayload {
               sha256: "d8295b4cfa2c0304d71e061954857de1c2a827b6b937aaad6968f4ad0d9ee7c2"),
     ]
 
-    /// Checks files individually, not an atomic directory snapshot or an inventory.
+    /// Checks the fixed inventory and individual files, not an atomic directory snapshot.
     @concurrent
     package static func verifyMaterializedFiles(in root: URL) async throws -> Bool {
-        try verify(pinnedFiles, in: root)
+        try verifyAssetSet(pinnedFiles, in: root)
+    }
+
+    static func verifyAssetSet(_ files: [FilePin], in root: URL) throws -> Bool {
+        try validateRoot(root)
+        guard !files.isEmpty else { return false }
+        let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
+        return try AssistCoreAIAssetInventory.withoutMaterialization {
+            guard try inventory.matches(root) else { return false }
+            guard try verifyFiles(files, in: root) else { return false }
+            return try inventory.matches(root)
+        }
     }
 
     static func verify(_ files: [FilePin], in root: URL) throws -> Bool {
+        try validateRoot(root)
+        return try verifyFiles(files, in: root)
+    }
+
+    private static func validateRoot(_ root: URL) throws {
         try Task.checkCancellation()
         // A failed decode is not the same as an absent authority.
         let host = root.host(percentEncoded: false) ?? root.host(percentEncoded: true) ?? ""
@@ -81,9 +97,14 @@ package enum AssistCoreAIManagedPayload {
               }) else {
             throw SelectedTextFile.ReadError.invalidLocation
         }
+    }
+
+    private static func verifyFiles(_ files: [FilePin], in root: URL) throws -> Bool {
         guard !files.isEmpty else { return false }
         for file in files {
-            let url = try file.fileURL(in: root)
+            let url = try file.pathComponents().reduce(root) {
+                $0.appending(component: String($1), directoryHint: .notDirectory)
+            }
             let result = try SelectedFileBytes.hashLocalFile(from: url, byteLimit: file.byteCount)
             try Task.checkCancellation()
             guard file.matches(byteCount: result.byteCount, digest: result.digest) else { return false }

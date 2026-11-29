@@ -10,9 +10,8 @@ struct AssistCoreAIManagedPayloadTests {
             let fixture = try #require(Bundle.module.url(forResource: "Gemma4E4BV2Descriptor", withExtension: "json"))
             try FileManager.default.copyItem(at: fixture, to: root.appending(component: "hazakura-model.json"))
             try #require(try await AssistCoreAIManagedDescriptor.verifyMaterializedDescriptor(in: root))
-            await #expect(throws: SelectedTextFile.ReadError.accessDenied) {
-                try await AssistCoreAIManagedPayload.verifyMaterializedFiles(in: root)
-            }
+            let accepted = try await AssistCoreAIManagedPayload.verifyMaterializedFiles(in: root)
+            #expect(accepted == false)
         }
     }
 
@@ -78,6 +77,132 @@ struct AssistCoreAIManagedPayloadTests {
         let root = try #require(URL(string: "file://%FF/pack"))
         await #expect(throws: SelectedTextFile.ReadError.invalidLocation) {
             try await AssistCoreAIManagedPayload.verifyMaterializedFiles(in: root)
+        }
+    }
+
+    @Test func assetSetAcceptsExactInventoryWithoutManifest() async throws {
+        try await withAssetSet { root, files in
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted)
+        }
+    }
+
+    @Test func assetSetRejectsMissingPinnedFile() async throws {
+        try await withAssetSet { root, files in
+            try FileManager.default.removeItem(at: root.appending(path: "tables/body.bin"))
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test(arguments: ["extra.bin", ".hidden", "tables/extra.bin", "tables/hazakura-resource-manifest.json"])
+    func assetSetRejectsUnexpectedFile(_ path: String) async throws {
+        try await withAssetSet { root, files in
+            try Data("{}".utf8).write(to: root.appending(path: path))
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test(arguments: ["empty", "tables/empty"])
+    func assetSetRejectsUnexpectedEmptyDirectory(_ path: String) async throws {
+        try await withAssetSet { root, files in
+            try FileManager.default.createDirectory(at: root.appending(path: path, directoryHint: .isDirectory),
+                                                    withIntermediateDirectories: false)
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test(arguments: ["Tables/body.bin", "tables/Body.bin"])
+    func assetSetRejectsCaseOnlyMismatch(_ onDiskBodyPath: String) async throws {
+        try await withAssetSet(onDiskBodyPath: onDiskBodyPath) { root, files in
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test(arguments: ["tables", "tables/body.bin"])
+    func assetSetRejectsSymlinkAtExpectedPath(_ path: String) async throws {
+        try await withAssetSet { root, files in
+            let entry = root.appending(path: path)
+            // Keep the original target inside the temporary fixture but outside the inventory.
+            let target = root.deletingLastPathComponent().appending(path: "link-target")
+            try FileManager.default.moveItem(at: entry, to: target)
+            try FileManager.default.createSymbolicLink(at: entry, withDestinationURL: target)
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test func assetSetAcceptsManifestAtSizeLimitWithoutReadingIt() async throws {
+        try await withAssetSet { root, files in
+            let manifest = root.appending(path: "hazakura-resource-manifest.json")
+            // Deliberately not JSON and unreadable by a non-root process. Metadata still works.
+            try Data(repeating: 0xFF, count: 512 * 1024).write(to: manifest)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: manifest.path)
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted)
+        }
+    }
+
+    @Test func assetSetRejectsOversizedManifest() async throws {
+        try await withAssetSet { root, files in
+            let manifest = root.appending(path: "hazakura-resource-manifest.json")
+            let json = Data("{}".utf8)
+            let size = 512 * 1024 + 1
+            try (json + Data(repeating: 0x20, count: size - json.count)).write(to: manifest)
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test func assetSetRejectsManifestSymlink() async throws {
+        try await withAssetSet { root, files in
+            let manifest = root.appending(path: "hazakura-resource-manifest.json")
+            try FileManager.default.createSymbolicLink(at: manifest, withDestinationURL: root.appending(path: "header.json"))
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test func assetSetRejectsDirectoryNamedAsManifest() async throws {
+        try await withAssetSet { root, files in
+            let manifest = root.appending(path: "hazakura-resource-manifest.json", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: false)
+            let accepted = try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            #expect(accepted == false)
+        }
+    }
+
+    @Test(.enabled(if: Darwin.geteuid() != 0, "Root can list directories without read permission."))
+    func assetSetThrowsWhenExpectedDirectoryCannotBeListed() async throws {
+        try await withAssetSet { root, files in
+            let tables = root.appending(path: "tables", directoryHint: .isDirectory)
+            let fm = FileManager.default
+            try fm.setAttributes([.posixPermissions: 0o300], ofItemAtPath: tables.path)
+            defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tables.path) }
+            try #require(fm.isReadableFile(atPath: tables.path) == false)
+            // The error representation is not part of the inventory API contract.
+            #expect(throws: (any Error).self) {
+                try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root)
+            }
+        }
+    }
+
+    private func withAssetSet(
+        onDiskBodyPath: String = "tables/body.bin",
+        _ body: (URL, [AssistCoreAIManagedPayload.FilePin]) throws -> Void
+    ) async throws {
+        try await withRoot { fixture in
+            let root = fixture.appending(path: "assets", directoryHint: .isDirectory)
+            let bodyFile = root.appending(path: onDiskBodyPath)
+            try FileManager.default.createDirectory(at: bodyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let header = Data("{}".utf8)
+            let bytes = Data([42])
+            try header.write(to: root.appending(path: "header.json"))
+            try bytes.write(to: bodyFile)
+            try body(root, [pin("header.json", header), pin("tables/body.bin", bytes)])
         }
     }
 
