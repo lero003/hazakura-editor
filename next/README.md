@@ -75,7 +75,15 @@ Apple Silicon、macOS 27.2 SDK、Apple Swift 6.4.2以降を使います。合成
 bash next/scripts/build-core-ai-runtime.sh --test
 ```
 
-通常版・System・XPCの確認用バンドルとは別の開発経路です。固定された依存ソースを解決し、毎回 `next/.build/` 内の独立した作業領域で、既存のPLEパッチとGemmaのtokenizer取得を無効にするパッチを適用します。モデル資産は取得しません。合成テストでは借用したパスの使い方、取消、埋め込みtokenizerがない場合の拒否を確認します。実パックのロード・推論・署名済みサービスの起動は行いません。
+通常版・System・XPCの確認用バンドルとは別の開発経路です。固定された依存ソースを解決し、毎回 `next/.build/` 内の独立した作業領域で、既存のPLEパッチとGemmaのtokenizer取得を無効にするパッチを適用します。モデル資産は取得しません。`--test` は合成テストだけを実行し、実パックは読み込みません。
+
+ローカルに固定 E4B v2 の開発用 `.aar` がある場合は、[記録済みのサイズと SHA-256](../docs/core-ai-production-models.md#reproducible-preparation) を照合し、自分だけがアクセスできる新しい作業ディレクトリへ展開します。`model_root` には、展開した `Contents/CoreAIModels/gemma-4-e4b-it-int4-provider-v2` の絶対パスを設定してください。
+
+```bash
+bash next/scripts/build-core-ai-runtime.sh --test-local-model "$model_root"
+```
+
+固定14ファイルを照合してから、合成の日本語1文を実モデルで変換します。終了コードに加え、`rewritesTheFixedFixtureUsingLocalWeights()` が1件実行されて成功したことを確認してください。モデルの応答本文は出力しません。照合後にSDKが同じパスを開くため、第一世代や配布キャッシュが使う元のモデル領域を指定せず、展開先はテストプロセスが終了するまで変更・削除しないでください。プロセス終了後にその展開先だけを手動で片付けられます。自然終了の通知、取消時の実停止、通常版への組み込み、署名済みXPC、Apple-hosted取得は、この確認の対象外です。
 
 ## 長文レイアウトの補助計測
 

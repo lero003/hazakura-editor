@@ -3,8 +3,9 @@ set -euo pipefail
 
 runtime=HazakuraNextCoreAIRuntime
 mode=build
+probe_root=
 usage() {
-    printf 'Usage: %s [--target %s | --test]\n' "$0" "$runtime"
+    printf 'Usage: %s [--target %s | --test | --test-local-model /absolute/private/model-directory]\n' "$0" "$runtime"
 }
 fail() {
     printf 'error: %s\n' "$1" >&2
@@ -14,6 +15,11 @@ case "$#:${1:-}" in
     0:) ;;
     1:--help|1:-h) usage; exit 0 ;;
     1:--test) mode=test ;;
+    2:--test-local-model)
+        mode=probe
+        probe_root="$2"
+        [[ "$probe_root" == /* && -d "$probe_root" ]] || fail 'Supply an absolute path to an expanded local model directory.'
+        ;;
     2:--target)
         if [[ "$2" != "$runtime" ]]; then
             usage >&2
@@ -41,7 +47,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-version)"
 if ! version_at_least "$sdk" 27 2 0; then
     fail 'Core AI runtime validation requires the macOS 27.2 SDK or newer.'
 fi
-if [[ "$mode" == test ]] && ! version_at_least "$(sw_vers -productVersion)" 27 2 0; then
+if [[ "$mode" != build ]] && ! version_at_least "$(sw_vers -productVersion)" 27 2 0; then
     fail 'Running Core AI runtime tests requires macOS 27.2 or newer.'
 fi
 
@@ -102,9 +108,23 @@ fi
 git -C "$checkout" apply --check "$tokenizer_patch"
 git -C "$checkout" apply "$tokenizer_patch"
 
-if [[ "$mode" == test ]]; then
-    # The opt-in manifest contains no editor or System test targets.
-    swift test "${swiftpm[@]}"
-else
-    swift build "${swiftpm[@]}" --target "$runtime"
-fi
+case "$mode" in
+    test)
+        # Do not opt into real inference through the inherited environment.
+        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
+        swift test "${swiftpm[@]}"
+        ;;
+    probe)
+        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
+        test_name='HazakuraNextCoreAIRuntimeTests.LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights'
+        swift test "${swiftpm[@]}" list | awk -v name="$test_name" '
+            index($0, name) == 1 { count++; if ($0 == name "()") exact++ }
+            END { if (count != 1 || exact != 1) { print "Expected exactly one local model probe." > "/dev/stderr"; exit 1 } }
+        '
+        # The caller owns these disposable assets; keep them until this command
+        # exits, not merely until the SDK has returned its response.
+        HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
+            --filter '^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights'
+        ;;
+    build) swift build "${swiftpm[@]}" --target "$runtime" ;;
+esac
