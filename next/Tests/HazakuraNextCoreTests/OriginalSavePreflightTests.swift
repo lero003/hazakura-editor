@@ -38,6 +38,55 @@ struct OriginalSavePreflightTests {
         }
     }
 
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func legacyPreflightUsesTheOpeningDecoderBeforeAndAfterConfirmation(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        try await withOriginal { url, _ in
+            // C2 B6 also decodes as UTF-8, but with different text. The EUC-JP case
+            // is not valid UTF-8, so it also exercises the decoder on the second read.
+            let initial = Data(encoding == .shiftJIS ? [0xC2, 0xB6] : [0xC6, 0xFC])
+            try initial.write(to: url)
+            let baseline = try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+            let unchanged = try await OriginalSavePreflight.check(baseline: baseline, draftSource: baseline.source, at: url) { _ in
+                Issue.record("Identical bytes must not ask for approval.")
+                return false
+            }
+            #expect(unchanged == .noChanges)
+            let proposed = Data(encoding == .shiftJIS ? [0x96, 0x7B, 0x0D, 0x0A] : [0xCB, 0xDC, 0x0D, 0x0A])
+            let checked = try await OriginalSavePreflight.check(baseline: baseline, draftSource: "本\r\n", at: url) { review in
+                #expect(review.disk.source == (encoding == .shiftJIS ? "ﾂｶ" : "日"))
+                #expect(review.disk.format.encoding == .legacyJapanese(encoding))
+                #expect(review.disk.originalBytes == initial)
+                #expect(review.proposedBytes == proposed)
+                return true
+            }
+            #expect(checked == .checkedWithoutWriting)
+            try Self.expectBytes(initial, at: url)
+
+            await #expect(throws: OriginalSavePreflight.Rejection.changedDuringConfirmation) {
+                try await OriginalSavePreflight.check(baseline: baseline, draftSource: "本\r\n", at: url) { _ in
+                    try proposed.write(to: url)
+                    return true
+                }
+            }
+            try Self.expectBytes(proposed, at: url)
+        }
+    }
+
+    @Test func legacyPreflightDoesNotFallBackToUnicodeDuringConfirmation() async throws {
+        try await withOriginal { url, _ in
+            try Data([0xC2, 0xB6]).write(to: url)
+            let baseline = try await SelectedTextFile.read(from: url, legacyEncoding: .shiftJIS)
+            let replacement = Data("\u{FEFF}外部変更\n".utf8)
+            await #expect(throws: SelectedTextFile.ReadError.invalidLegacyEncoding) {
+                try await OriginalSavePreflight.check(baseline: baseline, draftSource: "手元の原稿", at: url) { _ in
+                    try replacement.write(to: url)
+                    return true
+                }
+            }
+            try Self.expectBytes(replacement, at: url)
+        }
+    }
+
     @Test func canonicallyEquivalentDraftStillRequiresConsentIfItsBytesDiffer() async throws {
         try await withOriginal { url, baseline in
             let draft = "開いた時点 が\r\n"
