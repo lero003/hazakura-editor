@@ -226,9 +226,11 @@ struct ScratchWorkspaceView: View {
             if preview == nil, let previewID { session.dismissMarkdownPreview(previewID) }
         })) { preview in
             MarkdownPreviewView(
-                title: preview.title, source: preview.source, readingBlockIndex: preview.readingBlockIndex,
+                title: preview.title, source: preview.source, readingResume: preview.readingResume,
                 isCurrent: { session.markdownPreview?.id == preview.id },
-                rememberReadingBlock: { session.rememberMarkdownReadingPosition($0, previewID: preview.id) }
+                rememberReadingBlock: { index, anchor in
+                    session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
+                }
             ) { location in
                 session.requestMarkdownReveal(preview.id, offset: location.utf16Offset)
             }

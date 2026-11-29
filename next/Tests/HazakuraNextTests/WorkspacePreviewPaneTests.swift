@@ -134,7 +134,7 @@ struct WorkspacePreviewPaneTests {
         #expect(fromPane.id != fromMenu.id)
         #expect(fromPane.documentID == document && fromPane.revision == revision.revision)
         #expect(fromPane.source.utf8.elementsEqual(source.utf8))
-        #expect(fromPane.readingBlockIndex == 1)
+        #expect(fromPane.readingResume == .sameRevision(1))
         session.requestMarkdownPreview(fromPane: revision)
         #expect(session.markdownPreview?.id == fromPane.id)
         #expect(session.tabs.recoveryDrafts == drafts)

@@ -15,7 +15,7 @@ struct WorkspaceReadingPositionTests {
         let firstID = try #require(session.tabs.selectedID)
         session.applyCommittedSource(source, to: firstID)
         let first = try openPreview(in: session)
-        #expect(first.readingBlockIndex == nil)
+        #expect(first.readingResume == .start)
         session.rememberMarkdownReadingPosition(1, previewID: first.id)
         session.dismissMarkdownPreview(first.id)
 
@@ -24,19 +24,19 @@ struct WorkspaceReadingPositionTests {
         session.applyCommittedSource(source, to: secondID)
         let second = try openPreview(in: session)
         #expect(second.revision == first.revision)
-        #expect(second.readingBlockIndex == nil)
+        #expect(second.readingResume == .start)
         session.rememberMarkdownReadingPosition(2, previewID: second.id)
         session.dismissMarkdownPreview(second.id)
 
         let selectedFirst = session.tabs.select(firstID)
         try #require(selectedFirst)
         let reopenedFirst = try openPreview(in: session)
-        #expect(reopenedFirst.readingBlockIndex == 1)
+        #expect(reopenedFirst.readingResume == .sameRevision(1))
         session.dismissMarkdownPreview(reopenedFirst.id)
         let selectedSecond = session.tabs.select(secondID)
         try #require(selectedSecond)
         let reopenedSecond = try openPreview(in: session)
-        #expect(reopenedSecond.readingBlockIndex == 2)
+        #expect(reopenedSecond.readingResume == .sameRevision(2))
     }
 
     @Test func callbacksFromDismissedSheetCannotOverwritePosition() throws {
@@ -47,11 +47,11 @@ struct WorkspaceReadingPositionTests {
         session.rememberMarkdownReadingPosition(2, previewID: closed.id)
 
         let active = try openPreview(in: session)
-        #expect(active.readingBlockIndex == 1)
+        #expect(active.readingResume == .sameRevision(1))
         session.rememberMarkdownReadingPosition(0, previewID: closed.id)
         session.dismissMarkdownPreview(active.id)
         let reopened = try openPreview(in: session)
-        #expect(reopened.readingBlockIndex == 1)
+        #expect(reopened.readingResume == .sameRevision(1))
     }
 
     @Test func aLiveSheetCannotRecordWhileAnotherTabIsSelectedOrWhileComposing() throws {
@@ -73,11 +73,11 @@ struct WorkspaceReadingPositionTests {
         session.rememberMarkdownReadingPosition(2, previewID: preview.id)
         session.dismissMarkdownPreview(preview.id)
         let second = try openPreview(in: session)
-        #expect(second.readingBlockIndex == nil)
+        #expect(second.readingResume == .start)
         session.dismissMarkdownPreview(second.id)
         session.tabs.select(firstID)
         let first = try openPreview(in: session)
-        #expect(first.readingBlockIndex == 1)
+        #expect(first.readingResume == .sameRevision(1))
     }
 
     @Test func nativeMarkedTextCannotReplaceTheRememberedReadingPosition() throws {
@@ -111,14 +111,14 @@ struct WorkspaceReadingPositionTests {
         editor.unmarkText()
 
         let reopened = try openPreview(in: session)
-        #expect(reopened.readingBlockIndex == 1)
+        #expect(reopened.readingResume == .sameRevision(1))
         session.rememberMarkdownReadingPosition(2, previewID: reopened.id)
         session.dismissMarkdownPreview(reopened.id)
-        #expect(try openPreview(in: session).readingBlockIndex == 2)
+        #expect(try openPreview(in: session).readingResume == .sameRevision(2))
     }
 
     @Test(arguments: [false, true])
-    func changedRevisionRejectsLateWritesAndDoesNotRestorePosition(undoToIdenticalText: Bool) throws {
+    func changedRevisionRejectsLateWritesAndDoesNotReuseAnUnanchoredPosition(undoToIdenticalText: Bool) throws {
         let session = WorkspaceSession(source: source)
         let id = try #require(session.tabs.selectedID)
         let preview = try openPreview(in: session)
@@ -131,7 +131,7 @@ struct WorkspaceReadingPositionTests {
         let reopened = try openPreview(in: session)
         #expect(reopened.revision > preview.revision)
         #expect((reopened.source == preview.source) == undoToIdenticalText)
-        #expect(reopened.readingBlockIndex == nil)
+        #expect(reopened.readingResume == .changedRevision(nil))
     }
 
     @Test(arguments: [-1, 2_000, Int.max])
@@ -142,7 +142,7 @@ struct WorkspaceReadingPositionTests {
         session.rememberMarkdownReadingPosition(invalid, previewID: preview.id)
         session.dismissMarkdownPreview(preview.id)
         let reopened = try openPreview(in: session)
-        #expect(reopened.readingBlockIndex == 0)
+        #expect(reopened.readingResume == .sameRevision(0))
     }
 
     @Test func recordingDoesNotInvalidateObserversEditSourceOrCheckpoint() async throws {
@@ -165,7 +165,7 @@ struct WorkspaceReadingPositionTests {
         session.rememberMarkdownReadingPosition(2, previewID: preview.id)
         #expect(invalidated.withLock { $0 } == false)
         #expect(session.markdownPreview?.id == preview.id)
-        #expect(session.markdownPreview?.readingBlockIndex == nil)
+        #expect(session.markdownPreview?.readingResume == MarkdownReadingResume.start)
         #expect(session.tabs.selectedTab?.document.source == source)
         #expect(session.tabs.selectedTab?.document.revision == 0)
         #expect(session.tabs.recoveryDrafts.isEmpty)
@@ -173,7 +173,7 @@ struct WorkspaceReadingPositionTests {
 
         session.dismissMarkdownPreview(preview.id)
         let reopened = try openPreview(in: session)
-        #expect(reopened.readingBlockIndex == 2)
+        #expect(reopened.readingResume == .sameRevision(2))
         session.dismissMarkdownPreview(reopened.id)
         let close = session.tabs.requestCloseSelected()
         #expect(close == .closed)
@@ -198,7 +198,7 @@ struct WorkspaceReadingPositionTests {
         #expect(secondID != firstID)
         #expect(second.revision == first.revision)
         #expect(second.source == first.source)
-        #expect(second.readingBlockIndex == nil)
+        #expect(second.readingResume == .start)
     }
 
     @Test func repeatedRecoveryCreatesAnIndependentTabWithoutPosition() throws {
@@ -224,7 +224,7 @@ struct WorkspaceReadingPositionTests {
         let second = try openPreview(in: session)
         #expect(second.documentID != first.documentID)
         #expect(second.revision == first.revision)
-        #expect(second.readingBlockIndex == nil)
+        #expect(second.readingResume == .start)
     }
 
     private func openPreview(in session: WorkspaceSession) throws -> WorkspaceSession.MarkdownPreviewSnapshot {

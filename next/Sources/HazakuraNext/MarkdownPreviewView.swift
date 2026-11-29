@@ -9,26 +9,27 @@ struct MarkdownPreviewView: View {
 
     private let title: String
     private let source: String
-    private let readingBlockIndex: Int?
+    private let readingResume: MarkdownReadingResume
     private let isCurrent: () -> Bool
-    private let rememberReadingBlock: (Int) -> Void
+    private let rememberReadingBlock: (Int, MarkdownReadingAnchor?) -> Void
     private let reveal: (MarkdownPreview.HeadingLocation) -> Bool
 
     private enum Phase {
         case loading
-        case rendered(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters)
+        case rendered(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
+                      resume: MarkdownReadingResume.Resolution)
         case unavailable(MarkdownPreview.Limit)
         case cancelled
     }
 
     init(
-        title: String, source: String, readingBlockIndex: Int?, isCurrent: @escaping () -> Bool,
-        rememberReadingBlock: @escaping (Int) -> Void,
+        title: String, source: String, readingResume: MarkdownReadingResume, isCurrent: @escaping () -> Bool,
+        rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
         reveal: @escaping (MarkdownPreview.HeadingLocation) -> Bool
     ) {
         self.title = title
         self.source = source
-        self.readingBlockIndex = readingBlockIndex
+        self.readingResume = readingResume
         self.isCurrent = isCurrent
         self.rememberReadingBlock = rememberReadingBlock
         self.reveal = reveal
@@ -91,13 +92,19 @@ struct MarkdownPreviewView: View {
             notice("表示する項目数が上限を超えたため、プレビューを表示できません。原文は元の画面で確認できます。")
         case .unavailable(.tooComplex):
             notice("文書の構造が複雑すぎるため、プレビューを表示できません。原文は元の画面で確認できます。")
-        case .rendered(let blocks, let outline, let chapters):
+        case .rendered(let blocks, let outline, let chapters, let resume):
+            if resume == .unavailable {
+                Label("原稿が変わり、前の読書位置を特定できなかったため、先頭から表示します。", systemImage: "info.circle")
+                    .font(.callout)
+            }
             if blocks.isEmpty {
                 notice("表示する本文がありません。")
             } else {
                 MarkdownPreviewReadingPane(
-                    blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: readingBlockIndex,
-                    rememberReadingBlock: rememberReadingBlock,
+                    blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: resume.blockIndex,
+                    rememberReadingBlock: { index in
+                        rememberReadingBlock(index, MarkdownReadingAnchor.capture(blockIndex: index, in: blocks))
+                    },
                     readerIsCurrent: { !isClosing && isCurrent() }
                 ) { location in
                     if reveal(location) { close() }
@@ -120,15 +127,16 @@ struct MarkdownPreviewView: View {
     }
 
     private func render() async {
-        guard !Task.isCancelled, case .loading = phase else { return }
+        guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         let outcome: Phase
         do {
-            switch try await MarkdownPreview.render(source) {
+            switch try await MarkdownPreview.render(source, includesReadingAnchors: true) {
             case .rendered(let blocks):
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !isClosing, isCurrent() else { return }
                 let outline = MarkdownPreviewOutline(blocks: blocks)
                 outcome = .rendered(blocks: blocks, outline: outline,
-                                    chapters: MarkdownReaderChapters(blocks: blocks, outline: outline))
+                                    chapters: MarkdownReaderChapters(blocks: blocks, outline: outline),
+                                    resume: readingResume.resolve(in: blocks))
             case .unavailable(let limit):
                 outcome = .unavailable(limit)
             }
@@ -138,7 +146,7 @@ struct MarkdownPreviewView: View {
             outcome = .unavailable(.parseFailed)
         }
         // Dismissing the sheet cancels the task; also suppress publication during dismissal.
-        guard !Task.isCancelled, case .loading = phase else { return }
+        guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         phase = outcome
     }
 }

@@ -125,8 +125,7 @@ final class WorkspaceSession {
         let revision: UInt64
         let title: String
         let source: String
-        /// Zero-based index in this exact rendered revision, captured only when opening the sheet.
-        let readingBlockIndex: Int?
+        let readingResume: MarkdownReadingResume
     }
 
     struct SourceNavigationRequest: Identifiable {
@@ -154,8 +153,8 @@ final class WorkspaceSession {
     var tabs: ScratchTabs {
         didSet {
             // Covers all tab mutation paths, including native commits and confirmed discard.
-            for (id, position) in markdownReadingPositions {
-                if !tabs.tabs.contains(where: { $0.id == id && $0.document.revision == position.revision }) {
+            for id in markdownReadingPositions.keys {
+                if !tabs.tabs.contains(where: { $0.id == id }) {
                     markdownReadingPositions[id] = nil
                 }
             }
@@ -231,7 +230,7 @@ final class WorkspaceSession {
     private var hiddenSidePanes: Set<SidePane> = []
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
-    @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int)] = [:]
+    @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
     private var sourceReveal: SourceReveal?
     private(set) var lineJumpRequest: SourceNavigationRequest?
     private(set) var sourceSearchRequest: SourceNavigationRequest?
@@ -515,10 +514,15 @@ final class WorkspaceSession {
     private func captureSelectedMarkdownPreview() -> MarkdownPreviewSnapshot? {
         guard let selected = tabs.selectedTab else { return nil }
         let revision = selected.document.revision
-        let position = markdownReadingPositions[selected.id]
+        let resume: MarkdownReadingResume
+        if let position = markdownReadingPositions[selected.id] {
+            resume = position.revision == revision ? .sameRevision(position.blockIndex) : .changedRevision(position.anchor)
+        } else {
+            resume = .start
+        }
         return MarkdownPreviewSnapshot(
             documentID: selected.id, revision: revision, title: Self.title(for: selected), source: selected.document.source,
-            readingBlockIndex: position?.revision == revision ? position?.blockIndex : nil
+            readingResume: resume
         )
     }
 
@@ -540,12 +544,12 @@ final class WorkspaceSession {
         markdownPreview = snapshot
     }
 
-    func rememberMarkdownReadingPosition(_ blockIndex: Int, previewID: UUID) {
+    func rememberMarkdownReadingPosition(_ blockIndex: Int, previewID: UUID, anchor: MarkdownReadingAnchor? = nil) {
         // The renderer currently emits at most 2,000 blocks. The reader checks its actual block count.
         guard (0..<2_000).contains(blockIndex), let preview = markdownPreview, preview.id == previewID,
               !tabs.isComposing, !hasNativeMarkedText, let selected = tabs.selectedTab, selected.id == preview.documentID,
               selected.document.revision == preview.revision else { return }
-        markdownReadingPositions[selected.id] = (revision: preview.revision, blockIndex: blockIndex)
+        markdownReadingPositions[selected.id] = (revision: preview.revision, blockIndex: blockIndex, anchor: anchor)
     }
 
     func dismissMarkdownPreview(_ id: UUID) {

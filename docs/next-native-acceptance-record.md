@@ -47,6 +47,7 @@
 | [R1（単一原稿の検索中止）](next-native-acceptance.md#r1-reader-search-cancel) | 未測定 | 語句変更・検索欄の閉鎖・Escを個別に記録。古い結果や移動の有無、再検索、同じ版を開き直した位置。 |
 | [R1（複数原稿の検索中止）](next-native-acceptance.md#r1-reader-search-cancel) | 未測定 | 語句変更・検索欄の閉鎖・Escを個別に記録。古い結果の有無、一致位置への移動（原稿切替を含む）の有無、再検索。 |
 | [R1（単一原稿のページ表示）](next-native-acceptance.md#r1-reader-pages) | 未測定 | 前後・両端の操作、長いコードのスクロール、目次と検索、表示幅変更、全文と原文への復帰。組版中のEscは分けて記録。 |
+| [R1（編集後の読書再開）](next-native-acceptance.md#r1-reader-resume) | 未測定 | 一意な見出しの移動、重複・変更・段落での先頭表示と案内、別タブへの非継承、原文・Undo・退避の不変。 |
 | [R1（単一原稿の見開き）](next-native-acceptance.md#r1-reader-spread) | 未測定 | 読み順・端の操作・奇数末尾・狭幅での単ページ化と復帰・検索位置・VoiceOver。 |
 | [R1（複数原稿のページ表示）](next-native-acceptance.md#r1-book-pages) | 未測定 | 原稿境界・空原稿・見開き・横断検索・全文と編集への復帰。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |

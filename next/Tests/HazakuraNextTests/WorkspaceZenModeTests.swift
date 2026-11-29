@@ -54,7 +54,7 @@ struct WorkspaceZenModeTests {
             #expect(preview.revision == baselinePreview.revision)
             #expect(preview.title == baselinePreview.title)
             #expect(preview.source.utf8.elementsEqual(baselinePreview.source.utf8))
-            #expect(preview.readingBlockIndex == 1)
+            #expect(preview.readingResume == .sameRevision(1))
             session.dismissMarkdownPreview(preview.id)
 
             await recovery.waitForCurrentWorker()
