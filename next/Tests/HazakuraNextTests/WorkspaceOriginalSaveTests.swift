@@ -8,6 +8,53 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceOriginalSaveTests {
+    @Test(arguments: ["main.swift", "settings.conf", "config.json", "data.csv", "sample.log", "Makefile", "notes.unknown"])
+    func editsAndSavesSafeTextWithoutDependingOnTheFilename(_ name: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = fixture.directory.appending(path: name)
+        let source = "value=桜\r\nnext\n"
+        try (fixture.bom + Data(source.utf8)).write(to: file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "合成原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let id = try await openForEditing(file, in: session)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.name == name)
+        #expect(session.tabs.selectedTab?.document.source == source)
+
+        let edited = source + "end\r"
+        session.applyCommittedSource(edited, to: id)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+
+        let expected = fixture.bom + Data(edited.utf8)
+        #expect(try Data(contentsOf: file) == expected)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
+        #expect(!session.canSaveOriginal)
+    }
+
+    @Test func aPDFHeaderWrittenIntoPlainTextDoesNotReplaceTheOriginal() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = fixture.directory.appending(path: "Makefile")
+        let original = Data("target:\r\n\ttrue\n".utf8)
+        try original.write(to: file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(file, in: session)
+        let edited = "%PDF-1.7\n説明"
+        session.applyCommittedSource(edited, to: id)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+
+        #expect(try Data(contentsOf: file) == original)
+        #expect(session.tabs.selectedTab?.document.source == edited)
+        #expect(session.canSaveOriginal)
+        #expect(session.fileNotice?.contains("PDF") == true)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        #expect(try await store.drafts() == [draft])
+    }
+
     @Test func exactRecoveryPrecedesTheRealWriterAndVerifiedSaveClearsDirtyState() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

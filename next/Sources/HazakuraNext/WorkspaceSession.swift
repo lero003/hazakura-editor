@@ -1637,6 +1637,10 @@ final class WorkspaceSession {
             language.title("対応する文字コードはUTF-8とBOM付きUTF-16です。",
                            "This option supports UTF-8 and UTF-16 with a BOM.",
                            "このひらきかたではUTF-8とBOMつきUTF-16がつかえます。")
+        case .unsupportedFileFormat:
+            language.title("PDFの形式と判定したため、テキストとしては開けません。",
+                           "This file has a PDF header and cannot be opened as plain text.",
+                           "PDFのけいしきとわかったため、てきすととしてはひらけません。")
         case .nonTextControls:
             language.title("テキストとして扱えない制御文字が含まれています。",
                            "The file contains control characters that are not supported as text.",
@@ -1771,9 +1775,14 @@ final class WorkspaceSession {
                 }
             } catch {
                 guard window === owner else { return }
-                fileNotice = language.title("原本に保存できませんでした。編集内容は残っています。",
-                                            "Could not save to the original. Your edits are still open.",
-                                            "もとのふぁいるにほぞんできませんでした。へんしゅうしたないようはのこっています。")
+                if error as? SelectedTextCopyWriter.WriteError == .unsupportedFileFormat {
+                    fileNotice = language.title("原本に保存しませんでした。", "The original was not saved. ", "もとのふぁいるにほぞんしませんでした。")
+                        + Self.copyWriteFailure(error, language: language)
+                } else {
+                    fileNotice = language.title("原本に保存できませんでした。編集内容は残っています。",
+                                                "Could not save to the original. Your edits are still open.",
+                                                "もとのふぁいるにほぞんできませんでした。へんしゅうしたないようはのこっています。")
+                }
             }
         }
         originalSaveTask = task
@@ -1971,6 +1980,10 @@ final class WorkspaceSession {
             language.title("テキストとして扱えない文字が含まれています。",
                            "The draft contains characters that are not supported as text.",
                            "てきすととしてあつかえないもじがあります。")
+        case .unsupportedFileFormat:
+            language.title("保存するとPDFの先頭行と区別できないため、テキストとして保存できません。編集内容は残っています。",
+                           "The resulting bytes would start with a PDF header and could not be reopened as plain text. Your edits are still open.",
+                           "ほぞんするとPDFのさいしょのぎょうとみわけられないため、てきすととしてほぞんできません。へんしゅうしたないようはのこっています。")
         case .ambiguousLeadingBOM:
             language.title("先頭の不可視文字（U+FEFF）がBOMと区別できないため、BOMなしのUTF-8では保存できません。原稿は変更していません。",
                            "The leading invisible character (U+FEFF) would be read as a BOM, so the draft cannot be saved as UTF-8 without a BOM. The draft is unchanged.",

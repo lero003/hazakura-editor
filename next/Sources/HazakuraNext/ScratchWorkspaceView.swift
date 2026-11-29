@@ -596,7 +596,9 @@ struct ScratchWorkspaceView: View {
 
     private static func makeTextFilePanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
+        // File type labels come from names and metadata. The bounded reader decides
+        // whether the explicitly chosen bytes may be opened as text.
+        panel.allowedContentTypes = []
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -851,7 +853,8 @@ struct ScratchWorkspaceView: View {
             )
             panel.prompt = language.title("コピーを保存", "Save Copy", "こぴーをほぞん")
             panel.nameFieldStringValue = "原稿-コピー.md"
-            panel.allowedContentTypes = [.plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
+            panel.allowedContentTypes = []
+            panel.isExtensionHidden = false
         case .assistRescue:
             panel.title = "本文の救出コピーを保存"
             panel.message = "保持中の本文をBOM付きUTF-8で保存します。既存ファイルは置き換えません。保存してもタブは閉じません。"

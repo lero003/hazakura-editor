@@ -4,6 +4,43 @@ import Foundation
 import Testing
 
 struct SelectedTextFileTests {
+    @Test(arguments: ["specimen.unknown", "specimen.txt", "specimen"])
+    func rejectsAnASCIIPDFHeaderRegardlessOfName(_ name: String) async throws {
+        try await withFixture { folder in
+            let url = folder.appending(path: name)
+            let bytes = Data("%PDF-1.7\r\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n".utf8)
+            try bytes.write(to: url)
+            await #expect(throws: SelectedTextFile.ReadError.unsupportedFileFormat) {
+                try await SelectedTextFile.read(from: url)
+            }
+            for encoding in [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP] {
+                await #expect(throws: SelectedTextFile.ReadError.unsupportedFileFormat) {
+                    try await SelectedTextFile.read(from: url, legacyEncoding: encoding)
+                }
+            }
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+    }
+
+    @Test func reservesOnlyAnExactRawPDFHeaderForNonText() async throws {
+        try await withFixture { folder in
+            let copy = folder.appending(path: "copy")
+            let header = "%PDF-1.7\n説明"
+            await #expect(throws: SelectedTextCopyWriter.WriteError.unsupportedFileFormat) {
+                try await SelectedTextCopyWriter.write(source: header, encoding: .utf8, to: copy)
+            }
+            #expect(!FileManager.default.fileExists(atPath: copy.path))
+
+            // A marker in a program or a plain-text discussion is not the raw file header.
+            let discussion = "// %PDF-1.7\n説明"
+            try await SelectedTextCopyWriter.write(source: discussion, encoding: .utf8, to: copy)
+            #expect(try await SelectedTextFile.read(from: copy).source == discussion)
+            let markedCopy = folder.appending(path: "marked")
+            try await SelectedTextCopyWriter.write(source: header, encoding: .utf8BOM, to: markedCopy)
+            #expect(try await SelectedTextFile.read(from: markedCopy).source == header)
+        }
+    }
+
     @Test(arguments: ["", "# が\n\n末尾", "# か\u{3099}\r\n🌸\r\n", "a\rb", "a\r\nb\nc\r", "\u{FEFF}本文\n"])
     func readsExactUTF8WithoutWritingToSource(_ body: String) async throws {
         try await withFixture { folder in

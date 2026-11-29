@@ -8,7 +8,8 @@ public struct SelectedTextFile: Sendable {
 
     public enum ReadError: Error, Equatable {
         case invalidLocation, accessDenied, notRegularFile, notDownloaded, tooLarge
-        case invalidUTF8, invalidUTF16, invalidLegacyEncoding, unsupportedEncoding, nonTextControls, changedWhileReading
+        case invalidUTF8, invalidUTF16, invalidLegacyEncoding, unsupportedEncoding, unsupportedFileFormat
+        case nonTextControls, changedWhileReading
     }
 
     /// Available only when explicitly requested, never as fallback detection.
@@ -141,6 +142,7 @@ public struct SelectedTextFile: Sendable {
         revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
         let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: byteLimit)
+        guard !hasPDFHeader(bytes) else { throw ReadError.unsupportedFileFormat }
         let source: String
         let encoding: Encoding
         if let legacyEncoding {
@@ -162,6 +164,16 @@ public struct SelectedTextFile: Sendable {
         try revalidate(version)
         try Task.checkCancellation()
         return SelectedTextFile(name: name, source: source, format: format, originalBytes: bytes, version: version)
+    }
+
+    // Even a PDF with no binary marker can decode as plain ASCII. This check is
+    // intentionally limited to the raw first line; it is not a general format sniffer.
+    static func hasPDFHeader(_ bytes: Data) -> Bool {
+        let prefix = "%PDF-".utf8
+        guard bytes.starts(with: prefix) else { return false }
+        let suffix = Array(bytes.dropFirst(prefix.count).prefix(4))
+        return suffix.count == 4 && (48...57).contains(suffix[0]) && suffix[1] == 46 &&
+            (48...57).contains(suffix[2]) && (suffix[3] == 10 || suffix[3] == 13)
     }
 
     private static func hasUTF32Mark(_ bytes: Data) -> Bool {

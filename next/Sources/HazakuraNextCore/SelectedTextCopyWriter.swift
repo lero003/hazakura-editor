@@ -4,7 +4,8 @@ import Foundation
 /// Creates a new copy at an explicitly selected destination, never at a default location.
 public enum SelectedTextCopyWriter {
     public enum WriteError: Error, Equatable {
-        case invalidLocation, invalidText, ambiguousLeadingBOM, invalidPDF, invalidEPUB, tooLarge, alreadyExists, accessDenied
+        case invalidLocation, invalidText, unsupportedFileFormat, ambiguousLeadingBOM, invalidPDF, invalidEPUB
+        case tooLarge, alreadyExists, accessDenied
     }
 
     package static let pdfByteLimit = 16 * 1024 * 1024
@@ -174,7 +175,10 @@ public enum SelectedTextCopyWriter {
                 throw WriteError.invalidText
             }
         }
-        return mark.isEmpty ? body : Data(mark) + body
+        let bytes = mark.isEmpty ? body : Data(mark) + body
+        // Reject the same raw format signature as the reader before any file is published.
+        guard !SelectedTextFile.hasPDFHeader(bytes) else { throw WriteError.unsupportedFileFormat }
+        return bytes
     }
 
     static func openParent(_ path: String) throws -> Int32 {
