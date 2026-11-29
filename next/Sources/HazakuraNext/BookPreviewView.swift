@@ -130,8 +130,11 @@ struct BookPreviewView: View {
 private struct BookReadingPane: View {
     let sections: [MarkdownBookPreview.Section]
     let readerIsCurrent: () -> Bool
-    @State private var viewport = Viewport(sectionIndex: 0)
+    @State private var cursor = BookReadingCursor()
     @State private var position = ScrollPosition(idType: Int.self)
+    @State private var showsPages = false
+    @State private var modeID = UUID()
+    @State private var prefersSpread = false
     @State private var showsSearch = false
     @State private var searchQuery = ""
     @State private var searchRequest: MarkdownReaderSearch.Request?
@@ -139,14 +142,11 @@ private struct BookReadingPane: View {
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
 
-    private struct Viewport: Identifiable {
-        let id = UUID()
-        let sectionIndex: Int
-    }
-
     var body: some View {
         let submitted = searchRequest
-        let sectionIndex = viewport.sectionIndex
+        let sectionIndex = cursor.sectionIndex
+        let viewportID = cursor.viewportID
+        let displayedMode = modeID
         let section = sections[sectionIndex]
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -168,13 +168,28 @@ private struct BookReadingPane: View {
                 } label: {
                     Label(showsSearch ? "検索を閉じる" : "本文を検索", systemImage: "magnifyingglass")
                 }
+                Button(showsPages ? "全文を表示" : "ページで読む", action: togglePages)
+                    .help("表示中の原稿を全文またはページで表示します。")
             }
             if showsSearch { searchControls }
             Text(verbatim: section.title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            sectionBody(section, in: viewport)
-                .id(viewport.id)
+            if showsPages {
+                MarkdownReaderPagePane(
+                    blocks: section.blocks, readingBlock: cursor.blockIndex ?? 0,
+                    jumpID: cursor.jumpID, activeSearchBlock: highlightedBlock(in: section),
+                    isCurrent: { isDisplayed(viewportID, mode: displayedMode) },
+                    jump: { block in
+                        guard isDisplayed(viewportID, mode: displayedMode) else { return }
+                        cursor.setBlock(block, in: sections, viewportID: viewportID)
+                    }, reveal: nil, prefersSpread: $prefersSpread
+                )
+                .id(viewportID)
+            } else {
+                sectionBody(section, viewportID: viewportID, mode: displayedMode)
+                    .id(viewportID)
+            }
         }
         .task(id: submitted?.id) {
             guard let submitted, submitted.isActive(searchRequest, readerIsCurrent: readerIsCurrent) else { return }
@@ -228,25 +243,23 @@ private struct BookReadingPane: View {
         .accessibilityLabel("選んだ原稿の本文検索")
     }
 
-    private func sectionBody(_ section: MarkdownBookPreview.Section, in displayedViewport: Viewport) -> some View {
-        let highlighted = activeMatch.flatMap { $0.sectionID == section.id ? $0.blockIndex : nil }
+    private func isDisplayed(_ viewportID: UUID, mode: UUID) -> Bool {
+        readerIsCurrent() && cursor.viewportID == viewportID && modeID == mode
+    }
+
+    private func highlightedBlock(in section: MarkdownBookPreview.Section) -> Int? {
+        activeMatch.flatMap { $0.sectionID == section.id ? $0.blockIndex : nil }
+    }
+
+    private func sectionBody(_ section: MarkdownBookPreview.Section, viewportID: UUID, mode: UUID) -> some View {
+        let highlighted = highlightedBlock(in: section)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if section.blocks.isEmpty {
                     Text("表示する本文がありません。")
                 } else {
                     ForEach(section.blocks.indices, id: \.self) { index in
-                        MarkdownPreviewBlockView(block: section.blocks[index])
-                            .accessibilityAddTraits(index == highlighted ? [.isSelected] : [])
-                            .overlay {
-                                if index == highlighted {
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .strokeBorder(Color.accentColor, lineWidth: 2)
-                                        .padding(-4)
-                                        .allowsHitTesting(false)
-                                        .accessibilityHidden(true)
-                                }
-                            }
+                        MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted, reveal: nil)
                     }
                 }
             }
@@ -255,8 +268,8 @@ private struct BookReadingPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollPosition(Binding(get: { position }, set: { next in
-            // The displaced scroll view must not overwrite a position in the new section.
-            if viewport.id == displayedViewport.id { position = next }
+            // A displaced scroll view must not overwrite the current position.
+            if isDisplayed(viewportID, mode: mode) { position = next }
         }), anchor: .top)
         .accessibilityLabel("原稿の本文")
     }
@@ -287,20 +300,27 @@ private struct BookReadingPane: View {
     }
 
     private func jump(to match: MarkdownReaderSearch.BookMatch) {
-        guard let index = sections.firstIndex(where: { $0.id == match.sectionID }),
-              sections[index].blocks.indices.contains(match.blockIndex) else { return }
-        if viewport.sectionIndex == index {
+        let previousID = cursor.viewportID
+        guard readerIsCurrent(), cursor.jump(to: match, in: sections) else { return }
+        if cursor.viewportID == previousID {
             position.scrollTo(id: match.blockIndex, anchor: .top)
         } else {
-            viewport = Viewport(sectionIndex: index)
             position = ScrollPosition(id: match.blockIndex, anchor: .top)
         }
     }
 
     private func move(by delta: Int) {
-        let next = viewport.sectionIndex + delta
-        guard sections.indices.contains(next) else { return }
-        viewport = Viewport(sectionIndex: next)
+        guard readerIsCurrent(), cursor.move(by: delta, in: sections) else { return }
         position = ScrollPosition(idType: Int.self)
+    }
+
+    private func togglePages() {
+        guard readerIsCurrent() else { return }
+        if !showsPages, position.isPositionedByUser, let block = position.viewID(type: Int.self) {
+            cursor.setBlock(block, in: sections, viewportID: cursor.viewportID)
+        }
+        showsPages.toggle()
+        modeID = UUID()
+        position = cursor.blockIndex.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Int.self)
     }
 }

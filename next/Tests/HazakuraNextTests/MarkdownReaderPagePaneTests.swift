@@ -90,6 +90,23 @@ struct MarkdownReaderPagePaneTests {
         #expect(changedStyle == nil)
     }
 
+    @Test func bookHeadingIsMeasuredWithoutAnEditorAction() async throws {
+        let blocks = try await render("# 見出し\n\n本文")
+        try #require(blocks.count == 2 && blocks.first?.headingLocation != nil)
+        _ = NSApplication.shared
+        let size = CGSize(width: 445, height: 345)
+        let singleKey = try layout(width: size.width, height: size.height)
+        let bookKey = try #require(MarkdownReaderPagePane.LayoutKey(
+            viewport: size, scrollerGutter: 16, environment: EnvironmentValues(), includesSourceReveal: false
+        ))
+        let single = try await MarkdownReaderPagePane.measure(blocks, at: singleKey)
+        let book = try await MarkdownReaderPagePane.measure(blocks, at: bookKey)
+        #expect(book.rowHeights[0] < single.rowHeights[0])
+        #expect(book.rowHeights[1] == single.rowHeights[1])
+        let reused = try single.reflow(at: bookKey)
+        #expect(reused == nil)
+    }
+
     @Test func noMeasurementIsReturnedAfterReaderBecomesStale() async throws {
         let blocks = try await render("本文")
         let key = try layout(width: 645)

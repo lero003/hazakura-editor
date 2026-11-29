@@ -154,6 +154,7 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var viewport = Viewport(mode: .full)
     @State private var readingBlock: Int
     @State private var pageJumpID = UUID()
+    @State private var prefersSpread = false
     @State private var position: ScrollPosition
     @State private var showsSearch = false
     @State private var searchQuery = ""
@@ -328,7 +329,7 @@ private struct MarkdownPreviewReadingPane: View {
                     MarkdownReaderPagePane(
                         blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
                         isCurrent: { viewport.id == displayedViewport.id && readerIsCurrent() },
-                        jump: jump(to:), reveal: reveal
+                        jump: jump(to:), reveal: reveal, prefersSpread: $prefersSpread
                     )
                     .id(displayedViewport.id)
                 } else {
@@ -500,13 +501,13 @@ private struct MarkdownPreviewReadingPane: View {
 struct MarkdownReaderBlockRow: View {
     let block: MarkdownPreview.Block
     let isSearchResult: Bool
-    let reveal: (MarkdownPreview.HeadingLocation) -> Void
+    let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             MarkdownPreviewBlockView(block: block)
                 .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
-            if let location = block.headingLocation {
+            if let reveal, let location = block.headingLocation {
                 Button("原文の\(location.line)行目へ") { reveal(location) }
                     .font(.callout)
                     .accessibilityHint("プレビューを閉じて、この見出しの原文を表示します。")

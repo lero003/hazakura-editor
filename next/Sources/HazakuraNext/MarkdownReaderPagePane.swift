@@ -10,11 +10,11 @@ struct MarkdownReaderPagePane: View {
     let activeSearchBlock: Int?
     let isCurrent: () -> Bool
     let jump: (Int) -> Void
-    let reveal: (MarkdownPreview.HeadingLocation) -> Void
+    let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
+    @Binding var prefersSpread: Bool
 
     @Environment(\.self) private var environment
     @State private var viewport: CGSize?
-    @State private var prefersSpread = false
     @State private var completed: (key: LayoutKey, measurement: Measurement?)?
 
     private var columns: Int {
@@ -27,7 +27,7 @@ struct MarkdownReaderPagePane: View {
         // Reserve scroller space in each column so page content never changes the row proposal.
         return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
                          scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
-                         environment: environment)
+                         environment: environment, includesSourceReveal: reveal != nil)
     }
 
     var body: some View {
@@ -50,7 +50,7 @@ struct MarkdownReaderPagePane: View {
                     Text("表示する本文がありません。")
                         .padding(LayoutKey.padding)
                 } else if viewport == geometry.size, key == nil || result != nil {
-                    Text("ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文または章表示でお読みください。")
+                    Text("ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文表示でお読みください。")
                         .padding(LayoutKey.padding)
                 } else {
                     ProgressView("ページを組版中…")
@@ -130,7 +130,10 @@ struct MarkdownReaderPagePane: View {
                 .help(Text(nextLabel))
                 .disabled(next == nil)
             Divider().frame(height: 16)
-            Toggle("見開き", isOn: $prefersSpread)
+            Toggle("見開き", isOn: Binding(get: { prefersSpread }, set: { enabled in
+                guard isCurrent() else { return }
+                prefersSpread = enabled
+            }))
                 .toggleStyle(.checkbox)
                 .help("横幅が足りないときは一時的に1ページで表示します。")
             if prefersSpread, columns == 1, viewport != nil {
@@ -188,6 +191,7 @@ struct MarkdownReaderPagePane: View {
         let rowWidth: CGFloat
         let pageHeight: CGFloat
         private let rowStyle: RowStyle
+        let includesSourceReveal: Bool
 
         private struct RowStyle: Equatable {
             let displayScale: CGFloat
@@ -198,23 +202,24 @@ struct MarkdownReaderPagePane: View {
             let font: Font?
         }
 
-        init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues) {
+        init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues, includesSourceReveal: Bool = true) {
             let width = (viewport.width - scrollerGutter - 2 * Self.padding).rounded(.down)
             let height = (viewport.height - 2 * Self.padding).rounded(.down)
             guard width.isFinite, width > 0, height.isFinite, height > 0 else { return nil }
             rowWidth = width
             pageHeight = height
+            self.includesSourceReveal = includesSourceReveal
             rowStyle = RowStyle(displayScale: environment.displayScale, dynamicTypeSize: environment.dynamicTypeSize,
                                 controlSize: environment.controlSize, layoutDirection: environment.layoutDirection,
                                 locale: environment.locale, font: environment.font)
         }
 
         func hasSameRowLayout(as other: Self) -> Bool {
-            rowWidth == other.rowWidth && rowStyle == other.rowStyle
+            rowWidth == other.rowWidth && rowStyle == other.rowStyle && includesSourceReveal == other.includesSourceReveal
         }
 
         @MainActor func row(_ block: MarkdownPreview.Block, isSearchResult: Bool,
-                            reveal: @escaping (MarkdownPreview.HeadingLocation) -> Void) -> some View {
+                            reveal: ((MarkdownPreview.HeadingLocation) -> Void)?) -> some View {
             MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: rowWidth, alignment: .leading)
@@ -255,7 +260,8 @@ struct MarkdownReaderPagePane: View {
                 guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
             }
             let height = autoreleasepool {
-                let host = NSHostingController(rootView: key.row(block, isSearchResult: false, reveal: { _ in }))
+                let reveal: ((MarkdownPreview.HeadingLocation) -> Void)? = key.includesSourceReveal ? { _ in } : nil
+                let host = NSHostingController(rootView: key.row(block, isSearchResult: false, reveal: reveal))
                 return host.sizeThatFits(in: CGSize(width: key.rowWidth, height: .greatestFiniteMagnitude)).height
             }.rounded(.up)
             heights.append(height)
