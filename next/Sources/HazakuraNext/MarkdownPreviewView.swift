@@ -151,8 +151,9 @@ private struct MarkdownPreviewReadingPane: View {
     let readerIsCurrent: () -> Bool
     let reveal: (MarkdownPreview.HeadingLocation) -> Void
     @State private var showsOutline = false
-    @State private var viewport = Viewport(chapterIndex: nil)
+    @State private var viewport = Viewport(mode: .full)
     @State private var readingBlock: Int
+    @State private var pageJumpID = UUID()
     @State private var position: ScrollPosition
     @State private var showsSearch = false
     @State private var searchQuery = ""
@@ -161,9 +162,18 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
 
+    private enum ReadingMode: Equatable {
+        case full, chapter(Int), pages
+    }
+
     private struct Viewport: Identifiable {
         let id = UUID()
-        let chapterIndex: Int?
+        let mode: ReadingMode
+
+        var chapterIndex: Int? {
+            if case .chapter(let index) = mode { return index }
+            return nil
+        }
     }
 
     init(
@@ -196,33 +206,54 @@ private struct MarkdownPreviewReadingPane: View {
         viewport.chapterIndex.map { chapters.chapters[$0].range } ?? blocks.indices
     }
 
-    private func showChapterReading(_ enabled: Bool) {
+    private func captureScrollReadingBlock() {
         // The scroll binding may have updated before its onChange callback runs.
-        if let latest = userPositionedBlock, latest != readingBlock, blockRange(for: viewport).contains(latest) {
+        if viewport.mode != .pages, let latest = userPositionedBlock,
+           latest != readingBlock, blockRange(for: viewport).contains(latest) {
             recordReadingBlock(latest)
         }
+    }
+
+    private func showChapterReading(_ enabled: Bool) {
+        guard readerIsCurrent() else { return }
+        captureScrollReadingBlock()
         let target = enabled ? chapters.chapterIndex(containing: readingBlock) : nil
-        changeViewport(to: target, startingAt: readingBlock)
+        changeViewport(to: target.map(ReadingMode.chapter) ?? .full, startingAt: readingBlock)
+    }
+
+    private func togglePageReading() {
+        guard readerIsCurrent() else { return }
+        captureScrollReadingBlock()
+        changeViewport(to: viewport.mode == .pages ? .full : .pages, startingAt: readingBlock)
     }
 
     private func jump(to blockIndex: Int) {
-        guard blocks.indices.contains(blockIndex) else { return }
-        let target = selectedChapterIndex == nil ? nil : chapters.chapterIndex(containing: blockIndex)
+        guard readerIsCurrent(), blocks.indices.contains(blockIndex) else { return }
+        let target: ReadingMode
+        switch viewport.mode {
+        case .full: target = .full
+        case .chapter: target = chapters.chapterIndex(containing: blockIndex).map(ReadingMode.chapter) ?? .full
+        case .pages:
+            target = .pages
+            // A second explicit jump to the same block can still reset a page's scroll.
+            pageJumpID = UUID()
+        }
         changeViewport(to: target, startingAt: blockIndex)
         recordReadingBlock(blockIndex)
     }
 
-    private func changeViewport(to chapterIndex: Int?, startingAt blockIndex: Int) {
-        if selectedChapterIndex == chapterIndex {
-            position.scrollTo(id: blockIndex, anchor: .top)
-        } else {
-            // The new viewport is initialized with an ID it can actually display.
-            viewport = Viewport(chapterIndex: chapterIndex)
+    private func changeViewport(to mode: ReadingMode, startingAt blockIndex: Int) {
+        if viewport.mode != mode {
+            // New scroll views start with a block they can display, even after page mode.
+            viewport = Viewport(mode: mode)
             position = ScrollPosition(id: blockIndex, anchor: .top)
+        } else if mode != .pages {
+            position.scrollTo(id: blockIndex, anchor: .top)
         }
     }
 
     private func recordReadingBlock(_ blockIndex: Int) {
+        guard readerIsCurrent() else { return }
         readingBlock = blockIndex
         rememberReadingBlock(blockIndex)
     }
@@ -253,6 +284,7 @@ private struct MarkdownPreviewReadingPane: View {
 
     var body: some View {
         let submitted = searchRequest
+        let displayedViewport = viewport
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 if !outline.entries.isEmpty {
@@ -276,7 +308,9 @@ private struct MarkdownPreviewReadingPane: View {
                 Button(selectedChapterIndex == nil ? "章ごとに読む" : "全文を表示") {
                     showChapterReading(selectedChapterIndex == nil)
                 }
-                .help("全文表示と、見出しレベル1・2で区切る章表示を切り替えます。")
+                .help("見出しレベル1・2で区切る章表示に切り替えます。章表示中は全文に戻ります。")
+                Button(viewport.mode == .pages ? "全文を表示" : "ページで読む", action: togglePageReading)
+                    .help("本文を1ページずつ読みます。ページ表示中は全文に戻ります。")
             }
             if showsSearch {
                 searchControls
@@ -290,8 +324,17 @@ private struct MarkdownPreviewReadingPane: View {
                         .frame(width: 195)
                     Divider()
                 }
-                previewBody(for: viewport)
-                    .id(viewport.id)
+                if displayedViewport.mode == .pages {
+                    MarkdownReaderPagePane(
+                        blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
+                        isCurrent: { viewport.id == displayedViewport.id && readerIsCurrent() },
+                        jump: jump(to:), reveal: reveal
+                    )
+                    .id(displayedViewport.id)
+                } else {
+                    previewBody(for: displayedViewport)
+                        .id(displayedViewport.id)
+                }
             }
         }
         .task(id: submitted?.id) {
