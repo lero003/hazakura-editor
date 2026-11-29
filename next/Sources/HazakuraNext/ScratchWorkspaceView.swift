@@ -27,24 +27,18 @@ struct ScratchWorkspaceView: View {
     }
 
     var body: some View {
+        attachingSheets(to: workspaceContent)
+    }
+
+    private var workspaceContent: some View {
         let openID = session.openRequest
         let folderID = session.folderCatalogRequest
-        let folderReportID = session.folderCatalogReport?.id
         let folderOpening = session.folderEntryOpening
         let folderOpeningID = folderOpening?.hasStarted == true ? folderOpening?.id : nil
         let saveID = session.saveCopyRequest?.id
         let exportID = session.exportPickerID
-        let epubMetadataID = session.epubMetadataRequestID
         let compareID = session.comparisonRequestID
-        let reportID = session.comparisonReport?.id
-        let previewID = session.markdownPreview?.id
-        let lineJumpID = session.lineJumpRequest?.id
-        let sourceSearchID = session.sourceSearchRequest?.id
-        let bookID = session.bookPreviewRequest?.id
-        let appearanceSettingsID = session.appearanceSettingsRequest?.id
-        let assistSampleID = session.assistReviewSample?.id
-        let appliedAssistReviewID = session.appliedAssistReview?.id
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(banner)
@@ -229,7 +223,22 @@ struct ScratchWorkspaceView: View {
             open?.cancel(nil)
             save?.cancel(nil)
         }
-        .sheet(item: Binding(get: { session.folderCatalogReport }, set: { report in
+    }
+
+    // Keep the modal modifier chain out of the editor expression's type-checking scope.
+    private func attachingSheets<Content: View>(to content: Content) -> some View {
+        let folderReportID = session.folderCatalogReport?.id
+        let reportID = session.comparisonReport?.id
+        let sourceSearchID = session.sourceSearchRequest?.id
+        let lineJumpID = session.lineJumpRequest?.id
+        let previewID = session.markdownPreview?.id
+        let appearanceSettingsID = session.appearanceSettingsRequest?.id
+        let bookID = session.bookPreviewRequest?.id
+        let epubMetadataID = session.epubMetadataRequestID
+        let assistSampleID = session.assistReviewSample?.id
+        let appliedAssistReviewID = session.appliedAssistReview?.id
+
+        return content.sheet(item: Binding(get: { session.folderCatalogReport }, set: { report in
             if report == nil, let folderReportID { session.dismissFolderCatalogReport(folderReportID) }
         })) { report in
             FolderCatalogView(catalog: report.catalog, canChoose: session.canOpenFolderEntry) { entryID in
@@ -255,15 +264,7 @@ struct ScratchWorkspaceView: View {
         .sheet(item: Binding(get: { session.markdownPreview }, set: { preview in
             if preview == nil, let previewID { session.dismissMarkdownPreview(previewID) }
         })) { preview in
-            MarkdownPreviewView(
-                title: preview.title, source: preview.source, readingResume: preview.readingResume,
-                initialTextSize: session.readerTextSizeDefault, isCurrent: { session.markdownPreview?.id == preview.id },
-                rememberReadingBlock: { index, anchor in
-                    session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
-                }
-            ) { location in
-                session.requestMarkdownReveal(preview.id, offset: location.utf16Offset)
-            }
+            markdownPreviewSheet(preview)
         }
         .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
             if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
@@ -296,6 +297,18 @@ struct ScratchWorkspaceView: View {
         }
         .sheet(isPresented: Binding(get: { session.showsRecovery }, set: { session.showsRecovery = $0 })) {
             DraftRecoveryView(session: session)
+        }
+    }
+
+    private func markdownPreviewSheet(_ preview: WorkspaceSession.MarkdownPreviewSnapshot) -> MarkdownPreviewView {
+        MarkdownPreviewView(
+            title: preview.title, source: preview.source, readingResume: preview.readingResume,
+            initialTextSize: session.readerTextSizeDefault, isCurrent: { session.markdownPreview?.id == preview.id },
+            rememberReadingBlock: { index, anchor in
+                session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
+            }
+        ) { location in
+            session.requestMarkdownReveal(preview.id, offset: location.utf16Offset)
         }
     }
 
