@@ -11,6 +11,35 @@ package enum AssistCoreAIXPCMessage {
         case success = 0, unavailable = 1, interrupted = 2, timedOut = 3, cancelled = 4
     }
 
+    private enum Confirmation: UInt64 { case probe = 1, reply = 2 }
+
+    /// Use a fresh nonce for each new connection. The probe carries no document text.
+    package static func makeConfirmationProbe(nonce: UUID) -> xpc_object_t {
+        confirmation(.probe, nonce: nonce)
+    }
+
+    package static func replyToConfirmationProbe(_ message: xpc_object_t) -> xpc_object_t? {
+        guard let nonce = readConfirmation(.probe, in: message) else { return nil }
+        return confirmation(.reply, nonce: nonce)
+    }
+
+    /// Correlates the reply only. Peer identity must be enforced by XPC on the same session.
+    package static func matchesConfirmationReply(_ message: xpc_object_t, nonce: UUID) -> Bool {
+        readConfirmation(.reply, in: message) == nonce
+    }
+
+    private static func confirmation(_ kind: Confirmation, nonce: UUID) -> xpc_object_t {
+        let message = envelope(id: nonce)
+        xpc_dictionary_set_uint64(message, "confirmation", kind.rawValue)
+        return message
+    }
+
+    private static func readConfirmation(_ kind: Confirmation, in message: xpc_object_t) -> UUID? {
+        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, xpc_dictionary_get_count(message) == 3,
+              number("confirmation", in: message) == kind.rawValue else { return nil }
+        return readEnvelope(message)
+    }
+
     package static func encodeRequest(_ job: AssistCoreAIJob) -> xpc_object_t? {
         guard !job.selectedSource.isEmpty, isWireText(job.selectedSource.utf8, limit: textLimit),
               isWireText(job.instruction.utf8, limit: instructionLimit) else { return nil }

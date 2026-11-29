@@ -43,12 +43,7 @@ struct AssistCoreAIXPCMessageTests {
     func requestRejectsUnknownShapeAndInvalidBytes(_ invalid: InvalidRequest) throws {
         // Build the receiving fixture independently so encoder changes cannot repair the input.
         let message = xpc_dictionary_create(nil, nil, 0)
-        var id = UUID().uuid
-        withUnsafePointer(to: &id) { pointer in
-            pointer.withMemoryRebound(to: UInt8.self, capacity: 16) {
-                xpc_dictionary_set_uuid(message, "id", $0)
-            }
-        }
+        setID(UUID(), message: message)
         xpc_dictionary_set_uint64(message, "version", 1)
         xpc_dictionary_set_uint64(message, "model", 1)
         xpc_dictionary_set_uint64(message, "operation", 1)
@@ -104,9 +99,82 @@ struct AssistCoreAIXPCMessageTests {
         #expect(AssistCoreAIXPCMessage.decodeResponse(xpc_null_create(), expectedID: id) == nil)
     }
 
+    @Test func peerConfirmationRoundTripContainsOnlyProtocolFields() throws {
+        let nonce = UUID()
+        let probe = AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: nonce)
+        let reply = try #require(AssistCoreAIXPCMessage.replyToConfirmationProbe(probe))
+        let messages: [(xpc_object_t, UInt64)] = [(probe, 1), (reply, 2)]
+        for (message, kind) in messages {
+            #expect(xpc_dictionary_get_count(message) == 3)
+            #expect(xpc_dictionary_get_uint64(message, "version") == 1)
+            #expect(xpc_dictionary_get_uint64(message, "confirmation") == kind)
+            let id = try #require(xpc_dictionary_get_uuid(message, "id"))
+            #expect(withExtendedLifetime(message) { NSUUID(uuidBytes: id) as UUID } == nonce)
+            #expect(xpc_dictionary_get_value(message, "selection") == nil)
+            #expect(xpc_dictionary_get_value(message, "instruction") == nil)
+        }
+        #expect(AssistCoreAIXPCMessage.matchesConfirmationReply(reply, nonce: nonce))
+        #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(reply, nonce: UUID()))
+        #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(probe, nonce: nonce))
+        #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(reply) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeRequest(probe) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeResponse(reply, expectedID: nonce) == nil)
+        let job = makeJob(source: "本文", instruction: "")
+        let request = try #require(AssistCoreAIXPCMessage.encodeRequest(job))
+        #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(request) == nil)
+        let result = try #require(AssistCoreAIXPCMessage.encodeResponse(.init(requestID: nonce, result: .failure(.unavailable))))
+        #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(result, nonce: nonce))
+    }
+
+    enum InvalidConfirmation: CaseIterable, Sendable { case notDictionary, version, kind, nonceType, extraField, substitutedField }
+
+    @Test(arguments: InvalidConfirmation.allCases)
+    func peerConfirmationRejectsAnythingOutsideTheExactShape(_ invalid: InvalidConfirmation) throws {
+        let nonce = UUID()
+        // Pin the receive contract independently of the message helpers.
+        let probe = confirmationFixture(nonce: nonce, kind: 1)
+        let reply = confirmationFixture(nonce: nonce, kind: 2)
+        try #require(AssistCoreAIXPCMessage.replyToConfirmationProbe(probe) != nil)
+        try #require(AssistCoreAIXPCMessage.matchesConfirmationReply(reply, nonce: nonce))
+        #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(invalidConfirmation(probe, invalid)) == nil)
+        #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(invalidConfirmation(reply, invalid), nonce: nonce))
+    }
+
+    private func invalidConfirmation(_ message: xpc_object_t, _ invalid: InvalidConfirmation) -> xpc_object_t {
+        switch invalid {
+        case .notDictionary: return xpc_null_create()
+        case .version: xpc_dictionary_set_uint64(message, "version", 2)
+        case .kind: xpc_dictionary_set_int64(message, "confirmation", Int64(xpc_dictionary_get_uint64(message, "confirmation")))
+        case .nonceType: setBytes(Array(repeating: 1, count: 16), key: "id", message: message)
+        case .extraField: setBytes(Array("本文".utf8), key: "selection", message: message)
+        case .substitutedField:
+            xpc_dictionary_set_value(message, "confirmation", nil)
+            xpc_dictionary_set_uint64(message, "status", 0)
+            #expect(xpc_dictionary_get_count(message) == 3)
+        }
+        return message
+    }
+
     private func makeJob(source: String, instruction: String) -> AssistCoreAIJob {
         .init(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
               selectedSource: source, instruction: instruction)
+    }
+
+    private func confirmationFixture(nonce: UUID, kind: UInt64) -> xpc_object_t {
+        let message = xpc_dictionary_create(nil, nil, 0)
+        setID(nonce, message: message)
+        xpc_dictionary_set_uint64(message, "version", 1)
+        xpc_dictionary_set_uint64(message, "confirmation", kind)
+        return message
+    }
+
+    private func setID(_ id: UUID, message: xpc_object_t) {
+        var bytes = id.uuid
+        withUnsafePointer(to: &bytes) { pointer in
+            pointer.withMemoryRebound(to: UInt8.self, capacity: 16) {
+                xpc_dictionary_set_uuid(message, "id", $0)
+            }
+        }
     }
 
     private func setBytes(_ bytes: [UInt8], key: String, message: xpc_object_t) {
