@@ -71,6 +71,67 @@ enum TextKitViewportTrial {
                                          endViewportMicroseconds: endLayout)
     }
 
+    static func measureEditing(source: String) -> EditingProbeCommand.Sample? {
+        _ = NSApplication.shared
+        return autoreleasepool { measureEditingInWindow(source: source) }
+    }
+
+    private static func measureEditingInWindow(source: String) -> EditingProbeCommand.Sample? {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: wide), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        defer { window.contentView = nil }
+
+        let initialStart = ContinuousClock.now
+        let scroll = TextKitEditor.makeScrollView(initialText: source, coordinator: nil)
+        scroll.scrollerStyle = .overlay
+        scroll.frame = NSRect(origin: .zero, size: wide)
+        window.contentView = scroll
+        scroll.layoutSubtreeIfNeeded()
+        guard let textView = scroll.documentView as? NSTextView,
+              let layout = textView.textLayoutManager,
+              let container = textView.textContainer else { return nil }
+        guard layOutFirstFragment(layout) else { return nil }
+        let initial = microseconds(since: initialStart)
+        let initialContainerWidth = container.size.width
+        guard abs(scroll.contentView.bounds.width - wide.width) < 1 else { return nil }
+
+        // Measure native committed input at the start, including layout after the edit.
+        let start = NSRange(location: 0, length: 0)
+        textView.setSelectedRange(start)
+        let editStart = ContinuousClock.now
+        textView.insertText("!", replacementRange: start)
+        guard layOutFirstFragment(layout) else { return nil }
+        let edit = microseconds(since: editStart)
+
+        let resizeStart = ContinuousClock.now
+        window.setContentSize(narrow)
+        scroll.layoutSubtreeIfNeeded()
+        guard layOutFirstFragment(layout) else { return nil }
+        let resize = microseconds(since: resizeStart)
+        guard abs(scroll.contentView.bounds.width - narrow.width) < 1,
+              container.size.width < initialContainerWidth,
+              textView.textLayoutManager === layout, !window.isVisible,
+              textView.selectedRange() == NSRange(location: 1, length: 0) else { return nil }
+        let edited = textView.string.utf8
+        guard edited.first == 0x21, edited.dropFirst().elementsEqual(source.utf8) else { return nil }
+
+        return .init(initialLayoutMicroseconds: initial, editAndLayoutMicroseconds: edit,
+                     resizeAndLayoutMicroseconds: resize)
+    }
+
+    private static func layOutFirstFragment(_ layout: NSTextLayoutManager) -> Bool {
+        layout.textViewportLayoutController.layoutViewport()
+        let start = layout.documentRange.location
+        // A very large paragraph need not fit any offscreen viewport range.
+        // Require a real layout fragment at the document start instead.
+        guard let firstUnitEnd = layout.textContentManager?.location(start, offsetBy: 1),
+              let firstUnit = NSTextRange(location: start, end: firstUnitEnd) else { return false }
+        layout.ensureLayout(for: firstUnit)
+        guard let fragment = layout.textLayoutFragment(for: start) else { return false }
+        return !fragment.textLineFragments.isEmpty
+            && fragment.rangeInElement.location.compare(start) == .orderedSame
+    }
+
     private static func microseconds(since start: ContinuousClock.Instant) -> Int64 {
         let elapsed = start.duration(to: .now).components
         return elapsed.seconds * 1_000_000 + elapsed.attoseconds / 1_000_000_000_000

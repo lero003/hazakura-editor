@@ -85,6 +85,29 @@ swift run --package-path next -c release HazakuraNextLayoutProbe --measure
 
 内蔵の合成原稿で、非表示のTextKit 2編集面の作成と初期レイアウト、幅を900 ptから550 ptへ変更したときのレイアウト、末尾行のレイアウトとその位置へのスクロールにかかる時間を5回測ります。JSONには試行ごとの値と最小・中央値・最大（マイクロ秒）を出力します。外部の原稿やパスは指定できず、通常版の設定・復旧記録には接続しません。アプリの起動時間や画面描画、IME、メモリ、第一世代との差は、この計測から判断しません。[受け入れ手順](../docs/next-native-acceptance.md#性能比較と記録)を別途実施してください。
 
+### 容量・行の形ごとの編集計測
+
+2 MiBの1行は開発機で約1.2 GiBを使用しました。メモリに余裕がある環境でのみ `single-line`（特に `2m`）を試してください。
+
+```bash
+(
+  set -e
+  swift build --package-path next -c release --product HazakuraNextLayoutProbe
+  products="$(swift build --package-path next -c release --show-bin-path)"
+  for size in 256k 2m; do
+    for shape in short japanese; do
+      for trial in 1 2 3; do
+        "$products/HazakuraNextLayoutProbe" --measure-editing "$size-$shape"
+      done
+    done
+  done
+)
+```
+
+`--measure-editing` は固定の6種から選び、1プロセスで1回だけ計測します。`short` は短いASCII行多数、`japanese` は24文字の日本語行多数、`single-line` は改行のないASCII一行です。容量ごとに入力のUTF-8バイト数を揃えます。900×560 ptの編集面作成と冒頭のレイアウト、先頭へのASCII 1文字の確定挿入とレイアウト、550×560 ptへの変更とレイアウトを順に測ります。JSONの時間はマイクロ秒、`peakResidentBytes` はプロセス全体のピーク常駐メモリ（バイト）です。実行ファイルやOSのキャッシュは揃えません。
+
+極端な長行も計測する場合は、上の `for shape in short japanese; do` を `for shape in short japanese single-line; do` に変更します。設定・復旧・保存・ウィンドウの描画・IMEは通さず、編集後の保存可能なサイズや第一世代との優劣は判定しません。[計測結果と判定範囲](../docs/next-native-candidate-plan.md#markdown以外のテキストと編集上限)
+
 ## オンデバイス推論の比較プローブ
 
 通常版・採用デモとは別のCLIです。`--check` はシステムモデルの利用可否だけを確認します。`--generate` は Apple のオンデバイスモデルで内蔵の合成文を1回言い換えます。`--compare` は同じ合成文を、新しいセッションで1回ずつ順に処理します。1回目が成功した場合にだけ2回目に進みます。

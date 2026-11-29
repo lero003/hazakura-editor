@@ -32,6 +32,51 @@ struct WorkspaceOriginalSaveTests {
         #expect(!session.canSaveOriginal)
     }
 
+    @Test func utf16CanFitOnDiskWhileTheNextEditExceedsTheRecoveryBudget() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = fixture.directory.appending(path: "synthetic.txt")
+        let line = String(repeating: "日", count: 128) + "\n"
+        let base = String(repeating: line, count: 5_447) + String(repeating: "日", count: 18) + "AB"
+        let bom = Data([0xFF, 0xFE])
+        let original = bom + Data(base.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8)] })
+        try #require(original.count == 1_405_368)
+        try original.write(to: file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(file, in: session)
+        let loaded = session.tabs.selectedTab?.document.source.utf8.elementsEqual(base.utf8)
+        #expect(loaded == true)
+
+        let atLimit = base + "C"
+        try #require(atLimit.utf8.count == 2_097_152)
+        session.applyCommittedSource(atLimit, to: id)
+        let checkpoint = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        try #require(queue.hasCheckpointed(checkpoint))
+
+        let overLimit = atLimit + "D"
+        try #require(overLimit.utf8.count == 2_097_153)
+        try #require(overLimit.utf16.count * 2 + bom.count < 2_097_152)
+        session.applyCommittedSource(overLimit, to: id)
+        let newer = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        #expect(!queue.hasCheckpointed(newer))
+        let save = try #require(session.requestOriginalSave(write: unexpectedWriter))
+        await save.value
+        await queue.waitForCurrentWorker()
+
+        let originalUnchanged = try Data(contentsOf: file) == original
+        let draftUnchanged = try await store.drafts() == [checkpoint]
+        let newerEditRetained = session.tabs.selectedTab?.document.source.utf8.elementsEqual(overLimit.utf8)
+        #expect(originalUnchanged)
+        #expect(draftUnchanged)
+        #expect(newerEditRetained == true)
+        #expect(session.fileNotice?.contains("この版を復旧用に退避できなかった") == true)
+        #expect(session.canSaveCopy)
+    }
+
     @Test func aPDFHeaderWrittenIntoPlainTextDoesNotReplaceTheOriginal() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
