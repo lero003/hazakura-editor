@@ -20,6 +20,14 @@ package enum SourceSearch {
         return !bytes.isEmpty && bytes.count <= 512 && !bytes.contains { $0 == 0x0D || $0 == 0x0A }
     }
 
+    /// Literal, single-line input. Empty text deliberately deletes the chosen match.
+    package static func canUseReplacement(_ text: String) -> Bool {
+        let bytes = text.utf8
+        return bytes.count <= 512
+            && !bytes.contains { ($0 < 0x20 && $0 != 0x09) || $0 == 0x7F }
+            && !text.unicodeScalars.contains(where: CharacterSet.newlines.contains)
+    }
+
     /// Searches a read-only snapshot. Returns nil for invalid input or cancellation.
     package static func search(_ query: String, in source: String) -> Results? {
         guard !Task.isCancelled, canSearch(query), source.utf8.count <= 2 * 1_024 * 1_024 else { return nil }

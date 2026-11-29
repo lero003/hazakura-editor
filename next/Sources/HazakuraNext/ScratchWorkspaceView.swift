@@ -1277,15 +1277,22 @@ struct ScratchWorkspaceView: View {
         .padding(.bottom, 6)
     }
 
+    private func sourceReplacementHandler(_ id: UUID?, documentID: UUID) -> (@MainActor (NSTextView) -> Void)? {
+        guard let id else { return nil }
+        return { editor in session.performSourceReplacement(id, documentID: documentID, in: editor) }
+    }
+
     private var editors: some View {
         // Do not conditionally rebuild the editor when it loses selection. AppKit retains
         // the document's cursor, scroll geometry and undo manager while it is inactive.
+        let replacementID = session.readySourceReplacementID
         let revealID = session.readySourceRevealID
         let isLMode = session.isLMode
         return ZStack {
             ForEach(session.tabs.tabs) { tab in
                 let id = tab.id
                 let isSelected = session.tabs.selectedID == id
+                let onEditorReady = sourceReplacementHandler(replacementID, documentID: id)
                 TextKitEditor(
                     initialText: tab.document.source,
                     documentID: id,
@@ -1299,6 +1306,7 @@ struct ScratchWorkspaceView: View {
                         guard let revealID else { return nil }
                         return session.takeSourceReveal(revealID, documentID: id, editorSource: editorSource)
                     },
+                    onEditorReady: onEditorReady,
                     canAcceptFileDrop: { session.canAcceptDroppedFile(from: id) },
                     onFileDrop: { session.requestDroppedFile($0, from: id) }
                 ) { source in

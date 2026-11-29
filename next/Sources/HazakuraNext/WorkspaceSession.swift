@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HazakuraNextCore
+import HazakuraNextEditor
 import Observation
 
 /// Shared by the editor view, menu actions and AppKit's close/quit delegates.
@@ -178,6 +179,14 @@ final class WorkspaceSession {
         let results: SourceSearch.Results
     }
 
+    private struct SourceReplacement {
+        let request: SourceNavigationRequest
+        let source: String
+        let range: NSRange
+        let text: String
+        let result: String
+    }
+
     private struct SourceReveal {
         let id: UUID
         let documentID: UUID
@@ -194,6 +203,8 @@ final class WorkspaceSession {
                 activeAssistReview?.cancel()
                 latestAppliedAssist = nil
                 appliedAssistReview = nil
+                pendingSourceReplacement = nil
+                if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
                 selectedOriginalAccess.removeAll()
@@ -300,6 +311,9 @@ final class WorkspaceSession {
             }
             if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
                 paneComparisonReport = nil
+            }
+            if let pendingSourceReplacement, !matchesSourceNavigation(pendingSourceReplacement.request) {
+                self.pendingSourceReplacement = nil
             }
             guard let reveal = sourceReveal else { return }
             if tabs.selectedID != reveal.documentID || tabs.isComposing {
@@ -414,6 +428,8 @@ final class WorkspaceSession {
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
     private var sourceReveal: SourceReveal?
+    private var pendingSourceReplacement: SourceReplacement?
+    var readySourceReplacementID: UUID? { pendingSourceReplacement?.request.id }
     private(set) var lineJumpRequest: SourceNavigationRequest?
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
@@ -421,6 +437,7 @@ final class WorkspaceSession {
     private enum FileNotice {
         case ordinary(String)
         case blockedByComposition(String)
+        case sourceReplacementRejected
         case originalSaved(documentID: UUID, revision: UInt64, message: String)
     }
 
@@ -429,6 +446,7 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
+            case .sourceReplacementRejected: return "対象の原稿や入力状態を確認できなかったため、置換していません。"
             case .originalSaved(let id, let revision, let message):
                 guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
                       !tabs.isComposing else { return nil }
@@ -480,7 +498,7 @@ final class WorkspaceSession {
         openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || isSavingOriginal || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
-            showsRecovery || isDiscarding
+            showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }
 
@@ -1099,7 +1117,58 @@ final class WorkspaceSession {
         return true
     }
 
+    var canReplaceSourceSearchMatch: Bool {
+        guard let request = sourceSearchRequest, let tab = tabs.selectedTab else { return false }
+        return !tab.isReadOnly && !hasUnconfirmedAssistEdit && matchesSourceNavigation(request)
+    }
+
+    func requestSourceReplacement(_ id: UUID, reportID: UUID, matchID: Int, text: String) -> Bool {
+        guard canReplaceSourceSearchMatch, let request = sourceSearchRequest, request.id == id,
+              pendingSourceReplacement == nil,
+              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              let report = sourceSearchReport, report.id == reportID,
+              let match = report.results.matches.first(where: { $0.id == matchID }),
+              let source = tabs.selectedTab?.document.source, SourceSearch.canUseReplacement(text),
+              let range = Range(match.range, in: source),
+              !source[range].utf8.elementsEqual(text.utf8) else { return false }
+        let result = String(source[..<range.lowerBound] + text + source[range.upperBound...])
+        guard result.utf8.count <= SelectedTextFile.byteLimit else { return false }
+        if case .sourceReplacementRejected = currentFileNotice { currentFileNotice = nil }
+        pendingSourceReplacement = SourceReplacement(request: request, source: source, range: match.range,
+                                                     text: text, result: result)
+        dismissSourceSearch(id)
+        return true
+    }
+
+    /// Called from the active native editor after the sheet has detached and the window is key again.
+    func performSourceReplacement(_ id: UUID, documentID: UUID, in editor: NSTextView) {
+        guard let pending = pendingSourceReplacement, pending.request.id == id, pending.request.documentID == documentID,
+              let window, editor.window === window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
+        func targetIsCurrent() -> Bool {
+            self.window === window && editor.window === window && window.isVisible && window.isKeyWindow
+                && window.attachedSheet == nil && sourceSearchRequest == nil && canEditSource
+                && !hasUnconfirmedAssistEdit && matchesSourceNavigation(pending.request)
+                && tabs.selectedTab?.isReadOnly == false && !editor.hasMarkedText()
+        }
+        // Focus can synchronously notify observers. Keep the request live until it returns so
+        // changes of tab, revision or window during that notification retire it as well.
+        let ready = targetIsCurrent() && SourceEquality.matches(editor.string, pending.source)
+            && (window.firstResponder === editor || window.makeFirstResponder(editor))
+            && window.firstResponder === editor
+        guard pendingSourceReplacement?.request.id == id else { return }
+        pendingSourceReplacement = nil
+        guard ready, targetIsCurrent(), !isBusy,
+              TextKitEditor.applyReviewedEdit(in: window, documentID: documentID, expectedSource: pending.source,
+                                             selection: pending.range, replacement: pending.text,
+                                             resultingSource: pending.result,
+                                             stillCurrent: { targetIsCurrent() && !self.isBusy }) else {
+            currentFileNotice = .sourceReplacementRejected
+            return
+        }
+    }
+
     func cancelSourceNavigation() {
+        pendingSourceReplacement = nil
         lineJumpRequest = nil
         if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
         sourceReveal = nil

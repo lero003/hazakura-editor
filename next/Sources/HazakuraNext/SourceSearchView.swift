@@ -8,6 +8,9 @@ struct SourceSearchView: View {
     @State private var submission: Submission?
     @State private var report: WorkspaceSession.SourceSearchReport?
     @State private var failed = false
+    @State private var showsReplacement = false
+    @State private var replacement = ""
+    @State private var rejectedReplacement = false
     @FocusState private var isSearchFieldFocused: Bool
 
     private struct Submission: Identifiable {
@@ -25,6 +28,20 @@ struct SourceSearchView: View {
             Text("選択中の原稿だけを検索します。CR・LFを含まない文字列（最大512バイト）を入力してください。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            if session.canReplaceSourceSearchMatch {
+                Toggle("置換する", isOn: $showsReplacement)
+                if showsReplacement {
+                    TextField("置換後の文字列", text: $replacement)
+                        .onChange(of: replacement) { rejectedReplacement = false }
+                    Text("一覧から1件を指定します。空欄ならその一致箇所を削除します（最大512バイト、改行なし）。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if rejectedReplacement && showsReplacement {
+                Text("置換できませんでした。入力と検索結果を確認してください。")
+                    .font(.callout)
+            }
             if let report {
                 searchResults(report)
             } else if failed {
@@ -60,10 +77,21 @@ struct SourceSearchView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(report.results.matches.enumerated()), id: \.element.id) { index, match in
-                        Button("\(index + 1)件目：\(match.line)行目へ移動") {
-                            if !session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id) {
-                                resetResults()
-                                failed = true
+                        HStack {
+                            Button("\(index + 1)件目：\(match.line)行目へ移動") {
+                                if !session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id) {
+                                    resetResults()
+                                    failed = true
+                                }
+                            }
+                            if showsReplacement && session.canReplaceSourceSearchMatch {
+                                Button(replacement.isEmpty ? "この1件を削除" : "この1件を置換") {
+                                    rejectedReplacement = !session.requestSourceReplacement(
+                                        request.id, reportID: report.id, matchID: match.id, text: replacement
+                                    )
+                                }
+                                .accessibilityLabel(replacement.isEmpty ? "\(index + 1)件目を削除" : "\(index + 1)件目を置換")
+                                .disabled(!SourceSearch.canUseReplacement(replacement))
                             }
                         }
                     }

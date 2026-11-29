@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
+@testable import HazakuraNextEditor
 import Testing
 
 @MainActor
@@ -140,6 +141,103 @@ struct WorkspaceSourceSearchTests {
         #expect(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id))
         #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: "が 原稿") == nil)
         #expect(session.readySourceRevealID == nil)
+    }
+
+    @Test(arguments: ["Moon", ""])
+    func replacesOnlyTheChosenMatchAndUsesNativeUndo(_ replacement: String) async throws {
+        _ = NSApplication.shared
+        let source = "桜\r\n花と花\n"
+        let session = WorkspaceSession(source: source)
+        let id = try #require(session.tabs.selectedID)
+        let coordinator = TextKitEditor.Coordinator(canEdit: { session.canEditSource }) { source in
+            session.applyCommittedSource(source, to: id)
+        }
+        let scroll = TextKitEditor.makeScrollView(initialText: source, documentID: id, coordinator: coordinator)
+        let editor = try #require(scroll.documentView as? NSTextView)
+        let window = ReplacementHost(contentRect: .init(x: 0, y: 0, width: 300, height: 200),
+                                     styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = scroll
+        try #require(window.makeFirstResponder(editor))
+        session.window = window
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "花"))
+        let match = try #require(report.results.matches.last)
+        window.simulatedSheet = NSWindow()
+        try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: replacement))
+        let pending = try #require(session.readySourceReplacementID)
+        session.performSourceReplacement(pending, documentID: id, in: editor)
+        #expect(session.readySourceReplacementID == pending)
+        #expect(editor.string == source)
+        window.simulatedSheet = nil
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: replacement))
+        session.performSourceReplacement(pending, documentID: id, in: editor)
+        let expected = "桜\r\n花と" + replacement + "\n"
+        #expect(editor.string.utf8.elementsEqual(expected.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
+        #expect(session.tabs.recoveryDraft(for: id)?.source == expected)
+        #expect(session.readySourceReplacementID == nil)
+        let undo = try #require(editor.undoManager)
+        try #require(undo.canUndo)
+        undo.undo()
+        #expect(editor.string.utf8.elementsEqual(source.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+    }
+
+    @Test func replacementRejectsStaleReportsAndIsRetiredWhenTheSourceChanges() async throws {
+        let session = WorkspaceSession(source: "原稿と原稿")
+        let id = try #require(session.tabs.selectedID)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let obsolete = try #require(await session.searchSource(request.id, query: "原稿"))
+        let report = try #require(await session.searchSource(request.id, query: "と"))
+        let staleMatch = try #require(obsolete.results.matches.first)
+        let match = try #require(report.results.matches.first)
+        #expect(!session.requestSourceReplacement(request.id, reportID: obsolete.id, matchID: staleMatch.id, text: "置換"))
+        #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "と"))
+        for rejected in ["\u{0}", "\r", "\u{85}", "\u{2028}", "\u{2029}", String(repeating: "x", count: 513)] {
+            #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: rejected))
+        }
+        try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "の"))
+        try #require(session.readySourceReplacementID != nil)
+        session.applyCommittedSource("新しい原稿", to: id)
+        session.applyCommittedSource("原稿と原稿", to: id)
+        #expect(session.readySourceReplacementID == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func replacementCannotCrossWorkspaceWindows(approvedBeforeSwitch: Bool) async throws {
+        _ = NSApplication.shared
+        let host = ReplacementHost(contentRect: .init(x: 0, y: 0, width: 300, height: 200),
+                                   styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let session = WorkspaceSession(source: "原稿")
+        session.window = host
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "原稿"))
+        let match = try #require(report.results.matches.first)
+        if approvedBeforeSwitch {
+            try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "変更"))
+            try #require(session.readySourceReplacementID != nil)
+        }
+        session.window = nil
+        session.window = host
+        #expect(session.readySourceReplacementID == nil)
+        #expect(session.sourceSearchRequest == nil)
+        #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "変更"))
+        #expect(session.tabs.selectedTab?.document.source == "原稿")
+    }
+
+    private final class ReplacementHost: NSWindow {
+        var simulatedSheet: NSWindow?
+        override var attachedSheet: NSWindow? { simulatedSheet }
+        override var isKeyWindow: Bool { true }
+        override var isVisible: Bool { true }
     }
 
     @Test func cancellationAndRevisionChangesRejectSearchResults() async throws {

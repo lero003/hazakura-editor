@@ -440,6 +440,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let onCompositionChange: (Bool) -> Void
     private let focusesSourceReveal: Bool
     private let revealSourceSelection: @MainActor (String) -> NSRange?
+    private let onEditorReady: (@MainActor (NSTextView) -> Void)?
     private let fileDropHandler: EditorFileDrop.Handler
     private let onChange: (String) -> Void
 
@@ -461,6 +462,9 @@ public struct TextKitEditor: NSViewRepresentable {
     /// Navigation does not focus the view unless explicitly requested with `focusesSourceReveal`.
     /// It never edits or creates undo.
     ///
+    /// `onEditorReady` is notified on the same native readiness check after a sheet.
+    /// The caller must still validate its pending operation and native edit target.
+    ///
     /// `canAcceptFileDrop` is a cheap, side-effect-free availability check called during drag updates
     /// and again at the drop. `onFileDrop` receives one native file URL only after a drop, returning
     /// true if it takes responsibility for opening the file. Neither hook edits the native buffer.
@@ -481,6 +485,7 @@ public struct TextKitEditor: NSViewRepresentable {
         onCompositionChange: @escaping (Bool) -> Void = { _ in },
         focusesSourceReveal: Bool = false,
         revealSourceSelection: @escaping @MainActor (String) -> NSRange? = { _ in nil },
+        onEditorReady: (@MainActor (NSTextView) -> Void)? = nil,
         canAcceptFileDrop: @escaping @MainActor () -> Bool = { true },
         onFileDrop: (@MainActor (URL) -> Bool)? = nil,
         onChange: @escaping (String) -> Void
@@ -494,6 +499,7 @@ public struct TextKitEditor: NSViewRepresentable {
         self.onCompositionChange = onCompositionChange
         self.focusesSourceReveal = focusesSourceReveal
         self.revealSourceSelection = revealSourceSelection
+        self.onEditorReady = onEditorReady
         self.fileDropHandler = .init(canAccept: canAcceptFileDrop, receive: onFileDrop)
         self.onChange = onChange
     }
@@ -502,6 +508,7 @@ public struct TextKitEditor: NSViewRepresentable {
         let coordinator = Coordinator(canEdit: canEdit, onCompositionChange: onCompositionChange,
                     focusesSourceReveal: focusesSourceReveal, revealSourceSelection: revealSourceSelection,
                      onChange: onChange)
+        coordinator.onEditorReady = onEditorReady
         coordinator.fileDropHandler = fileDropHandler
         return coordinator
     }
@@ -517,6 +524,7 @@ public struct TextKitEditor: NSViewRepresentable {
         context.coordinator.onCompositionChange = onCompositionChange
         context.coordinator.focusesSourceReveal = focusesSourceReveal
         context.coordinator.revealSourceSelection = revealSourceSelection
+        context.coordinator.onEditorReady = onEditorReady
         context.coordinator.fileDropHandler = fileDropHandler
         context.coordinator.onChange = onChange
         Self.setActive(isActive, in: nsView, readOnly: isReadOnly)
@@ -679,6 +687,7 @@ public struct TextKitEditor: NSViewRepresentable {
         fileprivate var onCompositionChange: (Bool) -> Void
         fileprivate var focusesSourceReveal: Bool
         fileprivate var revealSourceSelection: @MainActor (String) -> NSRange?
+        fileprivate var onEditorReady: (@MainActor (NSTextView) -> Void)?
         fileprivate var fileDropHandler = EditorFileDrop.Handler(canAccept: { true }, receive: nil)
         fileprivate var onChange: (String) -> Void
         private weak var textView: MarkdownTextView?
@@ -756,6 +765,10 @@ public struct TextKitEditor: NSViewRepresentable {
 
         private func revealSourceSelectionIfAvailable() {
             guard let textView, textView.canRevealSource, let window = textView.window else { return }
+            if let onEditorReady {
+                onEditorReady(textView)
+                return
+            }
             let shouldFocus = focusesSourceReveal
             if shouldFocus, (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return }
             let source = textView.string
