@@ -100,7 +100,7 @@ final class WorkspaceSession {
         case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
         case sidebarRootRefresh(FolderCatalogReport)
         case sidebarChildRefresh(parent: FolderCatalogReport, child: FolderCatalogReport)
-        case sidebarCreate(folder: FolderCatalogReport, parent: FolderCatalogReport?, name: String)
+        case sidebarCreate(folder: FolderCatalogReport, parent: FolderCatalogReport?, name: String, presentationID: UUID)
     }
 
     private struct FolderCatalogRequest {
@@ -299,6 +299,7 @@ final class WorkspaceSession {
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
     private var sidebarFolderTrail: [FolderCatalogReport] = []
+    private(set) var workspaceDocumentsPresentationID: UUID?
     static let sidebarFolderDepthLimit = 8
     var sidebarFolderCatalog: FolderCatalogReport? { sidebarFolderTrail.last }
     var canReturnToSidebarParent: Bool { sidebarFolderTrail.count > 1 }
@@ -509,7 +510,10 @@ final class WorkspaceSession {
     func toggleZenMode() {
         guard canToggleZenMode else { return }
         isZenMode.toggle()
-        if isZenMode { retireMarkdownPanePresentation() }
+        if isZenMode {
+            retireDocumentsPanePresentation()
+            retireMarkdownPanePresentation()
+        }
     }
 
     enum SidePane: Int, CaseIterable {
@@ -531,8 +535,28 @@ final class WorkspaceSession {
         guard canToggleSidePane else { return }
         if hiddenSidePanes.remove(pane) == nil {
             hiddenSidePanes.insert(pane)
-            if pane == .preview { retireMarkdownPanePresentation() }
+            switch pane {
+            case .documents: retireDocumentsPanePresentation()
+            case .preview: retireMarkdownPanePresentation()
+            }
         }
+    }
+
+    func workspaceDocumentsLayoutChanged(width: CGFloat?) {
+        guard let width, workspacePaneLayout(width: width).sidebarWidth != nil else {
+            workspaceDocumentsPresentationID = nil
+            return
+        }
+        if workspaceDocumentsPresentationID == nil { workspaceDocumentsPresentationID = UUID() }
+    }
+
+    private func retireDocumentsPanePresentation() {
+        // Explicit hide and re-show can be coalesced before SwiftUI reports the layout.
+        if workspaceDocumentsPresentationID != nil { workspaceDocumentsPresentationID = UUID() }
+    }
+
+    private func isCurrentDocumentsPresentation(_ id: UUID) -> Bool {
+        !isZenMode && showsSidePane(.documents) && workspaceDocumentsPresentationID == id
     }
 
     func workspacePaneLayout(width: CGFloat) -> WorkspacePaneLayout {
@@ -1131,11 +1155,12 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func requestSidebarMarkdownCreation(reportID: UUID, name: String) -> Bool {
-        guard canRequestFolderCatalog, !isZenMode, showsSidePane(.documents),
+    func requestSidebarMarkdownCreation(reportID: UUID, presentationID: UUID, name: String) -> Bool {
+        guard canRequestFolderCatalog, isCurrentDocumentsPresentation(presentationID),
               let folder = sidebarFolderCatalog, folder.id == reportID,
               SelectedFolderCatalog.isValidNewMarkdownName(name) else { return false }
-        enqueueFolderCatalog(.sidebarCreate(folder: folder, parent: sidebarFolderTrail.dropLast().last, name: name))
+        enqueueFolderCatalog(.sidebarCreate(folder: folder, parent: sidebarFolderTrail.dropLast().last,
+                                           name: name, presentationID: presentationID))
         return true
     }
 
@@ -1172,7 +1197,7 @@ final class WorkspaceSession {
             guard sidebarFolderCatalog?.id == parent.id else { return nil }
         case let .sidebarRootRefresh(root):
             guard !canReturnToSidebarParent, sidebarFolderCatalog?.id == root.id else { return nil }
-        case let .sidebarCreate(folder, parent, _):
+        case let .sidebarCreate(folder, parent, _, _):
             guard sidebarFolderCatalog?.id == folder.id,
                   sidebarFolderTrail.dropLast().last?.id == parent?.id else { return nil }
         case let .sidebarChildRefresh(parent, child):
@@ -1188,23 +1213,28 @@ final class WorkspaceSession {
         pendingFolderCatalog = nil
     }
 
+    func canReceiveSidebarMarkdownSelection(_ id: UUID) -> Bool {
+        guard !isCreatingSidebarMarkdown, folderInputIsCommitted,
+              case let .sidebarCreate(_, _, _, presentationID)? = folderCatalogPresentation(for: id) else { return false }
+        return isCurrentDocumentsPresentation(presentationID)
+    }
+
     /// Own the operation through publication and the optional metadata refresh. The
     /// view lends a freshly selected URL only for the duration of the callback.
     func createSidebarMarkdown(
         _ id: UUID, selecting: @MainActor (_ useSelection: @MainActor (URL) async -> Void) async -> Void
     ) async {
         guard activeFolderReadID == nil,
-              case let .sidebarCreate(folder, parent, name)? = folderCatalogPresentation(for: id) else { return }
+              case let .sidebarCreate(folder, parent, name, _)? = folderCatalogPresentation(for: id) else { return }
         activeFolderReadID = id
         defer {
             isCreatingSidebarMarkdown = false
             activeFolderReadID = nil
             cancelFolderCatalog(id)
         }
-        guard !Task.isCancelled, folderInputIsCommitted else { return }
+        guard !Task.isCancelled, canReceiveSidebarMarkdownSelection(id) else { return }
         await selecting { url in
-            guard !Task.isCancelled, !isCreatingSidebarMarkdown, folderInputIsCommitted,
-                  folderCatalogPresentation(for: id) != nil else { return }
+            guard !Task.isCancelled, canReceiveSidebarMarkdownSelection(id) else { return }
             isCreatingSidebarMarkdown = true
             do {
                 if let parent {

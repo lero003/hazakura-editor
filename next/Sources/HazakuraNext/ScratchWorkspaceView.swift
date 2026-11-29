@@ -148,6 +148,9 @@ struct ScratchWorkspaceView: View {
                         }
                     }
                 }
+                .onChange(of: layout.sidebarWidth != nil, initial: true) {
+                    session.workspaceDocumentsLayoutChanged(width: geometry.size.width)
+                }
                 .onChange(of: layout.previewWidth != nil, initial: true) {
                     if let id = session.workspacePreviewLayoutChanged(width: geometry.size.width),
                        let presentation = activeOpenPanel, presentation.comparisonID == id {
@@ -169,7 +172,7 @@ struct ScratchWorkspaceView: View {
         }
         .task(id: folderID) {
             if let folderID {
-                if case let .sidebarCreate(folder, parent, name)? = session.folderCatalogPresentation(for: folderID) {
+                if case let .sidebarCreate(folder, parent, name, _)? = session.folderCatalogPresentation(for: folderID) {
                     await pickFolderForMarkdownCreation(folderID, folderName: folder.catalog.folderName,
                                                         parentName: parent?.catalog.folderName, name: name)
                 } else {
@@ -221,6 +224,7 @@ struct ScratchWorkspaceView: View {
             session.clearFolderCatalog()
             if let id = session.comparisonRequestID { session.cancelOriginalComparison(id) }
             if let id = session.comparisonReport?.id { session.dismissOriginalComparison(id) }
+            session.workspaceDocumentsLayoutChanged(width: nil)
             session.workspacePreviewLayoutChanged(width: nil)
             if let id = session.markdownPreview?.id { session.dismissMarkdownPreview(id) }
             session.cancelSourceNavigation()
@@ -556,8 +560,7 @@ struct ScratchWorkspaceView: View {
             // The session records publication separately; a cancelled or stale picker
             // result must not undo or reinterpret a completed write.
             let _: Void? = try? await withChosenOpenURL(panel, isCurrent: {
-                session.folderCatalogPresentation(for: id) != nil && session.folderInputIsCommitted &&
-                    session.window?.isVisible == true
+                session.canReceiveSidebarMarkdownSelection(id) && session.window?.isVisible == true
             }, read: useSelection)
         }
     }

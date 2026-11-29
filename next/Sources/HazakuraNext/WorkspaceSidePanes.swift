@@ -178,8 +178,10 @@ struct WorkspaceOpenDocumentsPane: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        SidebarMarkdownCreation(session: session, reportID: report.id)
-                            .id(report.id)
+                        if let presentationID = session.workspaceDocumentsPresentationID {
+                            SidebarMarkdownCreation(session: session, reportID: report.id, presentationID: presentationID)
+                                .id([report.id, presentationID])
+                        }
                         if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
                             Text("ここより深い階層を見るには、フォルダを選び直してください。")
                                 .font(.callout).foregroundStyle(.secondary)
@@ -294,6 +296,7 @@ struct WorkspaceOpenDocumentsPane: View {
 private struct SidebarMarkdownCreation: View {
     let session: WorkspaceSession
     let reportID: UUID
+    let presentationID: UUID
     @State private var isNaming = false
     @State private var name = ""
     @FocusState private var nameIsFocused: Bool
@@ -309,7 +312,7 @@ private struct SidebarMarkdownCreation: View {
                         closeNameField()
                     }
                 Button("作成先を確認…") {
-                    guard session.requestSidebarMarkdownCreation(reportID: reportID, name: name) else { return }
+                    guard session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: name) else { return }
                     closeNameField()
                 }
                 .disabled(!SelectedFolderCatalog.isValidNewMarkdownName(name))

@@ -78,6 +78,80 @@ struct WorkspaceFolderCatalogTests {
     }
 
     @Test(arguments: [false, true])
+    func aHiddenSidebarCannotReuseAnOldMarkdownCreationAction(_ hideWhileSelecting: Bool) async throws {
+        try await withFixture { root, _ in
+            let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+            let session = WorkspaceSession(source: "原稿")
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let originalPresentation = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reportID) { catalog }
+            let name = "作成候補.md"
+            let destination = root.appending(path: name)
+
+            if hideWhileSelecting {
+                try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: originalPresentation, name: name))
+                let requestID = try #require(session.folderCatalogRequest)
+                await session.createSidebarMarkdown(requestID) { useSelection in
+                    #expect(session.canReceiveSidebarMarkdownSelection(requestID))
+                    session.workspaceDocumentsLayoutChanged(width: 639)
+                    session.workspaceDocumentsLayoutChanged(width: 900)
+                    #expect(!session.canReceiveSidebarMarkdownSelection(requestID))
+                    await useSelection(root)
+                }
+            } else {
+                session.workspaceDocumentsLayoutChanged(width: 639)
+                #expect(!session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: originalPresentation, name: name))
+                session.workspaceDocumentsLayoutChanged(width: 900)
+            }
+
+            #expect(!session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: originalPresentation, name: name))
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            #expect(session.folderCatalogRequest == nil)
+            #expect(!session.isBusy)
+            #expect(session.sidebarFolderCatalog?.id == reportID)
+            let currentPresentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(currentPresentation != originalPresentation)
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: currentPresentation, name: name))
+            let requestID = try #require(session.folderCatalogRequest)
+            await session.createSidebarMarkdown(requestID) { useSelection in await useSelection(root) }
+            #expect(try Data(contentsOf: destination).isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sidebarCreationRejectsOldControlsEvenWhenLayoutNotificationsAreCoalesced(_ useZen: Bool) async throws {
+        let session = WorkspaceSession(source: "原稿")
+        session.workspaceDocumentsLayoutChanged(width: 900)
+        let oldPresentation = try #require(session.workspaceDocumentsPresentationID)
+        session.requestFolderCatalog(in: .sidebar)
+        let reportID = try #require(session.folderCatalogRequest)
+        let catalog = try await fixtureCatalog()
+        await session.readFolderCatalog(reportID) { catalog }
+
+        if useZen {
+            session.toggleZenMode()
+            #expect(session.isZenMode)
+            session.toggleZenMode()
+        } else {
+            session.toggleSidePane(.documents)
+            #expect(!session.showsSidePane(.documents))
+            session.toggleSidePane(.documents)
+        }
+        #expect(!session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: oldPresentation, name: "新規.md"))
+        let visiblePresentation = try #require(session.workspaceDocumentsPresentationID)
+        try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: visiblePresentation, name: "新規.md"))
+        let requestID = try #require(session.folderCatalogRequest)
+        session.workspaceDocumentsLayoutChanged(width: 639)
+        await session.createSidebarMarkdown(requestID) { _ in
+            Issue.record("A retired creation request must not present the picker.")
+        }
+        #expect(!session.isBusy)
+        #expect(session.sidebarFolderCatalog?.id == reportID)
+    }
+
+    @Test(arguments: [false, true])
     func sidebarMarkdownCreationSeparatesCreationFromTheListRefresh(_ exceedsLimit: Bool) async throws {
         try await withFixture { root, initialCatalog in
             if exceedsLimit {
@@ -88,6 +162,8 @@ struct WorkspaceFolderCatalogTests {
             }
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
             let session = WorkspaceSession(source: "初稿")
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
             let draft = try #require(session.tabs.selectedID)
             session.applyCommittedSource("未保存", to: draft)
             let drafts = session.tabs.recoveryDrafts
@@ -95,7 +171,7 @@ struct WorkspaceFolderCatalogTests {
             let initialID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(initialID) { catalog }
 
-            try #require(session.requestSidebarMarkdownCreation(reportID: initialID, name: "新規.md"))
+            try #require(session.requestSidebarMarkdownCreation(reportID: initialID, presentationID: presentationID, name: "新規.md"))
             let id = try #require(session.folderCatalogRequest)
             await session.createSidebarMarkdown(id) { useSelection in await useSelection(root) }
 
@@ -120,13 +196,15 @@ struct WorkspaceFolderCatalogTests {
         try await withFixture { root, _ in
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
             let session = WorkspaceSession(source: "原稿")
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
             let draft = try #require(session.tabs.selectedID)
             session.requestFolderCatalog(in: .sidebar)
             let reportID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(reportID) { catalog }
-            #expect(session.requestSidebarMarkdownCreation(reportID: UUID(), name: "新規.md") == false)
-            #expect(session.requestSidebarMarkdownCreation(reportID: reportID, name: "../範囲外.md") == false)
-            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, name: "新規.md"))
+            #expect(session.requestSidebarMarkdownCreation(reportID: UUID(), presentationID: presentationID, name: "新規.md") == false)
+            #expect(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: "../範囲外.md") == false)
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: "新規.md"))
             let id = try #require(session.folderCatalogRequest)
             await session.createSidebarMarkdown(id) { useSelection in
                 if composing { session.tabs.setComposing(true, in: draft) } else { session.cancelFolderCatalog(id) }
@@ -142,10 +220,12 @@ struct WorkspaceFolderCatalogTests {
         try await withFixture { root, _ in
             let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
             let session = WorkspaceSession(source: "原稿")
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
             session.requestFolderCatalog(in: .sidebar)
             let reportID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(reportID) { catalog }
-            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, name: "新規.md"))
+            try #require(session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: "新規.md"))
             let id = try #require(session.folderCatalogRequest)
             await session.createSidebarMarkdown(id) { useSelection in
                 await useSelection(root)
@@ -179,6 +259,8 @@ struct WorkspaceFolderCatalogTests {
             let rootCatalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
             let parentRow = try #require(rootCatalog.subfolders.first)
             let session = WorkspaceSession(source: "原稿")
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
             let draft = try #require(session.tabs.selectedID)
             session.applyCommittedSource("未保存", to: draft)
             let drafts = session.tabs.recoveryDrafts
@@ -194,8 +276,8 @@ struct WorkspaceFolderCatalogTests {
             let childID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(childID) { try await catalog.readSubfolder(row.id, from: parent) }
 
-            #expect(session.requestSidebarMarkdownCreation(reportID: parentID, name: name) == false)
-            try #require(session.requestSidebarMarkdownCreation(reportID: childID, name: name))
+            #expect(session.requestSidebarMarkdownCreation(reportID: parentID, presentationID: presentationID, name: name) == false)
+            try #require(session.requestSidebarMarkdownCreation(reportID: childID, presentationID: presentationID, name: name))
             let id = try #require(session.folderCatalogRequest)
             await session.createSidebarMarkdown(id) { useSelection in
                 if outcome == .cancelled { session.cancelFolderCatalog(id) }
