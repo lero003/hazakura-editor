@@ -9,8 +9,8 @@ package enum EPUBStoredArchive {
         case tooLarge, tooManyEntries, invalidPath, duplicatePath
     }
 
-    // The caller supplies up to 128 chapters plus container.xml, the OPF, and the nav.
-    private static let entryLimit = 131
+    // Up to 128 chapters, container.xml, the OPF, the nav, and an optional cover page and image.
+    private static let entryLimit = 128 + 3 + 2
     private static let pathByteLimit = 255
     private static let localHeaderSize = 30
     private static let centralHeaderSize = 46

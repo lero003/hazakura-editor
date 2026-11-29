@@ -107,14 +107,14 @@ struct EPUBStoredArchiveTests {
         #expect(throws: ArchiveError.duplicatePath) { try EPUBStoredArchive.build(entries: entries) }
     }
 
-    @Test func accepts128ChaptersAndThreeMetadataFilesButRejectsOneMore() throws {
-        let names = ["META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml"]
+    @Test func accepts128ChaptersWithMetadataAndCoverButRejectsOneMore() throws {
+        let names = ["META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml", "EPUB/cover.xhtml", "EPUB/cover.jpg"]
             + (1...128).map { "EPUB/chapter-\($0).xhtml" }
         let entries = names.map { (path: $0, data: Data()) }
         let archive = try EPUBStoredArchive.build(entries: entries)
         let end = archive.suffix(22)
         try #require(end.count == 22)
-        #expect(u16(Array(end), 10) == 132)
+        #expect(u16(Array(end), 10) == 134)
         #expect(throws: ArchiveError.tooManyEntries) {
             try EPUBStoredArchive.build(entries: entries + [("EPUB/extra.xhtml", Data())])
         }

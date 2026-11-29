@@ -57,6 +57,8 @@ enum MarkdownEPUBExport {
     private static let contentDirectory = "EPUB/"
     private static let packagePath = contentDirectory + "package.opf"
     private static let navHref = "nav.xhtml"
+    private static let coverHref = "cover.xhtml"
+    private static let coverImageHref = "cover.jpg"
 
     @concurrent
     static func render(source: String) async throws -> Data {
@@ -65,6 +67,11 @@ enum MarkdownEPUBExport {
 
     @concurrent
     static func render(source: String, metadata: Metadata) async throws -> Data {
+        try await render(source: source, metadata: metadata, cover: nil)
+    }
+
+    @concurrent
+    static func render(source: String, metadata: Metadata, cover: EPUBCover?) async throws -> Data {
         let blocks = try await MarkdownHTMLExport.projectedBlocks(source: source)
         let outline = MarkdownPreviewOutline(blocks: blocks)
         let chapters = MarkdownReaderChapters(blocks: blocks, outline: outline).chapters
@@ -76,7 +83,7 @@ enum MarkdownEPUBExport {
                 label = chapters.count == 1 ? "本文" : "前書き"
             }
             return Chapter(label: label, blocks: blocks[chapter.range])
-        }, metadata: metadata)
+        }, metadata: metadata, cover: cover)
     }
 
     @concurrent
@@ -86,12 +93,17 @@ enum MarkdownEPUBExport {
 
     @concurrent
     static func renderBook(sources: [MarkdownBookPreview.Source], metadata: Metadata) async throws -> Data {
+        try await renderBook(sources: sources, metadata: metadata, cover: nil)
+    }
+
+    @concurrent
+    static func renderBook(sources: [MarkdownBookPreview.Source], metadata: Metadata, cover: EPUBCover?) async throws -> Data {
         let sections = try await MarkdownBookPreview.render(sources)
         // Each independently projected manuscript is one chapter, even when empty.
         // Only its position and its safe body projection feed the publication.
         return try buildArchive(sections.enumerated().map { index, section in
             Chapter(label: "原稿 \(index + 1)", blocks: section.blocks[...])
-        }, metadata: metadata)
+        }, metadata: metadata, cover: cover)
     }
 
     private struct Chapter {
@@ -99,7 +111,7 @@ enum MarkdownEPUBExport {
         let blocks: ArraySlice<MarkdownPreview.Block>
     }
 
-    private static func buildArchive(_ chapters: [Chapter], metadata: Metadata) throws -> Data {
+    private static func buildArchive(_ chapters: [Chapter], metadata: Metadata, cover: EPUBCover?) throws -> Data {
         try Task.checkCancellation()
         guard !chapters.isEmpty else { throw ExportError.emptyDocument }
         guard chapters.count <= chapterLimit else { throw ExportError.tooManyChapters }
@@ -108,6 +120,24 @@ enum MarkdownEPUBExport {
         var navItems = ""
         var manifestItems = "<item id=\"nav\" href=\"\(navHref)\" media-type=\"application/xhtml+xml\" properties=\"nav\" />\n"
         var spineItems = ""
+        if let cover {
+            // Only the freshly encoded image is accepted. The source's name, URL,
+            // image references and metadata never determine these paths or markup.
+            entries.append((contentDirectory + coverImageHref, cover.jpeg))
+            let label = metadata.language == .english ? "Cover" : "表紙"
+            let coverPage = xhtml(escapedTitle: label, body: """
+                <section epub:type="cover">
+                <img src="\(coverImageHref)" alt="\(label)" style="max-width:100%;height:auto" />
+                </section>
+                """, language: metadata.language)
+            entries.append((contentDirectory + coverHref, Data(coverPage.utf8)))
+            manifestItems += """
+                <item id="cover-image" href="\(coverImageHref)" media-type="image/jpeg" properties="cover-image" />
+                <item id="cover" href="\(coverHref)" media-type="application/xhtml+xml" />
+
+                """
+            spineItems += "<itemref idref=\"cover\" />\n"
+        }
         for (index, chapter) in chapters.enumerated() {
             try Task.checkCancellation()
             // The path, manifest ID, spine reference, and nav target must agree.

@@ -118,6 +118,44 @@ struct MarkdownEPUBExportTests {
         #expect(try nodes("title", in: chapter).map(\.stringValue) == [book ? "原稿 1" : "ManuscriptHeadingMarker"])
     }
 
+    @Test(arguments: [false, true])
+    func embedsOnePreparedCoverWithoutChangingTheChapterNavigation(_ book: Bool) async throws {
+        let cover = try await EPUBCover.prepare(EPUBCoverTests.raster(width: 64, height: 96, type: .png))
+        let source = "# はじめ\n\n本文 ![外部画像](https://example.invalid/never-read)"
+        let metadata = try MarkdownEPUBExport.Metadata(title: "試験用の本", language: book ? .english : .japanese)
+        let data = if book {
+            try await MarkdownEPUBExport.renderBook(sources: [manuscript(source), manuscript("次の原稿")], metadata: metadata, cover: cover)
+        } else {
+            try await MarkdownEPUBExport.render(source: source, metadata: metadata, cover: cover)
+        }
+        let files = try storedFiles(data)
+        let paths = (1...(book ? 2 : 1)).map { "chapter-\($0).xhtml" }
+        #expect(Set(files.keys) == Set(["mimetype", "META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml",
+                                       "EPUB/cover.jpg", "EPUB/cover.xhtml"] + paths.map { "EPUB/" + $0 }))
+        #expect(files["EPUB/cover.jpg"] == cover.jpeg)
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        let items = try nodes("item", in: package).compactMap { $0 as? XMLElement }
+        let image = try #require(items.first { $0.attribute(forName: "properties")?.stringValue == "cover-image" })
+        #expect(image.attribute(forName: "media-type")?.stringValue == "image/jpeg")
+        #expect(image.attribute(forName: "href")?.stringValue == "cover.jpg")
+        let spine = try nodes("itemref", in: package).compactMap { ($0 as? XMLElement)?.attribute(forName: "idref")?.stringValue }
+        #expect(spine == ["cover"] + (1...paths.count).map { "chapter-\($0)" })
+        let coverPage = try document("EPUB/cover.xhtml", in: files)
+        let imageNodes = try nodes("img", in: coverPage)
+        try #require(imageNodes.count == 1)
+        let embedded = try #require(imageNodes.first as? XMLElement)
+        #expect(embedded.attribute(forName: "src")?.stringValue == "cover.jpg")
+        let coverLabel = book ? "Cover" : "表紙"
+        #expect(embedded.attribute(forName: "alt")?.stringValue == coverLabel)
+        #expect(try nodes("title", in: coverPage).map(\.stringValue) == [coverLabel])
+        let nav = try document("EPUB/nav.xhtml", in: files)
+        #expect(try nodes("a", in: nav).compactMap { ($0 as? XMLElement)?.attribute(forName: "href")?.stringValue } == paths)
+        let chapter = try document("EPUB/chapter-1.xhtml", in: files)
+        #expect(try nodes("img", in: chapter).isEmpty)
+        let chapterBytes = try #require(files["EPUB/chapter-1.xhtml"])
+        #expect(chapterBytes.range(of: Data("never-read".utf8)) == nil)
+    }
+
     @Test func omitsABlankCreatorAndUsesTheSelectedEnglishTag() async throws {
         let metadata = try MarkdownEPUBExport.Metadata(title: "A book", author: "　 ", language: .english)
         let files = try storedFiles(try await MarkdownEPUBExport.render(source: "本文の言語は推測しない", metadata: metadata))
