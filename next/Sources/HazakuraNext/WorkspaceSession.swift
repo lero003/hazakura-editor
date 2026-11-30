@@ -222,6 +222,7 @@ final class WorkspaceSession {
                 if let id = firstSaveRequest?.id { cancelFirstSave(id) }
                 if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
                 selectedOriginalAccess.removeAll()
+                originalSaveConflicts.removeAll()
                 if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
             }
         }
@@ -315,6 +316,7 @@ final class WorkspaceSession {
             for id in selectedOriginalAccess.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 selectedOriginalAccess[id] = nil
                 unverifiedOriginalSaves[id] = nil
+                originalSaveConflicts[id] = nil
             }
             // Includes tabs opened/closed through picker, recovery, and other non-tab-button paths.
             if let request = lineJumpRequest, !matchesSourceNavigation(request) {
@@ -351,6 +353,29 @@ final class WorkspaceSession {
     }
 
     private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
+    struct OriginalSaveConflict {
+        let id: UUID
+        let language: WorkspaceMenuLanguage
+    }
+
+    enum OriginalSaveConflictAction {
+        case compare, saveCopy
+    }
+
+    private var originalSaveConflicts: [UUID: OriginalSaveConflict] = [:]
+    var selectedOriginalSaveConflict: OriginalSaveConflict? {
+        guard let id = tabs.selectedID else { return nil }
+        return originalSaveConflicts[id]
+    }
+
+    func performOriginalSaveConflictAction(_ action: OriginalSaveConflictAction, conflictID: UUID) {
+        guard selectedOriginalSaveConflict?.id == conflictID else { return }
+        switch action {
+        case .compare: requestOriginalComparison()
+        case .saveCopy: requestSaveCopy()
+        }
+    }
+
     private var unverifiedOriginalSaves: [UUID: String] = [:]
     var selectedOriginalSaveWarning: String? {
         guard let id = tabs.selectedID else { return nil }
@@ -2403,6 +2428,7 @@ final class WorkspaceSession {
                                                     "Could not confirm the state after saving. Compare the original versions.",
                                                     "ほぞんごのじょうたいをかくにんできません。もとのふぁいるとくらべてください。")
                     } else {
+                        originalSaveConflicts[id] = nil
                         // The original is already verified. Recovery cleanup must not turn
                         // that success into a save failure or affect any later edit.
                         let cleanupFailed: Bool
@@ -2440,10 +2466,9 @@ final class WorkspaceSession {
                         currentFileNotice = .originalSaved(documentID: id, revision: tab.document.revision, message: message)
                     }
                 case .conflict:
-                    fileNotice = language.title("原本が変わったため、保存しませんでした。原本の版を比較してください。",
-                                                "Original changed; nothing was saved. Compare the original versions.",
-                                                "もとのふぁいるがかわったため、ほぞんしませんでした。もとのふぁいるとくらべてください。")
+                    originalSaveConflicts[id] = OriginalSaveConflict(id: attempt.id, language: language)
                 case .unverifiedAfterReplacement(let directory):
+                    originalSaveConflicts[id] = nil
                     let name = directory.lastPathComponent
                     unverifiedOriginalSaves[id] = language.title(
                         "置き換え後の原本を確認できないため、このタブからの原本保存を停止しました。原本と同じフォルダの「\(name)」に置き換え前のファイルが残っている場合があります。原本の版を比較してください。",

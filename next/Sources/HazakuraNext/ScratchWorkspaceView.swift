@@ -126,6 +126,8 @@ struct ScratchWorkspaceView: View {
                 }
                 if let warning = session.selectedOriginalSaveWarning {
                     Label(warning, systemImage: "exclamationmark.triangle")
+                } else if let conflict = session.selectedOriginalSaveConflict {
+                    originalSaveConflictActions(conflict)
                 }
                 if let notice = session.assistSystemNotice {
                     Label(notice, systemImage: "text.badge.checkmark")
@@ -534,6 +536,31 @@ struct ScratchWorkspaceView: View {
             )
         }
         return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
+    }
+
+    private func originalSaveConflictActions(_ conflict: WorkspaceSession.OriginalSaveConflict) -> some View {
+        let language = conflict.language
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(language.title(
+                "保存前の照合で一致を確認できず、原本は置き換えていません。手元の原稿はそのまま編集できます。",
+                "The pre-save check did not match. The original was not replaced. You can keep editing your draft.",
+                "ほぞんまえのかくにんでいっちしなかったため、もとのふぁいるはおきかえていません。てもとのげんこうはそのままへんしゅうできます。"
+            ), systemImage: "exclamationmark.triangle")
+            HStack {
+                Button(language.title("原本の版を比較…", "Compare Original Versions…", "げんぽんのばんをくらべる…")) {
+                    performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+                }
+                Button(language.title("新しいファイルにコピーを保存…", "Save a Copy as a New File…", "あたらしいふぁいるにこぴーをほぞん…")) {
+                    performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+                }
+            }
+            .disabled(!session.canOfferTabBarActions)
+        }
+    }
+
+    private func performOriginalSaveConflictAction(_ action: WorkspaceSession.OriginalSaveConflictAction, conflictID: UUID) {
+        guard let window = session.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
+        session.performOriginalSaveConflictAction(action, conflictID: conflictID)
     }
 
     private var assistRescueActions: some View {

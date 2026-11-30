@@ -612,9 +612,83 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == (conflict ? outside : fixture.bom + Data(first.utf8)))
         let version = session.tabs.selectedTab?.originalSaveBaseline?.version
         #expect((version == originalVersion) == conflict)
-        let notice = try #require(session.fileNotice)
-        #expect(notice.contains(conflict ? "原本が変わった" : "その後の入力は未保存"))
+        if conflict {
+            #expect(session.selectedOriginalSaveConflict != nil)
+        } else {
+            #expect(session.selectedOriginalSaveConflict == nil)
+            #expect(session.fileNotice?.contains("その後の入力は未保存") == true)
+        }
         #expect(session.canCompareOriginal)
+    }
+
+    @Test func conflictActionsKeepTheLiveDraftAndReviewDiskInASeparateTab() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別原稿", recovery: queue)
+        let sibling = try #require(session.tabs.selectedID)
+        let id = try await openForEditing(fixture.file, in: session)
+        let outside = Data("外部で変更した本文\n".utf8)
+        session.applyCommittedSource("手元の原稿\r\n", to: id)
+        try outside.write(to: fixture.file)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        let conflict = try #require(session.selectedOriginalSaveConflict)
+        #expect(session.canSaveOriginal)
+
+        session.selectTab(sibling)
+        #expect(session.selectedOriginalSaveConflict == nil)
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+        #expect(session.comparisonRequestID == nil && session.saveCopyRequest == nil)
+        session.selectTab(id)
+        session.applyCommittedSource("競合後も編集を続けた本文\r\n", to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        let cancelledComparison = try #require(session.comparisonRequestID)
+        session.cancelOriginalComparison(cancelledComparison)
+        #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        let comparison = try #require(session.comparisonRequestID)
+        await session.readOriginalComparison(comparison) { _ in
+            try await SelectedTextFile.read(from: fixture.file)
+        }
+        #expect(session.comparisonReport?.comparison.diskStatus == .modified)
+        let opened = session.openComparedDisk(comparison)
+        let diskID = try #require(opened)
+        #expect(diskID != id && session.tabs.selectedTab?.isReadOnly == true)
+        #expect(session.tabs.selectedTab?.document.source == "外部で変更した本文\n")
+        #expect(session.selectedOriginalSaveConflict == nil)
+
+        session.selectTab(id)
+        #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+        let cancelledCopy = try #require(session.saveCopyRequest)
+        session.cancelSaveCopy(cancelledCopy.id)
+        #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+
+        let retry = try #require(session.requestOriginalSave())
+        await retry.value
+        let latestConflict = try #require(session.selectedOriginalSaveConflict)
+        #expect(latestConflict.id != conflict.id)
+        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+        #expect(session.saveCopyRequest == nil)
+
+        session.performOriginalSaveConflictAction(.saveCopy, conflictID: latestConflict.id)
+        let copy = try #require(session.saveCopyRequest)
+        let destination = fixture.directory.appending(path: "conflict-copy.txt")
+        await session.writeRequestedCopy(copy.id, to: destination)
+        await queue.waitForCurrentWorker()
+        #expect(try Data(contentsOf: destination) == fixture.bom + Data(draft.source.utf8))
+        #expect(try Data(contentsOf: fixture.file) == outside)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(session.selectedOriginalSaveConflict?.id == latestConflict.id)
     }
 
     @Test(arguments: [false, true])
