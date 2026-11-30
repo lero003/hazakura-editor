@@ -193,15 +193,37 @@ struct OriginalFileWriterTests {
         }
     }
 
-    @Test func finderTagsDoNotPermitAdditionalFinderInfo() async throws {
+    @Test(arguments: [false, true])
+    func preservesFinderLabelWithOrWithoutTags(onTaggedFile: Bool) async throws {
+        try await withOriginal { url, _ in
+            let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6"], format: .binary, options: 0)
+            if onTaggedFile { try Self.setFinderTags(tags, at: url) }
+            var finderInfo = Data(count: 32)
+            finderInfo[9] = 12 // FileInfo.finderFlags: legacy Finder color label (big-endian).
+            try Self.setFinderInfo(finderInfo, at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+
+            let first = try await OriginalFileWriter.save(source: "追記一\r\n", baseline: baseline, at: url)
+            guard case let .saved(saved) = first else { Issue.record("Expected a verified first save"); return }
+            #expect(try Self.finderInfo(at: url) == finderInfo)
+            let second = try await OriginalFileWriter.save(source: "追記二\r\n", baseline: saved, at: url)
+            guard case .saved = second else { Issue.record("Expected a verified second save"); return }
+            #expect(try Self.finderInfo(at: url) == finderInfo)
+            if onTaggedFile { #expect(try Self.finderTags(at: url, count: tags.count) == tags) }
+            #expect(try Data(contentsOf: url) == Data("\u{FEFF}追記二\r\n".utf8))
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test(arguments: [0, 8, 9, 24])
+    func rejectsFinderInfoThatAlsoContainsNonLabelBits(byte: Int) async throws {
         try await withOriginal { url, _ in
             let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6"], format: .binary, options: 0)
             try Self.setFinderTags(tags, at: url)
-            let finderInfoName = "com.apple.FinderInfo"
             var finderInfo = Data(count: 32)
-            finderInfo[9] = 12 // Set a nonzero legacy Finder color label.
-            let status = finderInfo.withUnsafeBytes { setxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0) }
-            try #require(status == 0)
+            finderInfo[9] = 12
+            finderInfo[byte] |= 1 // Outside the color bits: type, other flags, or extended flags.
+            try Self.setFinderInfo(finderInfo, at: url)
             let baseline = try await SelectedTextFile.read(from: url)
 
             await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
@@ -211,13 +233,30 @@ struct OriginalFileWriterTests {
             #expect(current.version == baseline.version)
             #expect(current.originalBytes == baseline.originalBytes)
             #expect(try Self.finderTags(at: url, count: tags.count) == tags)
-            var observed = Data(count: finderInfo.count)
-            let count = observed.withUnsafeMutableBytes {
-                getxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0)
-            }
-            #expect(count == finderInfo.count)
-            #expect(observed == finderInfo)
+            #expect(try Self.finderInfo(at: url) == finderInfo)
             #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func aLabelChangeAfterExchangeRetainsTheDisplacedFile() async throws {
+        try await withOriginal { url, _ in
+            var finderInfo = Data(count: 32)
+            finderInfo[9] = 12
+            var changed = finderInfo
+            changed[9] = 4
+            try Self.setFinderInfo(finderInfo, at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let result = try OriginalFileWriter.save(source: "保存案", baseline: baseline, at: url,
+                                                     beforeFinalCheck: {}, afterReplacement: {
+                try Self.setFinderInfo(changed, at: url)
+            })
+            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                Issue.record("Expected the changed label to make the save unverified"); return
+            }
+            let displaced = retainedDirectory.appendingPathComponent("contents")
+            #expect(try Self.finderInfo(at: url) == changed)
+            #expect(try Self.finderInfo(at: displaced) == finderInfo)
+            #expect(try Data(contentsOf: displaced) == baseline.originalBytes)
         }
     }
 
@@ -241,6 +280,19 @@ struct OriginalFileWriterTests {
     }
 
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
+    private static let finderInfoName = "com.apple.FinderInfo"
+
+    private static func setFinderInfo(_ data: Data, at url: URL) throws {
+        let status = data.withUnsafeBytes { setxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0) }
+        try #require(status == 0)
+    }
+
+    private static func finderInfo(at url: URL) throws -> Data {
+        var data = Data(count: 32)
+        let size = data.withUnsafeMutableBytes { getxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0) }
+        try #require(size == data.count)
+        return data
+    }
 
     private static func setFinderTags(_ data: Data, at url: URL) throws {
         let status = data.withUnsafeBytes { setxattr(url.path, finderTagsName, $0.baseAddress, $0.count, 0, 0) }

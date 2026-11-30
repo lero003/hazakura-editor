@@ -151,19 +151,15 @@ package enum OriginalFileWriter {
             }
         }
         let initialAttributes = try supportedAttributes(stage, created)
-        guard initialAttributes.provenance == attributes.provenance, initialAttributes.finderTags == nil else {
+        guard initialAttributes == SupportedAttributes(provenance: attributes.provenance) else {
             throw SaveError.unsupportedMetadata
         }
         guard created.st_mode & 0o777 == 0o600,
               identifies(directoryInfo, name: stageDirectory, in: parent),
               identifies(created, name: stageLeaf, in: directory) else { throw SaveError.accessDenied }
         try Copy.writeAll(proposed, to: stage)
-        if let tags = attributes.finderTags {
-            let result = tags.withUnsafeBytes {
-                fsetxattr(stage, finderTagsName, $0.baseAddress, $0.count, 0, XATTR_CREATE)
-            }
-            guard result == 0 else { throw SaveError.unsupportedMetadata }
-        }
+        try writeAttribute(attributes.finderTags, named: finderTagsName, to: stage)
+        try writeAttribute(attributes.finderLabelInfo, named: finderInfoName, to: stage)
         try preservePlainMetadata(before, on: stage)
         try Copy.sync(stage)
         try Copy.sync(directory)
@@ -275,19 +271,21 @@ package enum OriginalFileWriter {
     }
 
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
+    private static let finderInfoName = "com.apple.FinderInfo"
     private static let provenanceName = "com.apple.provenance"
 
     private struct SupportedAttributes: Equatable {
         var finderTags: Data?
+        var finderLabelInfo: Data?
         var provenance: Data?
     }
 
     private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
               info.st_mode & 0o7000 == 0, info.st_flags == 0, hasNoACL(fd) else { throw SaveError.unsupportedMetadata }
-        // Accept only these exact names, in either order. Do not reinterpret
+        // Accept only these exact names, regardless of order. Do not reinterpret
         // Finder tags or set/remove OS-provided security attributes.
-        let capacity = finderTagsName.utf8.count + provenanceName.utf8.count + 2
+        let capacity = finderTagsName.utf8.count + finderInfoName.utf8.count + provenanceName.utf8.count + 3
         var names = [UInt8](repeating: 0, count: capacity)
         let count = names.withUnsafeMutableBytes {
             flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, XATTR_SHOWCOMPRESSION)
@@ -298,6 +296,15 @@ package enum OriginalFileWriter {
         for name in names.prefix(count - 1).split(separator: 0, omittingEmptySubsequences: false) {
             if name.elementsEqual(finderTagsName.utf8), attributes.finderTags == nil {
                 attributes.finderTags = try readAttribute(finderTagsName, from: fd, limit: 64 * 1024)
+            } else if name.elementsEqual(finderInfoName.utf8), attributes.finderLabelInfo == nil {
+                let bytes = try readAttribute(finderInfoName, from: fd, limit: 32)
+                // Finder.h: FileInfo + ExtendedFileInfo. Allow only kColor (0x000e)
+                // in the big-endian finderFlags field at bytes 8–9.
+                guard bytes.count == 32, bytes[9] & 0x0e != 0,
+                      bytes.enumerated().allSatisfy({ index, byte in
+                          index == 9 ? byte & 0xf1 == 0 : byte == 0
+                      }) else { throw SaveError.unsupportedMetadata }
+                attributes.finderLabelInfo = bytes
             } else if name.elementsEqual(provenanceName.utf8), attributes.provenance == nil {
                 attributes.provenance = try readAttribute(provenanceName, from: fd, limit: 256)
             } else {
@@ -312,6 +319,12 @@ package enum OriginalFileWriter {
         let size = bytes.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, $0.count, 0, 0) }
         guard size > 0, size <= limit else { throw SaveError.unsupportedMetadata }
         return bytes.prefix(size)
+    }
+
+    private static func writeAttribute(_ bytes: Data?, named name: String, to fd: Int32) throws {
+        guard let bytes else { return }
+        let result = bytes.withUnsafeBytes { fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_CREATE) }
+        guard result == 0 else { throw SaveError.unsupportedMetadata }
     }
 
     private static func preservePlainMetadata(_ original: stat, on stage: Int32) throws {
