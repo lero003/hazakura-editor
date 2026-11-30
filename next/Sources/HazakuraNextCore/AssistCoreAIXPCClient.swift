@@ -70,28 +70,63 @@ package enum AssistCoreAIXPCClient {
     static func inspectManagedPack(
         deadline: ContinuousClock.Instant, connect: Connect
     ) async throws -> AssistCoreAIXPCMessage.ManagedStatus {
+        try await exchangeManagedPack(deadline: deadline, connect: connect, encode: { id, nonce in
+            AssistCoreAIXPCMessage.encodeManagedStatusRequest(requestID: id, sessionNonce: nonce)
+        }, decode: { message, id, nonce in
+            AssistCoreAIXPCMessage.decodeManagedStatusReply(message, expectedID: id, sessionNonce: nonce)
+        })
+    }
+
+    /// One explicit operation. An unconfirmed outcome must be observed again
+    /// via status, not retried automatically or treated as stopped OS work.
+    @concurrent
+    package static func mutateManagedPack(
+        _ action: AssistCoreAIXPCMessage.ManagedMutation, deadline: ContinuousClock.Instant
+    ) async throws -> AssistCoreAIXPCMessage.ManagedMutationOutcome {
+        try await mutateManagedPack(action, deadline: deadline, connect: connectToService)
+    }
+
+    static func mutateManagedPack(
+        _ action: AssistCoreAIXPCMessage.ManagedMutation, deadline: ContinuousClock.Instant, connect: Connect
+    ) async throws -> AssistCoreAIXPCMessage.ManagedMutationOutcome {
+        try await exchangeManagedPack(deadline: deadline, connect: connect, unconfirmedAfterSend: .outcomeUnconfirmed,
+                                      encode: { id, nonce in
+            AssistCoreAIXPCMessage.encodeManagedMutationRequest(action, requestID: id, sessionNonce: nonce)
+        }, decode: { message, id, nonce in
+            AssistCoreAIXPCMessage.decodeManagedMutationReply(message, action: action, expectedID: id, sessionNonce: nonce)
+        })
+    }
+
+    private static func exchangeManagedPack<Value: Sendable>(
+        deadline: ContinuousClock.Instant, connect: Connect, unconfirmedAfterSend: Value? = nil,
+        encode: @Sendable (UUID, UUID) -> xpc_object_t,
+        decode: @escaping @Sendable (xpc_object_t, UUID, UUID) -> Value?
+    ) async throws -> Value {
         let connection = ConnectionEvents()
         return try await withConfirmation(deadline: deadline, connect: connect, events: connection) { session, nonce in
             let id = UUID()
-            let replies = AsyncStream<Result<AssistCoreAIXPCMessage.ManagedStatus, AssistCoreAIXPCProbe.Failure>>
-                .makeStream(bufferingPolicy: .bufferingOldest(1))
+            let request = XPCDictionary(encode(id, nonce))
+            let replies = AsyncStream<Result<Value, AssistCoreAIXPCProbe.Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
             defer { replies.continuation.finish() }
             let route = Route(receive: { input in
-                guard let status = input.withUnsafeUnderlyingDictionary({
-                    AssistCoreAIXPCMessage.decodeManagedStatusReply($0, expectedID: id, sessionNonce: nonce)
-                }) else { return }
-                replies.continuation.yield(.success(status))
+                guard let result = input.withUnsafeUnderlyingDictionary({ decode($0, id, nonce) }) else { return }
+                replies.continuation.yield(.success(result))
             }, disconnect: {
                 replies.continuation.yield(.failure(.unavailable))
             })
+            guard connection.install(route) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
-            guard connection.install(route) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
-            let request = AssistCoreAIXPCMessage.encodeManagedStatusRequest(requestID: id, sessionNonce: nonce)
-            try send(XPCDictionary(request), on: session)
-            // The wait is bounded because this is only an observation. Closing
-            // the connection is not evidence that the service's slot is free.
-            return try await AssistCoreAIXPCProbe.waitForReply(in: replies.stream, deadline: deadline)
+            guard !connection.isDisconnected else { throw AssistCoreAIXPCProbe.Failure.unavailable }
+            do {
+                try send(request, on: session)
+                return try await AssistCoreAIXPCProbe.waitForReply(in: replies.stream, deadline: deadline)
+            } catch {
+                // The attempt may already have reached the service. Closing the
+                // connection does not prove that the operation or OS work stopped.
+                if let unconfirmedAfterSend { return unconfirmedAfterSend }
+                throw error
+            }
         }
     }
 
