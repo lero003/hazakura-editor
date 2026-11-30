@@ -29,6 +29,44 @@ package enum AssistCoreAIManagedPack {
         #endif
     }
 
+    /// A bounded status query of the fixed pack only. Do not verify or load the
+    /// payload, request transfer, or report a path or the observed integer revision.
+    @concurrent
+    static func inspectExpectedLocalVersion(
+        using configuredManager: AssetPackManager, expectedVersion: Int
+    ) async -> AssistCoreAIXPCMessage.ManagedStatus {
+        #if arch(arm64) && compiler(>=6.4.2)
+        if #available(macOS 27.2, *) {
+            return await inspectExpectedLocalVersion(
+                expectedVersion: expectedVersion,
+                readStatus: { id in await configuredManager.localStatus(ofAssetPackWithID: id) },
+                readLocalVersion: { id in try configuredManager.localVersion(ofAssetPackWithID: id) }
+            )
+        }
+        #endif
+        return .unsupported
+    }
+
+    static func inspectExpectedLocalVersion(
+        expectedVersion: Int, readStatus: (String) async -> AssetPack.Status, readLocalVersion: (String) throws -> Int
+    ) async -> AssistCoreAIXPCMessage.ManagedStatus {
+        guard expectedVersion > 0 else { return .unconfigured }
+        do {
+            switch try await inspectLocalStatus(isSupported: true, readStatus: readStatus) {
+            case .unsupported: return .unsupported
+            case .notLocallyReported: return .notLocallyReported
+            case .staleOrObsolete: return .staleOrObsolete
+            case .indeterminate: return .indeterminate
+            case .reportedDownloaded:
+                let matches = try readLocalVersion(packID) == expectedVersion
+                try Task.checkCancellation()
+                return matches ? .expectedVersionReported : .versionMismatch
+            }
+        } catch {
+            return Task.isCancelled ? .cancelled : .indeterminate
+        }
+    }
+
     enum AcquisitionOutcome: Equatable, Sendable {
         case unsupported
         case observedLocalVersion(Int)

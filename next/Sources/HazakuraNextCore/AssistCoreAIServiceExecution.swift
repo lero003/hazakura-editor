@@ -20,6 +20,10 @@ enum AssistCoreAIServiceExecution {
             }
         }, runWorker: { job, root in
             await AssistCoreAIWorkerSupervisor.run(job, inVerifiedPrivateRoot: root)
+        }, inspectManagedPack: {
+            await AssistCoreAIManagedPack.inspectExpectedLocalVersion(
+                using: configuredManager, expectedVersion: expectedVersion
+            )
         }, acquireManagedPack: {
             do {
                 switch try await AssistCoreAIManagedPack.acquireExplicitly(
@@ -38,6 +42,7 @@ enum AssistCoreAIServiceExecution {
 
     static func makeOwner(
         withStagedPayload: @escaping WithStage, runWorker: @escaping RunWorker,
+        inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
         acquireManagedPack: (@Sendable () async -> AssistCoreAIXPCExecutionOwner.ManagedAcquisitionOutcome)? = nil,
         removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil
     ) -> AssistCoreAIXPCExecutionOwner {
@@ -57,6 +62,7 @@ enum AssistCoreAIServiceExecution {
                 // Do not publish a candidate if the staging scope failed to finish normally.
                 return .failure(.interrupted)
             }
-        }, acquireManagedPack: acquireManagedPack, removeManagedPack: removeManagedPack, afterRequestingStop: nil)
+        }, inspectManagedPack: inspectManagedPack, acquireManagedPack: acquireManagedPack,
+           removeManagedPack: removeManagedPack, afterRequestingStop: nil)
     }
 }

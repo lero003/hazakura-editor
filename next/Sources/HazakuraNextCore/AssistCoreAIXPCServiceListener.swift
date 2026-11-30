@@ -55,7 +55,12 @@ package enum AssistCoreAIXPCServiceListener {
             return incoming.accept { inactiveSession in
                 configure(inactiveSession)
                 entries.withLock { $0[id] = .accepted(inactiveSession) }
-                let handler = AssistCoreAIXPCServiceSession(owner: owner) { [weak inactiveSession] response, nonce in
+                let handler = AssistCoreAIXPCServiceSession(owner: owner, sendManagedStatus: {
+                    [weak inactiveSession] status, id, nonce in
+                    let message = AssistCoreAIXPCMessage.encodeManagedStatusReply(status, requestID: id,
+                                                                                 sessionNonce: nonce)
+                    try? inactiveSession?.send(message: XPCDictionary(message))
+                }) { [weak inactiveSession] response, nonce in
                     guard let inactiveSession,
                           let message = AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: nonce)
                     else { return }

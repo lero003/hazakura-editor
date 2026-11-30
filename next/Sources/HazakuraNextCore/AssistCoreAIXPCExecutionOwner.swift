@@ -19,6 +19,7 @@ package actor AssistCoreAIXPCExecutionOwner {
     }
 
     private let runUntilQuiescent: RunUntilQuiescent
+    private let inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)?
     private let acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)?
     private let removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)?
     private let afterRequestingStop: (@Sendable () async -> Void)?
@@ -34,16 +35,30 @@ package actor AssistCoreAIXPCExecutionOwner {
 
     // Tests can hold the stop task independently of Swift's cancellation handler.
     init(runUntilQuiescent: @escaping RunUntilQuiescent,
+         inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
          acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)? = nil,
          removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil,
          afterRequestingStop: (@Sendable () async -> Void)?) {
         self.runUntilQuiescent = runUntilQuiescent
+        self.inspectManagedPack = inspectManagedPack
         self.acquireManagedPack = acquireManagedPack
         self.removeManagedPack = removeManagedPack
         self.afterRequestingStop = afterRequestingStop
     }
 
     package var isBusy: Bool { active != nil || managingPack }
+
+    /// Observations share the slot, so they cannot overtake a pending local
+    /// operation. The OS or another process may still change state afterwards.
+    func inspectManagedPackExplicitly() async -> AssistCoreAIXPCMessage.ManagedStatus {
+        guard let inspectManagedPack else { return .unconfigured }
+        guard !isBusy else { return .busy }
+        guard !Task.isCancelled else { return .cancelled }
+        managingPack = true
+        defer { managingPack = false }
+        let result = await inspectManagedPack()
+        return Task.isCancelled ? .cancelled : result
+    }
 
     /// Only for an explicit action. A cancelled outcome neither confirms local
     /// availability nor proves that the OS has stopped transferring the pack.

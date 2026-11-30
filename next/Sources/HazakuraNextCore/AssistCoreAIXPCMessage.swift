@@ -12,7 +12,13 @@ package enum AssistCoreAIXPCMessage {
     }
 
     private enum Confirmation: UInt64 { case probe = 1, reply = 2 }
-    private enum Execution: UInt64 { case cancel = 1, finished = 2 }
+    private enum Execution: UInt64 { case cancel = 1, finished = 2, inspectPack = 3, packObservation = 4 }
+
+    /// An offline observation, not proof of verified assets or permission to load.
+    package enum ManagedStatus: UInt64, Sendable {
+        case unsupported = 1, unconfigured, busy, notLocallyReported, expectedVersionReported
+        case versionMismatch, staleOrObsolete, indeterminate, cancelled
+    }
 
     /// Use a fresh nonce for each new connection. The probe carries no document text.
     package static func makeConfirmationProbe(nonce: UUID) -> xpc_object_t {
@@ -125,6 +131,31 @@ package enum AssistCoreAIXPCMessage {
         case .cancelled: result = .failure(.cancelled)
         }
         return .init(requestID: expectedID, result: result)
+    }
+
+    package static func encodeManagedStatusRequest(requestID: UUID, sessionNonce: UUID) -> xpc_object_t {
+        execution(.inspectPack, requestID: requestID, sessionNonce: sessionNonce)
+    }
+
+    static func decodeManagedStatusRequest(_ message: xpc_object_t, sessionNonce: UUID) -> UUID? {
+        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, xpc_dictionary_get_count(message) == 4,
+              number("execution", in: message) == Execution.inspectPack.rawValue,
+              readUUID("session", in: message) == sessionNonce else { return nil }
+        return readEnvelope(message)
+    }
+
+    static func encodeManagedStatusReply(_ status: ManagedStatus, requestID: UUID, sessionNonce: UUID) -> xpc_object_t {
+        let message = execution(.packObservation, requestID: requestID, sessionNonce: sessionNonce)
+        xpc_dictionary_set_uint64(message, "packStatus", status.rawValue)
+        return message
+    }
+
+    package static func decodeManagedStatusReply(
+        _ message: xpc_object_t, expectedID: UUID, sessionNonce: UUID
+    ) -> ManagedStatus? {
+        guard matchesExecution(.packObservation, in: message, expectedID: expectedID, sessionNonce: sessionNonce),
+              xpc_dictionary_get_count(message) == 5, let value = number("packStatus", in: message) else { return nil }
+        return ManagedStatus(rawValue: value)
     }
 
     private static func execution(_ kind: Execution, requestID: UUID, sessionNonce: UUID) -> xpc_object_t {

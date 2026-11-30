@@ -6,6 +6,19 @@ import XPC
 /// must enforce the OS requirement before routing messages and send completion
 /// on that same session only. This handler is not registered by the probe or app.
 package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
+    package typealias SendManagedStatus = @Sendable (AssistCoreAIXPCMessage.ManagedStatus, UUID, UUID) -> Void
+
+    private enum Request {
+        case generate(AssistCoreAIJob), inspectPack(UUID, SendManagedStatus)
+
+        var id: UUID {
+            switch self {
+            case .generate(let job): job.requestID
+            case .inspectPack(let id, _): id
+            }
+        }
+    }
+
     private struct Run {
         let requestID: UUID
         let nonce: UUID
@@ -20,22 +33,26 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     private let state = Mutex<State>(.awaitingConfirmation)
     private let owner: AssistCoreAIXPCExecutionOwner
     private let beginExecutionTransaction: @Sendable () -> (@Sendable () -> Void)
+    private let sendManagedStatus: SendManagedStatus?
     private let sendCompletion: @Sendable (AssistGenerationResponse, UUID) -> Void
 
     package convenience init(owner: AssistCoreAIXPCExecutionOwner,
+                             sendManagedStatus: SendManagedStatus? = nil,
                              sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.init(owner: owner, beginExecutionTransaction: {
             xpc_transaction_begin()
             return { xpc_transaction_end() }
-        }, sendCompletion: sendCompletion)
+        }, sendManagedStatus: sendManagedStatus, sendCompletion: sendCompletion)
     }
 
     // Tests can observe the lifetime without relying on launchd idle-exit timing.
     init(owner: AssistCoreAIXPCExecutionOwner,
          beginExecutionTransaction: @escaping @Sendable () -> (@Sendable () -> Void),
+         sendManagedStatus: SendManagedStatus? = nil,
          sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.owner = owner
         self.beginExecutionTransaction = beginExecutionTransaction
+        self.sendManagedStatus = sendManagedStatus
         self.sendCompletion = sendCompletion
     }
 
@@ -60,7 +77,15 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                     state = .confirmed(nonce)
                     return XPCDictionary(reply)
                 case .confirmed(let nonce):
-                    guard let job = AssistCoreAIXPCMessage.decodeRequest(message) else { return nil }
+                    let request: Request
+                    if let job = AssistCoreAIXPCMessage.decodeRequest(message) {
+                        request = .generate(job)
+                    } else if let sendManagedStatus,
+                              let id = AssistCoreAIXPCMessage.decodeManagedStatusRequest(message, sessionNonce: nonce) {
+                        request = .inspectPack(id, sendManagedStatus)
+                    } else {
+                        return nil
+                    }
                     // One-way XPC delivery's implicit transaction can end when this
                     // message is released. Keep the service active across the task.
                     let endTransaction = beginExecutionTransaction()
@@ -71,10 +96,9 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                                 if case .finishing = state { state = .finished }
                             }
                         }
-                        let reply = await owner.run(job, sessionNonce: nonce)
-                        finish(job.requestID, nonce: nonce, reply: reply)
+                        await execute(request, nonce: nonce)
                     }
-                    state = .running(Run(requestID: job.requestID, nonce: nonce, task: task))
+                    state = .running(Run(requestID: request.id, nonce: nonce, task: task))
                     return nil
                 case .running, .finishing, .finished, .disconnected:
                     return nil
@@ -125,17 +149,30 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
         return pending?.0
     }
 
-    private func finish(_ requestID: UUID, nonce: UUID, reply: AssistGenerationResponse?) {
-        let result = state.withLock { state -> AssistGenerationResponse? in
-            guard case .running(let run) = state else { return nil }
-            state = .finishing(run.task)
-            if run.stopRequested { return .init(requestID: requestID, result: .failure(.cancelled)) }
+    private func execute(_ request: Request, nonce: UUID) async {
+        switch request {
+        case .generate(let job):
+            let reply = await owner.run(job, sessionNonce: nonce)
+            guard let stopped = beginFinishing() else { return }
             // A refused job did not start in this session. Other sessions keep
             // their own work, even when the wire IDs have the same values.
-            return reply ?? .init(requestID: requestID, result: .failure(.unavailable))
+            let failure: AssistGenerationResponse.Failure = stopped ? .cancelled : .unavailable
+            let result = (stopped ? nil : reply) ?? .init(requestID: job.requestID, result: .failure(failure))
+            sendCompletion(result, nonce)
+        case .inspectPack(let id, let send):
+            let status = await owner.inspectManagedPackExplicitly()
+            guard let stopped = beginFinishing() else { return }
+            send(stopped ? .cancelled : status, id, nonce)
         }
-        // Delivery can race with transport loss; a closed transport never moves
-        // this result to another session, and the receiver discards late results.
-        if let result { sendCompletion(result, nonce) }
+    }
+
+    // Delivery can race with transport loss; a closed transport never moves
+    // the result to another session, and the receiver discards late results.
+    private func beginFinishing() -> Bool? {
+        state.withLock { state in
+            guard case .running(let run) = state else { return nil }
+            state = .finishing(run.task)
+            return run.stopRequested
+        }
     }
 }
