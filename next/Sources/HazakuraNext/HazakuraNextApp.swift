@@ -1,22 +1,26 @@
 import AppKit
 import HazakuraNextCore
+import Security
 
 @main
 struct HazakuraNextApp {
+    private static let sandboxSavePreviewBundleID = "dev.hazakura.editor.next.sandbox-save-preview.dev"
+
     enum LaunchMode: Equatable {
-        case development(longSample: Bool), assistDemo, sandboxPreview
+        case development(longSample: Bool), assistDemo, sandboxPreview, sandboxSavePreview
         case rejectAssistArgument, rejectPreviewArgument
 
         static func resolve(bundleID: String?, arguments: [String]) -> Self {
             switch bundleID {
             case "dev.hazakura.editor.next.assist-demo.dev": return .assistDemo
             case "dev.hazakura.editor.next.sandbox-preview.dev": return .sandboxPreview
+            case sandboxSavePreviewBundleID: return .sandboxSavePreview
             default: break
             }
             if arguments.contains("--assist-review-demo") { return .rejectAssistArgument }
-            if arguments.contains("--sandbox-preview") || arguments.contains("--build-sandbox-preview") {
-                return .rejectPreviewArgument
-            }
+            let previewArguments = ["--sandbox-preview", "--build-sandbox-preview",
+                                    "--sandbox-save-preview", "--build-sandbox-save-preview"]
+            if arguments.contains(where: previewArguments.contains) { return .rejectPreviewArgument }
             return .development(longSample: arguments.contains("--long-sample"))
         }
     }
@@ -29,6 +33,8 @@ struct HazakuraNextApp {
             run(delegate: AssistReviewDemoDelegate())
         case .sandboxPreview:
             run(delegate: makeSandboxPreviewDelegate())
+        case .sandboxSavePreview:
+            runSandboxSavePreview()
         case .rejectAssistArgument:
             rejectLaunch("採用デモは専用バンドルか開発用起動スクリプトで開いてください。")
         case .rejectPreviewArgument:
@@ -47,6 +53,47 @@ struct HazakuraNextApp {
         // Picker experiments do not need a recovery store. Never resolve the normal store's URL here.
         ScratchApplicationDelegate(source: sample, recoveryUnavailable: true,
                                    windowTitle: "Hazakura Editor Next — 権限検証用")
+    }
+
+    private static let sandboxSaveTitle = "Hazakura Editor Next — 保存権限検証用"
+
+    static func sandboxSaveRecoveryHome(home: String, hasSandboxEntitlement: Bool) throws -> URL {
+        let suffix = ["Library", "Containers", sandboxSavePreviewBundleID, "Data"]
+        let bytes = home.utf8
+        let parts = bytes.split(separator: 0x2f)
+        guard hasSandboxEntitlement, bytes.first == 0x2f, !bytes.contains(0),
+              parts.count > suffix.count,
+              !parts.contains(where: { $0.elementsEqual(".".utf8) || $0.elementsEqual("..".utf8) }),
+              parts.suffix(suffix.count).elementsEqual(suffix, by: { $0.elementsEqual($1.utf8) }) else {
+            throw DraftRecoveryStore.StoreError.unsafeLocation
+        }
+        return URL(filePath: home, directoryHint: .isDirectory)
+    }
+
+    @MainActor static func makeSandboxSavePreview(in home: URL) throws
+        -> (delegate: ScratchApplicationDelegate, lease: DraftRecoveryStore.ApplicationSession) {
+        // A separate leaf; the recovery store refuses symlinked ancestors and unsafe ownership.
+        let directory = home.appending(path: "HazakuraNextSandboxSaveRecovery", directoryHint: .isDirectory)
+        let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)
+        let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: directory))
+        return (ScratchApplicationDelegate(source: sample, recovery: recovery, windowTitle: sandboxSaveTitle), lease)
+    }
+
+    @MainActor private static func runSandboxSavePreview() {
+        let entitlement = SecTaskCreateFromSelf(nil).flatMap {
+            SecTaskCopyValueForEntitlement($0, "com.apple.security.app-sandbox" as CFString, nil)
+        }
+        let hasSandboxEntitlement = entitlement.map { CFGetTypeID($0) == CFBooleanGetTypeID() && ($0 as? Bool) == true } ?? false
+        do {
+            let home = try sandboxSaveRecoveryHome(home: NSHomeDirectory(), hasSandboxEntitlement: hasSandboxEntitlement)
+            let launch = try makeSandboxSavePreview(in: home)
+            withExtendedLifetime(launch.lease) { run(delegate: launch.delegate) }
+        } catch DraftRecoveryStore.StoreError.lockContended {
+            return
+        } catch {
+            run(delegate: ScratchApplicationDelegate(source: sample, recoveryUnavailable: true,
+                                                     windowTitle: sandboxSaveTitle + "（復旧を利用できません）"))
+        }
     }
 
     @MainActor private static func runDevelopment(longSample: Bool) {

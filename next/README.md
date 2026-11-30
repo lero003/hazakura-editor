@@ -22,6 +22,7 @@ bash next/scripts/run-dev.sh --long-sample
 bash next/scripts/run-dev.sh --build-assist-review-demo
 bash next/scripts/run-dev.sh --assist-review-demo
 bash next/scripts/run-dev.sh --build-sandbox-preview
+bash next/scripts/run-dev.sh --build-sandbox-save-preview
 ```
 
 `--build-only` は `.build/` 配下に開発用 `.app` を作成し、ローカルのアドホック署名と整合性を確認します。配布署名や公証は行いません。通常起動と `--long-sample` はその `.app` を開き、後者は内蔵サンプルを繰り返して生成した長文を表示します。復旧領域を共有するアプリは同時に起動せず、サンプルを切り替えるには先に終了してください。Bundle ID は `dev.hazakura.editor.next.dev`（第一世代とは別）。第一世代の設定・保存場所は読み書きしません。復旧が使える通常開発版では、編集用に開いた原本を `⌘S` で明示保存できます。確認済みの保存後は、その版と内容が一致する復旧記録だけを整理します。新しい編集の記録は消さず、整理に失敗しても原本の保存結果とは区別して案内します。復旧用の原文は第二世代開発版だけの Application Support 領域に、暗号化せずローカル保存します。内蔵テキストや合成ファイルで検証してください。
@@ -29,6 +30,8 @@ bash next/scripts/run-dev.sh --build-sandbox-preview
 `--assist-review-demo` は通常版と別のデモ用 `.app`（Bundle ID `dev.hazakura.editor.next.assist-demo.dev`）を作って開きます。`--build-assist-review-demo` は同じデモを生成・署名検証しますが開きません。デモは Finder から開いても通常版に切り替わりません。通常版の実行ファイルはデモ用引数での直接起動を拒否します。内蔵原稿の「表記:」から「末尾」の行までを選び、「候補を確認…」で固定の合成候補と比較します。「合成候補を反映」を明示した場合だけ、元の編集面に戻って置換します。Undoで戻せます。「直近の採用差分…」（⌘⇧D）で、確認できた直近1件の選択範囲の差分を見返せます。これは採用時点の記録であり、Undoやその後の入力を反映しません。再適用はできず、デモ終了時に消えます。編集結果が原稿の状態に反映されていないときは、同じ編集面の確定本文と変更前のモデルを照合できた場合だけメモリ内で同期します。結果が確認できないときは警告し、候補の再適用や自動Undoは行いません。デモにファイルを開く・保存する・原稿を復旧する機能や、モデルへの送信・推論機能はありません。これはOSサンドボックスの検証ではないため、合成テキストだけで試してください。実機では、起動直後は採用差分を開けないこと、採用後に差分を開けること、記録のシートをEscで閉じて編集に戻れることを確認します。Undoは選択範囲の置換だけを戻し、後続の編集や次の候補の取消で記録は変わらず、別の採用で置き換わります。終了して開き直すと記録は残りません。
 
 `--build-sandbox-preview` は、選択ファイルの権限を試す別バンドル `Hazakura Editor Next Sandbox Preview.app`（Bundle ID `dev.hazakura.editor.next.sandbox-preview.dev`）を生成し、起動はしません。App Sandbox とユーザーが選択した項目への読み書きだけを要求し、ネットワーク・ブックマーク・アプリグループの権限は付けません。開く場合は[権限の実機手順](../docs/next-native-acceptance.md#サンドボックス権限の試験)に従ってください。「権限検証用」ウィンドウは退避と復元を無効にし、通常版の復旧領域を開きません。合成原稿専用です。署名で確認できるのはバンドルと権限宣言で、実際のピッカーのアクセスや配布署名を確認したことにはなりません。
+
+`--build-sandbox-save-preview` は、原本保存と復旧を試す `Hazakura Editor Next Sandbox Save Preview.app` を生成し、起動はしません。上と同じ2権限だけを使います。「保存権限検証用」ウィンドウは、自分のサンドボックスホームを確認し、その直下の専用領域で復旧を確保できた場合だけ原本編集と保存を用意します。通常版の復旧・設定・章順・Assistには接続しません。確保できなければ原本編集と保存は無効で、通常版への切替は行いません。専用の検証用アカウントと合成原稿で、[S6a](../docs/next-native-acceptance.md#s6a-sandbox-original-save)に従ってファイル単独の選択と親フォルダの選択を別々に試してください。
 
 ### CIと同じ順序でSwiftテストを実行する
 
@@ -50,12 +53,13 @@ swift test --package-path next --skip "$suite"
   bash next/scripts/run-dev.sh --build-only
   bash next/scripts/run-dev.sh --build-assist-review-demo
   bash next/scripts/run-dev.sh --build-sandbox-preview
+  bash next/scripts/run-dev.sh --build-sandbox-save-preview
   products="$(swift build --package-path next --show-bin-path)"
   swift next/scripts/verify-dev-bundles.swift "$products"
 )
 ```
 
-3バンドルがローカル開発用の単一アーキテクチャであることを確認し、識別子・アドホック署名・内容・署名内の権限を照合します。通常版と採用デモに権限を追加した場合や、権限検証用の2項目以外を付けた場合は失敗します。署名の照合はOSによる権限の適用や配布の検証ではありません。
+4バンドルがローカル開発用の単一アーキテクチャであることを確認し、識別子・アドホック署名・内容・署名内の権限を照合します。通常版と採用デモに権限を追加した場合や、2つの権限検証用バンドルに所定の2項目以外を付けた場合は失敗します。署名の照合はOSによる権限の適用や配布の検証ではありません。
 
 Core AIのXPC検証用バンドルは別に作ります。以下はビルドと静的検証のみで、起動しません。
 

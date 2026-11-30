@@ -9,6 +9,7 @@ struct DevelopmentBundle {
     var executable = "HazakuraNext"
     var packageType = "APPL"
     var hasProbeService = false
+    var expectedDisplayName: String? = nil
 
     func verify(at url: URL) throws {
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == id else {
@@ -41,6 +42,12 @@ struct DevelopmentBundle {
               signedPlist["CFBundleExecutable"] as? String == executable,
               signedPlist["CFBundlePackageType"] as? String == packageType else {
             throw Failure(reason: "\(name): unexpected secured Info.plist")
+        }
+        if let expectedDisplayName {
+            guard signedPlist["CFBundleDisplayName"] as? String == expectedDisplayName,
+                  signedPlist["CFBundleName"] as? String == name else {
+                throw Failure(reason: "\(name): unexpected secured bundle names")
+            }
         }
 
         let entitlements: [String: Any]
@@ -123,11 +130,18 @@ func verifyProbe(at app: URL) throws {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
+let sandboxPreviewEntitlements: Set<String> = [
+    "com.apple.security.app-sandbox",
+    "com.apple.security.files.user-selected.read-write",
+]
+let sandboxSavePreviewName = "Hazakura Editor Next Sandbox Save Preview"
 let expected = [
     DevelopmentBundle(name: "Hazakura Editor Next", id: "dev.hazakura.editor.next.dev", entitlementKeys: []),
     DevelopmentBundle(name: "Hazakura Editor Next Assist Demo", id: "dev.hazakura.editor.next.assist-demo.dev", entitlementKeys: []),
     DevelopmentBundle(name: "Hazakura Editor Next Sandbox Preview", id: "dev.hazakura.editor.next.sandbox-preview.dev",
-                      entitlementKeys: ["com.apple.security.app-sandbox", "com.apple.security.files.user-selected.read-write"]),
+                      entitlementKeys: sandboxPreviewEntitlements),
+    DevelopmentBundle(name: sandboxSavePreviewName, id: "dev.hazakura.editor.next.sandbox-save-preview.dev",
+                      entitlementKeys: sandboxPreviewEntitlements, expectedDisplayName: sandboxSavePreviewName),
 ]
 do {
     if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {

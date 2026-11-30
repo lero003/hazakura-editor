@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 @testable import HazakuraNext
 import HazakuraNextCore
 import Testing
@@ -11,6 +12,9 @@ struct HazakuraNextLaunchTests {
         let demoID = "dev.hazakura.editor.next.assist-demo.dev"
         #expect(Mode.resolve(bundleID: previewID, arguments: []) == .sandboxPreview)
         #expect(Mode.resolve(bundleID: previewID, arguments: ["--long-sample", "--assist-review-demo"]) == .sandboxPreview)
+        let savePreviewID = "dev.hazakura.editor.next.sandbox-save-preview.dev"
+        #expect(Mode.resolve(bundleID: savePreviewID, arguments: ["--long-sample"]) == .sandboxSavePreview)
+        #expect(Mode.resolve(bundleID: devID, arguments: ["--build-sandbox-save-preview"]) == .rejectPreviewArgument)
         #expect(Mode.resolve(bundleID: demoID, arguments: []) == .assistDemo)
         #expect(Mode.resolve(bundleID: devID, arguments: []) == .development(longSample: false))
         #expect(Mode.resolve(bundleID: devID, arguments: ["--sandbox-preview"]) == .rejectPreviewArgument)
@@ -47,6 +51,76 @@ struct HazakuraNextLaunchTests {
                 #expect(!delegate.validateMenuItem(applied))
             }
         }
+    }
+
+    @Test func sandboxSaveRecoveryHomeRejectsTheNormalHomeAndOtherAppContainers() throws {
+        let prefix = "/synthetic/account/Library/Containers/"
+        let expected = prefix + "dev.hazakura.editor.next.sandbox-save-preview.dev/Data"
+        let home = try HazakuraNextApp.sandboxSaveRecoveryHome(home: expected, hasSandboxEntitlement: true)
+        #expect(home.path == expected)
+        for path in ["/synthetic/account", prefix + "dev.hazakura.editor.next.dev/Data",
+                     expected + "/../Data"] {
+            #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) {
+                _ = try HazakuraNextApp.sandboxSaveRecoveryHome(home: path, hasSandboxEntitlement: true)
+            }
+        }
+        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) {
+            _ = try HazakuraNextApp.sandboxSaveRecoveryHome(home: expected, hasSandboxEntitlement: false)
+        }
+    }
+
+    @MainActor
+    @Test func sandboxSavePreviewUsesAnExclusiveSeparateStoreForTheOriginalSaveFlow() async throws {
+        let resolved = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let path = try #require(resolved)
+        defer { free(path) }
+        let directory = URL(filePath: String(cString: path), directoryHint: .isDirectory)
+            .appending(path: "hazakura-sandbox-save-launch-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        let normalStore = directory.appending(path: "dev.hazakura.editor.next.dev.draft-recovery",
+                                              directoryHint: .isDirectory)
+        let normalLease = try DraftRecoveryStore.claimApplicationSession(in: normalStore)
+        defer { withExtendedLifetime(normalLease) {} }
+        let normalDraft = RecoveryDraft(id: UUID(), revision: 1, source: "別の保存領域の原稿\n")
+        let store = DraftRecoveryStore(directory: normalStore)
+        try await store.checkpoint(normalDraft)
+
+        let launch = try HazakuraNextApp.makeSandboxSavePreview(in: directory)
+        defer { withExtendedLifetime(launch.lease) {} }
+        #expect(throws: DraftRecoveryStore.StoreError.lockContended) {
+            _ = try HazakuraNextApp.makeSandboxSavePreview(in: directory)
+        }
+        let window = launch.delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(launch.delegate.session)
+        #expect(window.title == "Hazakura Editor Next — 保存権限検証用")
+        #expect(window.isVisible == false)
+        #expect(!session.recoveryUnavailable)
+        #expect(!session.supportsBookComposition)
+        #expect(session.canOpenForEditing)
+        let editMenu = try #require(launch.delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
+        #expect(editMenu.item(withTitle: "選択範囲を自然な文に整える（オンデバイス）") == nil)
+
+        let file = directory.appending(path: "fixture.txt")
+        try Data("合成原本\r\n".utf8).write(to: file, options: .withoutOverwriting)
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open, choose: { _ in SelectedOpenAccess(url: file) })
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(tab.originalSaveBaseline != nil)
+        let edited = "合成原本\r\n追記\n"
+        session.applyCommittedSource(edited, to: tab.id)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: file) == Data(edited.utf8))
+        #expect(!session.canSaveOriginal)
+        #expect(try await store.drafts() == [normalDraft])
     }
 
     @MainActor

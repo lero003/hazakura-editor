@@ -48,11 +48,12 @@ jobs:
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && (steps.pdf_tests.outcome == 'success' || steps.pdf_tests.outcome == 'failure') }}
         run: swift test --package-path next --skip "$PDF_TEST_SUITE"
-      - name: Verify the three development bundles without launching them
+      - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
           bash next/scripts/run-dev.sh --build-assist-review-demo
           bash next/scripts/run-dev.sh --build-sandbox-preview
+          bash next/scripts/run-dev.sh --build-sandbox-save-preview
           products="$(swift build --package-path next --show-bin-path)"
           swift next/scripts/verify-dev-bundles.swift "$products"
       - name: Verify the isolated Core AI XPC bundle and rejection fixtures without launching them
