@@ -127,7 +127,7 @@ case "$mode" in
         test_names=(
             rewritesTheFixedFixtureUsingLocalWeights
             rejectsTheFixedFixtureCutOffAtOneToken
-            endsFixedStreamWithoutMoreTextAfterCancellationRequest
+            retriesInAFreshProcessAfterObservingCancellationProbeExit
         )
         discovered="$(swift test "${swiftpm[@]}" list)"
         for test_name in "${test_names[@]}"; do
