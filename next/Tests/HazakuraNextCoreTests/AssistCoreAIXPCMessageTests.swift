@@ -27,11 +27,14 @@ struct AssistCoreAIXPCMessageTests {
         setBytes(Array((source + "a").utf8), key: "selection", message: message)
         #expect(AssistCoreAIXPCMessage.decodeRequest(message) == nil)
 
-        let reply = try #require(AssistCoreAIXPCMessage.encodeResponse(.init(requestID: job.requestID, result: .success(source))))
-        #expect(AssistCoreAIXPCMessage.decodeResponse(reply, expectedID: job.requestID)?.result == .success(source))
-        #expect(AssistCoreAIXPCMessage.encodeResponse(.init(requestID: job.requestID, result: .success(source + "a"))) == nil)
+        let nonce = UUID()
+        let response = AssistGenerationResponse(requestID: job.requestID, result: .success(source))
+        let reply = try #require(AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: nonce))
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(reply, expectedID: job.requestID, sessionNonce: nonce)?.result == .success(source))
+        let oversized = AssistGenerationResponse(requestID: job.requestID, result: .success(source + "a"))
+        #expect(AssistCoreAIXPCMessage.encodeCompletion(oversized, sessionNonce: nonce) == nil)
         setBytes(Array((source + "a").utf8), key: "candidate", message: reply)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(reply, expectedID: job.requestID) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(reply, expectedID: job.requestID, sessionNonce: nonce) == nil)
     }
 
     enum InvalidRequest: CaseIterable, Sendable {
@@ -74,29 +77,32 @@ struct AssistCoreAIXPCMessageTests {
 
     @Test func responsePreservesLeadingBOMAsTextAndDoesNotRepairMalformedText() throws {
         let id = UUID()
+        let nonce = UUID()
         let candidate = "\u{FEFF}か\u{3099}\r\n候補"
-        let message = try #require(AssistCoreAIXPCMessage.encodeResponse(.init(requestID: id, result: .success(candidate))))
-        let decoded = try #require(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id))
+        let response = AssistGenerationResponse(requestID: id, result: .success(candidate))
+        let message = try #require(AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: nonce))
+        let decoded = try #require(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce))
         #expect(try decoded.result.get().utf8.elementsEqual(candidate.utf8))
         setBytes([0xef, 0xbb, 0xbf, 0xff], key: "candidate", message: message)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce) == nil)
         setBytes(Array(" \t\r\n".utf8), key: "candidate", message: message)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce) == nil)
     }
 
     @Test func responsePermitsOnlyMatchingIDAndOneFiniteOutcome() throws {
         let id = UUID()
+        let nonce = UUID()
         let failure = AssistGenerationResponse(requestID: id, result: .failure(.timedOut))
-        let message = try #require(AssistCoreAIXPCMessage.encodeResponse(failure))
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id)?.result == .failure(.timedOut))
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: UUID()) == nil)
+        let message = try #require(AssistCoreAIXPCMessage.encodeCompletion(failure, sessionNonce: nonce))
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce)?.result == .failure(.timedOut))
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: UUID(), sessionNonce: nonce) == nil)
         setBytes([0x61], key: "candidate", message: message)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce) == nil)
         xpc_dictionary_set_value(message, "candidate", nil)
         xpc_dictionary_set_uint64(message, "status", 9_999)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(message, expectedID: id) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: id, sessionNonce: nonce) == nil)
         #expect(AssistCoreAIXPCMessage.decodeRequest(xpc_null_create()) == nil)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(xpc_null_create(), expectedID: id) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(xpc_null_create(), expectedID: id, sessionNonce: nonce) == nil)
     }
 
     @Test func peerConfirmationRoundTripContainsOnlyProtocolFields() throws {
@@ -118,11 +124,12 @@ struct AssistCoreAIXPCMessageTests {
         #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(probe, nonce: nonce))
         #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(reply) == nil)
         #expect(AssistCoreAIXPCMessage.decodeRequest(probe) == nil)
-        #expect(AssistCoreAIXPCMessage.decodeResponse(reply, expectedID: nonce) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(reply, expectedID: nonce, sessionNonce: nonce) == nil)
         let job = makeJob(source: "本文", instruction: "")
         let request = try #require(AssistCoreAIXPCMessage.encodeRequest(job))
         #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(request) == nil)
-        let result = try #require(AssistCoreAIXPCMessage.encodeResponse(.init(requestID: nonce, result: .failure(.unavailable))))
+        let unavailable = AssistGenerationResponse(requestID: nonce, result: .failure(.unavailable))
+        let result = try #require(AssistCoreAIXPCMessage.encodeCompletion(unavailable, sessionNonce: nonce))
         #expect(!AssistCoreAIXPCMessage.matchesConfirmationReply(result, nonce: nonce))
     }
 
@@ -153,6 +160,43 @@ struct AssistCoreAIXPCMessageTests {
             #expect(xpc_dictionary_get_count(message) == 3)
         }
         return message
+    }
+
+    @Test func cancellationAndCompletionAreDistinctAndBoundToTheSameRun() throws {
+        let jobID = UUID()
+        let nonce = UUID()
+        let cancelled = AssistGenerationResponse(requestID: jobID, result: .failure(.cancelled))
+        let cancel = AssistCoreAIXPCMessage.encodeCancellation(requestID: jobID, sessionNonce: nonce)
+        let finished = try #require(AssistCoreAIXPCMessage.encodeCompletion(cancelled, sessionNonce: nonce))
+        #expect(AssistCoreAIXPCMessage.matchesCancellation(cancel, expectedID: jobID, sessionNonce: nonce))
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(finished, expectedID: jobID, sessionNonce: nonce)?.result == .failure(.cancelled))
+        #expect(!AssistCoreAIXPCMessage.matchesCancellation(cancel, expectedID: UUID(), sessionNonce: nonce))
+        #expect(!AssistCoreAIXPCMessage.matchesCancellation(cancel, expectedID: jobID, sessionNonce: UUID()))
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(finished, expectedID: jobID, sessionNonce: UUID()) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(cancel, expectedID: jobID, sessionNonce: nonce) == nil)
+        #expect(!AssistCoreAIXPCMessage.matchesCancellation(finished, expectedID: jobID, sessionNonce: nonce))
+        #expect(AssistCoreAIXPCMessage.replyToConfirmationProbe(cancel) == nil)
+        #expect(AssistCoreAIXPCMessage.decodeRequest(finished) == nil)
+        xpc_dictionary_set_string(cancel, "instruction", "余分な値")
+        #expect(!AssistCoreAIXPCMessage.matchesCancellation(cancel, expectedID: jobID, sessionNonce: nonce))
+    }
+
+    @Test func aResultWithoutTheCompletionMarkerAndExactSessionUUIDDoesNotFinishTheRun() throws {
+        let jobID = UUID()
+        let nonce = UUID()
+        let response = AssistGenerationResponse(requestID: jobID, result: .success("候補"))
+        let message = try #require(AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: nonce))
+        try #require(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: jobID, sessionNonce: nonce) != nil)
+        xpc_dictionary_set_uint64(message, "execution", 1)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: jobID, sessionNonce: nonce) == nil)
+        xpc_dictionary_set_uint64(message, "execution", 2)
+        // Keep the same bytes and change only the transport type.
+        let nonceBytes = withUnsafeBytes(of: nonce.uuid) { Array($0) }
+        setBytes(nonceBytes, key: "session", message: message)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: jobID, sessionNonce: nonce) == nil)
+        xpc_dictionary_set_value(message, "execution", nil)
+        xpc_dictionary_set_value(message, "session", nil)
+        #expect(AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: jobID, sessionNonce: nonce) == nil)
     }
 
     private func makeJob(source: String, instruction: String) -> AssistCoreAIJob {

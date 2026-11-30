@@ -12,6 +12,7 @@ package enum AssistCoreAIXPCMessage {
     }
 
     private enum Confirmation: UInt64 { case probe = 1, reply = 2 }
+    private enum Execution: UInt64 { case cancel = 1, finished = 2 }
 
     /// Use a fresh nonce for each new connection. The probe carries no document text.
     package static func makeConfirmationProbe(nonce: UUID) -> xpc_object_t {
@@ -65,8 +66,24 @@ package enum AssistCoreAIXPCMessage {
                      selectedSource: selection, instruction: instruction)
     }
 
-    package static func encodeResponse(_ response: AssistGenerationResponse) -> xpc_object_t? {
-        let message = envelope(id: response.requestID)
+    /// A stop request, not an acknowledgement. Carries no manuscript or candidate.
+    package static func encodeCancellation(requestID: UUID, sessionNonce: UUID) -> xpc_object_t {
+        execution(.cancel, requestID: requestID, sessionNonce: sessionNonce)
+    }
+
+    package static func matchesCancellation(
+        _ message: xpc_object_t, expectedID: UUID, sessionNonce: UUID
+    ) -> Bool {
+        matchesExecution(.cancel, in: message, expectedID: expectedID, sessionNonce: sessionNonce)
+            && xpc_dictionary_get_count(message) == 4
+    }
+
+    /// The execution owner may send this only after the work has ended or was never started.
+    /// IDs correlate the message; the transport must enforce peer identity on the same session.
+    package static func encodeCompletion(
+        _ response: AssistGenerationResponse, sessionNonce: UUID
+    ) -> xpc_object_t? {
+        let message = execution(.finished, requestID: response.requestID, sessionNonce: sessionNonce)
         let status: Status
         switch response.result {
         case .success(let candidate):
@@ -83,10 +100,12 @@ package enum AssistCoreAIXPCMessage {
         return message
     }
 
-    package static func decodeResponse(_ message: xpc_object_t, expectedID: UUID) -> AssistGenerationResponse? {
-        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, readEnvelope(message) == expectedID,
+    package static func decodeCompletion(
+        _ message: xpc_object_t, expectedID: UUID, sessionNonce: UUID
+    ) -> AssistGenerationResponse? {
+        guard matchesExecution(.finished, in: message, expectedID: expectedID, sessionNonce: sessionNonce),
               let value = number("status", in: message), let status = Status(rawValue: value),
-              xpc_dictionary_get_count(message) == (status == .success ? 4 : 3) else { return nil }
+              xpc_dictionary_get_count(message) == (status == .success ? 6 : 5) else { return nil }
         let result: Result<String, AssistGenerationResponse.Failure>
         switch status {
         case .success:
@@ -101,21 +120,45 @@ package enum AssistCoreAIXPCMessage {
         return .init(requestID: expectedID, result: result)
     }
 
+    private static func execution(_ kind: Execution, requestID: UUID, sessionNonce: UUID) -> xpc_object_t {
+        let message = envelope(id: requestID)
+        xpc_dictionary_set_uint64(message, "execution", kind.rawValue)
+        setUUID(sessionNonce, key: "session", in: message)
+        return message
+    }
+
+    private static func matchesExecution(
+        _ kind: Execution, in message: xpc_object_t, expectedID: UUID, sessionNonce: UUID
+    ) -> Bool {
+        xpc_get_type(message) == XPC_TYPE_DICTIONARY
+            && readEnvelope(message) == expectedID
+            && number("execution", in: message) == kind.rawValue
+            && readUUID("session", in: message) == sessionNonce
+    }
+
     private static func envelope(id: UUID) -> xpc_object_t {
         let message = xpc_dictionary_create(nil, nil, 0)
         xpc_dictionary_set_uint64(message, "version", version)
-        var bytes = id.uuid
-        withUnsafePointer(to: &bytes) { pointer in
-            pointer.withMemoryRebound(to: UInt8.self, capacity: 16) {
-                xpc_dictionary_set_uuid(message, "id", $0)
-            }
-        }
+        setUUID(id, key: "id", in: message)
         return message
     }
 
     private static func readEnvelope(_ message: xpc_object_t) -> UUID? {
-        guard number("version", in: message) == version,
-              let bytes = xpc_dictionary_get_uuid(message, "id") else { return nil }
+        guard number("version", in: message) == version else { return nil }
+        return readUUID("id", in: message)
+    }
+
+    private static func setUUID(_ id: UUID, key: String, in message: xpc_object_t) {
+        var bytes = id.uuid
+        withUnsafePointer(to: &bytes) { pointer in
+            pointer.withMemoryRebound(to: UInt8.self, capacity: 16) {
+                xpc_dictionary_set_uuid(message, key, $0)
+            }
+        }
+    }
+
+    private static func readUUID(_ key: String, in message: xpc_object_t) -> UUID? {
+        guard let bytes = xpc_dictionary_get_uuid(message, key) else { return nil }
         return withExtendedLifetime(message) { NSUUID(uuidBytes: bytes) as UUID }
     }
 
