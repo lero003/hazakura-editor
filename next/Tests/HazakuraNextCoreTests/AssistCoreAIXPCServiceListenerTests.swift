@@ -7,7 +7,8 @@ import XPC
 struct AssistCoreAIXPCServiceListenerTests {
     private enum Delivery: Equatable, Sendable {
         case confirmed, completion(UUID, Result<String, AssistGenerationResponse.Failure>)
-        case managedStatus(AssistCoreAIXPCMessage.ManagedStatus), unexpected, barrier
+        case managedStatus(AssistCoreAIXPCMessage.ManagedStatus)
+        case managedMutation(AssistCoreAIXPCMessage.ManagedMutationOutcome), unexpected, barrier
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -100,12 +101,59 @@ struct AssistCoreAIXPCServiceListenerTests {
         #expect(await otherReplies.next() == .confirmed)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [AssistCoreAIXPCMessage.ManagedMutation.acquire, .remove])
+    func managedMutationReturnsOnlyOnTheRequestingConnection(action: AssistCoreAIXPCMessage.ManagedMutation) async throws {
+        let owner = AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { _ in
+            Issue.record("Unexpected generation")
+            return .failure(.unavailable)
+        }, acquireManagedPack: { .observedLocalVersion(19) }, removeManagedPack: { .noLongerReported },
+           afterRequestingStop: nil)
+        let connections = AssistCoreAIXPCServiceListener.Connections()
+        let barriers = Mutex<[@Sendable () throws -> Void]>([])
+        let listener = XPCListener { incoming in
+            connections.accept(incoming, owner: owner) { session in
+                barriers.withLock { $0.append { [weak session] in
+                    let session = try #require(session)
+                    try session.send(message: XPCDictionary(xpc_dictionary_create(nil, nil, 0)))
+                } }
+            }
+        }
+        defer { listener.cancel() }
+        let job = makeJob()
+        let nonce = UUID()
+        let otherNonce = UUID()
+        let replies = AsyncStream<Delivery>.makeStream()
+        let otherReplies = AsyncStream<Delivery>.makeStream()
+        defer { replies.continuation.finish(); otherReplies.continuation.finish() }
+        let session = try connect(listener, job: job, nonce: nonce, action: action, replies: replies.continuation)
+        defer { session.cancel(reason: "Synthetic test ended") }
+        let other = try connect(listener, job: job, nonce: otherNonce, action: action, replies: otherReplies.continuation)
+        defer { other.cancel(reason: "Synthetic test ended") }
+        try session.send(message: XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: nonce)))
+        try other.send(message: XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: otherNonce)))
+        var iterator = replies.stream.makeAsyncIterator()
+        var otherIterator = otherReplies.stream.makeAsyncIterator()
+        try #require(await iterator.next() == .confirmed)
+        try #require(await otherIterator.next() == .confirmed)
+        try session.send(message: XPCDictionary(AssistCoreAIXPCMessage.encodeManagedMutationRequest(
+            action, requestID: job.requestID, sessionNonce: nonce)))
+        let expected: AssistCoreAIXPCMessage.ManagedMutationOutcome = action == .acquire
+            ? .expectedVersionReported : .noLongerReported
+        try #require(await iterator.next() == .managedMutation(expected))
+        let sendBarriers = barriers.withLock { $0 }
+        try #require(sendBarriers.count == 2)
+        for sendBarrier in sendBarriers { try sendBarrier() }
+        #expect(await iterator.next() == .barrier)
+        #expect(await otherIterator.next() == .barrier)
+    }
+
     private func makeJob() -> AssistCoreAIJob {
         .init(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
               selectedSource: "合成の原文", instruction: "")
     }
 
     private func connect(_ listener: XPCListener, job: AssistCoreAIJob, nonce: UUID,
+                         action: AssistCoreAIXPCMessage.ManagedMutation? = nil,
                          replies: AsyncStream<Delivery>.Continuation) throws -> XPCSession {
         try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: { (input: XPCDictionary) -> XPCDictionary? in
             replies.yield(input.withUnsafeUnderlyingDictionary { message -> Delivery in
@@ -114,6 +162,9 @@ struct AssistCoreAIXPCServiceListenerTests {
                 if let status = AssistCoreAIXPCMessage.decodeManagedStatusReply(
                     message, expectedID: job.requestID, sessionNonce: nonce
                 ) { return .managedStatus(status) }
+                if let action, let outcome = AssistCoreAIXPCMessage.decodeManagedMutationReply(
+                    message, action: action, expectedID: job.requestID, sessionNonce: nonce
+                ) { return .managedMutation(outcome) }
                 return AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: job.requestID, sessionNonce: nonce)
                     .map { .completion($0.requestID, $0.result) } ?? .unexpected
             })

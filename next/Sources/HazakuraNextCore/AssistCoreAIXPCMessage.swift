@@ -12,7 +12,29 @@ package enum AssistCoreAIXPCMessage {
     }
 
     private enum Confirmation: UInt64 { case probe = 1, reply = 2 }
-    private enum Execution: UInt64 { case cancel = 1, finished = 2, inspectPack = 3, packObservation = 4 }
+    private enum Execution: UInt64 {
+        case cancel = 1, finished = 2, inspectPack = 3, packObservation = 4
+        case acquirePack = 5, removePack = 6, acquisitionResult = 7, removalResult = 8
+    }
+
+    package enum ManagedMutation: Sendable, Equatable {
+        case acquire, remove
+    }
+
+    /// These outcomes do not authorize a model load or confirm that OS work stopped.
+    package enum ManagedMutationOutcome: UInt64, Sendable {
+        case unsupported = 1, unconfigured = 2, busy = 3, cancelledBeforeStart = 4
+        case expectedVersionReported = 5, notLocallyConfirmed = 6, versionMismatch = 7
+        case noLongerReported = 8, outcomeUnconfirmed = 9
+
+        fileprivate func applies(to action: ManagedMutation) -> Bool {
+            switch self {
+            case .expectedVersionReported: action == .acquire
+            case .notLocallyConfirmed, .versionMismatch, .noLongerReported: action == .remove
+            case .unsupported, .unconfigured, .busy, .cancelledBeforeStart, .outcomeUnconfirmed: true
+            }
+        }
+    }
 
     /// An offline observation, not proof of verified assets or permission to load.
     package enum ManagedStatus: UInt64, Sendable {
@@ -156,6 +178,44 @@ package enum AssistCoreAIXPCMessage {
         guard matchesExecution(.packObservation, in: message, expectedID: expectedID, sessionNonce: sessionNonce),
               xpc_dictionary_get_count(message) == 5, let value = number("packStatus", in: message) else { return nil }
         return ManagedStatus(rawValue: value)
+    }
+
+    package static func encodeManagedMutationRequest(
+        _ action: ManagedMutation, requestID: UUID, sessionNonce: UUID
+    ) -> xpc_object_t {
+        execution(action == .acquire ? .acquirePack : .removePack, requestID: requestID, sessionNonce: sessionNonce)
+    }
+
+    static func decodeManagedMutationRequest(
+        _ message: xpc_object_t, sessionNonce: UUID
+    ) -> (action: ManagedMutation, id: UUID)? {
+        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, xpc_dictionary_get_count(message) == 4,
+              readUUID("session", in: message) == sessionNonce, let id = readEnvelope(message) else { return nil }
+        switch number("execution", in: message) {
+        case Execution.acquirePack.rawValue: return (.acquire, id)
+        case Execution.removePack.rawValue: return (.remove, id)
+        default: return nil
+        }
+    }
+
+    static func encodeManagedMutationReply(
+        _ outcome: ManagedMutationOutcome, action: ManagedMutation, requestID: UUID, sessionNonce: UUID
+    ) -> xpc_object_t? {
+        guard outcome.applies(to: action) else { return nil }
+        let message = execution(action == .acquire ? .acquisitionResult : .removalResult,
+                                requestID: requestID, sessionNonce: sessionNonce)
+        xpc_dictionary_set_uint64(message, "packOutcome", outcome.rawValue)
+        return message
+    }
+
+    package static func decodeManagedMutationReply(
+        _ message: xpc_object_t, action: ManagedMutation, expectedID: UUID, sessionNonce: UUID
+    ) -> ManagedMutationOutcome? {
+        let kind: Execution = action == .acquire ? .acquisitionResult : .removalResult
+        guard matchesExecution(kind, in: message, expectedID: expectedID, sessionNonce: sessionNonce),
+              xpc_dictionary_get_count(message) == 5, let value = number("packOutcome", in: message),
+              let outcome = ManagedMutationOutcome(rawValue: value), outcome.applies(to: action) else { return nil }
+        return outcome
     }
 
     private static func execution(_ kind: Execution, requestID: UUID, sessionNonce: UUID) -> xpc_object_t {

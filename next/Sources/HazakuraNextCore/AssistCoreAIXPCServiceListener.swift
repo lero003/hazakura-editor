@@ -60,6 +60,11 @@ package enum AssistCoreAIXPCServiceListener {
                     let message = AssistCoreAIXPCMessage.encodeManagedStatusReply(status, requestID: id,
                                                                                  sessionNonce: nonce)
                     try? inactiveSession?.send(message: XPCDictionary(message))
+                }, sendManagedMutation: { [weak inactiveSession] action, outcome, id, nonce in
+                    guard let inactiveSession, let message = AssistCoreAIXPCMessage.encodeManagedMutationReply(
+                        outcome, action: action, requestID: id, sessionNonce: nonce
+                    ) else { return }
+                    try? inactiveSession.send(message: XPCDictionary(message))
                 }) { [weak inactiveSession] response, nonce in
                     guard let inactiveSession,
                           let message = AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: nonce)

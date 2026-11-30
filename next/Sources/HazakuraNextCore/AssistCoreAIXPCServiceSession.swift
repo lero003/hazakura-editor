@@ -7,14 +7,18 @@ import XPC
 /// on that same session only. This handler is not registered by the probe or app.
 package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     package typealias SendManagedStatus = @Sendable (AssistCoreAIXPCMessage.ManagedStatus, UUID, UUID) -> Void
+    package typealias SendManagedMutation = @Sendable (
+        AssistCoreAIXPCMessage.ManagedMutation, AssistCoreAIXPCMessage.ManagedMutationOutcome, UUID, UUID
+    ) -> Void
 
     private enum Request {
         case generate(AssistCoreAIJob), inspectPack(UUID, SendManagedStatus)
+        case mutatePack(AssistCoreAIXPCMessage.ManagedMutation, UUID, SendManagedMutation)
 
         var id: UUID {
             switch self {
             case .generate(let job): job.requestID
-            case .inspectPack(let id, _): id
+            case .inspectPack(let id, _), .mutatePack(_, let id, _): id
             }
         }
     }
@@ -34,25 +38,30 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     private let owner: AssistCoreAIXPCExecutionOwner
     private let beginExecutionTransaction: @Sendable () -> (@Sendable () -> Void)
     private let sendManagedStatus: SendManagedStatus?
+    private let sendManagedMutation: SendManagedMutation?
     private let sendCompletion: @Sendable (AssistGenerationResponse, UUID) -> Void
 
     package convenience init(owner: AssistCoreAIXPCExecutionOwner,
                              sendManagedStatus: SendManagedStatus? = nil,
+                             sendManagedMutation: SendManagedMutation? = nil,
                              sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.init(owner: owner, beginExecutionTransaction: {
             xpc_transaction_begin()
             return { xpc_transaction_end() }
-        }, sendManagedStatus: sendManagedStatus, sendCompletion: sendCompletion)
+        }, sendManagedStatus: sendManagedStatus, sendManagedMutation: sendManagedMutation,
+           sendCompletion: sendCompletion)
     }
 
     // Tests can observe the lifetime without relying on launchd idle-exit timing.
     init(owner: AssistCoreAIXPCExecutionOwner,
          beginExecutionTransaction: @escaping @Sendable () -> (@Sendable () -> Void),
          sendManagedStatus: SendManagedStatus? = nil,
+         sendManagedMutation: SendManagedMutation? = nil,
          sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.owner = owner
         self.beginExecutionTransaction = beginExecutionTransaction
         self.sendManagedStatus = sendManagedStatus
+        self.sendManagedMutation = sendManagedMutation
         self.sendCompletion = sendCompletion
     }
 
@@ -83,6 +92,9 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                     } else if let sendManagedStatus,
                               let id = AssistCoreAIXPCMessage.decodeManagedStatusRequest(message, sessionNonce: nonce) {
                         request = .inspectPack(id, sendManagedStatus)
+                    } else if let sendManagedMutation,
+                              let mutation = AssistCoreAIXPCMessage.decodeManagedMutationRequest(message, sessionNonce: nonce) {
+                        request = .mutatePack(mutation.action, mutation.id, sendManagedMutation)
                     } else {
                         return nil
                     }
@@ -163,6 +175,38 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
             let status = await owner.inspectManagedPackExplicitly()
             guard let stopped = beginFinishing() else { return }
             send(stopped ? .cancelled : status, id, nonce)
+        case .mutatePack(let action, let id, let send):
+            let outcome = await managedMutationOutcome(for: action)
+            guard let stopped = beginFinishing() else { return }
+            // Cancellation cannot roll back an operation already handed to the OS.
+            send(action, stopped && outcome != .cancelledBeforeStart ? .outcomeUnconfirmed : outcome, id, nonce)
+        }
+    }
+
+    private func managedMutationOutcome(
+        for action: AssistCoreAIXPCMessage.ManagedMutation
+    ) async -> AssistCoreAIXPCMessage.ManagedMutationOutcome {
+        switch action {
+        case .acquire:
+            switch await owner.acquireManagedPackExplicitly() {
+            case .unsupported: return .unsupported
+            case .unconfigured: return .unconfigured
+            case .busy: return .busy
+            case .cancelledBeforeAcquisition: return .cancelledBeforeStart
+            case .observedLocalVersion: return .expectedVersionReported
+            case .outcomeUnconfirmed: return .outcomeUnconfirmed
+            }
+        case .remove:
+            switch await owner.removeManagedPackExplicitly() {
+            case .unsupported: return .unsupported
+            case .unconfigured: return .unconfigured
+            case .busy: return .busy
+            case .cancelledBeforeRemoval: return .cancelledBeforeStart
+            case .notLocallyConfirmed: return .notLocallyConfirmed
+            case .versionMismatch: return .versionMismatch
+            case .noLongerReported: return .noLongerReported
+            case .outcomeUnconfirmed: return .outcomeUnconfirmed
+            }
         }
     }
 
