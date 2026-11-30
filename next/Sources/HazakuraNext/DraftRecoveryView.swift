@@ -59,9 +59,16 @@ struct DraftRecoveryView: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(isOperating)
                 Button("別のタブに開く") {
-                    guard let selectedDraft else { return }
-                    if session.restore(selectedDraft) { dismiss() }
-                    else { notice = "復元できませんでした。タブの数と変換状態を確認してください。" }
+                    guard !busy, let selectedDraft else { return }
+                    switch session.restore(selectedDraft) {
+                    case .restored:
+                        dismiss()
+                    case .unavailable:
+                        notice = "復元できませんでした。タブの数と変換状態を確認してください。"
+                    case .exceedsEditorLimit(let rejection):
+                        notice = WorkspaceSession.editorAdmissionNotice(rejection, language: .japanese) +
+                            "「全文を保存…」から別のファイルに保存できます。"
+                    }
                 }
                 .disabled(selectedDraft == nil || busy || !session.canRestoreRecoveryDraft)
             }

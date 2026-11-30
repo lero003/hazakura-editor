@@ -28,6 +28,7 @@ struct WorkspaceRecoveryTests {
         let candidates = try await session.recoveryCandidates()
         let candidate = try #require(candidates.first)
         let destination = folder.appending(path: "復旧.txt")
+        #expect(session.restore(candidate) == .exceedsEditorLimit(.paragraphTooLong))
         try await session.writeRecoveryCopy(candidate, to: destination)
         #expect(try Data(contentsOf: destination) == Data(source.utf8))
         #expect(try Data(contentsOf: manifest) == before)
@@ -51,6 +52,31 @@ struct WorkspaceRecoveryTests {
         }
         #expect(presentationChecks == 2)
         #expect(!FileManager.default.fileExists(atPath: afterDismissal.path))
+    }
+
+    @Test(arguments: [EditorSourceAdmission.Rejection.paragraphTooLong, .tooManyLines])
+    func rejectsRecoveryBeyondEditorLimitsWithoutConsumingIt(_ rejection: EditorSourceAdmission.Rejection) async throws {
+        let source = switch rejection {
+        case .paragraphTooLong: String(repeating: "あ", count: 24_000)
+        case .tooManyLines: String(repeating: "\r\n", count: 100_000)
+        }
+        let draft = RecoveryDraft(id: UUID(), revision: 2, source: source)
+        let backend = RecoveryFixture(drafts: [draft])
+        let queue = backend.makeQueue()
+        let session = WorkspaceSession(source: "元のタブ", recovery: queue)
+        let selected = session.tabs.selectedID
+        session.requestRecovery()
+        let candidates = try await session.recoveryCandidates()
+        let candidate = try #require(candidates.first)
+
+        #expect(session.restore(candidate) == .exceedsEditorLimit(rejection))
+        #expect(session.tabs.selectedID == selected)
+        #expect(session.tabs.tabs.count == 1)
+        #expect(session.tabs.selectedTab?.document.source == "元のタブ")
+        #expect(session.showsRecovery)
+        await queue.waitForCurrentWorker()
+        #expect(try await session.recoveryCandidates() == [draft])
+        #expect(await backend.records() == [draft])
     }
 
     @Test func rejectsAnOutdatedRecoveryCopyWithoutPublishingIt() async throws {
@@ -350,14 +376,14 @@ struct WorkspaceRecoveryTests {
         let queue = backend.makeQueue()
         let session = WorkspaceSession(source: "サンプル", recovery: queue)
         let originalTab = try #require(session.tabs.selectedID)
-        #expect(!session.restore(prior))
+        #expect(session.restore(prior) == .unavailable)
         #expect(session.tabs.tabs.count == 1)
 
         session.requestRecovery()
         #expect(session.showsRecovery)
         let candidates = try await session.recoveryCandidates()
         let candidate = try #require(candidates.first)
-        #expect(session.restore(candidate))
+        #expect(session.restore(candidate) == .restored)
         #expect(session.tabs.selectedID != originalTab)
         #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(prior.source.utf8) == true)
         #expect(session.tabs.tabs.first?.document.source == "サンプル")
@@ -425,7 +451,7 @@ struct WorkspaceRecoveryTests {
         let candidates = try await session.recoveryCandidates()
         try #require(candidates == [saved])
         let candidate = try #require(candidates.first)
-        try #require(session.restore(candidate))
+        try #require(session.restore(candidate) == .restored)
         let restoredID = try #require(session.tabs.selectedID)
         #expect(restoredID != initialTabID)
         #expect(session.tabs.tabs.first(where: { $0.id == initialTabID })?.document.source == "別セッションの原稿")
@@ -472,7 +498,7 @@ struct WorkspaceRecoveryTests {
         markText()
         try #require(view.hasMarkedText() && !session.tabs.isComposing)
         let ranges = [view.selectedRange(), view.markedRange()]
-        #expect(!session.restore(candidate))
+        #expect(session.restore(candidate) == .unavailable)
         #expect(session.showsRecovery)
         #expect(session.tabs.selectedID == id)
         #expect(session.tabs.recoveryDrafts == [active])
@@ -483,7 +509,7 @@ struct WorkspaceRecoveryTests {
         view.unmarkText()
         #expect(session.selectedRecoveryStatus == .checkpointed)
         try #require(session.tabs.selectedID == id)
-        #expect(session.restore(candidate))
+        #expect(session.restore(candidate) == .restored)
         #expect(session.tabs.selectedID != id)
         #expect(session.tabs.selectedTab?.document.source == prior.source)
         await recovery.waitForCurrentWorker()

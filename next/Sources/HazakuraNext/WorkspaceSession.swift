@@ -3132,11 +3132,24 @@ final class WorkspaceSession {
             tabs.canCreateTab && !hasNativeMarkedText
     }
 
-    func restore(_ draft: RecoveryDraft) -> Bool {
-        guard canRestoreRecoveryDraft, !tabs.recoveryDrafts.contains(where: { $0.id == draft.id }),
-              tabs.restoreDraft(draft) != nil else { return false }
+    enum RecoveryRestoreResult: Equatable {
+        case restored
+        case unavailable
+        case exceedsEditorLimit(EditorSourceAdmission.Rejection)
+    }
+
+    func restore(_ draft: RecoveryDraft) -> RecoveryRestoreResult {
+        guard canRestoreRecoveryDraft, !tabs.recoveryDrafts.contains(where: { $0.id == draft.id }) else {
+            return .unavailable
+        }
+        // Validate only on an explicit open, before the new tab can reach TextKit.
+        // The persisted snapshot remains available to the separate full-copy path.
+        if let rejection = EditorSourceAdmission.rejection(for: draft.source) {
+            return .exceedsEditorLimit(rejection)
+        }
+        guard tabs.restoreDraft(draft) != nil else { return .unavailable }
         if let restored = tabs.recoveryDrafts.last { recovery?.enqueue(restored) }
-        return true
+        return .restored
     }
 
     @discardableResult

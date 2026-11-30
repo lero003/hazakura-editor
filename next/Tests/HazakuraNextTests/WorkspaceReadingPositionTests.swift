@@ -209,7 +209,7 @@ struct WorkspaceReadingPositionTests {
         let session = WorkspaceSession(source: "", recovery: queue)
         session.requestRecovery()
         let firstRestore = session.restore(draft)
-        try #require(firstRestore)
+        try #require(firstRestore == .restored)
         session.showsRecovery = false
         let before = session.tabs.recoveryDrafts
         let first = try openPreview(in: session)
@@ -219,7 +219,7 @@ struct WorkspaceReadingPositionTests {
 
         session.requestRecovery()
         let secondRestore = session.restore(draft)
-        try #require(secondRestore)
+        try #require(secondRestore == .restored)
         session.showsRecovery = false
         let second = try openPreview(in: session)
         #expect(second.documentID != first.documentID)
