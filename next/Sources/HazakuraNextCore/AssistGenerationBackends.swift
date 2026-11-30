@@ -11,6 +11,15 @@ package struct AssistCoreAIJob: Sendable {
     package let operation: AssistGenerationRequest.Operation
     package let selectedSource: String
     package let instruction: String
+
+    package init(requestID: UUID, model: Model, operation: AssistGenerationRequest.Operation,
+                 selectedSource: String, instruction: String) {
+        self.requestID = requestID
+        self.model = model
+        self.operation = operation
+        self.selectedSource = selectedSource
+        self.instruction = instruction
+    }
 }
 
 /// Dispatches an explicit backend choice within the caller's shared generation slot.

@@ -123,27 +123,27 @@ case "$mode" in
         ;;
     probe)
         unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
-        suite='HazakuraNextCoreAIRuntimeTests.LocalGemmaRewriteProbeTests'
-        test_names=(
-            rewritesTheFixedFixtureUsingLocalWeights
-            rejectsTheFixedFixtureCutOffAtOneToken
-            retriesInAFreshProcessAfterObservingCancellationProbeExit
+        test_ids=(
+            LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights
+            LocalGemmaRewriteProbeTests/rejectsTheFixedFixtureCutOffAtOneToken
+            LocalGemmaRewriteProbeTests/retriesInAFreshProcessAfterObservingCancellationProbeExit
+            LocalGemmaRewriteJobTests/rewritesATypedJobWithFixedLocalWeights
         )
         discovered="$(swift test "${swiftpm[@]}" list)"
-        for test_name in "${test_names[@]}"; do
-            if ! awk -v expected="$suite/$test_name()" '
+        for test_id in "${test_ids[@]}"; do
+            if ! awk -v expected="HazakuraNextCoreAIRuntimeTests.$test_id()" '
                 $0 == expected { found++ }
                 END { exit found != 1 }
             ' <<< "$discovered"; then
-                fail "Expected exactly one fixed local model probe: $test_name."
+                fail "Expected exactly one fixed local model probe: $test_id."
             fi
         done
         # Use separate test processes. SDK return or stream termination does
         # not establish producer quiescence. Keep assets until all have exited.
         # The runner's test ID has a source-location suffix after "()/".
-        for test_name in "${test_names[@]}"; do
+        for test_id in "${test_ids[@]}"; do
             HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
-                --filter "^HazakuraNextCoreAIRuntimeTests\.LocalGemmaRewriteProbeTests/$test_name"'\(\)/'
+                --filter "^HazakuraNextCoreAIRuntimeTests\\.$test_id"'\(\)/'
         done
         ;;
     build) swift build "${swiftpm[@]}" --target "$runtime" ;;

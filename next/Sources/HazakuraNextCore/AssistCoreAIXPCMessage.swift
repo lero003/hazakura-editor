@@ -45,9 +45,13 @@ package enum AssistCoreAIXPCMessage {
         return readEnvelope(message)
     }
 
+    package static func acceptsRequestText(_ job: AssistCoreAIJob) -> Bool {
+        !job.selectedSource.isEmpty && isWireText(job.selectedSource.utf8, limit: textLimit)
+            && isWireText(job.instruction.utf8, limit: instructionLimit)
+    }
+
     package static func encodeRequest(_ job: AssistCoreAIJob) -> xpc_object_t? {
-        guard !job.selectedSource.isEmpty, isWireText(job.selectedSource.utf8, limit: textLimit),
-              isWireText(job.instruction.utf8, limit: instructionLimit) else { return nil }
+        guard acceptsRequestText(job) else { return nil }
         let message = envelope(id: job.requestID)
         switch job.model {
         case .gemma4E4BProviderV2: xpc_dictionary_set_uint64(message, "model", 1)
@@ -189,7 +193,7 @@ package enum AssistCoreAIXPCMessage {
         }
     }
 
-    static func isCompletionCandidate(_ candidate: String) -> Bool {
+    package static func isCompletionCandidate(_ candidate: String) -> Bool {
         isWireText(candidate.utf8, limit: textLimit)
             && !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
