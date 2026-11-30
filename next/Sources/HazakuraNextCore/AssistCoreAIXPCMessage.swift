@@ -87,8 +87,7 @@ package enum AssistCoreAIXPCMessage {
         let status: Status
         switch response.result {
         case .success(let candidate):
-            guard isWireText(candidate.utf8, limit: textLimit),
-                  !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            guard isCompletionCandidate(candidate) else { return nil }
             setText(candidate, key: "candidate", in: message)
             status = .success
         case .failure(.unavailable): status = .unavailable
@@ -184,6 +183,11 @@ package enum AssistCoreAIXPCMessage {
             // These are text bytes, not a file encoding header. Preserve a leading U+FEFF.
             return String(validating: bytes, as: UTF8.self)
         }
+    }
+
+    static func isCompletionCandidate(_ candidate: String) -> Bool {
+        isWireText(candidate.utf8, limit: textLimit)
+            && !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private static func isWireText(_ bytes: some Collection<UInt8>, limit: Int) -> Bool {

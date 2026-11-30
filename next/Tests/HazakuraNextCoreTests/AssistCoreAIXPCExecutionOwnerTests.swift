@@ -1,0 +1,213 @@
+import Foundation
+@testable import HazakuraNextCore
+import Testing
+
+struct AssistCoreAIXPCExecutionOwnerTests {
+    enum Stop: Sendable {
+        case mismatchedOnly, matchingPeer, callerTask
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [Stop.mismatchedOnly, .matchingPeer, .callerTask])
+    func onlyMatchingStopOrCallerCancellationDiscardsTheCandidate(_ stop: Stop) async throws {
+        let job = makeJob()
+        let nextJob = makeJob()
+        let nonce = UUID()
+        let nextNonce = UUID()
+        let ready = AsyncStream<UUID>.makeStream()
+        let cancelled = AsyncStream<Void>.makeStream()
+        let terminal = AsyncStream<Void>.makeStream()
+        let replies = AsyncStream<AssistGenerationResponse>.makeStream()
+
+        // Give the terminal signal its own task so cancelling the worker cannot end the wait.
+        // Only the test can signal that the synthetic work has stopped using its lease.
+        let terminalEvidence = Task {
+            var iterator = terminal.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let owner = AssistCoreAIXPCExecutionOwner { incoming in
+            guard incoming.requestID == job.requestID else { return .success("新しい候補") }
+            return await withTaskCancellationHandler {
+                ready.continuation.yield(incoming.requestID)
+                ready.continuation.finish()
+                await terminalEvidence.value
+                return .success("遅い候補")
+            } onCancel: {
+                cancelled.continuation.yield(())
+                cancelled.continuation.finish()
+            }
+        }
+
+        #expect(await owner.isBusy == false)
+        let caller = Task {
+            defer {
+                ready.continuation.finish()
+                replies.continuation.finish()
+            }
+            if let reply = await owner.run(job, sessionNonce: nonce) {
+                replies.continuation.yield(reply)
+            }
+        }
+        defer {
+            terminal.continuation.finish()
+            caller.cancel()
+        }
+
+        var readiness = ready.stream.makeAsyncIterator()
+        try #require(await readiness.next() == job.requestID)
+        #expect(await owner.requestStop(requestID: nextJob.requestID, sessionNonce: nonce) == false)
+        #expect(await owner.requestStop(requestID: job.requestID, sessionNonce: nextNonce) == false)
+
+        let expected: Result<String, AssistGenerationResponse.Failure>
+        switch stop {
+        case .mismatchedOnly:
+            expected = .success("遅い候補")
+        case .matchingPeer:
+            #expect(await owner.requestStop(requestID: job.requestID, sessionNonce: nonce))
+            #expect(await owner.requestStop(requestID: job.requestID, sessionNonce: nonce) == false)
+            expected = .failure(.cancelled)
+        case .callerTask:
+            caller.cancel()
+            expected = .failure(.cancelled)
+        }
+        if expected == .failure(.cancelled) {
+            var cancellation = cancelled.stream.makeAsyncIterator()
+            try #require(await cancellation.next() != nil)
+        }
+
+        // A stop request is not terminal evidence. nil means only that the next run was not admitted.
+        #expect(await owner.isBusy)
+        let competingReply = await withTaskCancellationHandler {
+            await owner.run(nextJob, sessionNonce: nextNonce)
+        } onCancel: {
+            // Let the fixture drain on timeout even if a regression queues the competing run.
+            terminal.continuation.finish()
+        }
+        #expect(competingReply == nil)
+        terminal.continuation.finish()
+
+        var responses = replies.stream.makeAsyncIterator()
+        let reply = try #require(await responses.next())
+        #expect(reply.requestID == job.requestID)
+        #expect(reply.result == expected)
+        if case .mismatchedOnly = stop {
+            cancelled.continuation.finish()
+            var cancellation = cancelled.stream.makeAsyncIterator()
+            #expect(await cancellation.next() == nil)
+        }
+        #expect(await owner.isBusy == false)
+        #expect(await owner.requestStop(requestID: job.requestID, sessionNonce: nonce) == false)
+
+        let fresh = try #require(await owner.run(nextJob, sessionNonce: nextNonce))
+        #expect(fresh.requestID == nextJob.requestID)
+        #expect(fresh.result == .success("新しい候補"))
+        #expect(await owner.isBusy == false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func workerReturnDoesNotReleaseSlotWhileDispatchedStopIsStillRunning() async throws {
+        let job = makeJob()
+        let nextJob = makeJob()
+        let nonce = UUID()
+        let nextNonce = UUID()
+        let ready = AsyncStream<Void>.makeStream()
+        let terminal = AsyncStream<Void>.makeStream()
+        let stopDispatched = AsyncStream<Void>.makeStream()
+        let releaseStop = AsyncStream<Void>.makeStream()
+        let stopWaitInstalled = AsyncStream<Void>.makeStream()
+        let replies = AsyncStream<AssistGenerationResponse>.makeStream()
+        let terminalEvidence = Task {
+            var iterator = terminal.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let owner = AssistCoreAIXPCExecutionOwner(
+            runUntilQuiescent: { incoming in
+                guard incoming.requestID == job.requestID else { return .success("新しい候補") }
+                ready.continuation.yield(())
+                ready.continuation.finish()
+                await terminalEvidence.value
+                return .success("遅い候補")
+            },
+            afterRequestingStop: {
+                // Stall the dispatched stop task after worker.cancel() returns, without
+                // holding a Swift cancellation handler open on the worker itself.
+                stopDispatched.continuation.yield(())
+                stopDispatched.continuation.finish()
+                var release = releaseStop.stream.makeAsyncIterator()
+                _ = await release.next()
+            }
+        )
+        let caller = Task {
+            defer {
+                ready.continuation.finish()
+                stopWaitInstalled.continuation.finish()
+                replies.continuation.finish()
+            }
+            let reply = await owner.run(job, sessionNonce: nonce, onStopWaitInstalled: {
+                stopWaitInstalled.continuation.yield(())
+                stopWaitInstalled.continuation.finish()
+            })
+            if let reply { replies.continuation.yield(reply) }
+        }
+        defer {
+            releaseStop.continuation.finish()
+            terminal.continuation.finish()
+            caller.cancel()
+        }
+
+        var readiness = ready.stream.makeAsyncIterator()
+        try #require(await readiness.next() != nil)
+        try #require(await owner.requestStop(requestID: job.requestID, sessionNonce: nonce))
+        var dispatched = stopDispatched.stream.makeAsyncIterator()
+        try #require(await dispatched.next() != nil)
+        terminal.continuation.finish()
+        var stopWait = stopWaitInstalled.stream.makeAsyncIterator()
+        try #require(await stopWait.next() != nil, "The owner must wait for the dispatched stop after the worker returns.")
+
+        #expect(await owner.isBusy)
+        let competingReply = await withTaskCancellationHandler {
+            await owner.run(nextJob, sessionNonce: nextNonce)
+        } onCancel: {
+            releaseStop.continuation.finish()
+        }
+        #expect(competingReply == nil)
+        releaseStop.continuation.finish()
+
+        var responses = replies.stream.makeAsyncIterator()
+        let reply = try #require(await responses.next())
+        #expect(reply.requestID == job.requestID)
+        #expect(reply.result == .failure(.cancelled))
+        #expect(await owner.isBusy == false)
+        let fresh = try #require(await owner.run(nextJob, sessionNonce: nextNonce))
+        #expect(fresh.requestID == nextJob.requestID)
+        #expect(fresh.result == .success("新しい候補"))
+    }
+
+    enum InvalidCandidate: CaseIterable, Sendable {
+        case empty, whitespace, control, oversized
+
+        var text: String {
+            switch self {
+            case .empty: ""
+            case .whitespace: " \t\n"
+            case .control: "候補\u{0000}"
+            case .oversized: String(repeating: "文", count: 16 * 1024 / 3 + 1)
+            }
+        }
+    }
+
+    @Test(arguments: InvalidCandidate.allCases)
+    func malformedSuccessBecomesATerminalFailure(_ candidate: InvalidCandidate) async throws {
+        let owner = AssistCoreAIXPCExecutionOwner { _ in .success(candidate.text) }
+        let job = makeJob()
+
+        let reply = try #require(await owner.run(job, sessionNonce: UUID()))
+        #expect(reply.requestID == job.requestID)
+        #expect(reply.result == .failure(.interrupted))
+        #expect(await owner.isBusy == false)
+    }
+
+    private func makeJob() -> AssistCoreAIJob {
+        AssistCoreAIJob(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
+                        selectedSource: "合成原稿", instruction: "")
+    }
+}

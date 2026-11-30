@@ -1,0 +1,95 @@
+import Foundation
+
+/// One owner for the service's execution slot. Only the service's authenticated
+/// transport may route jobs and stop events here; UUIDs just correlate those events.
+package actor AssistCoreAIXPCExecutionOwner {
+    package typealias RunUntilQuiescent = @Sendable (AssistCoreAIJob) async -> Result<String, AssistGenerationResponse.Failure>
+
+    private struct Execution {
+        let id = UUID()
+        let requestID: UUID
+        let sessionNonce: UUID
+        let worker: Task<Result<String, AssistGenerationResponse.Failure>, Never>
+        var stopRequest: Task<Void, Never>?
+    }
+
+    private let runUntilQuiescent: RunUntilQuiescent
+    private let afterRequestingStop: (@Sendable () async -> Void)?
+    private var active: Execution?
+
+    /// The injected executor owns its resource scope. It must wait for definitive
+    /// termination (or establish work never started) and leave that scope before
+    /// returning. SDK output, stop acknowledgements and transport loss do not count.
+    package init(runUntilQuiescent: @escaping RunUntilQuiescent) {
+        self.init(runUntilQuiescent: runUntilQuiescent, afterRequestingStop: nil)
+    }
+
+    // Tests can hold the stop task independently of Swift's cancellation handler.
+    init(runUntilQuiescent: @escaping RunUntilQuiescent, afterRequestingStop: (@Sendable () async -> Void)?) {
+        self.runUntilQuiescent = runUntilQuiescent
+        self.afterRequestingStop = afterRequestingStop
+    }
+
+    package var isBusy: Bool { active != nil }
+
+    /// The response may be encoded as a completion on the originating session.
+    /// A nil response means admission was refused, not that a matching job ended.
+    package func run(_ job: AssistCoreAIJob, sessionNonce: UUID) async -> AssistGenerationResponse? {
+        await run(job, sessionNonce: sessionNonce, onStopWaitInstalled: {})
+    }
+
+    // Let tests distinguish the worker returning from the stop handler returning.
+    func run(_ job: AssistCoreAIJob, sessionNonce: UUID,
+             onStopWaitInstalled: @Sendable () -> Void) async -> AssistGenerationResponse? {
+        guard active == nil else { return nil }
+        guard !Task.isCancelled else {
+            return .init(requestID: job.requestID, result: .failure(.cancelled))
+        }
+        let worker = Task.detached { [runUntilQuiescent] in
+            if Task.isCancelled { return Result<String, AssistGenerationResponse.Failure>.failure(.cancelled) }
+            return await runUntilQuiescent(job)
+        }
+        let execution = Execution(requestID: job.requestID, sessionNonce: sessionNonce, worker: worker)
+        active = execution
+
+        let result = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            Task { await self.stop(executionID: execution.id) }
+        }
+        let stopRequest = active?.stopRequest
+        // Task.cancel() may synchronously run a stop handler. Do not let one
+        // from this run outlive its slot, even if the executor has already returned.
+        if let stopRequest {
+            onStopWaitInstalled()
+            await stopRequest.value
+        }
+        active = nil
+
+        if stopRequest != nil || Task.isCancelled {
+            return .init(requestID: job.requestID, result: .failure(.cancelled))
+        }
+        if case .success(let candidate) = result, !AssistCoreAIXPCMessage.isCompletionCandidate(candidate) {
+            return .init(requestID: job.requestID, result: .failure(.interrupted))
+        }
+        return .init(requestID: job.requestID, result: result)
+    }
+
+    /// Call for a validated cancellation or loss of the originating session.
+    /// Acceptance of the request is not an execution acknowledgement.
+    @discardableResult
+    package func requestStop(requestID: UUID, sessionNonce: UUID) -> Bool {
+        guard let active, active.requestID == requestID, active.sessionNonce == sessionNonce else { return false }
+        return stop(executionID: active.id)
+    }
+
+    @discardableResult
+    private func stop(executionID: UUID) -> Bool {
+        guard let active, active.id == executionID, active.stopRequest == nil else { return false }
+        self.active?.stopRequest = Task.detached { [worker = active.worker, afterRequestingStop] in
+            worker.cancel()
+            if let afterRequestingStop { await afterRequestingStop() }
+        }
+        return true
+    }
+}
