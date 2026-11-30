@@ -30,6 +30,34 @@ struct AssistCoreAIWorkerSupervisorTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func directChildDoesNotInheritAnUnlistedParentDescriptor() async throws {
+        try await withPrivateStage { stage in
+            let marker = stage.appending(path: "unlisted.bytes")
+            try Data("synthetic".utf8).write(to: marker, options: .withoutOverwriting)
+            let opened = Darwin.open(marker.path, O_RDONLY | O_CLOEXEC)
+            let input = try #require(opened >= 0 ? opened : nil)
+            defer { Darwin.close(input) }
+            // Model an FD in the window between duplication and setting CLOEXEC.
+            let duplicate = fcntl(input, F_DUPFD, 64)
+            let unlisted = try #require(duplicate >= 64 ? duplicate : nil)
+            defer { Darwin.close(unlisted) }
+            #expect(fcntl(unlisted, F_GETFD) == 0)
+            let job = makeJob()
+            let response = try responseFrame(for: job.requestID)
+            let worker = try makeWorker(in: stage, response: response, script: """
+                [ ! /dev/fd/\(unlisted) -ef ./unlisted.bytes ] || exit 91
+                /bin/cat >/dev/null || exit 92
+                exec /bin/cat ./response.frame
+                """)
+
+            let result = await AssistCoreAIWorkerSupervisor.run(job, executable: worker, inVerifiedPrivateRoot: stage)
+
+            #expect(result == .success("合成候補"))
+            #expect(fcntl(unlisted, F_GETFD) == 0, "The parent descriptor must stay open during launch")
+        }
+    }
+
     @Test func missingExecutableIsUnavailable() async throws {
         try await withPrivateStage { stage in
             let missing = stage.appending(path: "missing-worker")

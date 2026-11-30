@@ -40,6 +40,12 @@ package enum AssistCoreAIXPCServiceListener {
 
         private static let capacity = 4
         private let entries = Mutex<[UUID: Entry]>([:])
+        private let externalTransferPins: [AssistCoreAIManagedPayload.FilePin]?
+
+        // The named service leaves this off. Synthetic listeners may opt in.
+        init(externalTransferPins: [AssistCoreAIManagedPayload.FilePin]? = nil) {
+            self.externalTransferPins = externalTransferPins
+        }
 
         func accept(
             _ incoming: XPCListener.IncomingSessionRequest, owner: AssistCoreAIXPCExecutionOwner,
@@ -55,7 +61,8 @@ package enum AssistCoreAIXPCServiceListener {
             return incoming.accept { inactiveSession in
                 configure(inactiveSession)
                 entries.withLock { $0[id] = .accepted(inactiveSession) }
-                let handler = AssistCoreAIXPCServiceSession(owner: owner, sendManagedStatus: {
+                let handler = AssistCoreAIXPCServiceSession(owner: owner, externalTransferPins: externalTransferPins,
+                                                             sendManagedStatus: {
                     [weak inactiveSession] status, id, nonce in
                     let message = AssistCoreAIXPCMessage.encodeManagedStatusReply(status, requestID: id,
                                                                                  sessionNonce: nonce)

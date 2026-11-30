@@ -7,11 +7,37 @@ import XPC
 /// A fixed external asset set, not a generation request or peer authentication.
 /// The sender must lend freshly opened FDs from its verified private copy, not
 /// original asset FDs. The receiver independently verifies the bytes it stages.
-/// Not wired to the product listener or the editor's process-launch paths.
+/// The named product listener does not enable this transfer yet.
 enum AssistCoreAIExternalAssetTransfer {
-    enum Failure: Error, Equatable { case invalidDescriptor, alreadyConsumed }
+    enum Failure: Error, Equatable { case invalidRequest, invalidDescriptor, alreadyConsumed }
 
     private static let version: UInt64 = 1
+
+    static func encodeGeneration(
+        _ job: AssistCoreAIJob, sessionNonce: UUID,
+        pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
+        openStagedFile: (String) throws -> FileDescriptor
+    ) throws -> xpc_object_t {
+        guard let request = AssistCoreAIXPCMessage.encodeRequest(job) else { throw Failure.invalidRequest }
+        let transfer = try encode(requestID: job.requestID, sessionNonce: sessionNonce,
+                                  pins: pins, openStagedFile: openStagedFile)
+        let envelope = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_value(envelope, "job", request)
+        xpc_dictionary_set_value(envelope, "transfer", transfer)
+        return envelope
+    }
+
+    static func decodeGeneration(
+        _ envelope: xpc_object_t, sessionNonce: UUID, pins: [AssistCoreAIManagedPayload.FilePin]
+    ) -> (job: AssistCoreAIJob, assets: Received)? {
+        guard xpc_get_type(envelope) == XPC_TYPE_DICTIONARY, xpc_dictionary_get_count(envelope) == 2,
+              let request = xpc_dictionary_get_value(envelope, "job"),
+              let job = AssistCoreAIXPCMessage.decodeRequest(request),
+              let transfer = xpc_dictionary_get_value(envelope, "transfer"),
+              let assets = decode(transfer, requestID: job.requestID, sessionNonce: sessionNonce, pins: pins)
+        else { return nil }
+        return (job, assets)
+    }
 
     static func encode(
         requestID: UUID, sessionNonce: UUID, pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
@@ -77,10 +103,18 @@ enum AssistCoreAIExternalAssetTransfer {
             pending = Mutex(descriptors)
         }
 
-        deinit {
+        deinit { discard() }
+
+        func discard() {
+            guard let descriptors = takeDescriptors() else { return }
+            for descriptor in descriptors.values { try? descriptor.close() }
+        }
+
+        private func takeDescriptors() -> [String: FileDescriptor]? {
             pending.withLock { descriptors in
-                guard let descriptors else { return }
-                for descriptor in descriptors.values { try? descriptor.close() }
+                let value = descriptors
+                descriptors = nil
+                return value
             }
         }
 
@@ -89,11 +123,7 @@ enum AssistCoreAIExternalAssetTransfer {
         /// use the open file description after transfer. Bytes read are hashed
         /// as they are copied to the receiver's own private tree.
         func withStagedPayload<Result>(in parent: URL, use: (URL) async throws -> Result) async throws -> Result {
-            guard var claimed = pending.withLock({ descriptors in
-                let value = descriptors
-                descriptors = nil
-                return value
-            }) else { throw Failure.alreadyConsumed }
+            guard var claimed = takeDescriptors() else { throw Failure.alreadyConsumed }
             defer { for descriptor in claimed.values { try? descriptor.close() } }
             return try await AssistCoreAIManagedPayload.withStagedTree(pins, in: parent, openFile: { path in
                 // Staging takes ownership and closes the FD after copying.

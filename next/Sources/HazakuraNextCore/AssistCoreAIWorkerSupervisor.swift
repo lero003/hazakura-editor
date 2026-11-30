@@ -175,6 +175,9 @@ package enum AssistCoreAIWorkerSupervisor {
         guard let executablePath = executable.withUnsafeFileSystemRepresentation({ $0.flatMap { strdup($0) } }) else { return nil }
         defer { free(executablePath) }
         return root.withUnsafeFileSystemRepresentation { rootPath in
+            // XPC itself may still retain incoming descriptors, and a peer's
+            // duplication and CLOEXEC setup are not atomic. Inherit only the
+            // standard streams explicitly set below, even during another receive.
             guard let rootPath, executablePath[0] == 47, rootPath[0] == 47,
                   posix_spawn_file_actions_addchdir(&actions, rootPath) == 0,
                   posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) == 0,

@@ -55,7 +55,7 @@ enum AssistCoreAIServiceExecution {
 
     static func makeOwner(
         withStagedPayload: @escaping WithStage, withExternalStagedPayload: WithExternalStage? = nil,
-        runWorker: @escaping RunWorker,
+        receivedAssetStageParent: URL? = nil, runWorker: @escaping RunWorker,
         inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
         acquireManagedPack: (@Sendable () async -> AssistCoreAIXPCExecutionOwner.ManagedAcquisitionOutcome)? = nil,
         removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil
@@ -69,9 +69,21 @@ enum AssistCoreAIServiceExecution {
         } else {
             external = nil
         }
+        let transferred: AssistCoreAIXPCExecutionOwner.RunTransferredUntilQuiescent?
+        if let parent = receivedAssetStageParent {
+            transferred = { @Sendable job, assets in
+                let receivedStage: WithStage = { use in
+                    try await assets.withStagedPayload(in: parent) { root in await use(root) }
+                }
+                return await execute(job, withStage: receivedStage, runWorker: runWorker)
+            }
+        } else {
+            transferred = nil
+        }
         return AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { job in
             await execute(job, withStage: withStagedPayload, runWorker: runWorker)
-        }, runExternalUntilQuiescent: external, inspectManagedPack: inspectManagedPack,
+        }, runExternalUntilQuiescent: external, runTransferredUntilQuiescent: transferred,
+           inspectManagedPack: inspectManagedPack,
            acquireManagedPack: acquireManagedPack, removeManagedPack: removeManagedPack, afterRequestingStop: nil)
     }
 

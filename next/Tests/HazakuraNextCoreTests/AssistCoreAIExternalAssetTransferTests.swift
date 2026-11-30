@@ -53,6 +53,56 @@ struct AssistCoreAIExternalAssetTransferTests {
         }
     }
 
+    @Test func generationBindsTheNestedTransferToTheJobAndConfirmedSession() throws {
+        let fixture = try Fixture()
+        let nonce = UUID()
+        let job = AssistCoreAIJob(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
+                                  selectedSource: "合成原稿", instruction: "簡潔に")
+        func newEnvelope() throws -> xpc_object_t {
+            try Transfer.encodeGeneration(job, sessionNonce: nonce, pins: fixture.pins) { try fixture.open($0) }
+        }
+        let valid = try newEnvelope()
+        let decoded = try #require(Transfer.decodeGeneration(valid, sessionNonce: nonce, pins: fixture.pins))
+        #expect(decoded.job.requestID == job.requestID)
+        #expect(decoded.job.selectedSource == job.selectedSource)
+        #expect(Transfer.decodeGeneration(valid, sessionNonce: UUID(), pins: fixture.pins) == nil)
+
+        let differentJob = AssistCoreAIJob(requestID: UUID(), model: job.model, operation: job.operation,
+                                           selectedSource: job.selectedSource, instruction: job.instruction)
+        let wrongJob = try newEnvelope()
+        let encodedDifferentJob = try #require(AssistCoreAIXPCMessage.encodeRequest(differentJob))
+        xpc_dictionary_set_value(wrongJob, "job", encodedDifferentJob)
+        #expect(Transfer.decodeGeneration(wrongJob, sessionNonce: nonce, pins: fixture.pins) == nil)
+
+        let extra = try newEnvelope()
+        xpc_dictionary_set_string(extra, "path", "/synthetic")
+        #expect(Transfer.decodeGeneration(extra, sessionNonce: nonce, pins: fixture.pins) == nil)
+    }
+
+    @Test func anUnconfiguredExecutorDiscardsTheUnconsumedGrantWithoutFallingBack() async throws {
+        let fixture = try Fixture()
+        let nonce = UUID()
+        let job = AssistCoreAIJob(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
+                                  selectedSource: "合成原稿", instruction: "")
+        let message = try Transfer.encodeGeneration(job, sessionNonce: nonce, pins: fixture.pins) { try fixture.open($0) }
+        let decoded = try #require(Transfer.decodeGeneration(message, sessionNonce: nonce, pins: fixture.pins))
+        await confirmation(expectedCount: 0) { managed in
+            let owner = AssistCoreAIXPCExecutionOwner { _ in
+                managed()
+                return .success("配布モデルへの代替")
+            }
+            let reply = await owner.run(job, sessionNonce: nonce, source: .transferred(decoded.assets))
+            #expect(reply?.result == .failure(.unavailable))
+        }
+        // Keep the Received object alive: release should not depend on deinit.
+        await #expect(throws: Transfer.Failure.alreadyConsumed) {
+            try await decoded.assets.withStagedPayload(in: fixture.destination) { _ in
+                Issue.record("A rejected request retained its descriptors")
+            }
+        }
+        #expect(try fixture.destinationEntries().isEmpty)
+    }
+
     @Test func rejectsWrongCorrelationShapeAndDescriptors() throws {
         let fixture = try Fixture()
         let id = UUID()

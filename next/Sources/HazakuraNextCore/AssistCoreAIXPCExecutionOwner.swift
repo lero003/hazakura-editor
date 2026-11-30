@@ -5,11 +5,15 @@ import Foundation
 package actor AssistCoreAIXPCExecutionOwner {
     package typealias RunUntilQuiescent = @Sendable (AssistCoreAIJob) async -> Result<String, AssistGenerationResponse.Failure>
     typealias RunExternalUntilQuiescent = @Sendable (AssistCoreAIJob, UUID) async -> Result<String, AssistGenerationResponse.Failure>
+    typealias RunTransferredUntilQuiescent = @Sendable (
+        AssistCoreAIJob, AssistCoreAIExternalAssetTransfer.Received
+    ) async -> Result<String, AssistGenerationResponse.Failure>
 
-    /// Internal selection, not a wire value. The current XPC handler only admits managed jobs.
+    /// Internal selection, not a wire value. Transferred assets carry no source path or grant.
     enum Source: Sendable {
         case managed
         case external(registrationID: UUID)
+        case transferred(AssistCoreAIExternalAssetTransfer.Received)
     }
 
     private struct Execution {
@@ -27,6 +31,7 @@ package actor AssistCoreAIXPCExecutionOwner {
 
     private let runUntilQuiescent: RunUntilQuiescent
     private let runExternalUntilQuiescent: RunExternalUntilQuiescent?
+    private let runTransferredUntilQuiescent: RunTransferredUntilQuiescent?
     private let inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)?
     private let acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)?
     private let removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)?
@@ -44,12 +49,14 @@ package actor AssistCoreAIXPCExecutionOwner {
     // Tests can hold the stop task independently of Swift's cancellation handler.
     init(runUntilQuiescent: @escaping RunUntilQuiescent,
          runExternalUntilQuiescent: RunExternalUntilQuiescent? = nil,
+         runTransferredUntilQuiescent: RunTransferredUntilQuiescent? = nil,
          inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
          acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)? = nil,
          removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil,
          afterRequestingStop: (@Sendable () async -> Void)?) {
         self.runUntilQuiescent = runUntilQuiescent
         self.runExternalUntilQuiescent = runExternalUntilQuiescent
+        self.runTransferredUntilQuiescent = runTransferredUntilQuiescent
         self.inspectManagedPack = inspectManagedPack
         self.acquireManagedPack = acquireManagedPack
         self.removeManagedPack = removeManagedPack
@@ -102,6 +109,11 @@ package actor AssistCoreAIXPCExecutionOwner {
     // Let tests distinguish the worker returning from the stop handler returning.
     func run(_ job: AssistCoreAIJob, sessionNonce: UUID, source: Source = .managed,
              onStopWaitInstalled: @Sendable () -> Void = {}) async -> AssistGenerationResponse? {
+        defer {
+            // The stage normally consumes the descriptors. Refusal, cancellation
+            // before staging, and unconfigured executors must close them as well.
+            if case .transferred(let assets) = source { assets.discard() }
+        }
         guard !isBusy else { return nil }
         guard !Task.isCancelled else {
             return .init(requestID: job.requestID, result: .failure(.cancelled))
@@ -115,6 +127,11 @@ package actor AssistCoreAIXPCExecutionOwner {
                 return .init(requestID: job.requestID, result: .failure(.unavailable))
             }
             execute = { job in await runExternalUntilQuiescent(job, registrationID) }
+        case .transferred(let assets):
+            guard let runTransferredUntilQuiescent else {
+                return .init(requestID: job.requestID, result: .failure(.unavailable))
+            }
+            execute = { job in await runTransferredUntilQuiescent(job, assets) }
         }
         let worker = Task.detached {
             if Task.isCancelled { return Result<String, AssistGenerationResponse.Failure>.failure(.cancelled) }
