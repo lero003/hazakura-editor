@@ -8,6 +8,27 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceOriginalComparisonTests {
+    @Test func longDiskLineRemainsComparableWithoutOpeningANativeTab() async throws {
+        try await withOriginal { url, _, session, documentID in
+            session.applyCommittedSource("手元の原稿\n", to: documentID)
+            let drafts = session.tabs.recoveryDrafts
+            let bytes = Data(repeating: 0x61, count: 65_537)
+            try bytes.write(to: url)
+            session.requestOriginalComparison()
+            let id = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(id) { _ in try await SelectedTextFile.read(from: url) }
+            let report = try #require(session.comparisonReport)
+            #expect(report.comparison.disk.originalBytes == bytes)
+            #expect(report.diskTabRejection == .paragraphTooLong)
+            #expect(!session.canOpenComparedDisk(id))
+            #expect(session.openComparedDisk(id) == nil)
+            #expect(session.comparisonReport?.id == id)
+            #expect(session.tabs.selectedID == documentID)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+    }
+
     @Test func comparisonKeepsOpeningDiskAndDraftVersionsWithoutWritingAnyOfThem() async throws {
         try await withOriginal { url, baseline, session, documentID in
             let edited = "手元の編集\n"

@@ -300,6 +300,36 @@ struct WorkspaceTabNavigationTests {
         #expect(try Data(contentsOf: url) == bytes)
     }
 
+    @Test func reopeningWithAnOverlongDecodedParagraphLeavesTheOriginalTabAndDraftUntouched() async throws {
+        let url = try makeOpenFixtureURL()
+        // C2 B6 decodes as ¶ in UTF-8 (2 bytes), or ﾂｶ in Shift-JIS (6 bytes in UTF-8).
+        let originalBytes = Data(String(repeating: "¶", count: 10_923).utf8)
+        try originalBytes.write(to: url, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = WorkspaceSession(source: "原稿")
+        let draft = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存", to: draft)
+        session.requestOpen()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFile(open) { _ in try await SelectedTextFile.read(from: url) }
+        let original = try #require(session.tabs.selectedTab)
+        try #require(original.isReadOnly)
+        let drafts = session.tabs.recoveryDrafts
+
+        session.requestReopenSelectedFile(legacyEncoding: .shiftJIS)
+        let reopen = try #require(session.openRequest)
+        await session.openSelectedFile(reopen) { encoding in
+            try #require(session.beginOpenRead(reopen))
+            return try await SelectedTextFile.read(from: url, legacyEncoding: #require(encoding))
+        }
+        #expect(session.fileNotice?.contains("64 KiB") == true)
+        #expect(session.tabs.selectedID == original.id)
+        #expect(session.tabs.selectedTab?.document.source == original.document.source)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(!session.isBusy)
+        #expect(try Data(contentsOf: url) == originalBytes)
+    }
+
     enum ReopenFailure: CaseIterable {
         case differentFile, modified, decoder, pickerCancelled, readCancelled, wrongResult, selectionChanged
     }

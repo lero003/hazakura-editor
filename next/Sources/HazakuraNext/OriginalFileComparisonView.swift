@@ -47,6 +47,12 @@ struct OriginalFileComparisonView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
+            if let rejection = report.diskTabRejection {
+                Text(verbatim: WorkspaceSession.editorAdmissionNotice(rejection, language: language))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 if comparison.diskStatus == .modified {
                     Button(language.title(

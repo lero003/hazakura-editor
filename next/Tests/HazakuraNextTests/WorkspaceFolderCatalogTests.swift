@@ -67,6 +67,43 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func sidebarKeepsItsCatalogAndDraftWhenAFileExceedsTheLineCount() async throws {
+        try await withFixture { folder, _ in
+            let url = folder.appending(path: "many-lines")
+            let bytes = Data(repeating: 0x0A, count: 100_000)
+            try bytes.write(to: url, options: .withoutOverwriting)
+            let session = WorkspaceSession(source: "原稿")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let selectedID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("未保存の原稿", to: selectedID)
+            let drafts = session.tabs.recoveryDrafts
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let request = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(request, chooseSidebarRoot: {
+                SelectedOpenAccess(droppedURL: folder)
+            }) { nil }
+            let report = try #require(session.sidebarFolderCatalog)
+            let entry = try #require(report.catalog.entries.first { $0.name == "many-lines" })
+            try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("The selected root should be reused without another picker.")
+                return nil
+            }
+            #expect(session.fileNotice?.contains("10万行") == true)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            #expect(session.tabs.selectedID == selectedID)
+            #expect(session.tabs.tabs.count == 1)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            #expect(try Data(contentsOf: url) == bytes)
+            #expect(!session.isBusy)
+        }
+    }
+
     @Test func sidebarRootOpensTextForEditingAndSavesAfterTheListCloses() async throws {
         try await withFixture { folder, _ in
             let file = folder.appending(path: "設定.unknown")

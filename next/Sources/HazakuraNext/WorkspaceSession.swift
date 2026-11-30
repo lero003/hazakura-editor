@@ -104,6 +104,7 @@ final class WorkspaceSession {
         fileprivate let revision: UInt64
         let comparison: OriginalFileComparison
         let language: WorkspaceMenuLanguage
+        let diskTabRejection: EditorSourceAdmission.Rejection?
     }
 
     enum FolderCatalogPresentation {
@@ -1383,7 +1384,7 @@ final class WorkspaceSession {
 
     func canOpenComparedDisk(_ id: UUID) -> Bool {
         guard let report = comparisonReport, report.id == id,
-              report.comparison.diskStatus == .modified, pendingDiscard == nil,
+              report.comparison.diskStatus == .modified, report.diskTabRejection == nil, pendingDiscard == nil,
               !hasOperationBesidesComparisonReport, tabs.canCreateTab, !hasNativeMarkedText,
               let tab = tabs.selectedTab else { return false }
         return tab.id == report.documentID && tab.document.revision == report.revision
@@ -1442,7 +1443,9 @@ final class WorkspaceSession {
             // Keep the read slot reserved through calculation, then revalidate before displaying it.
             guard canFinishOriginalComparison(request) else { return }
             let report = ComparisonReport(id: id, documentID: request.documentID,
-                                          revision: request.revision, comparison: comparison, language: request.language)
+                                          revision: request.revision, comparison: comparison, language: request.language,
+                                          diskTabRejection: comparison.diskStatus == .modified
+                                              ? EditorSourceAdmission.rejection(for: comparison.disk.source) : nil)
             switch request.presentation {
             case .sheet: comparisonReport = report
             case .pane: paneComparisonReport = report
@@ -2034,7 +2037,8 @@ final class WorkspaceSession {
             } else {
                 result = try await read(opening)
             }
-            guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id) else { return }
+            guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id),
+                  admitSourceToEditor(result.file.source, language: opening.language) else { return }
             if opening.forEditing, supportsEditableOriginals, owner != nil,
                let folderAccess = result.folderAccess,
                let url = opening.catalog.originalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file) {
@@ -2154,6 +2158,29 @@ final class WorkspaceSession {
         if sidebarMutationNeedsRefresh.contains(parent.id) { sidebarMutationNeedsRefresh.insert(parentReport.id) }
         sidebarFolderTrail.replaceSubrange((sidebarFolderTrail.count - 2)..., with: [parentReport, updated])
         return true
+    }
+
+    static func editorAdmissionNotice(_ rejection: EditorSourceAdmission.Rejection, language: WorkspaceMenuLanguage) -> String {
+        switch rejection {
+        case .paragraphTooLong:
+            language.title("UTF-8換算で64 KiBを超える段落があるため、原稿タブに開けません。元の内容は変更していません。",
+                           "This cannot open in a document tab because a paragraph exceeds 64 KiB in UTF-8. The source is unchanged.",
+                           "UTF-8で64 KiBをこえるだんらくがあるため、げんこうたぶにひらけません。もとのないようはかえていません。")
+        case .tooManyLines:
+            language.title("10万行を超えるため、原稿タブに開けません。元の内容は変更していません。",
+                           "This cannot open in a document tab because it exceeds 100,000 lines. The source is unchanged.",
+                           "10まんぎょうをこえるため、げんこうたぶにひらけません。もとのないようはかえていません。")
+        }
+    }
+
+    private func admitSourceToEditor(_ source: String, language: WorkspaceMenuLanguage) -> Bool {
+        guard let rejection = EditorSourceAdmission.rejection(for: source) else { return true }
+        fileNotice = Self.editorAdmissionNotice(rejection, language: language) + language.title(
+            "必要なら、別のエディタで原本を残したまま分割したコピーを作ってください。",
+            " If needed, use another editor to split a copy while keeping the original.",
+            "ひつようなら、べつのえでぃたでもとをのこしたまま、わけたこぴーをつくってください。"
+        )
+        return false
     }
 
     static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese) -> String {
@@ -3289,7 +3316,8 @@ final class WorkspaceSession {
         do {
             // The editor may have regained focus and started composing during the read.
             guard let (file, access) = try await read(pendingOpen.legacyEncoding),
-                  window === owner, canContinueOpen(request) else { return }
+                  window === owner, canContinueOpen(request),
+                  admitSourceToEditor(file.source, language: language) else { return }
             if pendingOpen.forEditing {
                 guard let access, supportsEditableOriginals else { return }
                 openEditableOriginal(file, access: access, language: language)
