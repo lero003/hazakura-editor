@@ -3088,6 +3088,24 @@ final class WorkspaceSession {
         return drafts.filter { !activeIDs.contains($0.id) }
     }
 
+    enum RecoveryCopyError: Error, Equatable {
+        case candidateChanged
+    }
+
+    func writeRecoveryCopy(_ draft: RecoveryDraft, to destination: URL, whilePresented: () -> Bool = { true }) async throws {
+        guard showsRecovery, !isDiscarding, let recovery, whilePresented() else { throw CancellationError() }
+        try Task.checkCancellation()
+        let owner = window
+        let persisted = try await recovery.candidates()
+        try Task.checkCancellation()
+        guard showsRecovery, !isDiscarding, window === owner, whilePresented() else { throw CancellationError() }
+        guard !tabs.recoveryDrafts.contains(where: { $0.id == draft.id }), persisted.contains(draft) else {
+            throw RecoveryCopyError.candidateChanged
+        }
+        // This operation reads a frozen, persisted snapshot, not the live editor or its selection.
+        try await SelectedTextCopyWriter.writeRecoveryCopy(draft, to: destination)
+    }
+
     enum RecoveryCandidateDeletionError: Error {
         case uncommittedInput
     }

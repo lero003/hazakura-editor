@@ -9,6 +9,73 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceRecoveryTests {
+    @Test func savesTheWholeRecoveryRecordWithoutOpeningOrChangingIt() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let directory = folder.appending(path: "recovery", directoryHint: .isDirectory)
+        let store = DraftRecoveryStore(directory: directory)
+        let session = WorkspaceSession(source: "編集中ではない原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let source = "\u{FEFF}" + String(repeating: "あ", count: 24_000) + "\r\nか\u{3099}\r末尾\n"
+        let draft = RecoveryDraft(id: UUID(), revision: 2, source: source)
+        try await store.checkpoint(draft)
+        let manifest = directory.appending(path: "drafts.manifest")
+        let before = try Data(contentsOf: manifest)
+        let selectedID = session.tabs.selectedID
+        session.requestRecovery()
+        let candidates = try await session.recoveryCandidates()
+        let candidate = try #require(candidates.first)
+        let destination = folder.appending(path: "復旧.txt")
+        try await session.writeRecoveryCopy(candidate, to: destination)
+        #expect(try Data(contentsOf: destination) == Data(source.utf8))
+        #expect(try Data(contentsOf: manifest) == before)
+        #expect(session.tabs.selectedID == selectedID)
+        #expect(session.tabs.tabs.count == 1)
+        #expect(session.showsRecovery)
+
+        await #expect(throws: SelectedTextCopyWriter.WriteError.alreadyExists) {
+            try await session.writeRecoveryCopy(candidate, to: destination)
+        }
+        #expect(try Data(contentsOf: destination) == Data(source.utf8))
+        #expect(try Data(contentsOf: manifest) == before)
+
+        let afterDismissal = folder.appending(path: "閉じた後.txt")
+        var presentationChecks = 0
+        await #expect(throws: CancellationError.self) {
+            try await session.writeRecoveryCopy(candidate, to: afterDismissal) {
+                presentationChecks += 1
+                return presentationChecks == 1
+            }
+        }
+        #expect(presentationChecks == 2)
+        #expect(!FileManager.default.fileExists(atPath: afterDismissal.path))
+    }
+
+    @Test func rejectsAnOutdatedRecoveryCopyWithoutPublishingIt() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let store = DraftRecoveryStore(directory: folder.appending(path: "recovery", directoryHint: .isDirectory))
+        let session = WorkspaceSession(source: "", recovery: RecoveryCheckpointQueue(store: store))
+        let stored = RecoveryDraft(id: UUID(), revision: 2, source: "か\u{3099}\r\n")
+        try await store.checkpoint(stored)
+        session.requestRecovery()
+        let destination = folder.appending(path: "復旧.txt")
+        let variants = [RecoveryDraft(id: stored.id, revision: 1, source: stored.source),
+                        RecoveryDraft(id: stored.id, revision: 2, source: "が\r\n")]
+        for variant in variants {
+            await #expect(throws: WorkspaceSession.RecoveryCopyError.candidateChanged) {
+                try await session.writeRecoveryCopy(variant, to: destination)
+            }
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+        }
+        #expect(try await store.drafts() == [stored])
+    }
+
     @Test func originalSaveRequiresAnExactStoredSnapshotEvenWhenItsRevisionWasAcknowledged() async throws {
         let folder = try makeRecoveryFixtureFolder()
         defer {

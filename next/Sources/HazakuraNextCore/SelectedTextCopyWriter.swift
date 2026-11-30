@@ -67,6 +67,17 @@ public enum SelectedTextCopyWriter {
         try writeNewFile(bytes, to: destination)
     }
 
+    /// Rescue only: preserve a stored draft's bytes, even when it cannot re-enter the editor.
+    /// The caller has matched the snapshot against the recovery store and holds the save selection.
+    @concurrent
+    package static func writeRecoveryCopy(_ draft: RecoveryDraft, to url: URL) async throws {
+        try Task.checkCancellation()
+        let destination = try Destination(url)
+        try destination.requireExtension("txt")
+        guard draft.source.utf8.count <= RecoveryDraft.sourceByteLimit else { throw WriteError.tooLarge }
+        try writeNewFile(Data(draft.source.utf8), to: destination)
+    }
+
     /// Generated HTML declares UTF-8 regardless of the encoding of its source document.
     @concurrent
     package static func writeHTML(_ html: String, to url: URL) async throws {

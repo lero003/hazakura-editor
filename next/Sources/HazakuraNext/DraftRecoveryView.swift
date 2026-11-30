@@ -1,5 +1,7 @@
+import AppKit
 import HazakuraNextCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DraftRecoveryView: View {
     let session: WorkspaceSession
@@ -8,11 +10,14 @@ struct DraftRecoveryView: View {
     @State private var selectedID: UUID?
     @State private var pendingRemoval: RecoveryDraft?
     @State private var request: RecoveryDraft?
+    @State private var copyRequest: CopyRequest?
+    @State private var windowReference = WindowReference()
     @State private var isLoading = true
     @State private var notice: String?
 
     private var selectedDraft: RecoveryDraft? { candidates.first { $0.id == selectedID } }
-    private var busy: Bool { isLoading || request != nil }
+    private var isOperating: Bool { request != nil || copyRequest != nil }
+    private var busy: Bool { isLoading || isOperating }
     private let deletionRetryNotice = "本文の変換を確定またはキャンセルしてから、もう一度復旧記録の削除を確認してください。"
 
     var body: some View {
@@ -44,10 +49,15 @@ struct DraftRecoveryView: View {
             HStack {
                 Button("記録を削除…") { pendingRemoval = selectedDraft }
                     .disabled(selectedDraft == nil || busy)
+                Button("全文を保存…") {
+                    guard !busy, let draft = selectedDraft else { return }
+                    copyRequest = CopyRequest(draft: draft)
+                }
+                .disabled(selectedDraft == nil || busy)
                 Spacer()
                 Button("閉じる") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .disabled(request != nil)
+                    .disabled(isOperating)
                 Button("別のタブに開く") {
                     guard let selectedDraft else { return }
                     if session.restore(selectedDraft) { dismiss() }
@@ -58,8 +68,13 @@ struct DraftRecoveryView: View {
         }
         .padding(20)
         .frame(width: 520, height: 440)
-        .interactiveDismissDisabled(request != nil)
+        .interactiveDismissDisabled(isOperating)
         .task { await reload() }
+        .background(WindowReader(reference: windowReference))
+        .onDisappear { copyRequest?.invalidate() }
+        .task(id: copyRequest?.id) {
+            if let request = copyRequest { await saveCopy(request) }
+        }
         .task(id: request?.id) {
             guard let draft = request else { return }
             defer { request = nil }
@@ -86,6 +101,88 @@ struct DraftRecoveryView: View {
         } message: { _ in
             Text("削除すると、この記録からは復元できなくなります。原本は変更されません。")
         }
+    }
+
+    private func saveCopy(_ request: CopyRequest) async {
+        guard copyRequest === request else { return }
+        defer { if copyRequest === request { copyRequest = nil } }
+        notice = nil
+        guard let owner = session.window, let sheet = windowReference.view?.window,
+              sheet.sheetParent === owner, sheet.isVisible, sheet.isKeyWindow, sheet.attachedSheet == nil else {
+            if !Task.isCancelled { notice = "保存画面を開けませんでした。復元画面を開き直してください。" }
+            return
+        }
+        let isCurrent = {
+            session.showsRecovery && session.window === owner && sheet.sheetParent === owner && sheet.isVisible &&
+                copyRequest === request && !request.invalidated && !Task.isCancelled
+        }
+        let panel = NSSavePanel()
+        panel.title = "復旧記録の全文を保存"
+        panel.message = "記録の全文をUTF-8のテキストファイルに保存します。既存のファイルや復旧記録は変更しません。"
+        panel.prompt = "全文を保存"
+        panel.nameFieldStringValue = "復旧原稿.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = false
+
+        let answer = await withTaskCancellationHandler {
+            guard isCurrent() else { return NSApplication.ModalResponse.cancel }
+            request.panel = panel
+            return await panel.beginSheetModal(for: sheet)
+        } onCancel: {
+            Task { @MainActor in request.invalidate() }
+        }
+        request.panel = nil
+        guard answer == .OK, let destination = panel.url else {
+            if answer != .cancel, isCurrent() { notice = "保存画面を開けませんでした。もう一度お試しください。" }
+            return
+        }
+        // Balance the picker grant, including late OK replies to a retired sheet.
+        defer { destination.stopAccessingSecurityScopedResource() }
+        guard isCurrent() else { return }
+        do {
+            try await session.writeRecoveryCopy(request.draft, to: destination, whilePresented: isCurrent)
+            if isCurrent() { notice = "復旧記録の全文を保存しました。元の記録は残っています。" }
+        } catch is CancellationError {
+            return
+        } catch WorkspaceSession.RecoveryCopyError.candidateChanged {
+            if isCurrent() { notice = "記録が変わったため、保存していません。復元画面を開き直してください。" }
+        } catch SelectedTextCopyWriter.WriteError.alreadyExists {
+            if isCurrent() { notice = "同じ名前の項目が既にあります。別の名前を選んでください。" }
+        } catch {
+            if isCurrent() {
+                notice = "全文を保存できませんでした。書き込めるフォルダと新しい .txt ファイル名を選んでください。復旧記録は変更していません。"
+            }
+        }
+    }
+
+    @MainActor
+    private final class CopyRequest {
+        let id = UUID()
+        let draft: RecoveryDraft
+        var panel: NSSavePanel?
+        private(set) var invalidated = false
+
+        init(draft: RecoveryDraft) { self.draft = draft }
+
+        func invalidate() {
+            invalidated = true
+            let activePanel = panel
+            panel = nil
+            activePanel?.cancel(nil)
+        }
+    }
+
+    @MainActor
+    private final class WindowReference {
+        weak var view: NSView?
+    }
+
+    private struct WindowReader: NSViewRepresentable {
+        let reference: WindowReference
+
+        func makeNSView(context: Context) -> NSView { NSView() }
+        func updateNSView(_ nsView: NSView, context: Context) { reference.view = nsView }
     }
 
     private var showsRemoval: Binding<Bool> {
