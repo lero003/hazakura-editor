@@ -432,6 +432,32 @@ struct AssistNativeReviewTests {
         #expect(recovery.hasCheckpointed(undone))
     }
 
+    @Test func workspaceApprovalOverTheParagraphLimitDoesNotChangeTheDraft() async throws {
+        let source = "!" + String(repeating: "a", count: EditorSourceAdmission.maximumParagraphBytes - 1)
+        let recorder = CheckpointRecorder()
+        let recovery = recorder.makeQueue()
+        let fixture = try Fixture(source: source, recovery: recovery)
+        defer { fixture.window.contentView = nil }
+        let undo = try #require(fixture.editor.undoManager)
+        let selection = NSRange(location: 0, length: 1)
+        let review = try await fixture.presentReplacement("xx", in: selection)
+
+        #expect(throws: AssistNativeReview.ApplyError.exceedsEditorLimit(.paragraphTooLong)) {
+            try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: fixture.session,
+                                           origin: .workspace, expectedEditor: fixture.editor)
+        }
+        #expect(fixture.flow.review == nil)
+        #expect(!fixture.session.hasUnconfirmedAssistEdit)
+        #expect(!undo.canUndo)
+        #expect(fixture.editor.selectedRange() == selection)
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(fixture.session.tabs.selectedTab?.document.revision == 0)
+        #expect(fixture.session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(fixture.commits.callbackCount == 0)
+        await recovery.waitForCurrentWorker()
+        #expect(await recorder.writes.isEmpty)
+    }
+
     @Test func workspaceApprovalWithoutACommitCallbackDoesNotReconcileOrReplay() async throws {
         let source = "冒頭\r\n古い本文"
         let candidate = "新しいか\u{3099}"

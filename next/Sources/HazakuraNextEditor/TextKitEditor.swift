@@ -586,7 +586,9 @@ public struct TextKitEditor: NSViewRepresentable {
     @MainActor
     package static func applyReviewedEdit(
         in window: NSWindow, documentID: UUID, expectedSource: String, selection: NSRange,
-        replacement: String, resultingSource: String, stillCurrent: @escaping @MainActor () -> Bool
+        replacement: String, resultingSource: String,
+        onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
+        stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
         guard let view = window.firstResponder as? MarkdownTextView,
               let undo = view.reviewedEditUndoManager(in: window, for: documentID) else { return false }
@@ -596,6 +598,10 @@ public struct TextKitEditor: NSViewRepresentable {
               let range = reviewedCharacterRange(selection, in: source) else { return false }
         let candidate = source[..<range.lowerBound] + replacement + source[range.upperBound...]
         guard candidate.utf8.elementsEqual(resultingSource.utf8) else { return false }
+        if let rejection = EditorSourceAdmission.rejection(for: resultingSource) {
+            onLimitExceeded(rejection)
+            return false
+        }
         return view.performReviewedReplacement(selection, with: replacement, in: window, undo: undo,
                                                source: source, stillCurrent: stillCurrent)
     }

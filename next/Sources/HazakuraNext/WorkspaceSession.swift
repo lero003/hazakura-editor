@@ -1170,19 +1170,22 @@ final class WorkspaceSession {
         return !tab.isReadOnly && !hasUnconfirmedAssistEdit && matchesSourceNavigation(request)
     }
 
-    func requestSourceReplacement(_ id: UUID, reportID: UUID, matchID: Int, text: String) -> Bool {
-        requestSourceReplacement(id, reportID: reportID, scope: .match(matchID), text: text)
+    func requestSourceReplacement(_ id: UUID, reportID: UUID, matchID: Int, text: String,
+                                  onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in }) -> Bool {
+        requestSourceReplacement(id, reportID: reportID, scope: .match(matchID), text: text, onLimitExceeded: onLimitExceeded)
     }
 
-    func requestAllSourceReplacements(_ id: UUID, reportID: UUID, text: String) -> Bool {
-        requestSourceReplacement(id, reportID: reportID, scope: .all, text: text)
+    func requestAllSourceReplacements(_ id: UUID, reportID: UUID, text: String,
+                                      onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in }) -> Bool {
+        requestSourceReplacement(id, reportID: reportID, scope: .all, text: text, onLimitExceeded: onLimitExceeded)
     }
 
     private enum SourceReplacementScope {
         case match(Int), all
     }
 
-    private func requestSourceReplacement(_ id: UUID, reportID: UUID, scope: SourceReplacementScope, text: String) -> Bool {
+    private func requestSourceReplacement(_ id: UUID, reportID: UUID, scope: SourceReplacementScope, text: String,
+                                          onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void) -> Bool {
         guard canReplaceSourceSearchMatch, let request = sourceSearchRequest, request.id == id,
               pendingSourceReplacement == nil,
               (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
@@ -1198,6 +1201,10 @@ final class WorkspaceSession {
             matches = report.results.matches
         }
         guard let edit = Self.makeSourceReplacement(request: request, source: source, matches: matches, text: text) else {
+            return false
+        }
+        if let rejection = EditorSourceAdmission.rejection(for: edit.result) {
+            onLimitExceeded(rejection)
             return false
         }
         if case .sourceReplacementRejected = currentFileNotice { currentFileNotice = nil }
@@ -2170,6 +2177,19 @@ final class WorkspaceSession {
             language.title("10万行を超えるため、原稿タブに開けません。元の内容は変更していません。",
                            "This cannot open in a document tab because it exceeds 100,000 lines. The source is unchanged.",
                            "10まんぎょうをこえるため、げんこうたぶにひらけません。もとのないようはかえていません。")
+        }
+    }
+
+    static func editorReplacementLimitNotice(_ rejection: EditorSourceAdmission.Rejection, language: WorkspaceMenuLanguage) -> String {
+        switch rejection {
+        case .paragraphTooLong:
+            language.title("変更後の段落がUTF-8換算で64 KiBを超えるため、反映していません。変更を小さくするか、段落を分けてください。",
+                           "The edit was not applied because a paragraph would exceed 64 KiB in UTF-8. Try a smaller change or split the paragraph.",
+                           "へんこうごのだんらくがUTF-8で64 KiBをこえるため、はんえいしていません。へんこうをちいさくするか、だんらくをわけてください。")
+        case .tooManyLines:
+            language.title("変更後に10万行を超えるため、反映していません。変更を小さくするか、原稿を分けてください。",
+                           "The edit was not applied because it would exceed 100,000 lines. Try a smaller change or split the document.",
+                           "へんこうごに10まんぎょうをこえるため、はんえいしていません。へんこうをちいさくするか、げんこうをわけてください。")
         }
     }
 

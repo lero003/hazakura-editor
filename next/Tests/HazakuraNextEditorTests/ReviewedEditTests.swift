@@ -1,4 +1,5 @@
 import AppKit
+import HazakuraNextCore
 import Testing
 @testable import HazakuraNextEditor
 
@@ -325,6 +326,31 @@ struct ReviewedEditTests {
         #expect(target.calls == 2)
         #expect(view.string == "原稿")
         #expect(TextKitEditor.captureReviewedEdit(in: window, documentID: documentID) == "原稿")
+    }
+
+    @Test(arguments: [EditorSourceAdmission.Rejection.paragraphTooLong, .tooManyLines])
+    func oversizedReviewedResultLeavesNativeSourceAndHistoryUnchanged(_ expected: EditorSourceAdmission.Rejection) throws {
+        let replacement = switch expected {
+        case .paragraphTooLong: String(repeating: "a", count: EditorSourceAdmission.maximumParagraphBytes)
+        case .tooManyLines: String(repeating: "\n", count: EditorSourceAdmission.maximumLineCount)
+        }
+        let documentID = UUID()
+        let source = "ab"
+        let range = NSRange(location: 0, length: 1)
+        var changes: [String] = []
+        let coordinator = TextKitEditor.Coordinator { changes.append($0) }
+        let (window, _, view) = try makeEditor(source: source, documentID: documentID, coordinator: coordinator)
+        defer { window.contentView = nil }
+        try #require(window.makeFirstResponder(view))
+        view.setSelectedRange(range)
+        let undo = try #require(view.undoManager)
+
+        #expect(!apply(in: window, id: documentID, source: source, range: range,
+                       replacement: replacement, result: replacement + "b"))
+        #expect(bytes(view.string) == bytes(source))
+        #expect(view.selectedRange() == range)
+        #expect(changes.isEmpty)
+        #expect(!undo.canUndo)
     }
 
     private func bytes(_ source: String) -> [UInt8] { Array(source.utf8) }

@@ -198,6 +198,10 @@ final class WorkspaceAssistController: NSObject {
                 finish(current, notice: receipt != nil
                     ? "候補を選択範囲に反映しました。"
                     : "候補は反映していません。")
+            } catch AssistNativeReview.ApplyError.exceedsEditorLimit(let rejection) {
+                finish(current, notice: WorkspaceSession.editorReplacementLimitNotice(
+                    rejection, language: session?.savedMenuLanguage ?? .japanese
+                ))
             } catch {
                 let notice = session?.hasUnconfirmedAssistEdit == true
                     ? "反映後の本文を確認できませんでした。原稿の保護に関する案内を確認してください。"

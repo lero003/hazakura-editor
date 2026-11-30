@@ -231,6 +231,27 @@ struct WorkspaceSourceSearchTests {
         #expect(session.readySourceReplacementID == nil)
     }
 
+    @Test func replaceAllRejectsAPartialParagraphOverflowButKeepsTheSingleReplacementAvailable() async throws {
+        let source = "!!" + String(repeating: "a", count: EditorSourceAdmission.maximumParagraphBytes - 3)
+        let session = WorkspaceSession(source: source)
+        let before = try #require(session.tabs.selectedTab?.document)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "!"))
+        let first = try #require(report.results.matches.first)
+        var rejection: EditorSourceAdmission.Rejection?
+
+        let accepted = session.requestAllSourceReplacements(request.id, reportID: report.id, text: "xx") { rejection = $0 }
+        #expect(!accepted)
+        #expect(rejection == .paragraphTooLong)
+        #expect(session.sourceSearchRequest?.id == request.id)
+        #expect(session.readySourceReplacementID == nil)
+        #expect(session.tabs.selectedTab?.document.revision == before.revision)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.requestSourceReplacement(request.id, reportID: report.id, matchID: first.id, text: "xx"))
+        #expect(session.readySourceReplacementID == request.id)
+    }
+
     @Test func replacementRejectsStaleReportsAndIsRetiredWhenTheSourceChanges() async throws {
         let session = WorkspaceSession(source: "原稿と原稿")
         let id = try #require(session.tabs.selectedID)

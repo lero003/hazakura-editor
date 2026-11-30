@@ -283,6 +283,8 @@ final class AssistReviewDemoDelegate: NSObject, NSApplicationDelegate, NSWindowD
                     }
                 } catch AssistNativeReview.ApplyError.commitNotConfirmed {
                     notice = "本文が変わった可能性がありますが、編集の確定を確認できませんでした。再適用はしていません。本文を確認し、必要なら「元に戻す」（⌘Z）を使ってください。"
+                } catch AssistNativeReview.ApplyError.exceedsEditorLimit(let rejection) {
+                    notice = WorkspaceSession.editorReplacementLimitNotice(rejection, language: .japanese)
                 } catch AssistNativeReview.ApplyError.nativeRefused {
                     notice = "エディタから反映の成功が返らなかったため、反映結果を確認できませんでした。本文を確認し、必要なら「元に戻す」（⌘Z）を使ってください。"
                 } catch {

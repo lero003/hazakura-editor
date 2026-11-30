@@ -10,7 +10,7 @@ struct SourceSearchView: View {
     @State private var failed = false
     @State private var showsReplacement = false
     @State private var replacement = ""
-    @State private var rejectedReplacement = false
+    @State private var replacementFailure: String?
     @FocusState private var isSearchFieldFocused: Bool
 
     private struct Submission: Identifiable {
@@ -31,16 +31,14 @@ struct SourceSearchView: View {
             if session.canReplaceSourceSearchMatch {
                 Toggle("置換する", isOn: $showsReplacement)
                 if showsReplacement {
-                    TextField("置換後の文字列", text: $replacement)
-                        .onChange(of: replacement) { rejectedReplacement = false }
+                    TextField("置換後の文字列", text: Binding(get: { replacement }, set: { updateReplacement($0) }))
                     Text("1件ずつ、または一致する全件を置換できます。空欄なら対象の一致箇所を削除します（最大512バイト、改行なし）。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
-            if rejectedReplacement && showsReplacement {
-                Text("置換できませんでした。入力と検索結果を確認してください。")
-                    .font(.callout)
+            if showsReplacement, let replacementFailure {
+                Text(verbatim: replacementFailure).font(.callout)
             }
             if let report {
                 searchResults(report)
@@ -82,9 +80,7 @@ struct SourceSearchView: View {
                         .foregroundStyle(.secondary)
                 } else if count > 1 {
                     Button(replacement.isEmpty ? "全\(count)件を削除" : "全\(count)件を置換") {
-                        rejectedReplacement = !session.requestAllSourceReplacements(
-                            request.id, reportID: report.id, text: replacement
-                        )
+                        requestReplacement(reportID: report.id)
                     }
                     .disabled(!SourceSearch.canUseReplacement(replacement))
                 }
@@ -101,9 +97,7 @@ struct SourceSearchView: View {
                             }
                             if showsReplacement && session.canReplaceSourceSearchMatch {
                                 Button(replacement.isEmpty ? "この1件を削除" : "この1件を置換") {
-                                    rejectedReplacement = !session.requestSourceReplacement(
-                                        request.id, reportID: report.id, matchID: match.id, text: replacement
-                                    )
+                                    requestReplacement(reportID: report.id, matchID: match.id)
                                 }
                                 .accessibilityLabel(replacement.isEmpty ? "\(index + 1)件目を削除" : "\(index + 1)件目を置換")
                                 .disabled(!SourceSearch.canUseReplacement(replacement))
@@ -117,6 +111,31 @@ struct SourceSearchView: View {
         }
     }
 
+    private func requestReplacement(reportID: UUID, matchID: Int? = nil) {
+        var rejection: EditorSourceAdmission.Rejection?
+        let reportLimit: (EditorSourceAdmission.Rejection) -> Void = { rejection = $0 }
+        let accepted = if let matchID {
+            session.requestSourceReplacement(request.id, reportID: reportID, matchID: matchID,
+                                             text: replacement, onLimitExceeded: reportLimit)
+        } else {
+            session.requestAllSourceReplacements(request.id, reportID: reportID, text: replacement,
+                                                 onLimitExceeded: reportLimit)
+        }
+        if accepted {
+            replacementFailure = nil
+        } else {
+            replacementFailure = rejection.map {
+                WorkspaceSession.editorReplacementLimitNotice($0, language: session.savedMenuLanguage)
+            } ?? "置換できませんでした。入力と検索結果を確認してください。"
+        }
+    }
+
+    private func updateReplacement(_ text: String) {
+        guard !text.utf8.elementsEqual(replacement.utf8) else { return }
+        replacement = text
+        replacementFailure = nil
+    }
+
     private func updateQuery(_ text: String) {
         guard !input.utf8.elementsEqual(text.utf8) else { return }
         resetResults()
@@ -128,6 +147,7 @@ struct SourceSearchView: View {
         submission = nil
         report = nil
         failed = false
+        replacementFailure = nil
     }
 
     private func submit() {

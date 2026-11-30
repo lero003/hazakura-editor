@@ -8,7 +8,10 @@ enum AssistNativeReview {
     /// Identifies the adoption context, not the inference backend.
     enum Origin: Equatable { case syntheticFixture, workspace }
     enum Confirmation: Equatable { case nativeCallback, reconciledFromEditor }
-    enum ApplyError: Error, Equatable { case editorUnavailable, nativeRefused, commitNotConfirmed }
+    enum ApplyError: Error, Equatable {
+        case editorUnavailable, nativeRefused, commitNotConfirmed
+        case exceedsEditorLimit(EditorSourceAdmission.Rejection)
+    }
 
     /// Evidence of an observed edit, not a permission to replay it. The caller holds it in memory.
     struct Receipt {
@@ -61,10 +64,12 @@ enum AssistNativeReview {
                 }
             }
             var confirmed = false
+            var limitRejection: EditorSourceAdmission.Rejection?
             defer { if protectsWorkspace { session.finishAssistCommit(confirmed: confirmed) } }
             guard TextKitEditor.applyReviewedEdit(in: window, documentID: edit.documentID, expectedSource: source,
                                                  selection: edit.selection, replacement: edit.replacement,
-                                                 resultingSource: edit.resultingSource, stillCurrent: {
+                                                 resultingSource: edit.resultingSource,
+                                                 onLimitExceeded: { limitRejection = $0 }, stillCurrent: {
                 sameEditingContext() && session.tabs.selectedTab?.document.revision == edit.revision
             }) else {
                 // On refusal, exact unchanged bytes are sufficient even if focus moved.
@@ -72,6 +77,7 @@ enum AssistNativeReview {
                     confirmed = !editor.hasMarkedText() && editor.string.utf8.elementsEqual(source.utf8) &&
                         model.revision == edit.revision && model.source.utf8.elementsEqual(source.utf8)
                 }
+                if let limitRejection { throw ApplyError.exceedsEditorLimit(limitRejection) }
                 throw ApplyError.nativeRefused
             }
 
