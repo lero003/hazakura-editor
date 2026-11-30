@@ -6,6 +6,62 @@ import Testing
 @testable import HazakuraNextCore
 
 struct AssistCoreAIServiceExecutionTests {
+    @Test
+    func externalSelectionWithoutItsOwnStageNeverUsesManagedAssets() async {
+        let job = makeJob()
+        await confirmation(expectedCount: 0) { managedStage in
+            await confirmation(expectedCount: 0) { worker in
+                let owner = AssistCoreAIServiceExecution.makeOwner(
+                    withStagedPayload: { _ in
+                        managedStage()
+                        return .success("配布モデルへの代替")
+                    }, runWorker: { _, _ in
+                        worker()
+                        return .success("予期しない候補")
+                    }
+                )
+                let reply = await owner.run(job, sessionNonce: UUID(), source: .external(registrationID: UUID()))
+                #expect(reply?.requestID == job.requestID)
+                #expect(reply?.result == .failure(.unavailable))
+                #expect(await owner.isBusy == false)
+            }
+        }
+    }
+
+    @Test
+    func externalSelectionKeepsOriginalRegistrationAndDiscardsItsCandidateWhenRegistrationChanges() async {
+        let job = makeJob()
+        let selectedID = UUID()
+        let stage = URL(filePath: "/synthetic-stage", directoryHint: .isDirectory)
+        await confirmation(expectedCount: 0) { managedStage in
+            await confirmation { externalStage in
+                await confirmation { worker in
+                    let owner = AssistCoreAIServiceExecution.makeOwner(
+                        withStagedPayload: { _ in
+                            managedStage()
+                            return .success("配布モデルへの代替")
+                        }, withExternalStagedPayload: { id, use in
+                            externalStage()
+                            #expect(id == selectedID)
+                            let result = await use(stage)
+                            #expect(result == .success("旧登録の候補"))
+                            throw AssistCoreAIExternalRegistrationStore.Failure.changed
+                        }, runWorker: { received, root in
+                            worker()
+                            #expect(received.requestID == job.requestID)
+                            #expect(root == stage)
+                            return .success("旧登録の候補")
+                        }
+                    )
+                    let reply = await owner.run(job, sessionNonce: UUID(), source: .external(registrationID: selectedID))
+                    #expect(reply?.requestID == job.requestID)
+                    #expect(reply?.result == .failure(.unavailable))
+                    #expect(await owner.isBusy == false)
+                }
+            }
+        }
+    }
+
     @Test(arguments: [AssistCoreAIManagedPack.VerificationError.unsupported, .unconfiguredVersion,
                       .notDownloaded, .versionMismatch, .invalidPayload, .unavailable])
     func verificationFailureDoesNotEnterWorker(_ error: AssistCoreAIManagedPack.VerificationError) async {
@@ -99,8 +155,30 @@ struct AssistCoreAIServiceExecutionTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func slotRemainsOccupiedUntilWorkerAndStageScopeBothFinish() async throws {
+    @Test
+    func missingExternalRegistrationDoesNotStartAWorkerOrCreateAStage() async throws {
+        let job = makeJob()
+        try await withFixture(bytes: Data([1])) { fixture in
+            await confirmation(expectedCount: 0) { worker in
+                let store = AssistCoreAIExternalRegistrationStore(directory: fixture.parent.appending(component: "absent"))
+                let owner = AssistCoreAIServiceExecution.makeOwner(
+                    withStagedPayload: { _ in .success("配布モデルへの代替") },
+                    withExternalStagedPayload: AssistCoreAIServiceExecution.externalStaging(using: store, in: fixture.parent),
+                    runWorker: { _, _ in
+                        worker()
+                        return .success("予期しない候補")
+                    }
+                )
+                let reply = await owner.run(job, sessionNonce: UUID(), source: .external(registrationID: UUID()))
+                #expect(reply?.result == .failure(.unavailable))
+            }
+            let trees = try fixture.remainingTrees()
+            #expect(trees.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func slotRemainsOccupiedUntilWorkerAndStageScopeBothFinish(useExternal: Bool) async throws {
         let payload = Data("synthetic pinned bytes".utf8)
         try await withFixture(bytes: payload) { fixture in
             let job = makeJob()
@@ -114,25 +192,32 @@ struct AssistCoreAIServiceExecutionTests {
             let candidate = "最初の候補"
             let retryCandidate = "次の候補"
 
-            let owner = AssistCoreAIServiceExecution.makeOwner(
-                withStagedPayload: { use in
-                    try await fixture.withStage { tree in
-                        let result = await use(tree)
-                        if result == .success(candidate) {
-                            cleanupEntered.continuation.yield(tree)
-                            var release = releaseCleanup.stream.makeAsyncIterator()
-                            _ = await release.next()
-                        }
-                        return result
+            let registrationID = UUID()
+            let source: AssistCoreAIXPCExecutionOwner.Source = useExternal ? .external(registrationID: registrationID) : .managed
+            let other: AssistCoreAIXPCExecutionOwner.Source = useExternal ? .managed : .external(registrationID: registrationID)
+            let stage: AssistCoreAIServiceExecution.WithStage = { use in
+                try await fixture.withStage { tree in
+                    let result = await use(tree)
+                    if result == .success(candidate) {
+                        cleanupEntered.continuation.yield(tree)
+                        var release = releaseCleanup.stream.makeAsyncIterator()
+                        _ = await release.next()
                     }
-                },
-                runWorker: { jobIn, tree in
+                    return result
+                }
+            }
+            let owner = AssistCoreAIServiceExecution.makeOwner(
+                withStagedPayload: stage,
+                withExternalStagedPayload: { selectedID, use in
+                    #expect(selectedID == registrationID)
+                    return try await stage(use)
+                }, runWorker: { jobIn, tree in
                     guard jobIn.requestID == job.requestID else { return .success(retryCandidate) }
                     workerEntered.continuation.yield(tree)
                     var release = releaseWorker.stream.makeAsyncIterator()
                     _ = await release.next()
                     return .success(candidate)
-                }
+                }, inspectManagedPack: { .expectedVersionReported }
             )
 
             try await withTaskCancellationHandler {
@@ -142,7 +227,7 @@ struct AssistCoreAIServiceExecutionTests {
                             workerEntered.continuation.finish()
                             cleanupEntered.continuation.finish()
                         }
-                        return await owner.run(job, sessionNonce: nonce)
+                        return await owner.run(job, sessionNonce: nonce, source: source)
                     }
                     defer {
                         releaseWorker.continuation.finish()
@@ -152,7 +237,8 @@ struct AssistCoreAIServiceExecutionTests {
                     var workers = workerEntered.stream.makeAsyncIterator()
                     let tree = try #require(await workers.next())
                     #expect(await owner.isBusy)
-                    #expect(await owner.run(retry, sessionNonce: retryNonce) == nil)
+                    #expect(await owner.run(retry, sessionNonce: retryNonce, source: other) == nil)
+                    #expect(await owner.inspectManagedPackExplicitly() == .busy)
                     #expect(try Data(contentsOf: tree.appending(component: fixture.pin.path)) == payload)
                     releaseWorker.continuation.finish()
 
@@ -161,7 +247,8 @@ struct AssistCoreAIServiceExecutionTests {
                     let treeBeforeCleanup = try #require(await cleanups.next())
                     #expect(treeBeforeCleanup == tree)
                     #expect(await owner.isBusy)
-                    #expect(await owner.run(retry, sessionNonce: retryNonce) == nil)
+                    #expect(await owner.run(retry, sessionNonce: retryNonce, source: other) == nil)
+                    #expect(await owner.inspectManagedPackExplicitly() == .busy)
                     #expect(try Data(contentsOf: treeBeforeCleanup.appending(component: fixture.pin.path)) == payload)
                     releaseCleanup.continuation.finish()
 
@@ -171,7 +258,8 @@ struct AssistCoreAIServiceExecutionTests {
                     #expect(try fixture.remainingTrees().isEmpty)
                     #expect(await owner.isBusy == false)
 
-                    let fresh = await owner.run(retry, sessionNonce: retryNonce)
+                    #expect(await owner.inspectManagedPackExplicitly() == .expectedVersionReported)
+                    let fresh = await owner.run(retry, sessionNonce: retryNonce, source: other)
                     #expect(fresh?.requestID == retry.requestID)
                     #expect(fresh?.result == .success(retryCandidate))
                     #expect(try fixture.remainingTrees().isEmpty)

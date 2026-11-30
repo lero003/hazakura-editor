@@ -7,6 +7,7 @@ enum AssistCoreAIServiceExecution {
     typealias Outcome = Result<String, AssistGenerationResponse.Failure>
     typealias UseStage = @Sendable (URL) async -> Outcome
     typealias WithStage = @Sendable (@escaping UseStage) async throws -> Outcome
+    typealias WithExternalStage = @Sendable (UUID, @escaping UseStage) async throws -> Outcome
     typealias RunWorker = @Sendable (AssistCoreAIJob, URL) async -> Outcome
 
     static func makeManagedOwner(
@@ -40,29 +41,57 @@ enum AssistCoreAIServiceExecution {
         })
     }
 
+    /// Use only in a process that already owns the registration's read scope.
+    /// This does not transfer a bookmark, source URL, or file grant to XPC.
+    static func externalStaging(
+        using store: AssistCoreAIExternalRegistrationStore, in privateStageParent: URL
+    ) -> WithExternalStage {
+        { id, use in
+            try await store.withStagedPayload(for: id, in: privateStageParent) { root in
+                await use(root)
+            }
+        }
+    }
+
     static func makeOwner(
-        withStagedPayload: @escaping WithStage, runWorker: @escaping RunWorker,
+        withStagedPayload: @escaping WithStage, withExternalStagedPayload: WithExternalStage? = nil,
+        runWorker: @escaping RunWorker,
         inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
         acquireManagedPack: (@Sendable () async -> AssistCoreAIXPCExecutionOwner.ManagedAcquisitionOutcome)? = nil,
         removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil
     ) -> AssistCoreAIXPCExecutionOwner {
-        AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { job in
-            do {
-                try Task.checkCancellation()
-                let result = try await withStagedPayload { root in
-                    guard !Task.isCancelled else { return .failure(.cancelled) }
-                    // Await the supervisor inside the borrowed stage, not just its response bytes.
-                    return await runWorker(job, root)
-                }
-                try Task.checkCancellation()
-                return result
-            } catch {
-                if Task.isCancelled || error is CancellationError { return .failure(.cancelled) }
-                if error is AssistCoreAIManagedPack.VerificationError { return .failure(.unavailable) }
-                // Do not publish a candidate if the staging scope failed to finish normally.
-                return .failure(.interrupted)
+        let external: AssistCoreAIXPCExecutionOwner.RunExternalUntilQuiescent?
+        if let stage = withExternalStagedPayload {
+            external = { @Sendable job, id in
+                let selectedStage: WithStage = { use in try await stage(id, use) }
+                return await execute(job, withStage: selectedStage, runWorker: runWorker)
             }
-        }, inspectManagedPack: inspectManagedPack, acquireManagedPack: acquireManagedPack,
-           removeManagedPack: removeManagedPack, afterRequestingStop: nil)
+        } else {
+            external = nil
+        }
+        return AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { job in
+            await execute(job, withStage: withStagedPayload, runWorker: runWorker)
+        }, runExternalUntilQuiescent: external, inspectManagedPack: inspectManagedPack,
+           acquireManagedPack: acquireManagedPack, removeManagedPack: removeManagedPack, afterRequestingStop: nil)
+    }
+
+    private static func execute(_ job: AssistCoreAIJob, withStage: WithStage, runWorker: @escaping RunWorker) async -> Outcome {
+        do {
+            try Task.checkCancellation()
+            let result = try await withStage { root in
+                guard !Task.isCancelled else { return .failure(.cancelled) }
+                // Await the supervisor inside the borrowed stage, not just its response bytes.
+                return await runWorker(job, root)
+            }
+            try Task.checkCancellation()
+            return result
+        } catch {
+            if Task.isCancelled || error is CancellationError { return .failure(.cancelled) }
+            if error is AssistCoreAIManagedPack.VerificationError ||
+                error is AssistCoreAIExternalRegistration.Failure ||
+                error as? AssistCoreAIExternalRegistrationStore.Failure == .changed { return .failure(.unavailable) }
+            // Do not publish a candidate if the staging scope failed to finish normally.
+            return .failure(.interrupted)
+        }
     }
 }

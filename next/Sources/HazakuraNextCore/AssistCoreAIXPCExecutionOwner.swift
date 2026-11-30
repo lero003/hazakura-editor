@@ -4,6 +4,13 @@ import Foundation
 /// transport may route jobs and stop events here; UUIDs just correlate those events.
 package actor AssistCoreAIXPCExecutionOwner {
     package typealias RunUntilQuiescent = @Sendable (AssistCoreAIJob) async -> Result<String, AssistGenerationResponse.Failure>
+    typealias RunExternalUntilQuiescent = @Sendable (AssistCoreAIJob, UUID) async -> Result<String, AssistGenerationResponse.Failure>
+
+    /// Internal selection, not a wire value. The current XPC handler only admits managed jobs.
+    enum Source: Sendable {
+        case managed
+        case external(registrationID: UUID)
+    }
 
     private struct Execution {
         let id = UUID()
@@ -19,6 +26,7 @@ package actor AssistCoreAIXPCExecutionOwner {
     }
 
     private let runUntilQuiescent: RunUntilQuiescent
+    private let runExternalUntilQuiescent: RunExternalUntilQuiescent?
     private let inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)?
     private let acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)?
     private let removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)?
@@ -35,11 +43,13 @@ package actor AssistCoreAIXPCExecutionOwner {
 
     // Tests can hold the stop task independently of Swift's cancellation handler.
     init(runUntilQuiescent: @escaping RunUntilQuiescent,
+         runExternalUntilQuiescent: RunExternalUntilQuiescent? = nil,
          inspectManagedPack: (@Sendable () async -> AssistCoreAIXPCMessage.ManagedStatus)? = nil,
          acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)? = nil,
          removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil,
          afterRequestingStop: (@Sendable () async -> Void)?) {
         self.runUntilQuiescent = runUntilQuiescent
+        self.runExternalUntilQuiescent = runExternalUntilQuiescent
         self.inspectManagedPack = inspectManagedPack
         self.acquireManagedPack = acquireManagedPack
         self.removeManagedPack = removeManagedPack
@@ -90,15 +100,25 @@ package actor AssistCoreAIXPCExecutionOwner {
     }
 
     // Let tests distinguish the worker returning from the stop handler returning.
-    func run(_ job: AssistCoreAIJob, sessionNonce: UUID,
-             onStopWaitInstalled: @Sendable () -> Void) async -> AssistGenerationResponse? {
+    func run(_ job: AssistCoreAIJob, sessionNonce: UUID, source: Source = .managed,
+             onStopWaitInstalled: @Sendable () -> Void = {}) async -> AssistGenerationResponse? {
         guard !isBusy else { return nil }
         guard !Task.isCancelled else {
             return .init(requestID: job.requestID, result: .failure(.cancelled))
         }
-        let worker = Task.detached { [runUntilQuiescent] in
+        let execute: RunUntilQuiescent
+        switch source {
+        case .managed:
+            execute = runUntilQuiescent
+        case .external(let registrationID):
+            guard let runExternalUntilQuiescent else {
+                return .init(requestID: job.requestID, result: .failure(.unavailable))
+            }
+            execute = { job in await runExternalUntilQuiescent(job, registrationID) }
+        }
+        let worker = Task.detached {
             if Task.isCancelled { return Result<String, AssistGenerationResponse.Failure>.failure(.cancelled) }
-            return await runUntilQuiescent(job)
+            return await execute(job)
         }
         let execution = Execution(requestID: job.requestID, sessionNonce: sessionNonce, worker: worker)
         active = execution
