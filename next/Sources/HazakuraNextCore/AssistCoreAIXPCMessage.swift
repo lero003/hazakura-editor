@@ -20,8 +20,12 @@ package enum AssistCoreAIXPCMessage {
     }
 
     package static func replyToConfirmationProbe(_ message: xpc_object_t) -> xpc_object_t? {
-        guard let nonce = readConfirmation(.probe, in: message) else { return nil }
+        guard let nonce = confirmationProbeNonce(message) else { return nil }
         return confirmation(.reply, nonce: nonce)
+    }
+
+    static func confirmationProbeNonce(_ message: xpc_object_t) -> UUID? {
+        readConfirmation(.probe, in: message)
     }
 
     /// Correlates the reply only. Peer identity must be enforced by XPC on the same session.
