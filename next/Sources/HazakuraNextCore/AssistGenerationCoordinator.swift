@@ -6,7 +6,7 @@ import Foundation
 package final class AssistGenerationCoordinator {
     package typealias Backend = @Sendable (AssistGenerationRequest) async -> AssistGenerationResponse?
     package typealias TransportLossReporter = @Sendable () async -> Void
-    package typealias ReportingBackend = @Sendable (AssistGenerationRequest, @escaping TransportLossReporter) async -> AssistGenerationResponse?
+    package typealias ReportingBackend = @Sendable (AssistGenerationRequest, ContinuousClock.Instant, @escaping TransportLossReporter) async -> AssistGenerationResponse?
     private typealias Waiter = CheckedContinuation<AssistGenerationResponse, any Error>
 
     private struct Execution {
@@ -31,7 +31,7 @@ package final class AssistGenerationCoordinator {
             try await ContinuousClock().sleep(until: $0)
         }
     ) {
-        self.init(reportingBackend: { request, _ in await backend(request) }, now: now, sleepUntil: sleepUntil)
+        self.init(reportingBackend: { request, _, _ in await backend(request) }, now: now, sleepUntil: sleepUntil)
     }
 
     /// Await the reporter on transport loss so it is handled before any subsequent return.
@@ -94,7 +94,7 @@ package final class AssistGenerationCoordinator {
             if Task.isCancelled {
                 response = .init(requestID: request.requestID, result: .failure(.cancelled))
             } else {
-                response = await backend(request) { [weak self] in
+                response = await backend(request, deadline) { [weak self] in
                     await self?.transportLost(ticket)
                 }
             }

@@ -102,10 +102,12 @@ struct AssistGenerationCoordinatorTests {
         let coreAI = try makeRequest(source: "Core AI選択", backend: .coreAI(.gemma4E4BProviderV2))
         let (initial, other) = systemFirst ? (system, coreAI) : (coreAI, system)
         let held = GatedBackend(heldRequestID: initial.requestID)
-        let routes = AssistGenerationBackends(system: { await held.generate($0) }, coreAI: { job in
+        let routes = AssistGenerationBackends(system: { await held.generate($0) }, coreAI: { job, _, _ in
             await held.generate(requestID: job.requestID, selectedSource: job.selectedSource)
         })
-        let coordinator = AssistGenerationCoordinator(backend: { await routes.generate($0) })
+        let coordinator = AssistGenerationCoordinator(reportingBackend: { request, deadline, reportLoss in
+            await routes.generate(request, deadline: deadline, reportTransportLoss: reportLoss)
+        })
         let deadline = ContinuousClock().now.advanced(by: .seconds(120))
         let first = launch(coordinator, request: initial, deadline: deadline)
         defer {
@@ -151,17 +153,18 @@ struct AssistGenerationCoordinatorTests {
         let callbacks = AsyncStream<@Sendable () async -> Void>.makeStream()
         let clock = ManualDeadline()
         let delayedTimer = clock.now.advanced(by: .seconds(100))
+        let deadline = clock.now.advanced(by: .seconds(1))
+        let routes = AssistGenerationBackends(system: { await nextWorker.generate($0) }, coreAI: { job, receivedDeadline, reportLoss in
+            #expect(receivedDeadline == deadline)
+            callbacks.continuation.yield(reportLoss)
+            return await held.generate(requestID: job.requestID, selectedSource: job.selectedSource)
+        })
         let coordinator = AssistGenerationCoordinator(
-            reportingBackend: { request, reportTransportLoss in
-                if request.requestID == first.requestID {
-                    callbacks.continuation.yield(reportTransportLoss)
-                    return await held.generate(request)
-                }
-                return await nextWorker.generate(request)
+            reportingBackend: { request, deadline, reportTransportLoss in
+                await routes.generate(request, deadline: deadline, reportTransportLoss: reportTransportLoss)
             },
             now: { clock.now }, sleepUntil: { _ in try await clock.sleep(until: delayedTimer) }
         )
-        let deadline = clock.now.advanced(by: .seconds(1))
         let initial = launch(coordinator, request: first, deadline: deadline)
         defer {
             initial.task.cancel()

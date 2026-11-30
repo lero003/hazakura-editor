@@ -87,7 +87,7 @@ struct AssistCoreAIXPCExecutionTests {
         let nonce = UUID()
         let execution = AssistCoreAIXPCExecution(requestID: request.requestID, sessionNonce: nonce)
         let started = AsyncStream<AssistGenerationCoordinator.TransportLossReporter>.makeStream()
-        let coordinator = AssistGenerationCoordinator(reportingBackend: { _, reportLoss in
+        let coordinator = AssistGenerationCoordinator(reportingBackend: { _, _, reportLoss in
             started.continuation.yield(reportLoss)
             started.continuation.finish()
             return await execution.waitForCompletion()

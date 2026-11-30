@@ -26,7 +26,8 @@ package struct AssistCoreAIJob: Sendable {
 /// Returning from an endpoint must mean execution has ended or was never started.
 /// Connection loss alone is not sufficient.
 package struct AssistGenerationBackends: Sendable {
-    package typealias CoreAI = @Sendable (AssistCoreAIJob) async -> AssistGenerationResponse?
+    // A throw, like a return, must mean the execution has ended or was never submitted.
+    package typealias CoreAI = @Sendable (AssistCoreAIJob, ContinuousClock.Instant, @escaping AssistGenerationCoordinator.TransportLossReporter) async throws -> AssistGenerationResponse?
 
     private let system: AssistGenerationCoordinator.Backend
     private let coreAI: CoreAI?
@@ -36,7 +37,10 @@ package struct AssistGenerationBackends: Sendable {
         self.coreAI = coreAI
     }
 
-    package func generate(_ request: AssistGenerationRequest) async -> AssistGenerationResponse? {
+    package func generate(
+        _ request: AssistGenerationRequest, deadline: ContinuousClock.Instant,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async -> AssistGenerationResponse? {
         func fail(_ reason: AssistGenerationResponse.Failure) -> AssistGenerationResponse {
             .init(requestID: request.requestID, result: .failure(reason))
         }
@@ -48,9 +52,19 @@ package struct AssistGenerationBackends: Sendable {
             return await system(request)
         case .coreAI(let model):
             guard let coreAI else { return fail(.unavailable) }
-            let reply = await coreAI(AssistCoreAIJob(requestID: request.requestID, model: model,
-                                                    operation: request.operation, selectedSource: request.selectedSource,
-                                                    instruction: request.instruction))
+            let job = AssistCoreAIJob(requestID: request.requestID, model: model, operation: request.operation,
+                                      selectedSource: request.selectedSource, instruction: request.instruction)
+            let reply: AssistGenerationResponse?
+            do {
+                reply = try await coreAI(job, deadline, reportTransportLoss)
+            } catch {
+                if Task.isCancelled || error is CancellationError { return fail(.cancelled) }
+                switch error as? AssistCoreAIXPCProbe.Failure {
+                case .deadlineElapsed: return fail(.timedOut)
+                case .unavailable: return fail(.unavailable)
+                default: return fail(.interrupted)
+                }
+            }
             guard !Task.isCancelled else { return fail(.cancelled) }
             guard let reply, reply.requestID == request.requestID else { return fail(.interrupted) }
             if case .success(let candidate) = reply.result {
