@@ -11,8 +11,16 @@ final class CoreAIModelManagement {
         let inspect: @Sendable (ContinuousClock.Instant) async throws -> Message.ManagedStatus
         let mutate: @Sendable (Message.ManagedMutation, ContinuousClock.Instant) async throws -> Message.ManagedMutationOutcome
 
-        static let live = Self(inspect: { try await AssistCoreAIXPCClient.inspectManagedPack(deadline: $0) },
-                               mutate: { try await AssistCoreAIXPCClient.mutateManagedPack($0, deadline: $1) })
+        var external: CoreAIExternalModelManagement.Access? = nil
+
+        static let live: Self = {
+            let external = (try? AssistCoreAIExternalRegistrationStore.defaultDirectory()).map { directory in
+                CoreAIExternalModelManagement.Access.live(store: .init(directory: directory))
+            }
+            return Self(inspect: { try await AssistCoreAIXPCClient.inspectManagedPack(deadline: $0) },
+                        mutate: { try await AssistCoreAIXPCClient.mutateManagedPack($0, deadline: $1) },
+                        external: external)
+        }()
     }
 
     enum Result: Equatable {
@@ -34,7 +42,12 @@ final class CoreAIModelManagement {
         let task: Task<Void, Never>
     }
 
-    init(access: Access) { self.access = access }
+    let external: CoreAIExternalModelManagement?
+
+    init(access: Access) {
+        self.access = access
+        external = access.external.map(CoreAIExternalModelManagement.init(access:))
+    }
 
     var isBusy: Bool { operation != nil }
     var canInspect: Bool { active && !isBusy }
@@ -81,6 +94,7 @@ final class CoreAIModelManagement {
         active = false
         clearObservation()
         stopWaiting()
+        external?.invalidate()
     }
 
     private func clearObservation() {

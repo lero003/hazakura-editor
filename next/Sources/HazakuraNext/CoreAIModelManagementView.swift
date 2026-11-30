@@ -32,6 +32,11 @@ struct CoreAIModelManagementView: View {
                 report(message.title, message: message.detail)
             }
             modelActions
+            if let external = management.external {
+                Divider()
+                CoreAIExternalModelManagementView(management: external, language: language)
+                    .disabled(management.isBusy)
+            }
             Divider()
             footer
         }
