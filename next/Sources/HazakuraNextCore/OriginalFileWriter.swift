@@ -108,10 +108,10 @@ package enum OriginalFileWriter {
                   matches(version, name: destination.leaf, in: parent) else { return .conflict }
             guard proposed != bytes else { return .unchanged }
             try requireWritable(destination.leaf, in: parent)
-            let provenance = try plainMetadataProvenance(original, before)
+            let metadata = try supportedAttributes(original, before)
             guard before.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
             return try publish(proposed, baseline: baseline, original: original, before: before, at: url,
-                               destination: destination, parent: parent, parentInfo: parentInfo, provenance: provenance,
+                               destination: destination, parent: parent, parentInfo: parentInfo, attributes: metadata,
                                beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement)
         } catch SelectedTextFile.ReadError.changedWhileReading {
             return .conflict
@@ -120,7 +120,7 @@ package enum OriginalFileWriter {
 
     private static func publish(
         _ proposed: Data, baseline: SelectedTextFile, original: Int32, before: stat,
-        at url: URL, destination: Copy.Destination, parent: Int32, parentInfo: stat, provenance: Data?,
+        at url: URL, destination: Copy.Destination, parent: Int32, parentInfo: stat, attributes: SupportedAttributes,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void
     ) throws -> Outcome {
         let stageDirectory = ".hazakura-save-" + UUID().uuidString
@@ -150,11 +150,20 @@ package enum OriginalFileWriter {
                 mayRemoveDirectory = true // rmdir only succeeds if still empty.
             }
         }
-        guard try plainMetadataProvenance(stage, created) == provenance else { throw SaveError.unsupportedMetadata }
+        let initialAttributes = try supportedAttributes(stage, created)
+        guard initialAttributes.provenance == attributes.provenance, initialAttributes.finderTags == nil else {
+            throw SaveError.unsupportedMetadata
+        }
         guard created.st_mode & 0o777 == 0o600,
               identifies(directoryInfo, name: stageDirectory, in: parent),
               identifies(created, name: stageLeaf, in: directory) else { throw SaveError.accessDenied }
         try Copy.writeAll(proposed, to: stage)
+        if let tags = attributes.finderTags {
+            let result = tags.withUnsafeBytes {
+                fsetxattr(stage, finderTagsName, $0.baseAddress, $0.count, 0, XATTR_CREATE)
+            }
+            guard result == 0 else { throw SaveError.unsupportedMetadata }
+        }
         try preservePlainMetadata(before, on: stage)
         try Copy.sync(stage)
         try Copy.sync(directory)
@@ -162,7 +171,7 @@ package enum OriginalFileWriter {
         let staged = try info(stage)
         let (stagedBytes, stagedVersion) = try read(stage, before: staged)
         guard stagedBytes == proposed, samePlainMetadata(staged, before) else { throw SaveError.accessDenied }
-        guard try plainMetadataProvenance(stage, staged) == provenance else { throw SaveError.unsupportedMetadata }
+        guard try supportedAttributes(stage, staged) == attributes else { throw SaveError.unsupportedMetadata }
         try beforeFinalCheck()
         try requirePrivateDirectory(directory, try info(directory), on: parentInfo.st_dev)
         guard try matchesParent(parentInfo, at: destination.parentPath),
@@ -172,7 +181,7 @@ package enum OriginalFileWriter {
         let (latestBytes, latestVersion) = try read(original, before: latest)
         guard latestVersion == baseline.version, latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
-        guard try plainMetadataProvenance(original, latest) == provenance else { return .conflict }
+        guard try supportedAttributes(original, latest) == attributes else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
@@ -200,8 +209,8 @@ package enum OriginalFileWriter {
                   samePlainMetadata(current, staged), sameTime(current.st_mtimespec, staged.st_mtimespec) else {
                 throw SaveError.replacementFailed
             }
-            guard try plainMetadataProvenance(original, displaced) == provenance,
-                  try plainMetadataProvenance(stage, current) == provenance else { throw SaveError.unsupportedMetadata }
+            guard try supportedAttributes(original, displaced) == attributes,
+                  try supportedAttributes(stage, current) == attributes else { throw SaveError.unsupportedMetadata }
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
             if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
@@ -265,23 +274,43 @@ package enum OriginalFileWriter {
         return errno == ENOENT
     }
 
-    private static func plainMetadataProvenance(_ fd: Int32, _ info: stat) throws -> Data? {
-        // Ordinary files may carry an OS-provided provenance attribute. Only
-        // accept it if the replacement already carries identical bytes; do not
-        // try to remove or set the OS's security attributes ourselves.
+    private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
+    private static let provenanceName = "com.apple.provenance"
+
+    private struct SupportedAttributes: Equatable {
+        var finderTags: Data?
+        var provenance: Data?
+    }
+
+    private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
               info.st_mode & 0o7000 == 0, info.st_flags == 0, hasNoACL(fd) else { throw SaveError.unsupportedMetadata }
-        let name = "com.apple.provenance"
-        let expected = Array(name.utf8) + [0]
-        var names = [UInt8](repeating: 0, count: expected.count + 1)
+        // Accept only these exact names, in either order. Do not reinterpret
+        // Finder tags or set/remove OS-provided security attributes.
+        let capacity = finderTagsName.utf8.count + provenanceName.utf8.count + 2
+        var names = [UInt8](repeating: 0, count: capacity)
         let count = names.withUnsafeMutableBytes {
             flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, XATTR_SHOWCOMPRESSION)
         }
-        if count == 0 { return nil }
-        guard count == expected.count, names.prefix(count).elementsEqual(expected) else { throw SaveError.unsupportedMetadata }
-        var bytes = Data(count: 256)
+        var attributes = SupportedAttributes()
+        if count == 0 { return attributes }
+        guard count > 0, count <= names.count, names[count - 1] == 0 else { throw SaveError.unsupportedMetadata }
+        for name in names.prefix(count - 1).split(separator: 0, omittingEmptySubsequences: false) {
+            if name.elementsEqual(finderTagsName.utf8), attributes.finderTags == nil {
+                attributes.finderTags = try readAttribute(finderTagsName, from: fd, limit: 64 * 1024)
+            } else if name.elementsEqual(provenanceName.utf8), attributes.provenance == nil {
+                attributes.provenance = try readAttribute(provenanceName, from: fd, limit: 256)
+            } else {
+                throw SaveError.unsupportedMetadata
+            }
+        }
+        return attributes
+    }
+
+    private static func readAttribute(_ name: String, from fd: Int32, limit: Int) throws -> Data {
+        var bytes = Data(count: limit)
         let size = bytes.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, $0.count, 0, 0) }
-        guard size > 0, size <= bytes.count else { throw SaveError.unsupportedMetadata }
+        guard size > 0, size <= limit else { throw SaveError.unsupportedMetadata }
         return bytes.prefix(size)
     }
 

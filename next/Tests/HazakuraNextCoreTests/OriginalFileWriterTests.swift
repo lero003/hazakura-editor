@@ -156,6 +156,71 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func preservesFinderTagsOnSuccessiveOriginalSaves() async throws {
+        try await withOriginal { url, _ in
+            let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6", "草稿\n2"],
+                                                          format: .binary, options: 0)
+            try Self.setFinderTags(tags, at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let first = try await OriginalFileWriter.save(source: "変更後\r\n", baseline: baseline, at: url)
+            guard case let .saved(saved) = first else { Issue.record("Expected a verified save"); return }
+            #expect(try Self.finderTags(at: url, count: tags.count) == tags)
+            let second = try await OriginalFileWriter.save(source: "追記\r\n", baseline: saved, at: url)
+            guard case .saved = second else { Issue.record("Expected a verified second save"); return }
+            #expect(try Self.finderTags(at: url, count: tags.count) == tags)
+            #expect(try Data(contentsOf: url) == Data("\u{FEFF}追記\r\n".utf8))
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func aTagChangeAfterExchangeDoesNotConfirmSaveOrDiscardTheDisplacedFile() async throws {
+        try await withOriginal { url, _ in
+            let tags = try PropertyListSerialization.data(fromPropertyList: ["変更前\n6"], format: .binary, options: 0)
+            let updated = try PropertyListSerialization.data(fromPropertyList: ["変更後\n6"], format: .binary, options: 0)
+            try Self.setFinderTags(tags, at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let result = try OriginalFileWriter.save(source: "保存案", baseline: baseline, at: url,
+                                                     beforeFinalCheck: {}, afterReplacement: {
+                try Self.setFinderTags(updated, at: url)
+            })
+            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                Issue.record("Expected the changed replacement to remain unconfirmed"); return
+            }
+            let displaced = retainedDirectory.appendingPathComponent("contents")
+            #expect(try Self.finderTags(at: url, count: updated.count) == updated)
+            #expect(try Self.finderTags(at: displaced, count: tags.count) == tags)
+            #expect(try Data(contentsOf: displaced) == baseline.originalBytes)
+        }
+    }
+
+    @Test func finderTagsDoNotPermitAdditionalFinderInfo() async throws {
+        try await withOriginal { url, _ in
+            let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6"], format: .binary, options: 0)
+            try Self.setFinderTags(tags, at: url)
+            let finderInfoName = "com.apple.FinderInfo"
+            var finderInfo = Data(count: 32)
+            finderInfo[9] = 12 // Set a nonzero legacy Finder color label.
+            let status = finderInfo.withUnsafeBytes { setxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0) }
+            try #require(status == 0)
+            let baseline = try await SelectedTextFile.read(from: url)
+
+            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
+                try await OriginalFileWriter.save(source: "未保存の原稿", baseline: baseline, at: url)
+            }
+            let current = try await SelectedTextFile.read(from: url)
+            #expect(current.version == baseline.version)
+            #expect(current.originalBytes == baseline.originalBytes)
+            #expect(try Self.finderTags(at: url, count: tags.count) == tags)
+            var observed = Data(count: finderInfo.count)
+            let count = observed.withUnsafeMutableBytes {
+                getxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0)
+            }
+            #expect(count == finderInfo.count)
+            #expect(observed == finderInfo)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
     @Test func unsupportedExtendedAttributesAreNotSilentlyDropped() async throws {
         try await withOriginal { url, _ in
             let name = "com.example.hazakura-synthetic"
@@ -173,6 +238,20 @@ struct OriginalFileWriterTests {
             #expect(try Data(contentsOf: url) == baseline.originalBytes)
             #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
         }
+    }
+
+    private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
+
+    private static func setFinderTags(_ data: Data, at url: URL) throws {
+        let status = data.withUnsafeBytes { setxattr(url.path, finderTagsName, $0.baseAddress, $0.count, 0, 0) }
+        try #require(status == 0)
+    }
+
+    private static func finderTags(at url: URL, count: Int) throws -> Data {
+        var data = Data(count: count)
+        let size = data.withUnsafeMutableBytes { getxattr(url.path, finderTagsName, $0.baseAddress, $0.count, 0, 0) }
+        try #require(size == count)
+        return data
     }
 
     private enum FixtureError: Error { case verificationUnavailable }

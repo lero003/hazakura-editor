@@ -170,6 +170,33 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.canSaveCopy)
     }
 
+    @Test func unsupportedOriginalMetadataKeepsDraftAndOffersCopySave() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = Data("原稿\r\n".utf8)
+        try original.write(to: fixture.file, options: .withoutOverwriting)
+        let attribute = Data("合成属性".utf8)
+        let status = attribute.withUnsafeBytes {
+            setxattr(fixture.file.path, "com.example.hazakura-synthetic", $0.baseAddress, $0.count, 0, 0)
+        }
+        try #require(status == 0)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "合成原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let id = try await openForEditing(fixture.file, in: session)
+        let edited = "編集した原稿\r\n"
+        session.applyCommittedSource(edited, to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+
+        #expect(try Data(contentsOf: fixture.file) == original)
+        #expect(try await store.drafts() == [draft])
+        #expect(session.tabs.selectedTab?.document.source == edited)
+        #expect(session.fileNotice?.contains("属性やアクセス権") == true)
+        #expect(session.fileNotice?.contains("コピーを保存") == true)
+        #expect(session.canSaveCopy)
+    }
+
     @Test func aPDFHeaderWrittenIntoPlainTextDoesNotReplaceTheOriginal() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

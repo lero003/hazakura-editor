@@ -2461,6 +2461,12 @@ final class WorkspaceSession {
                         "The original was not saved because the draft contains characters that cannot be represented in \(encoding) or are not supported as text. Your edits are still open. If needed, choose UTF-8 when saving a copy.",
                         "\(encoding)であらわせないもじか、てきすととしてあつかえないもじがあるため、もとのふぁいるにほぞんしませんでした。へんしゅうはのこっています。ひつようなら UTF-8 をえらんでこぴーをほぞんしてください。"
                     )
+                } else if error as? OriginalFileWriter.SaveError == .unsupportedMetadata {
+                    fileNotice = language.title(
+                        "原本の属性やアクセス権を置き換え先で保てないため、原本に保存しませんでした。編集内容は残っています。必要なら、原本を残したまま新しいファイルにコピーを保存してください。",
+                        "The original was not saved because its metadata or access permissions could not be preserved in the replacement. Your edits are still open. If needed, save a copy to a new file and keep the original.",
+                        "もとのふぁいるのぞくせいやあくせすけんをたもてないため、ほぞんしませんでした。へんしゅうはのこっています。ひつようなら、もとのふぁいるをのこしたまま、あたらしいふぁいるにこぴーをほぞんしてください。"
+                    )
                 } else if error as? SelectedTextCopyWriter.WriteError == .unsupportedFileFormat {
                     fileNotice = language.title("原本に保存しませんでした。", "The original was not saved. ", "もとのふぁいるにほぞんしませんでした。")
                         + Self.copyWriteFailure(error, language: language)
