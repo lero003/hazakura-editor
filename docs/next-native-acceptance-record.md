@@ -52,7 +52,7 @@
 |---|---|---|
 | [E1（選択後の読込み中止）](next-native-acceptance.md#e1-open-cancel) | 未測定 | 新しいタブとエラーの有無、終了待ち表示、その間の再選択の可否、終了後の再試行。 |
 | [S1（初回保存から再オープンまで）](next-native-acceptance.md#s1-first-save) | 未測定 | 初回パネルの確定・取消・既存名拒否、IME・選択・Undoの維持、同じタブでの追記→再選択なしの保存→閉じる→再オープンとバイト一致。コピー保存と実際のサンドボックス内での保存可否は分けて記録。 |
-| [S1（Finderタグと原本の属性）](next-native-acceptance.md#s1-original-metadata) | 未測定 | 同じ原本に2回保存した後の本文・タグ名と色・可能なら属性バイト。タグ単独と `FinderInfo` 併存は別記。未対応属性での原本・編集・復旧の保全と新規コピー案内。ACL・OSの選択権限は分けて記録。 |
+| [S1（Finderタグと原本の属性）](next-native-acceptance.md#s1-original-metadata) | 未測定 | 同じ原本に2回保存した後の本文・タグ名と色・可能なら属性バイト。タグ単独と `FinderInfo` 併存は別記。未対応属性での原本・編集・復旧の保全と新規コピー案内。ACL付き原本は連続保存のACL・モード、書込み／削除拒否時の原本保全を別記。OSの選択権限も分けて記録。 |
 | [S2（選択後の比較中止）](next-native-acceptance.md#s2-compare-cancel) | 未測定 | 比較結果の有無、終了待ち表示、その間の再比較の可否、終了後の再試行。 |
 | [S2（右ペインからの比較）](next-native-acceptance.md#s2-pane-comparison) | 未測定 | 2つの編集用コピーで対象の切替、表示・取消、右ペインを閉じた場合・集中表示・縮幅後の結果の非復活、メニューからの比較、原稿・原本の不変。処理中の縮幅と選択パネルは別に記録。 |
 | [R1（単一原稿の検索中止）](next-native-acceptance.md#r1-reader-search-cancel) | 未測定 | 語句変更・検索欄の閉鎖・Escを個別に記録。古い結果や移動の有無、再検索、同じ版を開き直した位置。 |

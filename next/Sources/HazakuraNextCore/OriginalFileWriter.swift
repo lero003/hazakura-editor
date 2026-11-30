@@ -53,7 +53,7 @@ package enum OriginalFileWriter {
         // asking Foundation to coordinate any access to the selected name.
         let parent = try Copy.openParent(destination.parentPath)
         defer { _ = close(parent) }
-        let parentInfo = try Copy.trustedParentInfo(parent)
+        let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
         if let selectedParent = baseline.selectedParentVersion {
             guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
                   destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return .conflict }
@@ -161,6 +161,7 @@ package enum OriginalFileWriter {
         try writeAttribute(attributes.finderTags, named: finderTagsName, to: stage)
         try writeAttribute(attributes.finderLabelInfo, named: finderInfoName, to: stage)
         try preservePlainMetadata(before, on: stage)
+        try preserveACL(attributes.acl, from: original, on: stage)
         try Copy.sync(stage)
         try Copy.sync(directory)
         try Copy.sync(parent)
@@ -177,7 +178,8 @@ package enum OriginalFileWriter {
         let (latestBytes, latestVersion) = try read(original, before: latest)
         guard latestVersion == baseline.version, latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
-        guard try supportedAttributes(original, latest) == attributes else { return .conflict }
+        guard try supportedAttributes(original, latest) == attributes,
+              try aclSnapshot(stage) == attributes.acl else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
@@ -275,6 +277,7 @@ package enum OriginalFileWriter {
     private static let provenanceName = "com.apple.provenance"
 
     private struct SupportedAttributes: Equatable {
+        var acl: Data?
         var finderTags: Data?
         var finderLabelInfo: Data?
         var provenance: Data?
@@ -282,7 +285,7 @@ package enum OriginalFileWriter {
 
     private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
-              info.st_mode & 0o7000 == 0, info.st_flags == 0, hasNoACL(fd) else { throw SaveError.unsupportedMetadata }
+              info.st_mode & 0o7000 == 0, info.st_flags == 0 else { throw SaveError.unsupportedMetadata }
         // Accept only these exact names, regardless of order. Do not reinterpret
         // Finder tags or set/remove OS-provided security attributes.
         let capacity = finderTagsName.utf8.count + finderInfoName.utf8.count + provenanceName.utf8.count + 3
@@ -290,7 +293,7 @@ package enum OriginalFileWriter {
         let count = names.withUnsafeMutableBytes {
             flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, XATTR_SHOWCOMPRESSION)
         }
-        var attributes = SupportedAttributes()
+        var attributes = SupportedAttributes(acl: try aclSnapshot(fd))
         if count == 0 { return attributes }
         guard count > 0, count <= names.count, names[count - 1] == 0 else { throw SaveError.unsupportedMetadata }
         for name in names.prefix(count - 1).split(separator: 0, omittingEmptySubsequences: false) {
@@ -312,6 +315,63 @@ package enum OriginalFileWriter {
             }
         }
         return attributes
+    }
+
+    private static func withExtendedACL<T>(_ fd: Int32, _ use: (acl_t?) throws -> T) throws -> T {
+        guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
+            guard errno == ENOENT else { throw SaveError.unsupportedMetadata }
+            return try use(nil)
+        }
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        guard acl_valid(acl) == 0 else { throw SaveError.unsupportedMetadata }
+        return try use(acl)
+    }
+
+    private static func aclSnapshot(_ fd: Int32) throws -> Data? {
+        try withExtendedACL(fd) { try $0.map(serializedACL) }
+    }
+
+    private static func serializedACL(_ acl: acl_t) throws -> Data {
+        // A delete denial could prevent removing a staged or displaced inode.
+        // Do not start the replacement or change an ACL to bypass that denial.
+        var knownPermissions: acl_permset_mask_t = 0
+        guard acl_maximal_permset_mask_np(&knownPermissions) == 0 else { throw SaveError.unsupportedMetadata }
+        var index = ACL_FIRST_ENTRY
+        while true {
+            var entry: acl_entry_t?
+            if acl_get_entry(acl, index.rawValue, &entry) != 0 {
+                guard errno == EINVAL else { throw SaveError.unsupportedMetadata }
+                break
+            }
+            var kind = ACL_UNDEFINED_TAG
+            var permissions: acl_permset_mask_t = 0
+            // Do not assume an unknown permission bit cannot grant or deny deletion.
+            guard let entry, acl_get_tag_type(entry, &kind) == 0,
+                  acl_get_permset_mask_np(entry, &permissions) == 0, permissions & ~knownPermissions == 0,
+                  kind == ACL_EXTENDED_ALLOW || kind == ACL_EXTENDED_DENY else { throw SaveError.unsupportedMetadata }
+            if kind == ACL_EXTENDED_DENY, permissions & acl_permset_mask_t(ACL_DELETE.rawValue) != 0 {
+                throw SaveError.unsupportedMetadata
+            }
+            index = ACL_NEXT_ENTRY
+        }
+
+        // Compare the ordered entries and flags without principal-name lookups.
+        let size = acl_size(acl)
+        guard size > 0, size <= 8 * 1024 else { throw SaveError.unsupportedMetadata }
+        return try withUnsafeTemporaryAllocation(byteCount: size, alignment: MemoryLayout<UInt64>.alignment) { buffer in
+            guard let base = buffer.baseAddress, acl_copy_ext(base, acl, size) == size else {
+                throw SaveError.unsupportedMetadata
+            }
+            return Data(bytes: base, count: size)
+        }
+    }
+
+    private static func preserveACL(_ expected: Data?, from original: Int32, on stage: Int32) throws {
+        guard let expected else { return }
+        try withExtendedACL(original) { acl in
+            guard let acl, try serializedACL(acl) == expected,
+                  acl_set_fd_np(stage, acl, ACL_TYPE_EXTENDED) == 0 else { throw SaveError.unsupportedMetadata }
+        }
     }
 
     private static func readAttribute(_ name: String, from fd: Int32, limit: Int) throws -> Data {
@@ -351,7 +411,7 @@ package enum OriginalFileWriter {
     private static func matchesParent(_ expected: stat, at path: String) throws -> Bool {
         let reopened = try Copy.openParent(path)
         defer { _ = close(reopened) }
-        let current = try Copy.trustedParentInfo(reopened)
+        let current = try Copy.trustedParentInfo(reopened, createsPrivateDirectory: true)
         return SelectedTextFile.Version(current).identifiesSameObject(as: .init(expected))
     }
 

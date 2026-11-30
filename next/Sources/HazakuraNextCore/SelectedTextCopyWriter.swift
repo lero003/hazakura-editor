@@ -285,7 +285,7 @@ public enum SelectedTextCopyWriter {
     }
 
     // Workspace creation also uses this policy before introducing a new file into a folder.
-    static func trustedParentInfo(_ fd: Int32) throws -> stat {
+    static func trustedParentInfo(_ fd: Int32, createsPrivateDirectory: Bool = false) throws -> stat {
         var info = stat()
         var volume = statfs()
         guard fstat(fd, &info) == 0, fstatfs(fd, &volume) == 0 else { throw WriteError.accessDenied }
@@ -294,17 +294,21 @@ public enum SelectedTextCopyWriter {
         // Exclude directories where another user could exchange the staging entry.
         guard volume.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) == 0,
               info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw WriteError.accessDenied }
-        try validateParentACL(fd)
+        try validateParentACL(fd, createsPrivateDirectory: createsPrivateDirectory)
         return info
     }
 
-    private static func validateParentACL(_ fd: Int32) throws {
+    private static func validateParentACL(_ fd: Int32, createsPrivateDirectory: Bool) throws {
         guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
             guard errno == ENOENT else { throw WriteError.accessDenied }
             return
         }
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
         guard acl_valid(acl) == 0 else { throw WriteError.accessDenied }
+        var knownPermissions: acl_permset_mask_t = 0
+        if createsPrivateDirectory, acl_maximal_permset_mask_np(&knownPermissions) != 0 {
+            throw WriteError.accessDenied
+        }
         var index = ACL_FIRST_ENTRY
         while true {
             var entry: acl_entry_t?
@@ -320,8 +324,15 @@ public enum SelectedTextCopyWriter {
             guard let entry, acl_get_tag_type(entry, &kind) == 0, kind == ACL_EXTENDED_DENY,
                   acl_get_flagset_np(UnsafeMutableRawPointer(entry), &flags) == 0, let flags,
                   acl_get_flag_np(flags, ACL_ENTRY_FILE_INHERIT) == 0,
+                  !createsPrivateDirectory || acl_get_flag_np(flags, ACL_ENTRY_DIRECTORY_INHERIT) == 0,
                   acl_get_permset(entry, &permissions) == 0, let permissions,
                   acl_get_perm_np(permissions, ACL_DELETE_CHILD) == 0 else { throw WriteError.accessDenied }
+            if createsPrivateDirectory {
+                var mask: acl_permset_mask_t = 0
+                guard acl_get_permset_mask_np(entry, &mask) == 0, mask & ~knownPermissions == 0 else {
+                    throw WriteError.accessDenied
+                }
+            }
             index = ACL_NEXT_ENTRY
         }
     }

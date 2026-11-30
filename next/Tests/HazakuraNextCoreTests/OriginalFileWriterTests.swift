@@ -156,6 +156,91 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func preservesOrderedACLEntriesOnSuccessiveOriginalSaves(parentHasACL: Bool) async throws {
+        try await withOriginal { url, _ in
+            if parentHasACL {
+                try Self.setACL(["deny:writeextattr"], at: url.deletingLastPathComponent())
+            }
+            try Self.setACL(["deny:execute", "allow:readattr"], at: url)
+            let originalACL = try Self.observedACL(at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let first = try await OriginalFileWriter.save(source: "変更後\r\n", baseline: baseline, at: url)
+            guard case let .saved(saved) = first else { Issue.record("Expected a verified save"); return }
+            #expect(try Self.observedACL(at: url) == originalACL)
+            let second = try await OriginalFileWriter.save(source: "追記\r\n", baseline: saved, at: url)
+            guard case .saved = second else { Issue.record("Expected a verified second save"); return }
+            #expect(try Self.observedACL(at: url) == originalACL)
+            #expect(try Data(contentsOf: url) == Data("\u{FEFF}追記\r\n".utf8))
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test(arguments: ["write", "delete"])
+    func aRestrictiveACLDoesNotPermitReplacement(permission: String) async throws {
+        try await withOriginal { url, _ in
+            try Self.setACL(["deny:\(permission)"], at: url)
+            // The deny-delete fixture must not block its own test teardown.
+            defer { try? Self.setACL(["allow:readattr"], at: url) }
+            let originalACL = try Self.observedACL(at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let expected: OriginalFileWriter.SaveError = permission == "write" ? .accessDenied : .unsupportedMetadata
+            #expect(throws: expected) {
+                try OriginalFileWriter.save(source: "保存不可", baseline: baseline, at: url,
+                                            beforeFinalCheck: { Issue.record("Unexpected staging") },
+                                            afterReplacement: { Issue.record("Unexpected exchange") })
+            }
+            #expect(try Self.observedACL(at: url) == originalACL)
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func aDirectoryInheritingACLIsRejectedBeforeCreatingAStageDirectory() async throws {
+        try await withOriginal { url, baseline in
+            let parent = url.deletingLastPathComponent()
+            try Self.setACL(["deny,directory_inherit:writeextattr"], at: parent)
+            defer { try? Self.setACL(["deny:writeextattr"], at: parent) }
+            let fd = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            try #require(fd >= 0)
+            defer { _ = close(fd) }
+            // A direct file create does not inherit the directory-only rule.
+            _ = try SelectedTextCopyWriter.trustedParentInfo(fd)
+            #expect(throws: SelectedTextCopyWriter.WriteError.accessDenied) {
+                try SelectedTextCopyWriter.trustedParentInfo(fd, createsPrivateDirectory: true)
+            }
+            await #expect(throws: SelectedTextCopyWriter.WriteError.accessDenied) {
+                try await OriginalFileWriter.save(source: "保存不可", baseline: baseline, at: url)
+            }
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test(arguments: [false, true]) func anACLChangeAfterExchangeKeepsTheDisplacedFile(changeDisplaced: Bool) async throws {
+        try await withOriginal { url, _ in
+            try Self.setACL(["allow:readattr"], at: url)
+            let originalACL = try Self.observedACL(at: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+            let result = try OriginalFileWriter.save(source: "保存案", baseline: baseline, at: url,
+                                                     beforeFinalCheck: {}, afterReplacement: {
+                let changedURL = if changeDisplaced {
+                    try Self.stagedOriginal(nextTo: url)
+                } else {
+                    url
+                }
+                try Self.setACL(["deny:execute"], at: changedURL)
+            })
+            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                Issue.record("Expected the changed ACL to make the save unverified"); return
+            }
+            let displaced = retainedDirectory.appendingPathComponent("contents")
+            #expect(try Data(contentsOf: displaced) == baseline.originalBytes)
+            #expect(try Self.observedACL(at: changeDisplaced ? url : displaced) == originalACL)
+            #expect(try Self.observedACL(at: changeDisplaced ? displaced : url) != originalACL)
+        }
+    }
+
     @Test func preservesFinderTagsOnSuccessiveOriginalSaves() async throws {
         try await withOriginal { url, _ in
             let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6", "草稿\n2"],
@@ -277,6 +362,30 @@ struct OriginalFileWriterTests {
             #expect(try Data(contentsOf: url) == baseline.originalBytes)
             #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
         }
+    }
+
+    private static func setACL(_ entries: [String], at url: URL) throws {
+        // Built-in everyone group; independent of the local account name.
+        let rules = entries.map { "group:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:::\($0)\n" }.joined()
+        let acl = try #require(acl_from_text("!#acl 1\n" + rules))
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        let result = acl_set_file(url.path, ACL_TYPE_EXTENDED, acl)
+        try #require(result == 0)
+    }
+
+    private static func observedACL(at url: URL) throws -> String {
+        let acl = try #require(acl_get_file(url.path, ACL_TYPE_EXTENDED))
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        let serialized = try #require(acl_to_text(acl, nil))
+        defer { _ = acl_free(serialized) }
+        return String(cString: serialized)
+    }
+
+    private static func stagedOriginal(nextTo url: URL) throws -> URL {
+        let entries = try names(nextTo: url).filter { $0.hasPrefix(".hazakura-save-") }
+        try #require(entries.count == 1)
+        return url.deletingLastPathComponent().appendingPathComponent(entries[0], isDirectory: true)
+            .appendingPathComponent("contents")
     }
 
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
