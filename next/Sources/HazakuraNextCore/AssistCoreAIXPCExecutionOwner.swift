@@ -14,8 +14,10 @@ package actor AssistCoreAIXPCExecutionOwner {
     }
 
     private let runUntilQuiescent: RunUntilQuiescent
+    private let removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)?
     private let afterRequestingStop: (@Sendable () async -> Void)?
     private var active: Execution?
+    private var removingManagedPack = false
 
     /// The injected executor owns its resource scope. It must wait for definitive
     /// termination (or establish work never started) and leave that scope before
@@ -25,12 +27,26 @@ package actor AssistCoreAIXPCExecutionOwner {
     }
 
     // Tests can hold the stop task independently of Swift's cancellation handler.
-    init(runUntilQuiescent: @escaping RunUntilQuiescent, afterRequestingStop: (@Sendable () async -> Void)?) {
+    init(runUntilQuiescent: @escaping RunUntilQuiescent,
+         removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil,
+         afterRequestingStop: (@Sendable () async -> Void)?) {
         self.runUntilQuiescent = runUntilQuiescent
+        self.removeManagedPack = removeManagedPack
         self.afterRequestingStop = afterRequestingStop
     }
 
-    package var isBusy: Bool { active != nil }
+    package var isBusy: Bool { active != nil || removingManagedPack }
+
+    /// Reserved for a distinct, explicitly authorized model-management action.
+    /// Keep inference out until the SDK call and the follow-up observation return.
+    func removeManagedPackExplicitly() async -> AssistCoreAIManagedPack.RemovalOutcome {
+        guard let removeManagedPack else { return .unconfigured }
+        guard !isBusy else { return .busy }
+        guard !Task.isCancelled else { return .cancelledBeforeRemoval }
+        removingManagedPack = true
+        defer { removingManagedPack = false }
+        return await removeManagedPack()
+    }
 
     /// The response may be encoded as a completion on the originating session.
     /// A nil response means admission was refused, not that a matching job ended.
@@ -41,7 +57,7 @@ package actor AssistCoreAIXPCExecutionOwner {
     // Let tests distinguish the worker returning from the stop handler returning.
     func run(_ job: AssistCoreAIJob, sessionNonce: UUID,
              onStopWaitInstalled: @Sendable () -> Void) async -> AssistGenerationResponse? {
-        guard active == nil else { return nil }
+        guard !isBusy else { return nil }
         guard !Task.isCancelled else {
             return .init(requestID: job.requestID, result: .failure(.cancelled))
         }

@@ -20,13 +20,16 @@ enum AssistCoreAIServiceExecution {
             }
         }, runWorker: { job, root in
             await AssistCoreAIWorkerSupervisor.run(job, inVerifiedPrivateRoot: root)
+        }, removeManagedPack: {
+            await AssistCoreAIManagedPack.removeExplicitly(using: configuredManager, expectedVersion: expectedVersion)
         })
     }
 
     static func makeOwner(
-        withStagedPayload: @escaping WithStage, runWorker: @escaping RunWorker
+        withStagedPayload: @escaping WithStage, runWorker: @escaping RunWorker,
+        removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil
     ) -> AssistCoreAIXPCExecutionOwner {
-        AssistCoreAIXPCExecutionOwner { job in
+        AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { job in
             do {
                 try Task.checkCancellation()
                 let result = try await withStagedPayload { root in
@@ -42,6 +45,6 @@ enum AssistCoreAIServiceExecution {
                 // Do not publish a candidate if the staging scope failed to finish normally.
                 return .failure(.interrupted)
             }
-        }
+        }, removeManagedPack: removeManagedPack, afterRequestingStop: nil)
     }
 }

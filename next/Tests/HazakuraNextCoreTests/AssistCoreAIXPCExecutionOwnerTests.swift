@@ -206,6 +206,66 @@ struct AssistCoreAIXPCExecutionOwnerTests {
         #expect(await owner.isBusy == false)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func modelRemovalAndInferenceShareTheSameSlot() async throws {
+        let generationStarted = AsyncStream<Void>.makeStream()
+        let generationEnded = AsyncStream<Void>.makeStream()
+        let removalStarted = AsyncStream<Void>.makeStream()
+        let removalEnded = AsyncStream<Void>.makeStream()
+        // A synthetic SDK operation can continue after the caller's cancellation.
+        let removalEvidence = Task {
+            for await _ in removalEnded.stream {}
+        }
+        let first = makeJob()
+        let owner = AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { job in
+            if job.requestID == first.requestID {
+                generationStarted.continuation.yield(())
+                generationStarted.continuation.finish()
+                for await _ in generationEnded.stream {}
+            }
+            return .success("候補")
+        }, removeManagedPack: {
+            removalStarted.continuation.yield(())
+            removalStarted.continuation.finish()
+            await removalEvidence.value
+            return Task.isCancelled ? .outcomeUnconfirmed : .noLongerReported
+        }, afterRequestingStop: nil)
+        let nonce = UUID()
+        let generation = Task { await owner.run(first, sessionNonce: nonce) }
+        defer {
+            generationEnded.continuation.finish()
+            removalEnded.continuation.finish()
+            generation.cancel()
+        }
+        var ready = generationStarted.stream.makeAsyncIterator()
+        try #require(await ready.next() != nil)
+        let rejected = await withTaskCancellationHandler {
+            await owner.removeManagedPackExplicitly()
+        } onCancel: {
+            removalEnded.continuation.finish()
+        }
+        try #require(rejected == .busy)
+        generationEnded.continuation.finish()
+        #expect(await generation.value?.result == .success("候補"))
+
+        let removal = Task { await owner.removeManagedPackExplicitly() }
+        defer { removal.cancel() }
+        var removing = removalStarted.stream.makeAsyncIterator()
+        try #require(await removing.next() != nil)
+        removal.cancel()
+        #expect(await owner.isBusy)
+        #expect(await owner.requestStop(requestID: first.requestID, sessionNonce: nonce) == false)
+        await withTaskCancellationHandler {
+            #expect(await owner.run(makeJob(), sessionNonce: UUID()) == nil)
+            #expect(await owner.removeManagedPackExplicitly() == .busy)
+        } onCancel: {
+            removalEnded.continuation.finish()
+        }
+        removalEnded.continuation.finish()
+        #expect(await removal.value == .outcomeUnconfirmed)
+        #expect(await owner.run(makeJob(), sessionNonce: UUID())?.result == .success("候補"))
+    }
+
     private func makeJob() -> AssistCoreAIJob {
         AssistCoreAIJob(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
                         selectedSource: "合成原稿", instruction: "")

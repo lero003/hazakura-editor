@@ -151,6 +151,67 @@ struct AssistCoreAIManagedPackTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func explicitRemovalOnlyTargetsTheFixedPackAndRechecksItsLocalStatus() async {
+        let approved = "hazakura-coreai-gemma4-e4b-v2"
+        var events: [String] = []
+        let outcome = await AssistCoreAIManagedPack.removeExplicitly(
+            isSupported: true, expectedVersion: 19,
+            readStatus: { id in events.append("status:\(id)"); return events.count == 1 ? .downloaded : [] },
+            readLocalVersion: { id in events.append("version:\(id)"); return 19 },
+            remove: { id in events.append("remove:\(id)") }
+        )
+        #expect(events == ["status:\(approved)", "version:\(approved)", "remove:\(approved)", "status:\(approved)"])
+        #expect(outcome == .noLongerReported)
+    }
+
+    @Test(arguments: [AssetPack.Status(), .downloading, .outOfDate, [.downloaded, .obsolete], .downloaded])
+    func explicitRemovalDoesNotDeleteAnUnconfirmedVersion(_ status: AssetPack.Status) async {
+        let outcome = await AssistCoreAIManagedPack.removeExplicitly(
+            isSupported: true, expectedVersion: 19,
+            readStatus: { _ in status }, readLocalVersion: { _ in 20 },
+            remove: { _ in Issue.record("Must not remove an unconfirmed pack") }
+        )
+        #expect(outcome == (status == .downloaded ? .versionMismatch : .notLocallyConfirmed))
+    }
+
+    @Test(arguments: [AssetPack.Status.downloaded, .outOfDate, .downloading])
+    func sdkRemovalReturnDoesNotProveThatThePackIsGone(_ remaining: AssetPack.Status) async {
+        var sentRemoval = false
+        let outcome = await AssistCoreAIManagedPack.removeExplicitly(
+            isSupported: true, expectedVersion: 19,
+            readStatus: { _ in sentRemoval ? remaining : .downloaded }, readLocalVersion: { _ in 19 },
+            remove: { _ in sentRemoval = true }
+        )
+        #expect(sentRemoval)
+        #expect(outcome == .outcomeUnconfirmed)
+    }
+
+    @Test func cancellationBeforeRemovalDoesNotCallTheSDKMutation() async {
+        let task = Task {
+            await AssistCoreAIManagedPack.removeExplicitly(
+                isSupported: true, expectedVersion: 19,
+                readStatus: { _ in .downloaded }, readLocalVersion: { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return 19
+                }, remove: { _ in Issue.record("Must not remove after cancellation") }
+            )
+        }
+        #expect(await task.value == .cancelledBeforeRemoval)
+    }
+
+    @Test func cancellationAtRemovalDoesNotClaimThatThePackWasPreserved() async {
+        let task = Task {
+            await AssistCoreAIManagedPack.removeExplicitly(
+                isSupported: true, expectedVersion: 19, readStatus: { _ in .downloaded },
+                readLocalVersion: { _ in 19 }, remove: { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw CancellationError()
+                }
+            )
+        }
+        #expect(await task.value == .outcomeUnconfirmed)
+    }
+
     @Test func cancellationDiscardsEvenADownloadedReply() async {
         let child = Task {
             try await AssistCoreAIManagedPack.inspectLocalStatus(isSupported: true) { _ in

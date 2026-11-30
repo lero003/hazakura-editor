@@ -100,6 +100,60 @@ package enum AssistCoreAIManagedPack {
         }
     }
 
+    enum RemovalOutcome: Equatable, Sendable {
+        case unsupported, unconfigured, busy, cancelledBeforeRemoval
+        case notLocallyConfirmed, versionMismatch, noLongerReported, outcomeUnconfirmed
+    }
+
+    /// Only the configured distribution service calls this while holding its execution slot.
+    /// The SDK removes by pack ID, not by compare-and-remove at the observed local revision.
+    @concurrent
+    static func removeExplicitly(
+        using configuredManager: AssetPackManager, expectedVersion: Int
+    ) async -> RemovalOutcome {
+        #if arch(arm64) && compiler(>=6.4.2)
+        if #available(macOS 27.2, *) {
+            return await removeExplicitly(
+                isSupported: true, expectedVersion: expectedVersion,
+                readStatus: { id in await configuredManager.localStatus(ofAssetPackWithID: id) },
+                readLocalVersion: { id in try configuredManager.localVersion(ofAssetPackWithID: id) },
+                remove: { id in try await configuredManager.remove(assetPackWithID: id) }
+            )
+        }
+        #endif
+        return .unsupported
+    }
+
+    static func removeExplicitly(
+        isSupported: Bool, expectedVersion: Int,
+        readStatus: (String) async -> AssetPack.Status, readLocalVersion: (String) throws -> Int,
+        remove: (String) async throws -> Void
+    ) async -> RemovalOutcome {
+        guard !Task.isCancelled else { return .cancelledBeforeRemoval }
+        guard isSupported else { return .unsupported }
+        guard expectedVersion > 0 else { return .unconfigured }
+        let status = await readStatus(packID)
+        guard !Task.isCancelled else { return .cancelledBeforeRemoval }
+        guard status == .downloaded else { return .notLocallyConfirmed }
+        let version: Int
+        do {
+            version = try readLocalVersion(packID)
+        } catch {
+            return Task.isCancelled ? .cancelledBeforeRemoval : .notLocallyConfirmed
+        }
+        guard !Task.isCancelled else { return .cancelledBeforeRemoval }
+        guard version == expectedVersion else { return .versionMismatch }
+        do {
+            try await remove(packID)
+        } catch {
+            // Once handed to the OS, an error (including cancellation) is not proof of no change.
+            return .outcomeUnconfirmed
+        }
+        guard !Task.isCancelled else { return .outcomeUnconfirmed }
+        let remaining = await readStatus(packID)
+        return !Task.isCancelled && remaining.isEmpty ? .noLongerReported : .outcomeUnconfirmed
+    }
+
     enum VerificationOutcome: Equatable, Sendable {
         case unsupported
         case observedPinnedPayload(version: Int)
