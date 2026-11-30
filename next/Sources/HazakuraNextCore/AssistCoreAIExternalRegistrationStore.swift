@@ -42,6 +42,45 @@ package actor AssistCoreAIExternalRegistrationStore {
         }
     }
 
+    /// Borrows a stage for one explicitly selected registration. The consumer must
+    /// await all work that uses the stage before returning. Unregistering does not
+    /// interrupt that work or remove the stage. A change observed at the final
+    /// check prevents returning its result.
+    package nonisolated func withStagedPayload<Result: Sendable>(
+        for expectedID: UUID, in privateStageParent: URL,
+        use: @escaping @Sendable (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withStagedPayload(for: expectedID, stage: { registration, consume in
+            try await registration.withStagedPayload(in: privateStageParent, use: consume)
+        }, use: use)
+    }
+
+    nonisolated func withStagedPayload<Result: Sendable>(
+        for expectedID: UUID,
+        stage: @Sendable (AssistCoreAIExternalRegistration, @escaping @Sendable (URL) async throws -> Result) async throws -> Result,
+        use: @escaping @Sendable (URL) async throws -> Result
+    ) async throws -> Result {
+        let selected = try await requireRegistration(expectedID)
+        let result = try await stage(selected.registration) { root in
+            _ = try await self.requireRegistration(expectedID, matching: selected.registration)
+            try Task.checkCancellation()
+            return try await use(root)
+        }
+        _ = try await requireRegistration(expectedID, matching: selected.registration)
+        try Task.checkCancellation()
+        return result
+    }
+
+    // Every check takes and releases the store lock separately. Staging and
+    // consumption never hold it, and this does not make launch atomic with removal.
+    private func requireRegistration(
+        _ id: UUID, matching selection: AssistCoreAIExternalRegistration? = nil
+    ) throws -> Record {
+        guard let record = try load(), record.id == id,
+              selection.map({ $0.bookmark == record.registration.bookmark }) ?? true else { throw Failure.changed }
+        return record
+    }
+
     /// A registration must already have been validated against the user's explicit selection.
     /// Never replaces a previous registration, including one this version cannot decode.
     package func save(_ registration: AssistCoreAIExternalRegistration) throws -> Record {

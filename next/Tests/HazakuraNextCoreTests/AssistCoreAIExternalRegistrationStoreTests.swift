@@ -151,6 +151,82 @@ struct AssistCoreAIExternalRegistrationStoreTests {
         #expect(try await store.load()?.id == saved.id)
     }
 
+    @Test func executionPreparationRejectsAnOldSelectionBeforeReadingAssets() async throws {
+        let fixture = try Fixture()
+        let store = Store(directory: fixture.directory)
+        let registration = try AssistCoreAIExternalRegistration(bookmark: Data([1]))
+        let selection = try await store.save(registration)
+        try await store.unregister(expected: selection.id)
+        let replacement = try await store.save(registration)
+
+        await #expect(throws: Store.Failure.changed) {
+            let _: Int = try await store.withStagedPayload(for: selection.id, stage: { _, _ in
+                Issue.record("A stale selection must not start staging")
+                return 0
+            }, use: { _ in
+                Issue.record("A stale selection must not start execution")
+                return 0
+            })
+        }
+        #expect(try await store.load()?.id == replacement.id)
+    }
+
+    @Test func replacingRegistrationDuringStagingPreventsTheConsumerFromStarting() async throws {
+        let fixture = try Fixture()
+        let store = Store(directory: fixture.directory)
+        let otherWindow = Store(directory: fixture.directory)
+        let registration = try AssistCoreAIExternalRegistration(bookmark: Data([1]))
+        let selection = try await store.save(registration)
+        let stageRoot = fixture.parent.appending(component: "stage")
+
+        await confirmation { staged -> Void in
+            await #expect(throws: Store.Failure.changed) {
+                let _: Int = try await store.withStagedPayload(for: selection.id, stage: { selected, consume in
+                    #expect(selected.bookmark == registration.bookmark)
+                    staged()
+                    try await otherWindow.unregister(expected: selection.id)
+                    _ = try await otherWindow.save(registration)
+                    return try await consume(stageRoot)
+                }, use: { _ in
+                    Issue.record("An old registration must not launch the consumer")
+                    return 0
+                })
+            }
+        }
+    }
+
+    @Test(arguments: [false, true]) func executionResultRequiresTheSameRegistrationAfterStagingScopeEnds(
+        removeDuringUse: Bool
+    ) async throws {
+        let fixture = try Fixture()
+        let store = Store(directory: fixture.directory)
+        let otherWindow = Store(directory: fixture.directory)
+        let registration = try AssistCoreAIExternalRegistration(bookmark: Data([1]))
+        let selection = try await store.save(registration)
+        let stageRoot = fixture.parent.appending(component: "stage")
+
+        try await confirmation { used -> Void in
+            try await confirmation { finishedStage -> Void in
+                do {
+                    let value: Int = try await store.withStagedPayload(for: selection.id, stage: { selected, consume in
+                        defer { finishedStage() }
+                        #expect(selected.bookmark == registration.bookmark)
+                        return try await consume(stageRoot)
+                    }, use: { root in
+                        #expect(root == stageRoot)
+                        if removeDuringUse { try await otherWindow.unregister(expected: selection.id) }
+                        used()
+                        return 42
+                    })
+                    #expect(!removeDuringUse)
+                    #expect(value == 42)
+                } catch Store.Failure.changed {
+                    #expect(removeDuringUse)
+                }
+            }
+        }
+    }
+
     private typealias Store = AssistCoreAIExternalRegistrationStore
 
     private final class Fixture {

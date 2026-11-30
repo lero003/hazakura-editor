@@ -98,7 +98,7 @@ package struct AssistCoreAIExternalRegistration: Sendable {
     /// directory, not a user selection. Source access ends before `use` starts;
     /// `use` borrows the private stage and must await any consumer it starts.
     @concurrent
-    package func withStagedPayload<Result: Sendable>(
+    func withStagedPayload<Result: Sendable>(
         in parent: URL, use: @Sendable (URL) async throws -> Result
     ) async throws -> Result {
         let access = Access.platform
