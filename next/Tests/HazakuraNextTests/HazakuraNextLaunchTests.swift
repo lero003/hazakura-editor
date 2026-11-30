@@ -5,6 +5,30 @@ import HazakuraNextCore
 import Testing
 
 struct HazakuraNextLaunchTests {
+    @MainActor
+    @Test(arguments: [false, true])
+    func normalLaunchOffersCoreAIOnlyWhenAnEndpointIsSupplied(provided: Bool) throws {
+        let endpoint: AssistGenerationBackends.CoreAI = { _, _, _ in
+            Issue.record("Launch must not run inference.")
+            return nil
+        }
+        let coordinator = try #require(HazakuraNextApp.makeDevelopmentAssistCoordinator(
+            bundleID: AssistCoreAIXPCServiceListener.hostID,
+            configuredCoreAI: { provided ? endpoint : nil }
+        ))
+        #expect(coordinator.hasCoreAI == provided)
+    }
+
+    @MainActor
+    @Test(arguments: [nil, "dev.hazakura.editor.next.sandbox-preview.dev", "dev.hazakura.editor.next.sandbox-save-preview.dev", "dev.hazakura.editor.next.assist-demo.dev"] as [String?])
+    func nonstandardLaunchesDoNotLookUpCoreAIConfiguration(bundleID: String?) {
+        let coordinator = HazakuraNextApp.makeDevelopmentAssistCoordinator(bundleID: bundleID, configuredCoreAI: {
+            Issue.record("An isolated launch must not inspect the inference service.")
+            return nil
+        })
+        #expect(coordinator == nil)
+    }
+
     @Test func separatesThePreviewBundleFromArgumentSelectedLaunches() {
         typealias Mode = HazakuraNextApp.LaunchMode
         let previewID = "dev.hazakura.editor.next.sandbox-preview.dev"

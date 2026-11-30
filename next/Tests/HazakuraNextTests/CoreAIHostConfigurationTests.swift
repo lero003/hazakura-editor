@@ -1,0 +1,53 @@
+import Foundation
+@testable import HazakuraNext
+import HazakuraNextCore
+import Testing
+
+struct CoreAIHostConfigurationTests {
+    @Test func acceptsMatchingSealedMetadata() {
+        #expect(CoreAIHostConfiguration.accepts(host: host(version: 42), service: service(version: 42)))
+    }
+
+    @Test func rejectsMissingOrDifferentConfiguration() {
+        #expect(!CoreAIHostConfiguration.accepts(host: host(), service: service()))
+        #expect(!CoreAIHostConfiguration.accepts(host: host(version: 42), service: service()))
+        #expect(!CoreAIHostConfiguration.accepts(host: host(), service: service(version: 42)))
+        #expect(!CoreAIHostConfiguration.accepts(host: host(version: 42), service: service(version: 43)))
+    }
+
+    @Test func rejectsInvalidVersionsEvenWhenIdentical() {
+        for version in [true, "42", 0, -1, 1.25, UInt64.max] as [Any] {
+            #expect(!CoreAIHostConfiguration.accepts(host: host(version: version), service: service(version: version)))
+        }
+    }
+
+    @Test func rejectsAnIntegralRealFromAPropertyList() throws {
+        let xml = Data("<plist version=\"1.0\"><dict><key>Version</key><real>42.0</real></dict></plist>".utf8)
+        let parsed = try PropertyListSerialization.propertyList(from: xml, options: [], format: nil)
+        let version = try #require((parsed as? [String: Any])?["Version"])
+        #expect(!CoreAIHostConfiguration.accepts(host: host(version: version), service: service(version: version)))
+    }
+
+    @Test func rejectsDifferentTeamAndServiceScope() {
+        let host = host(version: 42)
+        #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, team: "OTHER")))
+        #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, scope: "System")))
+        #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, extra: ["MachServices": [:]])))
+        #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, extra: ["CFBundleIdentifier": "other.service"])))
+    }
+
+    private func host(version: Any? = nil) -> CoreAIHostConfiguration.SignedInfo {
+        var plist: [String: Any] = ["CFBundleIdentifier": AssistCoreAIXPCServiceListener.hostID]
+        plist[CoreAIHostConfiguration.versionKey] = version
+        return .init(team: "TESTTEAM", plist: plist)
+    }
+
+    private func service(version: Any? = nil, team: String = "TESTTEAM", scope: String = "Application",
+                         extra: [String: Any] = [:]) -> CoreAIHostConfiguration.SignedInfo {
+        var plist: [String: Any] = ["CFBundleIdentifier": AssistCoreAIXPCServiceListener.serviceID,
+                                    "CFBundlePackageType": "XPC!", "XPCService": ["ServiceType": scope]]
+        plist[CoreAIHostConfiguration.versionKey] = version
+        plist.merge(extra) { _, replacement in replacement }
+        return .init(team: team, plist: plist)
+    }
+}

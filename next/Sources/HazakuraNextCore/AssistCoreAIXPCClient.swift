@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import XPC
 
-/// The regular editor does not yet inject this endpoint.
+/// The named endpoint is only offered by the editor when its distribution configuration passes.
 package enum AssistCoreAIXPCClient {
     typealias Receiver = @Sendable (XPCDictionary) -> XPCDictionary?
     typealias Disconnected = @Sendable (XPCRichError) -> Void

@@ -102,11 +102,12 @@ struct HazakuraNextApp {
             let directory = try DraftRecoveryStore.defaultDirectory()
             let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)
             let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: directory))
-            let isNormalBundle = Bundle.main.bundleIdentifier == "dev.hazakura.editor.next.dev"
+            let isNormalBundle = Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID
             let bookStore = isNormalBundle ? BookCompositionStore.development() : nil
             let appearanceStore = isNormalBundle ? AppearancePreferenceStore.development() : nil
-            let backends = AssistGenerationBackends(system: { await AssistSystemBackend.generate($0) })
-            let assistCoordinator = isNormalBundle ? AssistGenerationCoordinator(backends: backends) : nil
+            let assistCoordinator = makeDevelopmentAssistCoordinator(bundleID: Bundle.main.bundleIdentifier) {
+                CoreAIHostConfiguration.endpointForRunningHost()
+            }
             withExtendedLifetime(lease) {
                 run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,
                     assistSystemCoordinator: assistCoordinator)
@@ -118,6 +119,14 @@ struct HazakuraNextApp {
         } catch {
             run(source: source, recovery: nil, recoveryUnavailable: true)
         }
+    }
+
+    @MainActor static func makeDevelopmentAssistCoordinator(
+        bundleID: String?, configuredCoreAI: () -> AssistGenerationBackends.CoreAI?
+    ) -> AssistGenerationCoordinator? {
+        guard bundleID == AssistCoreAIXPCServiceListener.hostID else { return nil }
+        return AssistGenerationCoordinator(backends: .init(system: { await AssistSystemBackend.generate($0) },
+                                                           coreAI: configuredCoreAI()))
     }
 
     @MainActor private static func run(
