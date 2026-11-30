@@ -178,6 +178,36 @@ struct AssistCoreAIXPCServiceSessionTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func disconnectKeepsTheDrainHandleWhileSendingCompletion() async throws {
+        let job = makeJob()
+        let nonce = UUID()
+        let sending = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let release = DispatchSemaphore(value: 0)
+        defer {
+            release.signal()
+            sending.continuation.finish()
+        }
+        let closedTransaction = Mutex(false)
+        let owner = AssistCoreAIXPCExecutionOwner { _ in .success("候補") }
+        let session = AssistCoreAIXPCServiceSession(owner: owner, beginExecutionTransaction: {
+            return { closedTransaction.withLock { $0 = true } }
+        }) { _, _ in
+            sending.continuation.yield(())
+            #expect(release.wait(timeout: .now() + .seconds(10)) == .success)
+        }
+        try #require(session.handleIncomingRequest(probe(nonce)) != nil)
+        let request = XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(job)))
+        #expect(session.handleIncomingRequest(request) == nil)
+        var iterator = sending.stream.makeAsyncIterator()
+        try #require(await iterator.next() != nil)
+        let draining = try #require(session.disconnect())
+        #expect(!closedTransaction.withLock { $0 })
+        release.signal()
+        await draining.value
+        #expect(closedTransaction.withLock { $0 })
+    }
+
     private func makeJob() -> AssistCoreAIJob {
         .init(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
               selectedSource: "原文", instruction: "")

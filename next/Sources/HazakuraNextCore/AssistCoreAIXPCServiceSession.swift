@@ -14,7 +14,7 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     }
 
     private enum State {
-        case awaitingConfirmation, confirmed(UUID), running(Run), finished, disconnected
+        case awaitingConfirmation, confirmed(UUID), running(Run), finishing(Task<Void, Never>), finished, disconnected
     }
 
     private let state = Mutex<State>(.awaitingConfirmation)
@@ -65,13 +65,18 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                     // message is released. Keep the service active across the task.
                     let endTransaction = beginExecutionTransaction()
                     let task = Task { [self] in
-                        defer { endTransaction() }
+                        defer {
+                            endTransaction()
+                            self.state.withLock { state in
+                                if case .finishing = state { state = .finished }
+                            }
+                        }
                         let reply = await owner.run(job, sessionNonce: nonce)
                         finish(job.requestID, nonce: nonce, reply: reply)
                     }
                     state = .running(Run(requestID: job.requestID, nonce: nonce, task: task))
                     return nil
-                case .running, .finished, .disconnected:
+                case .running, .finishing, .finished, .disconnected:
                     return nil
                 }
             }
@@ -81,7 +86,7 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     var hasAdmittedRequest: Bool {
         state.withLock { state in
             switch state {
-            case .running, .finished: true
+            case .running, .finishing, .finished: true
             default: false
             }
         }
@@ -108,19 +113,22 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     // The transport callback requests cancellation without waiting for it.
     @discardableResult
     func disconnect() -> Task<Void, Never>? {
-        let run = state.withLock { state -> Run? in
+        let pending = state.withLock { state -> (Task<Void, Never>, shouldStop: Bool)? in
             defer { state = .disconnected }
-            guard case .running(let run) = state else { return nil }
-            return run
+            switch state {
+            case .running(let run): return (run.task, !run.stopRequested)
+            case .finishing(let task): return (task, false)
+            default: return nil
+            }
         }
-        if let run, !run.stopRequested { run.task.cancel() }
-        return run?.task
+        if let pending, pending.shouldStop { pending.0.cancel() }
+        return pending?.0
     }
 
     private func finish(_ requestID: UUID, nonce: UUID, reply: AssistGenerationResponse?) {
         let result = state.withLock { state -> AssistGenerationResponse? in
             guard case .running(let run) = state else { return nil }
-            state = .finished
+            state = .finishing(run.task)
             if run.stopRequested { return .init(requestID: requestID, result: .failure(.cancelled)) }
             // A refused job did not start in this session. Other sessions keep
             // their own work, even when the wire IDs have the same values.
