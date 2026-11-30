@@ -63,8 +63,14 @@ package enum AssistCoreAIXPCProbe {
     static func waitForConfirmation(
         in replies: AsyncStream<Result<Void, Failure>>, deadline: ContinuousClock.Instant
     ) async throws {
+        try await waitForReply(in: replies, deadline: deadline)
+    }
+
+    static func waitForReply<Value: Sendable>(
+        in replies: AsyncStream<Result<Value, Failure>>, deadline: ContinuousClock.Instant
+    ) async throws -> Value {
         let clock = ContinuousClock()
-        try await withThrowingTaskGroup(of: Result<Void, Failure>.self) { group in
+        return try await withThrowingTaskGroup(of: Result<Value, Failure>.self) { group in
             defer { group.cancelAll() }
             group.addTask {
                 var iterator = replies.makeAsyncIterator()
@@ -79,7 +85,7 @@ package enum AssistCoreAIXPCProbe {
             let reply = try await group.next()
             try Task.checkCancellation()
             guard clock.now < deadline else { throw Failure.deadlineElapsed }
-            try (reply ?? .failure(.unavailable)).get()
+            return try (reply ?? .failure(.unavailable)).get()
         }
     }
 

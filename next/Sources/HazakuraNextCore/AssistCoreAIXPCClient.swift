@@ -15,12 +15,16 @@ package enum AssistCoreAIXPCClient {
         _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant,
         reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
     ) async throws -> AssistGenerationResponse? {
-        try await generate(job, deadline: deadline, connect: { receive, disconnected in
-            let serviceID = AssistCoreAIXPCServiceListener.serviceID
-            return try XPCSession(xpcService: serviceID,
-                                  requirement: .isFromSameTeam(andMatchesSigningIdentifier: serviceID),
-                                  incomingMessageHandler: receive, cancellationHandler: disconnected)
-        }, reportTransportLoss: reportTransportLoss)
+        try await generate(job, deadline: deadline, connect: connectToService, reportTransportLoss: reportTransportLoss)
+    }
+
+    private static func connectToService(
+        receive: @escaping Receiver, disconnected: @escaping Disconnected
+    ) throws -> XPCSession {
+        let serviceID = AssistCoreAIXPCServiceListener.serviceID
+        return try XPCSession(xpcService: serviceID,
+                              requirement: .isFromSameTeam(andMatchesSigningIdentifier: serviceID),
+                              incomingMessageHandler: receive, cancellationHandler: disconnected)
     }
 
     // Anonymous test connections exercise correlation, not peer authentication.
@@ -40,7 +44,9 @@ package enum AssistCoreAIXPCClient {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
             // Install before send so even an immediate completion has a receiver.
-            guard connection.install(run) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
+            guard connection.install(Route(receive: run.receive, disconnect: run.transportLost)) else {
+                throw AssistCoreAIXPCProbe.Failure.unavailable
+            }
             try run.enqueue { try send(XPCDictionary(message), on: session) }
             return await withTaskCancellationHandler {
                 await run.execution.waitForCompletion()
@@ -50,6 +56,42 @@ package enum AssistCoreAIXPCClient {
                 let stop = AssistCoreAIXPCMessage.encodeCancellation(requestID: job.requestID, sessionNonce: nonce)
                 try? session.send(message: XPCDictionary(stop))
             }
+        }
+    }
+
+    /// An explicit offline observation, not a proof that the pack can be loaded.
+    @concurrent
+    package static func inspectManagedPack(
+        deadline: ContinuousClock.Instant
+    ) async throws -> AssistCoreAIXPCMessage.ManagedStatus {
+        try await inspectManagedPack(deadline: deadline, connect: connectToService)
+    }
+
+    static func inspectManagedPack(
+        deadline: ContinuousClock.Instant, connect: Connect
+    ) async throws -> AssistCoreAIXPCMessage.ManagedStatus {
+        let connection = ConnectionEvents()
+        return try await withConfirmation(deadline: deadline, connect: connect, events: connection) { session, nonce in
+            let id = UUID()
+            let replies = AsyncStream<Result<AssistCoreAIXPCMessage.ManagedStatus, AssistCoreAIXPCProbe.Failure>>
+                .makeStream(bufferingPolicy: .bufferingOldest(1))
+            defer { replies.continuation.finish() }
+            let route = Route(receive: { input in
+                guard let status = input.withUnsafeUnderlyingDictionary({
+                    AssistCoreAIXPCMessage.decodeManagedStatusReply($0, expectedID: id, sessionNonce: nonce)
+                }) else { return }
+                replies.continuation.yield(.success(status))
+            }, disconnect: {
+                replies.continuation.yield(.failure(.unavailable))
+            })
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
+            guard connection.install(route) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
+            let request = AssistCoreAIXPCMessage.encodeManagedStatusRequest(requestID: id, sessionNonce: nonce)
+            try send(XPCDictionary(request), on: session)
+            // The wait is bounded because this is only an observation. Closing
+            // the connection is not evidence that the service's slot is free.
+            return try await AssistCoreAIXPCProbe.waitForReply(in: replies.stream, deadline: deadline)
         }
     }
 
@@ -72,8 +114,8 @@ package enum AssistCoreAIXPCClient {
         let session: XPCSession
         do {
             session = try connect({ input in
-                if let run = events.submission {
-                    run.receive(input)
+                if let route = events.route {
+                    route.receive(input)
                 } else {
                     let matches = input.withUnsafeUnderlyingDictionary {
                         AssistCoreAIXPCMessage.matchesConfirmationReply($0, nonce: nonce)
@@ -107,15 +149,20 @@ package enum AssistCoreAIXPCClient {
         catch { throw AssistCoreAIXPCProbe.Failure.unavailable }
     }
 
+    private struct Route: Sendable {
+        let receive: @Sendable (XPCDictionary) -> Void
+        let disconnect: @Sendable () -> Void
+    }
+
     private final class ConnectionEvents: Sendable {
-        private enum State { case confirming, routed(Submission), disconnected(Submission?) }
+        private enum State { case confirming, routed(Route), disconnected(Route?) }
         private let state = Mutex<State>(.confirming)
 
         var isDisconnected: Bool {
             state.withLock { if case .disconnected = $0 { true } else { false } }
         }
 
-        var submission: Submission? {
+        var route: Route? {
             state.withLock {
                 switch $0 {
                 case .confirming: nil
@@ -125,10 +172,10 @@ package enum AssistCoreAIXPCClient {
             }
         }
 
-        func install(_ run: Submission) -> Bool {
+        func install(_ route: Route) -> Bool {
             state.withLock {
                 guard case .confirming = $0 else { return false }
-                $0 = .routed(run)
+                $0 = .routed(route)
                 return true
             }
         }
@@ -137,9 +184,9 @@ package enum AssistCoreAIXPCClient {
             state.withLock {
                 switch $0 {
                 case .confirming: $0 = .disconnected(nil)
-                case .routed(let run):
-                    run.transportLost()
-                    $0 = .disconnected(run)
+                case .routed(let route):
+                    route.disconnect()
+                    $0 = .disconnected(route)
                 case .disconnected: break
                 }
             }
