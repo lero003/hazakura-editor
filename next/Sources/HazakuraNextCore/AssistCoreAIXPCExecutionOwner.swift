@@ -13,11 +13,17 @@ package actor AssistCoreAIXPCExecutionOwner {
         var stopRequest: Task<Void, Never>?
     }
 
+    enum ManagedAcquisitionOutcome: Equatable, Sendable {
+        case unsupported, unconfigured, busy, cancelledBeforeAcquisition
+        case observedLocalVersion(Int), outcomeUnconfirmed
+    }
+
     private let runUntilQuiescent: RunUntilQuiescent
+    private let acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)?
     private let removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)?
     private let afterRequestingStop: (@Sendable () async -> Void)?
     private var active: Execution?
-    private var removingManagedPack = false
+    private var managingPack = false
 
     /// The injected executor owns its resource scope. It must wait for definitive
     /// termination (or establish work never started) and leave that scope before
@@ -28,14 +34,28 @@ package actor AssistCoreAIXPCExecutionOwner {
 
     // Tests can hold the stop task independently of Swift's cancellation handler.
     init(runUntilQuiescent: @escaping RunUntilQuiescent,
+         acquireManagedPack: (@Sendable () async -> ManagedAcquisitionOutcome)? = nil,
          removeManagedPack: (@Sendable () async -> AssistCoreAIManagedPack.RemovalOutcome)? = nil,
          afterRequestingStop: (@Sendable () async -> Void)?) {
         self.runUntilQuiescent = runUntilQuiescent
+        self.acquireManagedPack = acquireManagedPack
         self.removeManagedPack = removeManagedPack
         self.afterRequestingStop = afterRequestingStop
     }
 
-    package var isBusy: Bool { active != nil || removingManagedPack }
+    package var isBusy: Bool { active != nil || managingPack }
+
+    /// Only for an explicit action. A cancelled outcome neither confirms local
+    /// availability nor proves that the OS has stopped transferring the pack.
+    func acquireManagedPackExplicitly() async -> ManagedAcquisitionOutcome {
+        guard let acquireManagedPack else { return .unconfigured }
+        guard !isBusy else { return .busy }
+        guard !Task.isCancelled else { return .cancelledBeforeAcquisition }
+        managingPack = true
+        defer { managingPack = false }
+        let result = await acquireManagedPack()
+        return Task.isCancelled ? .outcomeUnconfirmed : result
+    }
 
     /// Reserved for a distinct, explicitly authorized model-management action.
     /// Keep inference out until the SDK call and the follow-up observation return.
@@ -43,8 +63,8 @@ package actor AssistCoreAIXPCExecutionOwner {
         guard let removeManagedPack else { return .unconfigured }
         guard !isBusy else { return .busy }
         guard !Task.isCancelled else { return .cancelledBeforeRemoval }
-        removingManagedPack = true
-        defer { removingManagedPack = false }
+        managingPack = true
+        defer { managingPack = false }
         return await removeManagedPack()
     }
 

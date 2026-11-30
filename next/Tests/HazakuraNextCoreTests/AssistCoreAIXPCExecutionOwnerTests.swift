@@ -266,6 +266,108 @@ struct AssistCoreAIXPCExecutionOwnerTests {
         #expect(await owner.run(makeJob(), sessionNonce: UUID())?.result == .success("候補"))
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func managedAcquisitionExcludesInferenceAndRemovalUntilCallReturns() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let end = AsyncStream<Void>.makeStream()
+        let evidence = Task { for await _ in end.stream {} }
+        let syntheticStage = URL(fileURLWithPath: "/")
+        let owner = AssistCoreAIServiceExecution.makeOwner(
+            withStagedPayload: { use in await use(syntheticStage) },
+            runWorker: { _, _ in .success("候補") },
+            acquireManagedPack: {
+                started.continuation.yield(())
+                started.continuation.finish()
+                // Simulate a manager that does not immediately return on cancellation.
+                await evidence.value
+                return .observedLocalVersion(7)
+            }, removeManagedPack: { .noLongerReported }
+        )
+        let acquisition = Task {
+            defer { started.continuation.finish() }
+            return await owner.acquireManagedPackExplicitly()
+        }
+        defer {
+            end.continuation.finish()
+            acquisition.cancel()
+        }
+        var readiness = started.stream.makeAsyncIterator()
+        try #require(await readiness.next() != nil)
+        acquisition.cancel()
+        #expect(await owner.isBusy)
+        await withTaskCancellationHandler {
+            #expect(await owner.run(makeJob(), sessionNonce: UUID()) == nil)
+            #expect(await owner.removeManagedPackExplicitly() == .busy)
+            #expect(await owner.acquireManagedPackExplicitly() == .busy)
+        } onCancel: {
+            end.continuation.finish()
+        }
+        end.continuation.finish()
+        #expect(await acquisition.value == .outcomeUnconfirmed)
+        #expect(await owner.isBusy == false)
+        #expect(await owner.acquireManagedPackExplicitly() == .observedLocalVersion(7))
+        #expect(await owner.removeManagedPackExplicitly() == .noLongerReported)
+        #expect(await owner.run(makeJob(), sessionNonce: UUID())?.result == .success("候補"))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func acquisitionDoesNotStartDuringInferenceOrRemoval(removing: Bool) async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let end = AsyncStream<Void>.makeStream()
+        let waitForEnd: @Sendable () async -> Void = {
+            started.continuation.yield(())
+            started.continuation.finish()
+            for await _ in end.stream {}
+        }
+        await confirmation(expectedCount: 0) { acquireCalled in
+            let owner = AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { _ in
+                await waitForEnd()
+                return .success("候補")
+            }, acquireManagedPack: {
+                acquireCalled()
+                return .observedLocalVersion(7)
+            }, removeManagedPack: {
+                await waitForEnd()
+                return .noLongerReported
+            }, afterRequestingStop: nil)
+            let incumbent = Task {
+                defer { started.continuation.finish() }
+                if removing {
+                    #expect(await owner.removeManagedPackExplicitly() == .noLongerReported)
+                } else {
+                    #expect(await owner.run(makeJob(), sessionNonce: UUID())?.result == .success("候補"))
+                }
+            }
+            var readiness = started.stream.makeAsyncIterator()
+            #expect(await readiness.next() != nil)
+            await withTaskCancellationHandler {
+                #expect(await owner.acquireManagedPackExplicitly() == .busy)
+            } onCancel: {
+                end.continuation.finish()
+            }
+            end.continuation.finish()
+            await incumbent.value
+        }
+    }
+
+    @Test func unconfiguredAndAlreadyCancelledAcquisitionDoNotStart() async {
+        let unconfigured = AssistCoreAIXPCExecutionOwner { _ in .success("候補") }
+        #expect(await unconfigured.acquireManagedPackExplicitly() == .unconfigured)
+        await confirmation(expectedCount: 0) { acquireCalled in
+            let owner = AssistCoreAIXPCExecutionOwner(runUntilQuiescent: { _ in .success("候補") },
+                acquireManagedPack: {
+                    acquireCalled()
+                    return .observedLocalVersion(7)
+                }, afterRequestingStop: nil)
+            let cancelled = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await owner.acquireManagedPackExplicitly()
+            }
+            #expect(await cancelled.value == .cancelledBeforeAcquisition)
+            #expect(await owner.isBusy == false)
+        }
+    }
+
     private func makeJob() -> AssistCoreAIJob {
         AssistCoreAIJob(requestID: UUID(), model: .gemma4E4BProviderV2, operation: .rewrite,
                         selectedSource: "合成原稿", instruction: "")
