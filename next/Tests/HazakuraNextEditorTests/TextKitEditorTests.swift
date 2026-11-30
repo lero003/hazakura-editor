@@ -720,7 +720,7 @@ struct TextKitEditorTests {
         var reported: [String] = []
         var rejections: [EditorSourceAdmission.Rejection] = []
         let coordinator = TextKitEditor(initialText: source) { reported.append($0) }
-            .onPasteLimitExceeded { rejections.append($0) }
+            .onNativeEditLimitExceeded { rejections.append($0) }
             .makeCoordinator()
         let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
         let window = makeWindow(containing: scrollView)
@@ -756,7 +756,7 @@ struct TextKitEditorTests {
         var rejections: [EditorSourceAdmission.Rejection] = []
         var reported: [String] = []
         let coordinator = TextKitEditor(initialText: source) { reported.append($0) }
-            .onPasteLimitExceeded { rejections.append($0) }
+            .onNativeEditLimitExceeded { rejections.append($0) }
             .makeCoordinator()
         let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
         let window = makeWindow(containing: scrollView)
@@ -796,6 +796,108 @@ struct TextKitEditorTests {
         #expect(view.string.utf8.elementsEqual(source.utf8))
         #expect(view.markedRange() == marked)
         #expect(view.selectedRange() == selection)
+    }
+
+    @Test
+    func typingRefusesAnOversizedParagraphButAllowsTheBoundaryAndUndo() async throws {
+        let source = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 1)
+        var reported: [String] = []
+        var rejections: [EditorSourceAdmission.Rejection] = []
+        let coordinator = TextKitEditor(initialText: source) { reported.append($0) }
+            .onNativeEditLimitExceeded { rejections.append($0) }
+            .makeCoordinator()
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let undo = try #require(view.undoManager)
+        let selection = NSRange(location: source.utf16.count, length: 0)
+        view.setSelectedRange(selection)
+
+        view.insertText("日", replacementRange: implicitRange)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == selection)
+        #expect(reported.isEmpty)
+        #expect(!undo.canUndo)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(rejections == [.paragraphTooLong])
+
+        view.insertText("a", replacementRange: implicitRange)
+        #expect(reported.count == 1)
+        #expect(view.string.utf8.elementsEqual((source + "a").utf8))
+        try #require(undo.canUndo)
+        undo.undo()
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+    }
+
+    @Test
+    func typingRechecksTheWholeBufferAfterMarkedInputChangedIt() throws {
+        let paragraph = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 1)
+        let source = paragraph + "\nb"
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+        view.insertText("a", replacementRange: implicitRange)
+        try #require(view.string.hasSuffix("\nba"))
+
+        view.setSelectedRange(NSRange(location: paragraph.utf16.count, length: 0))
+        setMarkedText("日", in: view)
+        try #require(view.hasMarkedText())
+        view.unmarkText()
+        try #require(!view.hasMarkedText())
+        let committed = view.string
+        try #require(EditorSourceAdmission.rejection(for: committed) == .paragraphTooLong)
+
+        view.setSelectedRange(NSRange(location: committed.utf16.count, length: 0))
+        view.insertText("b", replacementRange: implicitRange)
+        #expect(view.string.utf8.elementsEqual(committed.utf8))
+    }
+
+    @Test
+    func deletingANewlineDoesNotJoinOversizedParagraphs() throws {
+        let half = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes / 2 + 1)
+        let source = half + "\n" + half
+        var reported: [String] = []
+        let coordinator = TextKitEditor.Coordinator { reported.append($0) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let selection = NSRange(location: half.utf16.count + 1, length: 0)
+        view.setSelectedRange(selection)
+
+        view.deleteBackward(nil)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == selection)
+        #expect(reported.isEmpty)
+        #expect(view.undoManager?.canUndo == false)
+    }
+
+    @Test
+    func typingDoesNotSplitACRLFAtTheLineLimit() throws {
+        let source = String(repeating: "\n", count: EditorSourceAdmission.maximumLineCount - 2) + "\r\n"
+        var reported: [String] = []
+        let coordinator = TextKitEditor.Coordinator { reported.append($0) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+
+        let end = NSRange(location: source.utf16.count, length: 0)
+        view.setSelectedRange(end)
+        view.insertNewline(nil)
+        #expect(view.selectedRange() == end)
+        #expect(view.undoManager?.canUndo == false)
+
+        let seam = NSRange(location: end.location - 1, length: 0)
+        #expect(!view.shouldChangeText(in: seam, replacementString: "a"))
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(reported.isEmpty)
     }
 
     @Test

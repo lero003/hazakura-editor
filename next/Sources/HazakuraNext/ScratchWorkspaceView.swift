@@ -521,7 +521,7 @@ struct ScratchWorkspaceView: View {
             return language.title("原本を比較しています…", "Comparing with the original…", "げんぽんとくらべています…")
         }
         if let notice = session.exitNotice {
-            if let pasteLimit = session.pasteLimitNotice { return notice + "\n" + pasteLimit }
+            if let nativeEditLimit = session.nativeEditLimitNotice { return notice + "\n" + nativeEditLimit }
             return notice
         }
         if session.isDiscarding { return "復旧記録を確認しています…" }
@@ -1403,7 +1403,7 @@ struct ScratchWorkspaceView: View {
                 ) { source in
                     session.applyCommittedSource(source, to: id)
                 }
-                .onPasteLimitExceeded { session.reportPasteLimit($0, for: id) }
+                .onNativeEditLimitExceeded { session.reportNativeEditLimit($0, for: id) }
                 .opacity(isSelected ? 1 : 0)
                 .allowsHitTesting(isSelected)
                 .accessibilityHidden(!isSelected)

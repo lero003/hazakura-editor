@@ -14,6 +14,10 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
+    private var compositionInputDepth = 0
+    // Seeding, marked input and native history may bring in an unchecked buffer.
+    private var sourceIsAdmitted = false
+    private var characterEditGeneration: UInt64 = 0
     private enum PastePreflight {
         case pending
         case refused(EditorSourceAdmission.Rejection?)
@@ -293,6 +297,26 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
                 self.pastePreflight = outcome
                 return false
             }
+        } else if reviewedEditValidation == nil, compositionInputDepth == 0, !hasMarkedText(),
+                  !editorUndoManager.isUndoing, !editorUndoManager.isRedoing,
+                  let replacementStrings {
+            guard let storage = textContentStorage?.textStorage else { return false }
+            if !sourceIsAdmitted {
+                sourceIsAdmitted = EditorSourceAdmission.rejection(for: storage.string) == nil
+            }
+            switch NativeEditAdmission.check(storage.mutableString, ranges: affectedRanges.map(\.rangeValue),
+                                             replacements: replacementStrings, sourceIsAdmitted: sourceIsAdmitted) {
+            case .allowed: break
+            case .invalidRanges: return false
+            case .overLimit(let limit):
+                let generation = characterEditGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.characterEditGeneration == generation,
+                          self.canMutate, !self.hasMarkedText() else { return }
+                    self.editorCoordinator?.onNativeEditLimitExceeded(limit)
+                }
+                return false
+            }
         }
         if replacementStrings != nil {
             // Remove presentation fonts before AppKit captures attributed text for Undo.
@@ -308,7 +332,13 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
-        if editedMask.contains(.editedCharacters) { headingMarkers.sourceWillProcess(in: self) }
+        if editedMask.contains(.editedCharacters) {
+            characterEditGeneration &+= 1
+            if compositionInputDepth > 0 || hasMarkedText() || editorUndoManager.isUndoing || editorUndoManager.isRedoing {
+                sourceIsAdmitted = false
+            }
+            headingMarkers.sourceWillProcess(in: self)
+        }
         // AppKit Undo/Redo restores attributed substrings captured in the old mode.
         // Keep those restored characters in the current font without a new undo operation.
         guard editedMask.contains(.editedCharacters), editedRange.length > 0,
@@ -348,7 +378,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         // Deliver source and warnings outside the native paste transaction.
         reportEditsWhenIdle()
         if case .refused(let limit) = outcome {
-            if let limit { editorCoordinator?.onPasteLimitExceeded(limit) }
+            if let limit { editorCoordinator?.onNativeEditLimitExceeded(limit) }
             return false
         }
         return accepted
@@ -380,7 +410,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
             guard retireHeadingPresentationForInput(), canMutate else { return }
         }
         textInputDepth += 1
-        defer { finishTextInput() }
+        compositionInputDepth += 1
+        defer { compositionInputDepth -= 1; finishTextInput() }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
@@ -389,15 +420,21 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         if !hasMarkedText() {
             guard retireHeadingPresentationForInput(), reviewedEditValidation == nil, canContinueTextInput else { return }
         }
+        let isCommittingMarkedText = hasMarkedText()
         textInputDepth += 1
-        defer { finishTextInput() }
+        if isCommittingMarkedText { compositionInputDepth += 1 }
+        defer {
+            if isCommittingMarkedText { compositionInputDepth -= 1 }
+            finishTextInput()
+        }
         super.insertText(string, replacementRange: replacementRange)
     }
 
     override func unmarkText() {
         // Ending an existing composition must still report any committed source.
         textInputDepth += 1
-        defer { finishTextInput() }
+        compositionInputDepth += 1
+        defer { compositionInputDepth -= 1; finishTextInput() }
         super.unmarkText()
     }
 
@@ -509,7 +546,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let revealSourceSelection: @MainActor (String) -> NSRange?
     private let onEditorReady: (@MainActor (NSTextView) -> Void)?
     private let fileDropHandler: EditorFileDrop.Handler
-    private var pasteLimitHandler: (EditorSourceAdmission.Rejection) -> Void = { _ in }
+    private var nativeEditLimitHandler: (EditorSourceAdmission.Rejection) -> Void = { _ in }
     private let onChange: (String) -> Void
 
     /// `initialText` and `documentID` are bound when the native view is created;
@@ -572,9 +609,9 @@ public struct TextKitEditor: NSViewRepresentable {
         self.onChange = onChange
     }
 
-    package func onPasteLimitExceeded(_ handler: @escaping (EditorSourceAdmission.Rejection) -> Void) -> Self {
+    package func onNativeEditLimitExceeded(_ handler: @escaping (EditorSourceAdmission.Rejection) -> Void) -> Self {
         var editor = self
-        editor.pasteLimitHandler = handler
+        editor.nativeEditLimitHandler = handler
         return editor
     }
 
@@ -584,7 +621,7 @@ public struct TextKitEditor: NSViewRepresentable {
                      onChange: onChange)
         coordinator.onEditorReady = onEditorReady
         coordinator.fileDropHandler = fileDropHandler
-        coordinator.onPasteLimitExceeded = pasteLimitHandler
+        coordinator.onNativeEditLimitExceeded = nativeEditLimitHandler
         return coordinator
     }
 
@@ -601,7 +638,7 @@ public struct TextKitEditor: NSViewRepresentable {
         context.coordinator.revealSourceSelection = revealSourceSelection
         context.coordinator.onEditorReady = onEditorReady
         context.coordinator.fileDropHandler = fileDropHandler
-        context.coordinator.onPasteLimitExceeded = pasteLimitHandler
+        context.coordinator.onNativeEditLimitExceeded = nativeEditLimitHandler
         context.coordinator.onChange = onChange
         Self.setActive(isActive, in: nsView, readOnly: isReadOnly)
         Self.setFocusLayout(isFocusLayout, in: nsView)
@@ -771,7 +808,7 @@ public struct TextKitEditor: NSViewRepresentable {
         fileprivate var revealSourceSelection: @MainActor (String) -> NSRange?
         fileprivate var onEditorReady: (@MainActor (NSTextView) -> Void)?
         fileprivate var fileDropHandler = EditorFileDrop.Handler(canAccept: { true }, receive: nil)
-        fileprivate var onPasteLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in }
+        fileprivate var onNativeEditLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in }
         fileprivate var onChange: (String) -> Void
         private weak var textView: MarkdownTextView?
         private weak var revealWindow: NSWindow?
