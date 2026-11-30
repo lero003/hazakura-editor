@@ -8,7 +8,10 @@ let coreAIRuntimeBuild = ProcessInfo.processInfo.environment["HAZAKURA_NEXT_CORE
 let package = coreAIRuntimeBuild ? Package(
     name: "HazakuraNextCoreAIRuntime",
     platforms: [.macOS("27.2")],
-    products: [.library(name: "HazakuraNextCoreAIRuntime", targets: ["HazakuraNextCoreAIRuntime"])],
+    products: [
+        .library(name: "HazakuraNextCoreAIRuntime", targets: ["HazakuraNextCoreAIRuntime"]),
+        .executable(name: "HazakuraNextCoreAIWorker", targets: ["HazakuraNextCoreAIWorker"]),
+    ],
     dependencies: [
         .package(
             url: "https://github.com/john-rocky/coreai-kit",
@@ -21,6 +24,7 @@ let package = coreAIRuntimeBuild ? Package(
             name: "HazakuraNextCoreAIRuntime",
             dependencies: ["HazakuraNextCore", .product(name: "CoreAIKit", package: "coreai-kit")]
         ),
+        .executableTarget(name: "HazakuraNextCoreAIWorker", dependencies: ["HazakuraNextCore", "HazakuraNextCoreAIRuntime"]),
         .testTarget(
             name: "HazakuraNextCoreAIRuntimeTests",
             dependencies: [

@@ -4,7 +4,7 @@ import XPC
 /// Wire values only. This codec neither opens nor authenticates an XPC connection.
 package enum AssistCoreAIXPCMessage {
     private static let version: UInt64 = 1
-    private static let instructionLimit = 2_048
+    static let instructionLimit = 2_048
     private static let textLimit = AssistProposalTarget.selectionAndCandidateByteLimit
 
     private enum Status: UInt64 {

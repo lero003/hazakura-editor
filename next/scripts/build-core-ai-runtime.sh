@@ -2,10 +2,12 @@
 set -euo pipefail
 
 runtime=HazakuraNextCoreAIRuntime
+worker=HazakuraNextCoreAIWorker
+target=$runtime
 mode=build
 probe_root=
 usage() {
-    printf 'Usage: %s [--target %s | --test | --test-local-model /absolute/private/model-directory]\n' "$0" "$runtime"
+    printf 'Usage: %s [--target %s|%s | --test | --test-local-model /absolute/private/model-directory]\n' "$0" "$runtime" "$worker"
 }
 fail() {
     printf 'error: %s\n' "$1" >&2
@@ -21,10 +23,10 @@ case "$#:${1:-}" in
         [[ "$probe_root" == /* && -d "$probe_root" ]] || fail 'Supply an absolute path to an expanded local model directory.'
         ;;
     2:--target)
-        if [[ "$2" != "$runtime" ]]; then
-            usage >&2
-            exit 2
-        fi
+        case "$2" in
+            "$runtime"|"$worker") target="$2" ;;
+            *) usage >&2; exit 2 ;;
+        esac
         ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -87,7 +89,7 @@ scratch="$run/scratch"
 mkdir -p "$package/Sources" "$package/Tests"
 cp "$project/Package.swift" "$package/Package.swift"
 cp "$lock" "$package/Package.resolved"
-cp -RP "$project/Sources/HazakuraNextCore" "$project/Sources/$runtime" "$package/Sources/"
+cp -RP "$project/Sources/HazakuraNextCore" "$project/Sources/$runtime" "$project/Sources/$worker" "$package/Sources/"
 cp -RP "$project/Tests/${runtime}Tests" "$package/Tests/"
 
 export HAZAKURA_NEXT_CORE_AI_RUNTIME_BUILD=1
@@ -146,5 +148,11 @@ case "$mode" in
                 --filter "^HazakuraNextCoreAIRuntimeTests\\.$test_id"'\(\)/'
         done
         ;;
-    build) swift build "${swiftpm[@]}" --target "$runtime" ;;
+    build)
+        if [[ "$target" == "$worker" ]]; then
+            swift build "${swiftpm[@]}" --product "$worker"
+        else
+            swift build "${swiftpm[@]}" --target "$runtime"
+        fi
+        ;;
 esac
