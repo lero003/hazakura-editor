@@ -73,6 +73,8 @@ bash next/scripts/build-core-ai-xpc-probe.sh
 
 CIは `bash next/scripts/test-core-ai-xpc-probe-bundle.sh` で正常品に加え、同梱サービスに余分な権限を付けた複製と、サービスのスコープを `Application` から変更した複製も検査します。複製は再署名して署名自体の整合性を確認し、その上で想定した理由で拒否されることを検証します。複製は起動せず、実機の相互認証には使いません。
 
+[実接続試験A2の正常対照](../docs/next-native-acceptance.md#a2-core-ai-xpc)は、オーナーが用意した署名済み確認用バンドルだけを `swift next/scripts/verify-dev-bundles.swift --signed-core-ai-xpc-probe "$probe_app"` で静的に照合できます。通常版や推論サービスを検査するモードではありません。検査は起動・書換え・再署名をせず、Teamや証明書名も表示しません。CIでは、開発用として有効なアドホック版と、サービスへシンボリックリンクで到達する構成をこのモードで拒否することを確認します。実署名での合格とOSの相互認証は別に記録します。
+
 ### Core AI ローダーの隔離ビルド
 
 Apple Silicon、macOS 27.2 SDK、Apple Swift 6.4.2以降を使います。合成テストの実行にはホストもmacOS 27.2以降が必要です。

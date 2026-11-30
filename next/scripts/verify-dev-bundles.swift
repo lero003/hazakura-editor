@@ -2,7 +2,12 @@ import Foundation
 import MachO
 import Security
 
-// Reads the generated bundles and their signatures; does not open or re-sign them.
+// Reads the bundles and their signatures; does not launch or re-sign them.
+enum BundleSigning {
+    case adHoc
+    case signedProbe
+}
+
 struct DevelopmentBundle {
     let name: String
     let id: String
@@ -13,7 +18,8 @@ struct DevelopmentBundle {
     var expectedDisplayName: String? = nil
 
     @discardableResult
-    func verify(at url: URL, includesCoreAIService: Bool = false) throws -> [String: Any] {
+    func verify(at url: URL, includesCoreAIService: Bool = false,
+                signing: BundleSigning = .adHoc) throws -> (plist: [String: Any], team: String?) {
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == id else {
             throw Failure(reason: "\(name): missing bundle or unexpected Info.plist identifier")
         }
@@ -21,7 +27,7 @@ struct DevelopmentBundle {
         guard bundle.executableArchitectures?.count == 1 else {
             throw Failure(reason: "\(name): expected a single-architecture development executable")
         }
-        let info = try verifyAdHocSignature(at: url, name: name, id: id)
+        let info = try verifySignature(at: url, name: name, id: id, signing: signing)
 
         guard let signedPlist = info[kSecCodeInfoPList as String] as? [String: Any],
               signedPlist["CFBundleIdentifier"] as? String == id,
@@ -64,8 +70,8 @@ struct DevelopmentBundle {
               executableNames == [executable], bundle.executableURL?.lastPathComponent == executable else {
             throw Failure(reason: "\(name): unexpected development bundle contents")
         }
-        print("Verified \(id)")
-        return signedPlist
+        if signing == .adHoc { print("Verified \(id)") }
+        return (signedPlist, info[kSecCodeInfoTeamIdentifier as String] as? String)
     }
 }
 
@@ -73,7 +79,7 @@ struct Failure: Error {
     let reason: String
 }
 
-func verifyAdHocSignature(at url: URL, name: String, id: String) throws -> [String: Any] {
+func verifySignature(at url: URL, name: String, id: String, signing: BundleSigning = .adHoc) throws -> [String: Any] {
     var code: SecStaticCode?
     let create = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
     guard create == errSecSuccess, let code else {
@@ -86,10 +92,29 @@ func verifyAdHocSignature(at url: URL, name: String, id: String) throws -> [Stri
     var information: CFDictionary?
     let read = SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
     guard read == errSecSuccess, let info = information as? [String: Any],
-          let flags = info[kSecCodeInfoFlags as String] as? NSNumber,
-          SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc),
-          info[kSecCodeInfoIdentifier as String] as? String == id else {
-        throw Failure(reason: "\(name): expected the matching ad-hoc signature")
+          let flags = info[kSecCodeInfoFlags as String] as? NSNumber else {
+        throw Failure(reason: "\(name): cannot read signing information")
+    }
+    let isAdHoc = SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc)
+    switch signing {
+    case .adHoc:
+        guard isAdHoc, info[kSecCodeInfoIdentifier as String] as? String == id else {
+            throw Failure(reason: "\(name): expected the matching ad-hoc signature")
+        }
+    case .signedProbe:
+        guard !isAdHoc, let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty else {
+            throw Failure(reason: "\(name): expected a non-ad-hoc signature with a Team")
+        }
+        guard info[kSecCodeInfoIdentifier as String] as? String == id else {
+            throw Failure(reason: "\(name): unexpected signing identifier")
+        }
+        var requirement: SecRequirement?
+        let createRequirement = SecRequirementCreateWithString("anchor apple generic" as CFString, [], &requirement)
+        guard createRequirement == errSecSuccess, let requirement,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode),
+                                         requirement) == errSecSuccess else {
+            throw Failure(reason: "\(name): expected intact Apple-anchored signed code")
+        }
     }
     return info
 }
@@ -121,23 +146,43 @@ func stop(_ message: String, status: Int32) -> Never {
     exit(status)
 }
 
-func verifyProbe(at app: URL) throws {
+func verifyProbe(at app: URL, signing: BundleSigning = .adHoc) throws {
     let sandboxOnly: Set<String> = ["com.apple.security.app-sandbox"]
     let host = DevelopmentBundle(name: "Core AI probe host", id: "dev.hazakura.editor.next.core-ai-probe.dev",
                                  entitlementKeys: sandboxOnly, executable: "HazakuraNextCoreAIProbeHost", hasProbeService: true)
     let service = DevelopmentBundle(name: "Core AI probe service", id: "dev.hazakura.editor.next.core-ai-probe.service.dev",
                                     entitlementKeys: sandboxOnly, executable: "HazakuraNextCoreAIProbeService", packageType: "XPC!")
-    try host.verify(at: app)
-    let services = app.appending(path: "Contents/XPCServices", directoryHint: .isDirectory)
+    let contents = app.appending(path: "Contents", directoryHint: .isDirectory)
+    let services = contents.appending(path: "XPCServices", directoryHint: .isDirectory)
     let serviceName = service.id + ".xpc"
-    guard try FileManager.default.contentsOfDirectory(atPath: services.path) == [serviceName] else {
+    let serviceURL = services.appending(path: serviceName, directoryHint: .isDirectory)
+    let files = FileManager.default
+    if signing == .signedProbe {
+        // Check each component before Security recursively inspects the bundle.
+        let directories = [(app, "app"), (contents, "Contents"), (services, "XPCServices"),
+                           (serviceURL, "embedded service")]
+        for (directory, name) in directories {
+            guard let attributes = try? files.attributesOfItem(atPath: directory.path),
+                  attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw Failure(reason: "Core AI probe: expected a non-symlink \(name) directory")
+            }
+        }
+    }
+    let hostSignature = try host.verify(at: app, signing: signing)
+    guard try files.contentsOfDirectory(atPath: services.path) == [serviceName] else {
         throw Failure(reason: "Core AI probe: expected exactly one embedded service")
     }
-    let serviceURL = services.appending(path: serviceName, directoryHint: .isDirectory)
-    try service.verify(at: serviceURL)
+    let serviceSignature = try service.verify(at: serviceURL, signing: signing)
     guard let hostArch = Bundle(url: app)?.executableArchitectures,
           hostArch == Bundle(url: serviceURL)?.executableArchitectures else {
         throw Failure(reason: "Core AI probe: host and service architectures differ")
+    }
+    if signing == .signedProbe {
+        guard let hostTeam = hostSignature.team, let serviceTeam = serviceSignature.team,
+              hostTeam.utf8.elementsEqual(serviceTeam.utf8) else {
+            throw Failure(reason: "Core AI probe: host and service Teams differ")
+        }
+        print("Verified signed Core AI probe structure (not launched)")
     }
 }
 
@@ -291,7 +336,7 @@ func verifyCoreAIService(at bundle: URL) throws {
     }
 
     let sandbox = "com.apple.security.app-sandbox"
-    let serviceInfo = try verifyAdHocSignature(at: bundle, name: label, id: serviceID)
+    let serviceInfo = try verifySignature(at: bundle, name: label, id: serviceID)
     guard let plist = serviceInfo[kSecCodeInfoPList as String] as? [String: Any],
           plist["CFBundleIdentifier"] as? String == serviceID,
           plist["CFBundleExecutable"] as? String == service,
@@ -309,7 +354,7 @@ func verifyCoreAIService(at bundle: URL) throws {
         throw Failure(reason: "\(label): unexpected signed Info.plist keys: \(unexpectedKeys.joined(separator: ", "))")
     }
     try verifySignedEntitlements(serviceInfo, name: label, keys: [sandbox])
-    let workerInfo = try verifyAdHocSignature(at: binaries.appending(path: worker), name: "Core AI worker", id: workerID)
+    let workerInfo = try verifySignature(at: binaries.appending(path: worker), name: "Core AI worker", id: workerID)
     try verifySignedEntitlements(workerInfo, name: "Core AI worker", keys: [sandbox, "com.apple.security.inherit"])
     print("Verified \(serviceID) and \(workerID)")
 }
@@ -331,7 +376,7 @@ func verifyCoreAIHost(at app: URL) throws {
             }
         }
     }
-    let plist = try host.verify(at: app, includesCoreAIService: true)
+    let plist = try host.verify(at: app, includesCoreAIService: true).plist
     let expectedKeys: Set<String> = ["CFBundleIdentifier", "CFBundleExecutable", "CFBundlePackageType",
                                      "CFBundleName", "CFBundleDisplayName", "LSMinimumSystemVersion",
                                      "LSMultipleInstancesProhibited"]
@@ -372,6 +417,8 @@ let expected = [
 do {
     if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
+    } else if args.count == 2, args[0] == "--signed-core-ai-xpc-probe", !args[1].isEmpty {
+        try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true), signing: .signedProbe)
     } else if args.count == 2, args[0] == "--core-ai-xpc-service", !args[1].isEmpty {
         try verifyCoreAIService(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 2, args[0] == "--core-ai-xpc-host", !args[1].isEmpty {
@@ -382,7 +429,7 @@ do {
             try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
         }
     } else {
-        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
+        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --signed-core-ai-xpc-probe <signed probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
     }
 } catch let failure as Failure {
     stop(failure.reason, status: 1)

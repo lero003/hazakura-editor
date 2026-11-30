@@ -14,6 +14,31 @@ host_id=dev.hazakura.editor.next.core-ai-probe.dev
 service_id=dev.hazakura.editor.next.core-ai-probe.service.dev
 sandbox_only="$project/Resources/CoreAIProbe.entitlements"
 
+check_signed_rejection() {
+    local bundle="$1" expected="$2" output status=0
+    output="$(swift "$project/scripts/verify-dev-bundles.swift" --signed-core-ai-xpc-probe "$bundle" 2>&1)" || status=$?
+    if [[ "$status" != 1 || "$output" != "$expected" ]]; then
+        printf 'Expected a signed probe preflight rejection: %s\n%s\n' "$expected" "$output" >&2
+        exit 1
+    fi
+    printf 'Rejected: %s\n' "$expected"
+}
+
+# The valid ad-hoc control is still not eligible for the signed launch test.
+codesign --verify --strict --deep "$app"
+check_signed_rejection "$app" 'Core AI probe host: expected a non-ad-hoc signature with a Team'
+
+# The location check must precede any walk or signature check of linked code.
+linked_dir="$fixtures/Linked XPCServices.app"
+mkdir -p "$linked_dir/Contents"
+ln -s "$app/Contents/XPCServices" "$linked_dir/Contents/XPCServices"
+check_signed_rejection "$linked_dir" 'Core AI probe: expected a non-symlink XPCServices directory'
+
+linked_service="$fixtures/Linked service.app"
+mkdir -p "$linked_service/Contents/XPCServices"
+ln -s "$app/Contents/XPCServices/$service_id.xpc" "$linked_service/Contents/XPCServices/$service_id.xpc"
+check_signed_rejection "$linked_service" 'Core AI probe: expected a non-symlink embedded service directory'
+
 check_rejection() {
     local bundle="$1" expected="$2" output status=0
     # A broken signature is not evidence that the probe-specific rule works.
