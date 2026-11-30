@@ -60,7 +60,8 @@ package actor AssistCoreAIXPCExecution {
         return await acceptCompletion(response)
     }
 
-    private func acceptCompletion(_ response: AssistGenerationResponse) -> Bool {
+    @discardableResult
+    func acceptCompletion(_ response: AssistGenerationResponse) -> Bool {
         if case .finished = state { return false }
         let result = candidateInvalidated ? nil : response
         if let waiter {

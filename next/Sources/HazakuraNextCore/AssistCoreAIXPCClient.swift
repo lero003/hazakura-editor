@@ -2,30 +2,66 @@ import Foundation
 import Synchronization
 import XPC
 
-/// Connection setup only. The regular editor does not yet inject this endpoint.
+/// The regular editor does not yet inject this endpoint.
 package enum AssistCoreAIXPCClient {
     typealias Receiver = @Sendable (XPCDictionary) -> XPCDictionary?
     typealias Disconnected = @Sendable (XPCRichError) -> Void
+    typealias Connect = (_ receive: @escaping Receiver, _ disconnected: @escaping Disconnected) throws -> XPCSession
 
-    /// The caller must not retain the borrowed session. Once it submits work it
-    /// must await execution evidence before returning, even on cancellation.
+    /// The coordinator owns the caller's deadline. Once work is submitted,
+    /// only matching execution evidence lets this backend return.
     @concurrent
-    package static func withConfirmedSession<Value: Sendable>(
-        deadline: ContinuousClock.Instant,
-        use: @Sendable (XPCSession, UUID) async throws -> Value
-    ) async throws -> Value {
-        try await withConfirmation(deadline: deadline, connect: { receive, disconnected in
+    package static func generate(
+        _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try await generate(job, deadline: deadline, connect: { receive, disconnected in
             let serviceID = AssistCoreAIXPCServiceListener.serviceID
             return try XPCSession(xpcService: serviceID,
                                   requirement: .isFromSameTeam(andMatchesSigningIdentifier: serviceID),
                                   incomingMessageHandler: receive, cancellationHandler: disconnected)
-        }, use: use)
+        }, reportTransportLoss: reportTransportLoss)
     }
 
     // Anonymous test connections exercise correlation, not peer authentication.
+    static func generate(
+        _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant, connect: Connect,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        guard AssistCoreAIXPCMessage.acceptsRequestText(job) else {
+            return .init(requestID: job.requestID, result: .failure(.interrupted))
+        }
+        let connection = ConnectionEvents()
+        return try await withConfirmation(deadline: deadline, connect: connect, events: connection) { session, nonce in
+            guard let message = AssistCoreAIXPCMessage.encodeRequest(job) else {
+                return .init(requestID: job.requestID, result: .failure(.interrupted))
+            }
+            let run = Submission(requestID: job.requestID, nonce: nonce, reportTransportLoss: reportTransportLoss)
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
+            // Install before send so even an immediate completion has a receiver.
+            guard connection.install(run) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
+            try run.enqueue { try send(XPCDictionary(message), on: session) }
+            return await withTaskCancellationHandler {
+                await run.execution.waitForCompletion()
+            } onCancel: {
+                // Registered after send: if already cancelled this runs immediately,
+                // but never queues a stop before the corresponding request.
+                let stop = AssistCoreAIXPCMessage.encodeCancellation(requestID: job.requestID, sessionNonce: nonce)
+                try? session.send(message: XPCDictionary(stop))
+            }
+        }
+    }
+
     static func withConfirmation<Value: Sendable>(
-        deadline: ContinuousClock.Instant,
-        connect: (_ receive: @escaping Receiver, _ disconnected: @escaping Disconnected) throws -> XPCSession,
+        deadline: ContinuousClock.Instant, connect: Connect,
+        use: @Sendable (XPCSession, UUID) async throws -> Value
+    ) async throws -> Value {
+        try await withConfirmation(deadline: deadline, connect: connect, events: ConnectionEvents(), use: use)
+    }
+
+    private static func withConfirmation<Value: Sendable>(
+        deadline: ContinuousClock.Instant, connect: Connect, events: ConnectionEvents,
         use: @Sendable (XPCSession, UUID) async throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
@@ -33,17 +69,20 @@ package enum AssistCoreAIXPCClient {
         let nonce = UUID()
         let replies = AsyncStream<Result<Void, AssistCoreAIXPCProbe.Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         defer { replies.continuation.finish() }
-        let disconnected = Mutex(false)
         let session: XPCSession
         do {
             session = try connect({ input in
-                let matches = input.withUnsafeUnderlyingDictionary {
-                    AssistCoreAIXPCMessage.matchesConfirmationReply($0, nonce: nonce)
+                if let run = events.submission {
+                    run.receive(input)
+                } else {
+                    let matches = input.withUnsafeUnderlyingDictionary {
+                        AssistCoreAIXPCMessage.matchesConfirmationReply($0, nonce: nonce)
+                    }
+                    replies.continuation.yield(matches ? .success(()) : .failure(.invalidReply))
                 }
-                replies.continuation.yield(matches ? .success(()) : .failure(.invalidReply))
                 return nil
             }, { _ in
-                disconnected.withLock { $0 = true }
+                events.disconnect()
                 replies.continuation.yield(.failure(.unavailable))
             })
         } catch {
@@ -52,18 +91,149 @@ package enum AssistCoreAIXPCClient {
         defer { session.cancel(reason: "Core AI session ended") }
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
-        // A peer can disconnect just after connect. Use the throwing one-way
-        // send, not the reply-handler API (which diagnoses an already cancelled session).
-        do {
-            try session.send(message: XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: nonce)))
-        } catch {
-            throw AssistCoreAIXPCProbe.Failure.unavailable
-        }
+        try send(XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: nonce)), on: session)
         try await AssistCoreAIXPCProbe.waitForConfirmation(in: replies.stream, deadline: deadline)
         replies.continuation.finish()
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
-        guard !disconnected.withLock({ $0 }) else { throw AssistCoreAIXPCProbe.Failure.unavailable }
+        guard !events.isDisconnected else { throw AssistCoreAIXPCProbe.Failure.unavailable }
         return try await use(session, nonce)
+    }
+
+    private static func send(_ message: XPCDictionary, on session: XPCSession) throws {
+        // Use the throwing one-way send; the reply-handler API diagnoses an
+        // already cancelled session. Successful enqueue is not proof of delivery.
+        do { try session.send(message: message) }
+        catch { throw AssistCoreAIXPCProbe.Failure.unavailable }
+    }
+
+    private final class ConnectionEvents: Sendable {
+        private enum State { case confirming, routed(Submission), disconnected(Submission?) }
+        private let state = Mutex<State>(.confirming)
+
+        var isDisconnected: Bool {
+            state.withLock { if case .disconnected = $0 { true } else { false } }
+        }
+
+        var submission: Submission? {
+            state.withLock {
+                switch $0 {
+                case .confirming: nil
+                case .routed(let run): run
+                case .disconnected(let run): run
+                }
+            }
+        }
+
+        func install(_ run: Submission) -> Bool {
+            state.withLock {
+                guard case .confirming = $0 else { return false }
+                $0 = .routed(run)
+                return true
+            }
+        }
+
+        func disconnect() {
+            state.withLock {
+                switch $0 {
+                case .confirming: $0 = .disconnected(nil)
+                case .routed(let run):
+                    run.transportLost()
+                    $0 = .disconnected(run)
+                case .disconnected: break
+                }
+            }
+        }
+    }
+
+    final class Submission: Sendable {
+        private enum Delivery {
+            case enqueuing(disconnected: Bool, completion: AssistGenerationResponse?)
+            case notEnqueued, waiting, lost(Task<Void, Never>), completed
+        }
+        private let delivery = Mutex<Delivery>(.enqueuing(disconnected: false, completion: nil))
+        private let requestID: UUID
+        private let nonce: UUID
+        private let reportTransportLoss: AssistGenerationCoordinator.TransportLossReporter
+        let execution: AssistCoreAIXPCExecution
+
+        init(requestID: UUID, nonce: UUID, reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter) {
+            self.requestID = requestID
+            self.nonce = nonce
+            self.reportTransportLoss = reportTransportLoss
+            execution = .init(requestID: requestID, sessionNonce: nonce)
+        }
+
+        func enqueue(_ send: () throws -> Void) rethrows {
+            do {
+                try send()
+            } catch {
+                // A throwing one-way send did not enqueue the message. Don't
+                // report a loss as though an execution could still be running.
+                delivery.withLock { $0 = .notEnqueued }
+                throw error
+            }
+            didEnqueue()
+        }
+
+        private func didEnqueue() {
+            delivery.withLock {
+                guard case .enqueuing(let disconnected, let completion) = $0 else { return }
+                let loss = disconnected ? reportLoss() : nil
+                if let completion {
+                    $0 = .completed
+                    publish(completion, after: loss)
+                } else if let loss {
+                    $0 = .lost(loss)
+                } else {
+                    $0 = .waiting
+                }
+            }
+        }
+
+        func transportLost() {
+            delivery.withLock {
+                switch $0 {
+                case .enqueuing(_, nil): $0 = .enqueuing(disconnected: true, completion: nil)
+                case .waiting: $0 = .lost(reportLoss())
+                default: break
+                }
+            }
+        }
+
+        func receive(_ input: XPCDictionary) {
+            guard let response = input.withUnsafeUnderlyingDictionary({
+                AssistCoreAIXPCMessage.decodeCompletion($0, expectedID: requestID, sessionNonce: nonce)
+            }) else { return }
+            delivery.withLock {
+                switch $0 {
+                case .enqueuing(let disconnected, nil):
+                    $0 = .enqueuing(disconnected: disconnected, completion: response)
+                case .waiting:
+                    $0 = .completed
+                    publish(response, after: nil)
+                case .lost(let task):
+                    $0 = .completed
+                    publish(response, after: task)
+                default: break
+                }
+            }
+        }
+
+        private func reportLoss() -> Task<Void, Never> {
+            Task { [execution, reportTransportLoss] in
+                await execution.invalidateCandidate()
+                await reportTransportLoss()
+            }
+        }
+
+        private func publish(_ response: AssistGenerationResponse, after loss: Task<Void, Never>?) {
+            Task { [execution] in
+                // If loss was observed first, the coordinator must hear it
+                // before the completion releases the slot.
+                await loss?.value
+                await execution.acceptCompletion(response)
+            }
+        }
     }
 }
