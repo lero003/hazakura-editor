@@ -12,7 +12,8 @@ struct DevelopmentBundle {
     var hasProbeService = false
     var expectedDisplayName: String? = nil
 
-    func verify(at url: URL) throws {
+    @discardableResult
+    func verify(at url: URL, includesCoreAIService: Bool = false) throws -> [String: Any] {
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == id else {
             throw Failure(reason: "\(name): missing bundle or unexpected Info.plist identifier")
         }
@@ -51,9 +52,9 @@ struct DevelopmentBundle {
             }
         }
 
-        // Each bundle contains a single executable. Only the probe host contains a service.
+        // Only the explicitly requested XPC hosts may contain services.
         var expectedContents: Set<String> = ["Info.plist", "MacOS", "_CodeSignature"]
-        if hasProbeService { expectedContents.insert("XPCServices") }
+        if hasProbeService || includesCoreAIService { expectedContents.insert("XPCServices") }
         let contents = url.appending(path: "Contents", directoryHint: .isDirectory)
         let files = FileManager.default
         let bundleNames = try files.contentsOfDirectory(atPath: url.path)
@@ -64,6 +65,7 @@ struct DevelopmentBundle {
             throw Failure(reason: "\(name): unexpected development bundle contents")
         }
         print("Verified \(id)")
+        return signedPlist
     }
 }
 
@@ -139,7 +141,7 @@ func verifyProbe(at app: URL) throws {
     }
 }
 
-func verifyCoreAIMachO(at url: URL) throws {
+func verifyCoreAIMachO(at url: URL, minimumOS: UInt32 = 0x001B0200) throws {
     let name = url.lastPathComponent
     guard let file = try? FileHandle(forReadingFrom: url) else {
         throw Failure(reason: "\(name): cannot open Mach-O file")
@@ -197,9 +199,10 @@ func verifyCoreAIMachO(at url: URL) throws {
             }
             let platform = word(commands, offset + 8)
             let minOS = word(commands, offset + 12)
-            guard platform == PLATFORM_MACOS, minOS == 0x001B0200 else {
+            guard platform == PLATFORM_MACOS, minOS == minimumOS else {
                 let version = "\(minOS >> 16).\((minOS >> 8) & 0xff).\(minOS & 0xff)"
-                throw Failure(reason: "\(name): expected macOS 27.2 LC_BUILD_VERSION (found platform \(platform), minos \(version))")
+                let expected = "\(minimumOS >> 16).\((minimumOS >> 8) & 0xff)"
+                throw Failure(reason: "\(name): expected macOS \(expected) LC_BUILD_VERSION (found platform \(platform), minos \(version))")
             }
             foundBuildVersion = true
         case UInt32(LC_VERSION_MIN_MACOSX), UInt32(LC_VERSION_MIN_IPHONEOS),
@@ -267,7 +270,7 @@ func verifyCoreAIService(at bundle: URL) throws {
     }
 
     guard bundle.lastPathComponent == serviceID + ".xpc" else {
-        throw Failure(reason: "\(label): expected the standalone \(serviceID).xpc bundle")
+        throw Failure(reason: "\(label): expected the \(serviceID).xpc bundle")
     }
     try requireEntries(".", ["Contents"])
     try requireEntries("Contents", ["Info.plist", "MacOS", "_CodeSignature"])
@@ -311,6 +314,47 @@ func verifyCoreAIService(at bundle: URL) throws {
     print("Verified \(serviceID) and \(workerID)")
 }
 
+func verifyCoreAIHost(at app: URL) throws {
+    let label = "Core AI assembly host"
+    let host = DevelopmentBundle(name: label, id: "dev.hazakura.editor.next.dev", entitlementKeys: [])
+    let files = FileManager.default
+    guard try files.attributesOfItem(atPath: app.path)[.type] as? FileAttributeType == .typeDirectory else {
+        throw Failure(reason: "\(label): expected a non-symlink app directory")
+    }
+    let directories = ["Contents", "Contents/MacOS", "Contents/_CodeSignature", "Contents/XPCServices"]
+    let regularFiles = ["Contents/Info.plist", "Contents/MacOS/HazakuraNext", "Contents/_CodeSignature/CodeResources"]
+    for (paths, type) in [(directories, FileAttributeType.typeDirectory), (regularFiles, .typeRegular)] {
+        for path in paths {
+            let attributes = try? files.attributesOfItem(atPath: app.appending(path: path).path)
+            guard attributes?[.type] as? FileAttributeType == type else {
+                throw Failure(reason: "\(label): missing or wrong file type at \(path)")
+            }
+        }
+    }
+    let plist = try host.verify(at: app, includesCoreAIService: true)
+    let expectedKeys: Set<String> = ["CFBundleIdentifier", "CFBundleExecutable", "CFBundlePackageType",
+                                     "CFBundleName", "CFBundleDisplayName", "LSMinimumSystemVersion",
+                                     "LSMultipleInstancesProhibited"]
+    guard Set(plist.keys) == expectedKeys, plist["LSMinimumSystemVersion"] as? String == "26.0",
+          plist["CFBundleName"] as? String == "Hazakura Editor Next",
+          plist["CFBundleDisplayName"] as? String == "Hazakura Editor Next (Core AI Assembly)",
+          let singleInstance = plist["LSMultipleInstancesProhibited"] as? NSNumber,
+          CFGetTypeID(singleInstance) == CFBooleanGetTypeID(), singleInstance.boolValue else {
+        throw Failure(reason: "\(label): expected the unconfigured macOS 26 host Info.plist")
+    }
+    let serviceName = "dev.hazakura.editor.next.core-ai.service.dev.xpc"
+    let services = app.appending(path: "Contents/XPCServices", directoryHint: .isDirectory)
+    guard try files.contentsOfDirectory(atPath: services.path) == [serviceName] else {
+        throw Failure(reason: "\(label): expected exactly one embedded Core AI service")
+    }
+    let executable = app.appending(path: "Contents/MacOS/HazakuraNext")
+    guard files.isExecutableFile(atPath: executable.path) else {
+        throw Failure(reason: "\(label): expected an executable host")
+    }
+    try verifyCoreAIMachO(at: executable, minimumOS: 0x001A0000)
+    try verifyCoreAIService(at: services.appending(path: serviceName, directoryHint: .isDirectory))
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 let sandboxPreviewEntitlements: Set<String> = [
     "com.apple.security.app-sandbox",
@@ -330,13 +374,15 @@ do {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 2, args[0] == "--core-ai-xpc-service", !args[1].isEmpty {
         try verifyCoreAIService(at: URL(fileURLWithPath: args[1], isDirectory: true))
+    } else if args.count == 2, args[0] == "--core-ai-xpc-host", !args[1].isEmpty {
+        try verifyCoreAIHost(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 1, !args[0].isEmpty, !args[0].hasPrefix("--") {
         let products = URL(fileURLWithPath: args[0], isDirectory: true)
         for bundle in expected {
             try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
         }
     } else {
-        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --core-ai-xpc-service <service .xpc path>", status: 2)
+        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
     }
 } catch let failure as Failure {
     stop(failure.reason, status: 1)
