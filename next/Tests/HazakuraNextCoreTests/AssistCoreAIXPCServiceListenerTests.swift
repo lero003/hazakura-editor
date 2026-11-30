@@ -6,7 +6,7 @@ import XPC
 
 struct AssistCoreAIXPCServiceListenerTests {
     private enum Delivery: Equatable, Sendable {
-        case completion(UUID, Result<String, AssistGenerationResponse.Failure>), unexpected, barrier
+        case confirmed, completion(UUID, Result<String, AssistGenerationResponse.Failure>), unexpected, barrier
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -44,17 +44,19 @@ struct AssistCoreAIXPCServiceListenerTests {
         let second = try connect(listener, job: secondJob, nonce: secondNonce, replies: secondResponses.continuation)
         defer { second.cancel(reason: "Synthetic test ended") }
 
+        var firstIterator = firstResponses.stream.makeAsyncIterator()
+        var secondIterator = secondResponses.stream.makeAsyncIterator()
         try first.send(message: XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(makeJob()))))
-        try await confirm(first, nonce: firstNonce)
-        try await confirm(second, nonce: secondNonce)
+        try first.send(message: XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: firstNonce)))
+        try second.send(message: XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: secondNonce)))
+        try #require(await firstIterator.next() == .confirmed)
+        try #require(await secondIterator.next() == .confirmed)
         #expect(requests.withLock { $0 }.isEmpty)
         try first.send(message: XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(firstJob))))
-        var firstIterator = firstResponses.stream.makeAsyncIterator()
         let firstReply = await firstIterator.next()
         try #require(firstReply == .completion(firstJob.requestID, .success("合成候補")))
 
         try second.send(message: XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(secondJob))))
-        var secondIterator = secondResponses.stream.makeAsyncIterator()
         let secondReply = await secondIterator.next()
         try #require(secondReply == .completion(secondJob.requestID, .success("合成候補")))
         // A FIFO marker on each session checks for extra messages queued ahead
@@ -75,28 +77,11 @@ struct AssistCoreAIXPCServiceListenerTests {
         try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: { (input: XPCDictionary) -> XPCDictionary? in
             replies.yield(input.withUnsafeUnderlyingDictionary { message -> Delivery in
                 if xpc_dictionary_get_count(message) == 0 { return .barrier }
+                if AssistCoreAIXPCMessage.matchesConfirmationReply(message, nonce: nonce) { return .confirmed }
                 return AssistCoreAIXPCMessage.decodeCompletion(message, expectedID: job.requestID, sessionNonce: nonce)
                     .map { .completion($0.requestID, $0.result) } ?? .unexpected
             })
             return nil
         }, cancellationHandler: { _ in replies.finish() })
-    }
-
-    private func confirm(_ session: XPCSession, nonce: UUID) async throws {
-        let replies = AsyncStream<Result<Void, AssistCoreAIXPCProbe.Failure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let probe = XPCDictionary(AssistCoreAIXPCMessage.makeConfirmationProbe(nonce: nonce))
-        session.send(message: probe) { result in
-            defer { replies.continuation.finish() }
-            switch result {
-            case .success(let dictionary):
-                let matches = dictionary.withUnsafeUnderlyingDictionary {
-                    AssistCoreAIXPCMessage.matchesConfirmationReply($0, nonce: nonce)
-                }
-                replies.continuation.yield(matches ? .success(()) : .failure(.invalidReply))
-            case .failure:
-                replies.continuation.yield(.failure(.unavailable))
-            }
-        }
-        try await AssistCoreAIXPCProbe.waitForConfirmation(in: replies.stream, deadline: .now + .seconds(5))
     }
 }

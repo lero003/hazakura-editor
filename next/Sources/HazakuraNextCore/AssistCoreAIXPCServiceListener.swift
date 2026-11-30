@@ -62,7 +62,9 @@ package enum AssistCoreAIXPCServiceListener {
                     // A transport failure isn't a completion on another session.
                     try? inactiveSession.send(message: XPCDictionary(message))
                 }
-                return Peer(handler: handler, didCancel: { [weak self] draining in
+                return Peer(handler: handler, sendConfirmation: { [weak inactiveSession] reply in
+                    try? inactiveSession?.send(message: reply)
+                }, didCancel: { [weak self] draining in
                     // A cancelled peer with pending work still counts toward the
                     // limit. Otherwise rapid disconnects could queue extra jobs.
                     if let draining {
@@ -98,10 +100,12 @@ package enum AssistCoreAIXPCServiceListener {
 
     private struct Peer: XPCPeerHandler {
         let handler: AssistCoreAIXPCServiceSession
+        let sendConfirmation: @Sendable (XPCDictionary) -> Void
         let didCancel: @Sendable (Task<Void, Never>?) -> Void
 
         func handleIncomingRequest(_ input: XPCDictionary) -> XPCDictionary? {
-            handler.handleIncomingRequest(input)
+            if let reply = handler.handleIncomingRequest(input) { sendConfirmation(reply) }
+            return nil
         }
 
         func handleCancellation(error: XPCRichError) {
