@@ -73,12 +73,13 @@ package struct AssistCoreAIExternalRegistration: Sendable {
         }
     }
 
+    static let maximumBookmarkBytes = 64 * 1024
     package let bookmark: Data
 
     /// Use only for bytes from this app's private registration store, not for
     /// bookmark data supplied by a document or a remote sender.
     package init(bookmark: Data) throws {
-        guard (1...(64 * 1024)).contains(bookmark.count) else { throw Failure.invalidBookmark }
+        guard (1...Self.maximumBookmarkBytes).contains(bookmark.count) else { throw Failure.invalidBookmark }
         self.bookmark = bookmark
     }
 
