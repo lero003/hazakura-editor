@@ -105,15 +105,26 @@ package enum AssistCoreAIManagedPayload {
     /// Checks the fixed inventory and individual files, not an atomic directory snapshot.
     @concurrent
     package static func verifyMaterializedFiles(in root: URL) async throws -> Bool {
-        try verifyAssetSet(pinnedFiles, in: root)
+        try verifyFixedAssetSet(in: root)
     }
 
-    static func verifyAssetSet(_ files: [FilePin], in root: URL) throws -> Bool {
+    static func verifyFixedAssetSet(
+        in root: URL, checkObservedRoot: (SelectedTextFile.Version) throws -> Void = { _ in }
+    ) throws -> Bool {
+        try verifyAssetSet(pinnedFiles, in: root, checkObservedRoot: checkObservedRoot)
+    }
+
+    static func verifyAssetSet(
+        _ files: [FilePin], in root: URL,
+        checkObservedRoot: (SelectedTextFile.Version) throws -> Void = { _ in }
+    ) throws -> Bool {
         try validateRoot(root)
         guard !files.isEmpty else { return false }
         let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
         return try inventory.verifyingUnchanged(in: root) { versions in
-            try verifyFiles(files, in: root, expectedVersions: versions)
+            guard let observedRoot = versions[""] else { return false }
+            try checkObservedRoot(observedRoot)
+            return try verifyFiles(files, in: root, expectedVersions: versions)
         }
     }
 

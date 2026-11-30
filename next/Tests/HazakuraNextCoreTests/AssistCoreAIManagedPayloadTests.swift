@@ -87,6 +87,24 @@ struct AssistCoreAIManagedPayloadTests {
         }
     }
 
+    @Test func checksTheInventoryRootBeforeReadingThePinnedPayload() async throws {
+        try await withAssetSet { root, files in
+            var info = stat()
+            let status = root.withUnsafeFileSystemRepresentation { pathname in
+                pathname.map { fstatat(AT_FDCWD, $0, &info, AT_SYMLINK_NOFOLLOW_ANY) } ?? -1
+            }
+            try #require(status == 0)
+            // If the check runs after hashing, this oversized file would throw .tooLarge instead.
+            try Data([42, 42]).write(to: root.appending(path: "tables/body.bin"))
+            #expect(throws: AssistCoreAIExternalRegistration.Failure.selectionChanged) {
+                try AssistCoreAIManagedPayload.verifyAssetSet(files, in: root) { observedRoot in
+                    #expect(observedRoot == SelectedTextFile.Version(info))
+                    throw AssistCoreAIExternalRegistration.Failure.selectionChanged
+                }
+            }
+        }
+    }
+
     @Test(arguments: [false, true])
     func rejectsVersionChangeWithoutChangingAssetNames(replaceFile: Bool) async throws {
         try await withAssetSet { root, files in
