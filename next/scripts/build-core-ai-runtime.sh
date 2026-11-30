@@ -181,16 +181,19 @@ case "$mode" in
         ;;
     test)
         # Do not opt into real inference through the inherited environment.
-        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
+        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT HAZAKURA_NEXT_CORE_AI_PROBE_EXTERNAL_STAGE
         swift test "${swiftpm[@]}"
         ;;
     probe)
-        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT
+        unset HAZAKURA_NEXT_CORE_AI_PROBE_ROOT HAZAKURA_NEXT_CORE_AI_PROBE_EXTERNAL_STAGE
+        swift build "${swiftpm[@]}" --product "$worker"
+        external_probe=ExternalGemmaWorkerTests/runsRealWorkerFromExternalPrivateStage
         test_ids=(
             LocalGemmaRewriteProbeTests/rewritesTheFixedFixtureUsingLocalWeights
             LocalGemmaRewriteProbeTests/rejectsTheFixedFixtureCutOffAtOneToken
             LocalGemmaRewriteProbeTests/retriesInAFreshProcessAfterObservingCancellationProbeExit
             LocalGemmaRewriteJobTests/rewritesATypedJobWithFixedLocalWeights
+            "$external_probe"
         )
         discovered="$(swift test "${swiftpm[@]}" list)"
         for test_id in "${test_ids[@]}"; do
@@ -205,8 +208,22 @@ case "$mode" in
         # not establish producer quiescence. Keep assets until all have exited.
         # The runner's test ID has a source-location suffix after "()/".
         for test_id in "${test_ids[@]}"; do
-            HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" swift test "${swiftpm[@]}" --skip-build \
-                --filter "^HazakuraNextCoreAIRuntimeTests\\.$test_id"'\(\)/'
+            external_stage=0
+            if [[ "$test_id" == "$external_probe" ]]; then external_stage=1; fi
+            if ! result="$(NO_COLOR=1 HAZAKURA_NEXT_CORE_AI_PROBE_ROOT="$probe_root" \
+                HAZAKURA_NEXT_CORE_AI_PROBE_EXTERNAL_STAGE="$external_stage" \
+                swift test "${swiftpm[@]}" --skip-build --filter "^HazakuraNextCoreAIRuntimeTests\\.$test_id"'\(\)/' 2>&1)"; then
+                printf '%s\n' "$result" >&2
+                fail "Fixed local model probe failed: $test_id."
+            fi
+            printf '%s\n' "$result"
+            if ! awk -v test="${test_id#*/}" '
+                index($0, "Test " test "() passed after ") { passed++ }
+                /Test run with 1 test in 1 suite passed after / { summary++ }
+                END { exit (passed != 1 || summary != 1) }
+            ' <<< "$result"; then
+                fail "Expected one executed and successful fixed local model probe: $test_id."
+            fi
         done
         ;;
     build)
