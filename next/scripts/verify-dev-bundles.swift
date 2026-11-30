@@ -1,4 +1,5 @@
 import Foundation
+import MachO
 import Security
 
 // Reads the generated bundles and their signatures; does not open or re-sign them.
@@ -19,23 +20,7 @@ struct DevelopmentBundle {
         guard bundle.executableArchitectures?.count == 1 else {
             throw Failure(reason: "\(name): expected a single-architecture development executable")
         }
-        var code: SecStaticCode?
-        let create = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
-        guard create == errSecSuccess, let code else {
-            throw Failure(reason: "\(name): cannot read code signature (\(create))")
-        }
-        let validation = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil)
-        guard validation == errSecSuccess else {
-            throw Failure(reason: "\(name): invalid code signature (\(validation))")
-        }
-        var information: CFDictionary?
-        let read = SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
-        guard read == errSecSuccess, let info = information as? [String: Any],
-              let flags = info[kSecCodeInfoFlags as String] as? NSNumber,
-              SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc),
-              info[kSecCodeInfoIdentifier as String] as? String == id else {
-            throw Failure(reason: "\(name): expected the matching ad-hoc signature")
-        }
+        let info = try verifyAdHocSignature(at: url, name: name, id: id)
 
         guard let signedPlist = info[kSecCodeInfoPList as String] as? [String: Any],
               signedPlist["CFBundleIdentifier"] as? String == id,
@@ -50,25 +35,7 @@ struct DevelopmentBundle {
             }
         }
 
-        let entitlements: [String: Any]
-        if let field = info[kSecCodeInfoEntitlementsDict as String] {
-            guard let dictionary = field as? [String: Any] else {
-                throw Failure(reason: "\(name): invalid signed entitlement dictionary")
-            }
-            entitlements = dictionary
-        } else {
-            // Security also omits the dictionary when it cannot interpret an embedded blob.
-            guard info[kSecCodeInfoEntitlements as String] == nil else {
-                throw Failure(reason: "\(name): unrecognized signed entitlement format")
-            }
-            entitlements = [:]
-        }
-        guard Set(entitlements.keys) == entitlementKeys, entitlements.values.allSatisfy({ value in
-            guard let boolean = value as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else { return false }
-            return boolean.boolValue
-        }) else {
-            throw Failure(reason: "\(name): unexpected signed entitlements")
-        }
+        try verifySignedEntitlements(info, name: name, keys: entitlementKeys)
 
         if hasProbeService {
             guard let backgroundOnly = signedPlist["LSBackgroundOnly"] as? NSNumber,
@@ -104,6 +71,49 @@ struct Failure: Error {
     let reason: String
 }
 
+func verifyAdHocSignature(at url: URL, name: String, id: String) throws -> [String: Any] {
+    var code: SecStaticCode?
+    let create = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
+    guard create == errSecSuccess, let code else {
+        throw Failure(reason: "\(name): cannot read code signature (\(create))")
+    }
+    let validation = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil)
+    guard validation == errSecSuccess else {
+        throw Failure(reason: "\(name): invalid code signature (\(validation))")
+    }
+    var information: CFDictionary?
+    let read = SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
+    guard read == errSecSuccess, let info = information as? [String: Any],
+          let flags = info[kSecCodeInfoFlags as String] as? NSNumber,
+          SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc),
+          info[kSecCodeInfoIdentifier as String] as? String == id else {
+        throw Failure(reason: "\(name): expected the matching ad-hoc signature")
+    }
+    return info
+}
+
+func verifySignedEntitlements(_ info: [String: Any], name: String, keys: Set<String>) throws {
+    let entitlements: [String: Any]
+    if let field = info[kSecCodeInfoEntitlementsDict as String] {
+        guard let dictionary = field as? [String: Any] else {
+            throw Failure(reason: "\(name): invalid signed entitlement dictionary")
+        }
+        entitlements = dictionary
+    } else {
+        // Security also omits the dictionary when it cannot interpret an embedded blob.
+        guard info[kSecCodeInfoEntitlements as String] == nil else {
+            throw Failure(reason: "\(name): unrecognized signed entitlement format")
+        }
+        entitlements = [:]
+    }
+    guard Set(entitlements.keys) == keys, entitlements.values.allSatisfy({ value in
+        guard let boolean = value as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else { return false }
+        return boolean.boolValue
+    }) else {
+        throw Failure(reason: "\(name): unexpected signed entitlements")
+    }
+}
+
 func stop(_ message: String, status: Int32) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(status)
@@ -129,6 +139,178 @@ func verifyProbe(at app: URL) throws {
     }
 }
 
+func verifyCoreAIMachO(at url: URL) throws {
+    let name = url.lastPathComponent
+    guard let file = try? FileHandle(forReadingFrom: url) else {
+        throw Failure(reason: "\(name): cannot open Mach-O file")
+    }
+    defer { try? file.close() }
+
+    func read(_ count: Int) throws -> Data {
+        guard let bytes = try? file.read(upToCount: count), bytes.count == count else {
+            throw Failure(reason: "\(name): cannot read complete Mach-O header and load commands")
+        }
+        return bytes
+    }
+    func word(_ bytes: Data, _ offset: Int) -> UInt32 {
+        bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) }
+    }
+
+    let header = try read(MemoryLayout<mach_header_64>.size)
+    guard word(header, 0) == MH_MAGIC_64, word(header, 4) == UInt32(CPU_TYPE_ARM64),
+          word(header, 8) == UInt32(CPU_SUBTYPE_ARM64_ALL), word(header, 12) == UInt32(MH_EXECUTE) else {
+        throw Failure(reason: "\(name): expected a thin arm64 Mach-O executable")
+    }
+    let count = Int(word(header, 16))
+    let byteCount = Int(word(header, 20))
+    // Inspect only the bounded load-command table, not the executable body.
+    guard (8...1_048_576).contains(byteCount), count > 0, count <= byteCount / 8 else {
+        throw Failure(reason: "\(name): invalid or oversized Mach-O load command table")
+    }
+    let commands = try read(byteCount)
+    var offset = 0
+    var foundBuildVersion = false
+    for _ in 0..<count {
+        guard byteCount - offset >= 8 else {
+            throw Failure(reason: "\(name): truncated Mach-O load command")
+        }
+        let command = word(commands, offset)
+        let size = Int(word(commands, offset + 4))
+        guard size >= 8, size % 8 == 0, size <= byteCount - offset else {
+            throw Failure(reason: "\(name): invalid Mach-O load command size")
+        }
+        func commandPath(_ label: String, minimumSize: Int) throws -> String {
+            guard size > minimumSize else { throw Failure(reason: "\(name): malformed \(label) path") }
+            let start = Int(word(commands, offset + 8))
+            guard start >= minimumSize, start < size,
+                  let end = commands[(offset + start)..<(offset + size)].firstIndex(of: 0),
+                  end > offset + start,
+                  let path = String(bytes: commands[(offset + start)..<end], encoding: .utf8) else {
+                throw Failure(reason: "\(name): malformed \(label) path")
+            }
+            return path
+        }
+        switch command {
+        case UInt32(LC_BUILD_VERSION):
+            guard !foundBuildVersion, size >= 24, Int(word(commands, offset + 20)) * 8 == size - 24 else {
+                throw Failure(reason: "\(name): malformed or duplicate LC_BUILD_VERSION")
+            }
+            let platform = word(commands, offset + 8)
+            let minOS = word(commands, offset + 12)
+            guard platform == PLATFORM_MACOS, minOS == 0x001B0200 else {
+                let version = "\(minOS >> 16).\((minOS >> 8) & 0xff).\(minOS & 0xff)"
+                throw Failure(reason: "\(name): expected macOS 27.2 LC_BUILD_VERSION (found platform \(platform), minos \(version))")
+            }
+            foundBuildVersion = true
+        case UInt32(LC_VERSION_MIN_MACOSX), UInt32(LC_VERSION_MIN_IPHONEOS),
+             UInt32(LC_VERSION_MIN_TVOS), UInt32(LC_VERSION_MIN_WATCHOS):
+            throw Failure(reason: "\(name): legacy version load command is not allowed")
+        case UInt32(LC_RPATH):
+            let path = try commandPath("LC_RPATH", minimumSize: 12)
+            guard path == "@loader_path" || path == "@executable_path" else {
+                throw Failure(reason: "\(name): unexpected LC_RPATH \(path.debugDescription)")
+            }
+        case UInt32(LC_LOAD_DYLIB), UInt32(LC_LOAD_WEAK_DYLIB), UInt32(LC_REEXPORT_DYLIB),
+             UInt32(LC_LOAD_UPWARD_DYLIB), UInt32(LC_LAZY_LOAD_DYLIB):
+            let path = try commandPath("dylib", minimumSize: 24)
+            let components = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+            guard path.hasPrefix("/usr/lib/") || path.hasPrefix("/System/Library/"),
+                  components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                throw Failure(reason: "\(name): non-system dylib \(path.debugDescription)")
+            }
+        case UInt32(LC_LOAD_DYLINKER):
+            let path = try commandPath("LC_LOAD_DYLINKER", minimumSize: 12)
+            guard path == "/usr/lib/dyld" else {
+                throw Failure(reason: "\(name): unexpected dynamic linker \(path.debugDescription)")
+            }
+        case UInt32(LC_DYLD_ENVIRONMENT), UInt32(LC_PREBOUND_DYLIB), UInt32(LC_LOADFVMLIB), UInt32(LC_FVMFILE),
+             0x3a: // LC_LAZY_LOAD_DYLIB_INFO is not declared by older SDKs.
+            throw Failure(reason: "\(name): unexpected loader configuration command 0x\(String(command, radix: 16))")
+        default:
+            break
+        }
+        offset += size
+    }
+    guard offset == byteCount else { throw Failure(reason: "\(name): unparsed Mach-O load command bytes") }
+    guard foundBuildVersion else { throw Failure(reason: "\(name): missing LC_BUILD_VERSION") }
+}
+
+func verifyCoreAIService(at bundle: URL) throws {
+    let serviceID = "dev.hazakura.editor.next.core-ai.service.dev"
+    let workerID = "dev.hazakura.editor.next.core-ai.worker.dev"
+    let service = "HazakuraNextCoreAIService"
+    let worker = "HazakuraNextCoreAIWorker"
+    let label = "Core AI service"
+    let files = FileManager.default
+
+    func requireType(_ path: URL, _ type: FileAttributeType, relative: String) throws {
+        guard let attributes = try? files.attributesOfItem(atPath: path.path),
+              attributes[.type] as? FileAttributeType == type else {
+            throw Failure(reason: "\(label): missing or wrong file type at \(relative)")
+        }
+    }
+    func requireEntries(_ relative: String, _ expected: Set<String>) throws {
+        let directory = relative == "." ? bundle : bundle.appending(path: relative)
+        try requireType(directory, .typeDirectory, relative: relative)
+        guard let entries = try? files.contentsOfDirectory(atPath: directory.path) else {
+            throw Failure(reason: "\(label): cannot list entries in \(relative)")
+        }
+        let names = Set(entries)
+        let unexpected = names.subtracting(expected).sorted()
+        guard unexpected.isEmpty else {
+            throw Failure(reason: "\(label): unexpected entries in \(relative): \(unexpected.joined(separator: ", "))")
+        }
+        let missing = expected.subtracting(names).sorted()
+        guard missing.isEmpty else {
+            throw Failure(reason: "\(label): missing entries in \(relative): \(missing.joined(separator: ", "))")
+        }
+    }
+
+    guard bundle.lastPathComponent == serviceID + ".xpc" else {
+        throw Failure(reason: "\(label): expected the standalone \(serviceID).xpc bundle")
+    }
+    try requireEntries(".", ["Contents"])
+    try requireEntries("Contents", ["Info.plist", "MacOS", "_CodeSignature"])
+    try requireEntries("Contents/MacOS", [service, worker])
+    try requireEntries("Contents/_CodeSignature", ["CodeResources"])
+    for relative in ["Contents/Info.plist", "Contents/_CodeSignature/CodeResources",
+                     "Contents/MacOS/\(service)", "Contents/MacOS/\(worker)"] {
+        try requireType(bundle.appending(path: relative), .typeRegular, relative: relative)
+    }
+
+    let binaries = bundle.appending(path: "Contents/MacOS", directoryHint: .isDirectory)
+    for binary in [service, worker] {
+        let url = binaries.appending(path: binary)
+        guard files.isExecutableFile(atPath: url.path) else {
+            throw Failure(reason: "\(binary): expected an executable file")
+        }
+        try verifyCoreAIMachO(at: url)
+    }
+
+    let sandbox = "com.apple.security.app-sandbox"
+    let serviceInfo = try verifyAdHocSignature(at: bundle, name: label, id: serviceID)
+    guard let plist = serviceInfo[kSecCodeInfoPList as String] as? [String: Any],
+          plist["CFBundleIdentifier"] as? String == serviceID,
+          plist["CFBundleExecutable"] as? String == service,
+          plist["CFBundlePackageType"] as? String == "XPC!",
+          plist["LSMinimumSystemVersion"] as? String == "27.2" else {
+        throw Failure(reason: "\(label): expected the dedicated XPC! identity, executable and macOS 27.2 in the signed Info.plist")
+    }
+    guard plist["XPCService"] as? [String: String] == ["ServiceType": "Application"] else {
+        throw Failure(reason: "\(label): expected only Application scope in the signed XPCService configuration")
+    }
+    let keys: Set<String> = ["CFBundleIdentifier", "CFBundleExecutable", "CFBundlePackageType",
+                             "LSMinimumSystemVersion", "XPCService"]
+    let unexpectedKeys = Set(plist.keys).subtracting(keys).sorted()
+    guard unexpectedKeys.isEmpty else {
+        throw Failure(reason: "\(label): unexpected signed Info.plist keys: \(unexpectedKeys.joined(separator: ", "))")
+    }
+    try verifySignedEntitlements(serviceInfo, name: label, keys: [sandbox])
+    let workerInfo = try verifyAdHocSignature(at: binaries.appending(path: worker), name: "Core AI worker", id: workerID)
+    try verifySignedEntitlements(workerInfo, name: "Core AI worker", keys: [sandbox, "com.apple.security.inherit"])
+    print("Verified \(serviceID) and \(workerID)")
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 let sandboxPreviewEntitlements: Set<String> = [
     "com.apple.security.app-sandbox",
@@ -146,13 +328,15 @@ let expected = [
 do {
     if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
+    } else if args.count == 2, args[0] == "--core-ai-xpc-service", !args[1].isEmpty {
+        try verifyCoreAIService(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 1, !args[0].isEmpty, !args[0].hasPrefix("--") {
         let products = URL(fileURLWithPath: args[0], isDirectory: true)
         for bundle in expected {
             try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
         }
     } else {
-        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path>", status: 2)
+        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --core-ai-xpc-service <service .xpc path>", status: 2)
     }
 } catch let failure as Failure {
     stop(failure.reason, status: 1)
