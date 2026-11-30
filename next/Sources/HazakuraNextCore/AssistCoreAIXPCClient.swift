@@ -39,7 +39,50 @@ package enum AssistCoreAIXPCClient {
         }
     }
 
-    // Internal until the configured host can supply a verified private stage.
+    /// Internal bridge for a configured host. The returned value is scoped to
+    /// this registration, including its final check after staging cleanup.
+    /// Not selected by any editor or unconfigured development build yet.
+    @concurrent
+    package static func generateRegisteredExternal(
+        _ job: AssistCoreAIJob, registrationID: UUID, using store: AssistCoreAIExternalRegistrationStore,
+        in privateStageParent: URL, deadline: ContinuousClock.Instant,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try await generateRegisteredExternal(job, registrationID: registrationID, deadline: deadline,
+                                            withStage: { id, use in
+            try await store.withTransferStage(for: id, in: privateStageParent, use: use)
+        }, connect: connectToService, reportTransportLoss: reportTransportLoss)
+    }
+
+    typealias UseRegisteredStage = @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> AssistGenerationResponse?
+    typealias WithRegisteredStage = @Sendable (UUID, @escaping UseRegisteredStage) async throws -> AssistGenerationResponse?
+    typealias RegisteredConnect = @Sendable (@escaping Receiver, @escaping Disconnected) throws -> XPCSession
+
+    static func generateRegisteredExternal(
+        _ job: AssistCoreAIJob, registrationID: UUID, deadline: ContinuousClock.Instant,
+        pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
+        withStage: WithRegisteredStage, connect: @escaping RegisteredConnect,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
+        guard AssistCoreAIXPCMessage.acceptsRequestText(job) else {
+            return .init(requestID: job.requestID, result: .failure(.interrupted))
+        }
+        return try await withStage(registrationID) { stage in
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
+            // The registration scope has closed source access before lending the
+            // private copy. Its cleanup cannot run while the client awaits completion.
+            return try await generateExternal(job, deadline: deadline, pins: pins, openStagedFile: { path in
+                guard let pin = pins.first(where: { $0.path == path }) else {
+                    throw AssistCoreAIExternalAssetTransfer.Failure.invalidRequest
+                }
+                return try stage.open(pin)
+            }, connect: connect, reportTransportLoss: reportTransportLoss)
+        }
+    }
+
     // The opener must not access the registration or the original model directory.
     static func generateExternal(
         _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant,

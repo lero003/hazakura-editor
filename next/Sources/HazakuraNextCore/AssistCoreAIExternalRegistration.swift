@@ -108,6 +108,17 @@ package struct AssistCoreAIExternalRegistration: Sendable {
         )
     }
 
+    @concurrent
+    func withTransferStage<Result: Sendable>(
+        in parent: URL, use: @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> Result
+    ) async throws -> Result {
+        let access = Access.platform
+        return try await AssistCoreAIManagedPayload.withExternalTransferStage(
+            in: parent, beginSourceAccess: { try startResolvedFolder(using: access) },
+            endSourceAccess: access.stopAccess, use: use
+        )
+    }
+
     func withStagedPayload<Result>(
         in parent: URL, using access: Access, pins: [AssistCoreAIManagedPayload.FilePin],
         use: (URL) async throws -> Result

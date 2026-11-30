@@ -55,10 +55,27 @@ package actor AssistCoreAIExternalRegistrationStore {
         }, use: use)
     }
 
+    nonisolated func withTransferStage<Result: Sendable>(
+        for expectedID: UUID, in privateStageParent: URL,
+        use: @escaping @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> Result
+    ) async throws -> Result {
+        try await withCheckedStage(for: expectedID, stage: { registration, consume in
+            try await registration.withTransferStage(in: privateStageParent, use: consume)
+        }, use: use)
+    }
+
     nonisolated func withStagedPayload<Result: Sendable>(
         for expectedID: UUID,
         stage: @Sendable (AssistCoreAIExternalRegistration, @escaping @Sendable (URL) async throws -> Result) async throws -> Result,
         use: @escaping @Sendable (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withCheckedStage(for: expectedID, stage: stage, use: use)
+    }
+
+    private nonisolated func withCheckedStage<Stage: Sendable, Result: Sendable>(
+        for expectedID: UUID,
+        stage: @Sendable (AssistCoreAIExternalRegistration, @escaping @Sendable (Stage) async throws -> Result) async throws -> Result,
+        use: @escaping @Sendable (Stage) async throws -> Result
     ) async throws -> Result {
         let selected = try await requireRegistration(expectedID)
         let result = try await stage(selected.registration) { root in

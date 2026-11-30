@@ -250,6 +250,93 @@ struct AssistCoreAIExternalXPCExecutionTests {
         #expect(fixture.stageIsEmpty)
     }
 
+    enum StageChange: CaseIterable, Sendable { case intact, symbolicLink, replacedFile }
+
+    @Test(.timeLimit(.minutes(1)), arguments: StageChange.allCases)
+    func registeredGenerationBorrowsThePrivateStageUntilTheReply(_ change: StageChange) async throws {
+        let fixture = try Fixture(payload: .pinned)
+        let job = makeJob()
+        let registrationID = UUID()
+        let workerIDs = Mutex<[UUID]>([])
+        let source = fixture.directory.appending(path: fixture.pins[0].path)
+        let owner = AssistCoreAIServiceExecution.makeOwner(withStagedPayload: { _ in
+            Issue.record("Unexpected managed fallback")
+            return .failure(.interrupted)
+        }, receivedAssetStageParent: fixture.destination, runWorker: { job, root in
+            workerIDs.withLock { $0.append(job.requestID) }
+            #expect((try? fixture.readStagedBytes(in: root)) == fixture.pinnedBytes)
+            return .success("合成候補")
+        })
+        let listener = makeListener(.init(externalTransferPins: fixture.pins), owner: owner)
+        defer { listener.cancel() }
+        let result: Result<AssistGenerationResponse?, any Error>
+        do {
+            // The stage provider is the seam for the store's registration checks.
+            let reply = try await AssistCoreAIXPCClient.generateRegisteredExternal(
+                job, registrationID: registrationID, deadline: .now.advanced(by: .seconds(10)),
+                pins: fixture.pins, withStage: { id, use in
+                    #expect(id == registrationID)
+                    return try await AssistCoreAIManagedPayload.withTransferStage(fixture.pins, in: fixture.directory,
+                                                                                openFile: fixture.openStagedFile) { stage in
+                        let leaf = stage.root.appending(path: fixture.pins[0].path)
+                        if change != .intact {
+                            let fm = FileManager.default
+                            // Keep the original inode allocated so replacement cannot reuse it.
+                            let moved = stage.root.appending(path: "original")
+                            try fm.moveItem(at: leaf, to: moved)
+                            defer { try? fm.moveItem(at: moved, to: leaf) }
+                            if change == .symbolicLink {
+                                try fm.createSymbolicLink(at: leaf, withDestinationURL: source)
+                            } else {
+                                try Data([0x42, 0x00]).write(to: leaf, options: .withoutOverwriting)
+                                try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: leaf.path)
+                            }
+                            defer { try? fm.removeItem(at: leaf) }
+                            return try await use(stage)
+                        }
+                        let reply = try await use(stage)
+                        #expect(try fixture.readStagedBytes(in: stage.root) == fixture.pinnedBytes)
+                        #expect(fixture.stageIsEmpty)
+                        return reply
+                    }
+                }, connect: { receive, disconnected in
+                    try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: receive,
+                                   cancellationHandler: disconnected)
+                }, reportTransportLoss: { Issue.record("Unexpected transport loss") }
+            )
+            result = .success(reply)
+        } catch {
+            result = .failure(error)
+        }
+        if change != .intact {
+            #expect(throws: AssistCoreAIManagedPayload.StagingError.outputUnavailable) { try result.get() }
+        } else {
+            let reply = try result.get()
+            #expect(reply?.requestID == job.requestID)
+            #expect(reply?.result == .success("合成候補"))
+        }
+        #expect(workerIDs.withLock { $0 } == (change == .intact ? [job.requestID] : []))
+        #expect(try Data(contentsOf: source) == fixture.pinnedBytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).sorted()
+                == ["payload.bin", "receiver"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func expiredExternalRequestDoesNotBorrowTheRegistrationOrConnect() async throws {
+        let job = makeJob()
+        await #expect(throws: AssistCoreAIXPCProbe.Failure.deadlineElapsed) {
+            _ = try await AssistCoreAIXPCClient.generateRegisteredExternal(
+                job, registrationID: UUID(), deadline: .now, pins: [], withStage: { _, _ in
+                    Issue.record("Expired request opened the registration")
+                    return nil
+                }, connect: { _, _ in
+                    Issue.record("Expired request connected to the service")
+                    throw AssistCoreAIXPCProbe.Failure.unavailable
+                }, reportTransportLoss: { Issue.record("Expired request submitted work") }
+            )
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func cancellationWhileOpeningTheLastExternalDescriptorDoesNotSubmit() async throws {
         let fixture = try Fixture(payload: .pinned)
@@ -265,22 +352,23 @@ struct AssistCoreAIExternalXPCExecutionTests {
         let listener = makeListener(.init(externalTransferPins: fixture.pins), owner: owner)
         defer { listener.cancel() }
 
-        await #expect(throws: CancellationError.self) {
-            try await Task {
-                try await AssistCoreAIXPCClient.generateExternal(
-                    job, deadline: .now.advanced(by: .seconds(10)), pins: fixture.pins,
-                    openStagedFile: { path in
-                        let descriptor = try fixture.openStagedFile(path)
-                        openCount.withLock { $0 += 1 }
-                        withUnsafeCurrentTask { $0?.cancel() }
-                        return descriptor
-                    }, connect: { receive, disconnected in
-                        try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: receive,
-                                       cancellationHandler: disconnected)
-                    }, reportTransportLoss: { Issue.record("Unsent work must not report a transport loss") }
-                )
-            }.value
+        // Keep the sending closure outside the Swift Testing macro (Swift 6.3).
+        let submission = Task { @Sendable in
+            try await AssistCoreAIXPCClient.generateExternal(
+                job, deadline: .now.advanced(by: .seconds(10)), pins: fixture.pins,
+                openStagedFile: { path in
+                    let descriptor = try fixture.openStagedFile(path)
+                    openCount.withLock { $0 += 1 }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return descriptor
+                }, connect: { receive, disconnected in
+                    try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: receive,
+                                   cancellationHandler: disconnected)
+                }, reportTransportLoss: { Issue.record("Unsent work must not report a transport loss") }
+            )
         }
+        let result = await submission.result
+        #expect(throws: CancellationError.self) { try result.get() }
         #expect(openCount.withLock { $0 } == 1)
         #expect(await owner.isBusy == false)
         #expect(fixture.stageIsEmpty)

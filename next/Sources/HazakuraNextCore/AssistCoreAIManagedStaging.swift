@@ -19,10 +19,31 @@ extension AssistCoreAIManagedPayload {
         openFile: (String) throws -> FileDescriptor,
         use: (URL) async throws -> Result
     ) async throws -> Result {
+        try await withTransferStage(files, in: parent, openFile: openFile) { stage in
+            try await use(stage.root)
+        }
+    }
+
+    static func withTransferStage<Result>(
+        _ files: [FilePin], in parent: URL, openFile: (String) throws -> FileDescriptor,
+        use: (TransferStage) async throws -> Result
+    ) async throws -> Result {
         try await withPreparedStage(files, in: parent, prepare: { contents, paths, parentFD, leaf in
             let rootFD = try contents.createRoot(leaf, in: parentFD)
             try contents.stage(files, paths: paths, in: rootFD, openFile: openFile)
         }, use: use)
+    }
+
+    // Unlike the URL used by the local loader, this carries the observed version
+    // of each sealed file all the way to the actual descriptor opening.
+    struct TransferStage: Sendable {
+        let root: URL
+        fileprivate let versions: [String: SelectedTextFile.Version]
+
+        func open(_ pin: FilePin) throws -> FileDescriptor {
+            guard let version = versions[pin.path] else { throw StagingError.invalidPayload }
+            return try openPrivateStageFile(pin, in: root, matching: version)
+        }
     }
 
     static func withStagedExternalFiles<Result>(
@@ -38,6 +59,17 @@ extension AssistCoreAIManagedPayload {
         _ files: [FilePin], in parent: URL,
         beginSourceAccess: () throws -> URL, endSourceAccess: (URL) -> Void,
         use: (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withExternalTransferStage(files, in: parent, beginSourceAccess: beginSourceAccess,
+                                            endSourceAccess: endSourceAccess) { stage in
+            try await use(stage.root)
+        }
+    }
+
+    static func withExternalTransferStage<Result>(
+        _ files: [FilePin] = pinnedFiles, in parent: URL,
+        beginSourceAccess: () throws -> URL, endSourceAccess: (URL) -> Void,
+        use: (TransferStage) async throws -> Result
     ) async throws -> Result {
         let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
         return try await withPreparedStage(files, in: parent, prepare: { contents, paths, parentFD, leaf in
@@ -86,7 +118,7 @@ extension AssistCoreAIManagedPayload {
     private static func withPreparedStage<Result>(
         _ files: [FilePin], in parent: URL,
         prepare: (inout StageContents, [[Substring]], Int32, String) throws -> Void,
-        use: (URL) async throws -> Result
+        use: (TransferStage) async throws -> Result
     ) async throws -> Result {
         try validateRoot(parent)
         guard !files.isEmpty else { throw StagingError.invalidPayload }
@@ -120,7 +152,7 @@ extension AssistCoreAIManagedPayload {
                 }
             }
             try Task.checkCancellation()
-            result = try await use(root)
+            result = try await use(TransferStage(root: root, versions: contents.versions))
             try Task.checkCancellation()
         } catch {
             // Preserve the original failure, but do not reuse this tree if the
@@ -143,6 +175,7 @@ extension AssistCoreAIManagedPayload {
         }
 
         private(set) var rootFD: Int32?
+        private(set) var versions: [String: SelectedTextFile.Version] = [:]
         private var directories: [Directory] = []
         private var files: [(name: String, parent: Int32, created: stat)] = []
 
@@ -180,10 +213,11 @@ extension AssistCoreAIManagedPayload {
                 guard expectedVersions == nil || expectedVersion != nil else { throw StagingError.invalidPayload }
                 let source = try openFile(pin.path)
                 defer { try? source.close() }
-                guard try stageFile(pin, from: source, in: FileDescriptor(rawValue: parent),
-                                    expectedVersion: expectedVersion, onCreate: { name, info in
+                guard let sealed = try stageFile(pin, from: source, in: FileDescriptor(rawValue: parent),
+                                                 expectedVersion: expectedVersion, onCreate: { name, info in
                     files.append((name, parent, info))
                 }) else { throw StagingError.invalidPayload }
+                versions[pin.path] = SelectedTextFile.Version(sealed)
             }
         }
 
@@ -220,6 +254,37 @@ extension AssistCoreAIManagedPayload {
         private func matchesDirectory(_ fd: Int32, at name: String, in parent: Int32) -> Bool {
             var info = stat()
             return fstat(fd, &info) == 0 && matchesLeaf(info, at: name, in: parent)
+        }
+    }
+
+    /// Reopen only a fixed leaf of a borrowed private copy for transfer. The
+    /// recipient still verifies the digest while constructing its own stage.
+    private static func openPrivateStageFile(
+        _ pin: FilePin, in root: URL, matching version: SelectedTextFile.Version
+    ) throws -> FileDescriptor {
+        try validateRoot(root)
+        let components = try pin.pathComponents()
+        guard let leaf = components.last else { throw StagingError.invalidPayload }
+        let parent = components.dropLast().reduce(root) {
+            $0.appending(component: String($1), directoryHint: .isDirectory)
+        }
+        return try AssistCoreAIAssetInventory.withoutMaterialization {
+            let directory = try openStageDirectory(at: parent)
+            defer { _ = Darwin.close(directory) }
+            let fd = openat(directory, String(leaf), O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY)
+            guard fd >= 0 else { throw StagingError.outputUnavailable }
+            do {
+                let info = try validateOutput(fd, mode: 0o400, bytes: pin.byteCount)
+                guard info.st_flags & UInt32(SF_DATALESS) == 0,
+                      SelectedTextFile.Version(info) == version,
+                      matchesLeaf(info, at: String(leaf), in: directory) else {
+                    throw StagingError.outputUnavailable
+                }
+                return FileDescriptor(rawValue: fd)
+            } catch {
+                _ = Darwin.close(fd)
+                throw error
+            }
         }
     }
 
@@ -262,13 +327,13 @@ extension AssistCoreAIManagedPayload {
     /// the caller must own the source offset exclusively while we seek to zero
     /// and read. Call off the main actor for real assets.
     static func stageFile(_ pin: FilePin, from source: FileDescriptor, in directory: FileDescriptor) throws -> Bool {
-        try stageFile(pin, from: source, in: directory, onCreate: { _, _ in })
+        try stageFile(pin, from: source, in: directory, onCreate: { _, _ in }) != nil
     }
 
     private static func stageFile(
         _ pin: FilePin, from source: FileDescriptor, in directory: FileDescriptor,
         expectedVersion: SelectedTextFile.Version? = nil, onCreate: (String, stat) -> Void
-    ) throws -> Bool {
+    ) throws -> stat? {
         try Task.checkCancellation()
         guard let leaf = try pin.pathComponents().last.map(String.init) else {
             throw StagingError.outputUnavailable
@@ -299,7 +364,7 @@ extension AssistCoreAIManagedPayload {
             guard let digest = try SelectedFileBytes.hashManagedFile(
                 source.rawValue, exactSize: pin.byteCount, expectedVersion: expectedVersion, consuming: {
                 try writeAll($0, to: output)
-            }), pin.matches(byteCount: pin.byteCount, digest: digest) else { return false }
+            }), pin.matches(byteCount: pin.byteCount, digest: digest) else { return nil }
 
             try Task.checkCancellation()
             guard fchmod(output, 0o400) == 0 else { throw StagingError.outputUnavailable }
@@ -308,7 +373,7 @@ extension AssistCoreAIManagedPayload {
             guard matchesLeaf(info, at: leaf, in: parent) else { throw StagingError.outputUnavailable }
             try Task.checkCancellation()
             keep = true
-            return true
+            return info
         }
     }
 
