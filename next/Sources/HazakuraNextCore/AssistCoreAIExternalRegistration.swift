@@ -94,6 +94,30 @@ package struct AssistCoreAIExternalRegistration: Sendable {
         try revalidate(using: .platform)
     }
 
+    /// Uses only the pinned payload. `parent` must be an app-owned private staging
+    /// directory, not a user selection. Source access ends before `use` starts;
+    /// `use` borrows the private stage and must await any consumer it starts.
+    @concurrent
+    package func withStagedPayload<Result: Sendable>(
+        in parent: URL, use: @Sendable (URL) async throws -> Result
+    ) async throws -> Result {
+        let access = Access.platform
+        return try await AssistCoreAIManagedPayload.withStagedExternalFiles(
+            in: parent, beginSourceAccess: { try startResolvedFolder(using: access) },
+            endSourceAccess: access.stopAccess, use: use
+        )
+    }
+
+    func withStagedPayload<Result>(
+        in parent: URL, using access: Access, pins: [AssistCoreAIManagedPayload.FilePin],
+        use: (URL) async throws -> Result
+    ) async throws -> Result {
+        try await AssistCoreAIManagedPayload.withStagedExternalFiles(
+            pins, in: parent, beginSourceAccess: { try startResolvedFolder(using: access) },
+            endSourceAccess: access.stopAccess, use: use
+        )
+    }
+
     static func register(_ selectedFolder: URL, using access: Access) throws -> Self {
         try AssistCoreAIManagedPayload.validateRoot(selectedFolder)
         let created: (data: Data, selectedVersion: SelectedTextFile.Version)
@@ -117,21 +141,27 @@ package struct AssistCoreAIExternalRegistration: Sendable {
     private func revalidate(
         using access: Access, matchingSelection selection: (url: URL, version: SelectedTextFile.Version)?
     ) throws {
+        let root = try startResolvedFolder(using: access, matchingSelection: selection?.url)
+        defer { access.stopAccess(root) }
         try Task.checkCancellation()
-        let resolved = try access.resolveBookmark(bookmark)
-        guard !resolved.isStale else { throw Failure.staleBookmark }
-        try AssistCoreAIManagedPayload.validateRoot(resolved.url)
-        if let selection, !selection.url.path(percentEncoded: false).utf8.elementsEqual(
-            resolved.url.path(percentEncoded: false).utf8
-        ) { throw Failure.selectionChanged }
-        try Task.checkCancellation()
-        guard access.startAccess(resolved.url) else { throw Failure.accessDenied }
-        defer { access.stopAccess(resolved.url) }
-        try Task.checkCancellation()
-        let verified = try access.verifyPayload(resolved.url) { observedRoot in
+        let verified = try access.verifyPayload(root) { observedRoot in
             if let selection, selection.version != observedRoot { throw Failure.selectionChanged }
         }
         try Task.checkCancellation()
         guard verified else { throw Failure.unsupportedPayload }
+    }
+
+    /// The caller balances every successful start synchronously.
+    private func startResolvedFolder(using access: Access, matchingSelection selection: URL? = nil) throws -> URL {
+        try Task.checkCancellation()
+        let resolved = try access.resolveBookmark(bookmark)
+        guard !resolved.isStale else { throw Failure.staleBookmark }
+        try AssistCoreAIManagedPayload.validateRoot(resolved.url)
+        if let selection, !selection.path(percentEncoded: false).utf8.elementsEqual(
+            resolved.url.path(percentEncoded: false).utf8
+        ) { throw Failure.selectionChanged }
+        try Task.checkCancellation()
+        guard access.startAccess(resolved.url) else { throw Failure.accessDenied }
+        return resolved.url
     }
 }

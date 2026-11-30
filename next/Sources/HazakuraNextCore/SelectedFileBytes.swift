@@ -39,11 +39,13 @@ package enum SelectedFileBytes {
     /// The caller owns a freshly opened descriptor. This checks the opened
     /// file, not a path or the pack membership claimed by the resolver.
     static func hashManagedFile(
-        _ fd: Int32, exactSize: Int, consuming consume: (UnsafeRawBufferPointer) throws -> Void = { _ in }
+        _ fd: Int32, exactSize: Int, expectedVersion: SelectedTextFile.Version? = nil,
+        consuming consume: (UnsafeRawBufferPointer) throws -> Void = { _ in }
     ) throws -> SHA256.Digest? {
         try Task.checkCancellation()
         var before = stat()
         guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
+        if let expectedVersion, Version(before) != expectedVersion { throw ReadError.changedWhileReading }
         guard before.st_mode & S_IFMT == S_IFREG, before.st_size == exactSize else { return nil }
         try requireLocalVolume(fd)
         try requireDownloaded(before)

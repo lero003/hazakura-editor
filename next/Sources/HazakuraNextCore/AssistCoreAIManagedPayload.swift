@@ -35,7 +35,7 @@ package enum AssistCoreAIManagedPayload {
     // Check the small descriptor first. The on-disk pack cannot supply its own pins.
     static let descriptor = FilePin(path: "hazakura-model.json", byteCount: 2_089,
                                     sha256: "012c690a1ebb79514d6b7ddc7a896ed241e1ffb13e57f5ce4e9e128328248db0")
-    private static let pinnedFiles: [FilePin] = [
+    static let pinnedFiles: [FilePin] = [
         descriptor,
         .init(path: "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/main.hash", byteCount: 32,
               sha256: "acaa33bbaa209650625b9c0909f12ffea1544457eeb5b8ca049083400e11f892"),

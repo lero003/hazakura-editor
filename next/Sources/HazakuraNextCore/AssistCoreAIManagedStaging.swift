@@ -19,6 +19,75 @@ extension AssistCoreAIManagedPayload {
         openFile: (String) throws -> FileDescriptor,
         use: (URL) async throws -> Result
     ) async throws -> Result {
+        try await withPreparedStage(files, in: parent, prepare: { contents, paths, parentFD, leaf in
+            let rootFD = try contents.createRoot(leaf, in: parentFD)
+            try contents.stage(files, paths: paths, in: rootFD, openFile: openFile)
+        }, use: use)
+    }
+
+    static func withStagedExternalFiles<Result>(
+        in parent: URL,
+        beginSourceAccess: () throws -> URL, endSourceAccess: (URL) -> Void,
+        use: (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withStagedExternalFiles(pinnedFiles, in: parent, beginSourceAccess: beginSourceAccess,
+                                          endSourceAccess: endSourceAccess, use: use)
+    }
+
+    static func withStagedExternalFiles<Result>(
+        _ files: [FilePin], in parent: URL,
+        beginSourceAccess: () throws -> URL, endSourceAccess: (URL) -> Void,
+        use: (URL) async throws -> Result
+    ) async throws -> Result {
+        let inventory = try AssistCoreAIAssetInventory(paths: files.map { try $0.pathComponents() })
+        return try await withPreparedStage(files, in: parent, prepare: { contents, paths, parentFD, leaf in
+            let root = try beginSourceAccess()
+            defer { endSourceAccess(root) }
+            try validateRoot(root)
+            let unchanged = try inventory.verifyingUnchanged(in: root) { versions in
+                var parentInfo = stat()
+                guard fstat(parentFD, &parentInfo) == 0 else { throw StagingError.invalidDirectory }
+                let parentVersion = SelectedTextFile.Version(parentInfo)
+                // An unexpected directory under the source was already refused by
+                // the inventory. Also rule out the source root and listed subfolders.
+                guard !versions.values.contains(where: { $0.identifiesSameObject(as: parentVersion) }) else {
+                    throw StagingError.invalidDirectory
+                }
+                let rootFD = try contents.createRoot(leaf, in: parentFD)
+                try contents.stage(files, paths: paths, in: rootFD, expectedVersions: versions) { path in
+                    guard let version = versions["/" + path] else { throw StagingError.invalidPayload }
+                    return try openObservedExternalFile(path, in: root, version: version)
+                }
+                return true
+            }
+            guard unchanged else { throw StagingError.invalidPayload }
+        }, use: use)
+    }
+
+    private static func openObservedExternalFile(
+        _ path: String, in root: URL, version: SelectedTextFile.Version
+    ) throws -> FileDescriptor {
+        let url = path.split(separator: "/").reduce(root) {
+            $0.appending(component: String($1), directoryHint: .notDirectory)
+        }
+        return try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, info, revalidate in
+            guard info.st_mode & S_IFMT == S_IFREG, SelectedTextFile.Version(info) == version else {
+                throw SelectedTextFile.ReadError.changedWhileReading
+            }
+            try revalidate(version)
+            // The staging code owns the duplicate. No other reader uses its offset.
+            let retained = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+            guard retained >= 0 else { throw SelectedTextFile.ReadError.accessDenied }
+            return FileDescriptor(rawValue: retained)
+        }
+    }
+
+    /// Synchronously fills an unpublished tree before lending its URL to `use`.
+    private static func withPreparedStage<Result>(
+        _ files: [FilePin], in parent: URL,
+        prepare: (inout StageContents, [[Substring]], Int32, String) throws -> Void,
+        use: (URL) async throws -> Result
+    ) async throws -> Result {
         try validateRoot(parent)
         guard !files.isEmpty else { throw StagingError.invalidPayload }
         let paths = try files.map { try $0.pathComponents() }
@@ -30,10 +99,6 @@ extension AssistCoreAIManagedPayload {
         defer { _ = Darwin.close(parentFD) }
         try Task.checkCancellation()
         let leaf = "hazakura-model-stage-" + UUID().uuidString
-        let rootFD = try AssistCoreAIAssetInventory.withoutMaterialization {
-            try createStageDirectory(leaf, in: parentFD)
-        }
-        defer { _ = Darwin.close(rootFD) }
         let root = parent.appending(component: leaf, directoryHint: .isDirectory)
 
         var contents = StageContents()
@@ -41,7 +106,8 @@ extension AssistCoreAIManagedPayload {
         let result: Result
         do {
             try AssistCoreAIAssetInventory.withoutMaterialization {
-                try contents.stage(files, paths: paths, in: rootFD, openFile: openFile)
+                try prepare(&contents, paths, parentFD, leaf)
+                guard let rootFD = contents.rootFD else { throw StagingError.invalidDirectory }
                 // The loader uses a URL, not the working descriptors. Reopen it
                 // without following aliases and check it names our new directory.
                 let namedFD = try openStageDirectory(at: root)
@@ -59,10 +125,12 @@ extension AssistCoreAIManagedPayload {
         } catch {
             // Preserve the original failure, but do not reuse this tree if the
             // filesystem refuses removal (or if this process terminates first).
-            _ = contents.discard(rootName: leaf, root: rootFD, in: parentFD)
+            if let rootFD = contents.rootFD { _ = contents.discard(rootName: leaf, root: rootFD, in: parentFD) }
             throw error
         }
-        guard contents.discard(rootName: leaf, root: rootFD, in: parentFD) else { throw StagingError.cleanupFailed }
+        guard let rootFD = contents.rootFD, contents.discard(rootName: leaf, root: rootFD, in: parentFD) else {
+            throw StagingError.cleanupFailed
+        }
         try Task.checkCancellation()
         return result
     }
@@ -74,11 +142,21 @@ extension AssistCoreAIManagedPayload {
             let fd: Int32
         }
 
+        private(set) var rootFD: Int32?
         private var directories: [Directory] = []
         private var files: [(name: String, parent: Int32, created: stat)] = []
 
+        mutating func createRoot(_ leaf: String, in parent: Int32) throws -> Int32 {
+            guard rootFD == nil else { throw StagingError.invalidDirectory }
+            try Task.checkCancellation()
+            let fd = try createStageDirectory(leaf, in: parent)
+            rootFD = fd
+            return fd
+        }
+
         mutating func stage(
             _ pins: [FilePin], paths: [[Substring]], in root: Int32,
+            expectedVersions: AssistCoreAIAssetInventory.Versions? = nil,
             openFile: (String) throws -> FileDescriptor
         ) throws {
             var byPath: [String: Int32] = [:]
@@ -98,9 +176,12 @@ extension AssistCoreAIManagedPayload {
                         parent = fd
                     }
                 }
+                let expectedVersion = expectedVersions?["/" + pin.path]
+                guard expectedVersions == nil || expectedVersion != nil else { throw StagingError.invalidPayload }
                 let source = try openFile(pin.path)
                 defer { try? source.close() }
-                guard try stageFile(pin, from: source, in: FileDescriptor(rawValue: parent), onCreate: { name, info in
+                guard try stageFile(pin, from: source, in: FileDescriptor(rawValue: parent),
+                                    expectedVersion: expectedVersion, onCreate: { name, info in
                     files.append((name, parent, info))
                 }) else { throw StagingError.invalidPayload }
             }
@@ -133,6 +214,7 @@ extension AssistCoreAIManagedPayload {
 
         func closeDirectories() {
             for directory in directories.reversed() { _ = Darwin.close(directory.fd) }
+            if let rootFD { _ = Darwin.close(rootFD) }
         }
 
         private func matchesDirectory(_ fd: Int32, at name: String, in parent: Int32) -> Bool {
@@ -185,7 +267,7 @@ extension AssistCoreAIManagedPayload {
 
     private static func stageFile(
         _ pin: FilePin, from source: FileDescriptor, in directory: FileDescriptor,
-        onCreate: (String, stat) -> Void
+        expectedVersion: SelectedTextFile.Version? = nil, onCreate: (String, stat) -> Void
     ) throws -> Bool {
         try Task.checkCancellation()
         guard let leaf = try pin.pathComponents().last.map(String.init) else {
@@ -214,7 +296,8 @@ extension AssistCoreAIManagedPayload {
             guard fstat(output, &created) == 0 else { throw StagingError.outputUnavailable }
             onCreate(leaf, created)
             try validateOutput(output, mode: 0o600, bytes: 0)
-            guard let digest = try SelectedFileBytes.hashManagedFile(source.rawValue, exactSize: pin.byteCount, consuming: {
+            guard let digest = try SelectedFileBytes.hashManagedFile(
+                source.rawValue, exactSize: pin.byteCount, expectedVersion: expectedVersion, consuming: {
                 try writeAll($0, to: output)
             }), pin.matches(byteCount: pin.byteCount, digest: digest) else { return false }
 
