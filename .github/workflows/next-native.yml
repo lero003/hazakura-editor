@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 15
     env:
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
+      PROBE_DEADLINE_TEST_SUITE: '^HazakuraNextModelProbeTests\.AssistModelProbeDeadlineTests/'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -35,19 +36,29 @@ jobs:
           for name in "${names[@]}"; do
             cmp "first/$name" "next/$name"
           done
-      # Give WebKit its own test process without changing the renderer's deadline.
-      - name: Run PDF export tests in isolation
-        id: pdf_tests
+      - name: Build and verify isolated suite discovery
+        id: test_inventory
         shell: bash
         run: |
           swift test --package-path next list | awk '
-            $0 ~ ENVIRON["PDF_TEST_SUITE"] { found = 1 }
-            END { if (!found) { print "No PDF export tests discovered." > "/dev/stderr"; exit 1 } }
+            $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
+            $0 ~ ENVIRON["PROBE_DEADLINE_TEST_SUITE"] { probe = 1 }
+            END {
+              if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
+              if (!probe) print "No model probe deadline tests discovered." > "/dev/stderr"
+              if (!pdf || !probe) exit 1
+            }
           '
-          swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
+      # Isolate WebKit and the MainActor deadline probe from the full AppKit test load.
+      - name: Run PDF export tests in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
+      - name: Run model probe deadline tests in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --filter "$PROBE_DEADLINE_TEST_SUITE"
       - name: Run the remaining Swift tests
-        if: ${{ !cancelled() && (steps.pdf_tests.outcome == 'success' || steps.pdf_tests.outcome == 'failure') }}
-        run: swift test --package-path next --skip "$PDF_TEST_SUITE"
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_DEADLINE_TEST_SUITE"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only

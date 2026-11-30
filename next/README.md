@@ -35,12 +35,14 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 ### CIと同じ順序でSwiftテストを実行する
 
-CIでは、WebKitを使うPDF書き出しのスイートを他の試験と別プロセスで先に実行します。ローカルでも次の順序で再現できます。合否は最後のコマンドだけでなく、両方の終了コードで判断してください。PDFの製品側の8秒の期限は変えていません。どちらの試験群の失敗もCIを失敗させます。
+CIでは、WebKitを使うPDF書き出しと、メインアクターで動く合成モデルプローブの期限・取消試験を、それぞれ他の試験と別プロセスで実行します。AppKitの試験群と同時に実行しないためで、製品やプローブの期限・判定は変えません。CIは2つのスイートが見つかることを確認してから実行し、どの試験群の失敗でも失敗とします。ローカルでも次の順序で実行し、各コマンドの終了コードに加え、隔離した2つのスイートで試験が実際に実行されたことを確認してください。0件は合格ではありません。
 
 ```bash
-suite='^HazakuraNextTests\.MarkdownPDFExportTests/'
-swift test --package-path next --filter "$suite"
-swift test --package-path next --skip "$suite"
+pdf_suite='^HazakuraNextTests\.MarkdownPDFExportTests/'
+probe_suite='^HazakuraNextModelProbeTests\.AssistModelProbeDeadlineTests/'
+swift test --package-path next --filter "$pdf_suite"
+swift test --package-path next --filter "$probe_suite"
+swift test --package-path next --skip "$pdf_suite|$probe_suite"
 ```
 
 ### 開発用バンドルの検証
