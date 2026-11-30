@@ -30,16 +30,28 @@ struct HazakuraNextLaunchTests {
             return nil
         })
         let recovery = RecoveryCheckpointQueue(backend: .init(checkpoint: { _ in }, candidates: { [] }, discardConfirmed: { _ in }))
-        let inputs: [(ScratchApplicationDelegate, Bool)] = [
-            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: generation), true),
-            (.init(source: "試験", recovery: recovery, recoveryUnavailable: true, assistSystemCoordinator: generation), false),
-            (.init(source: "試験", assistSystemCoordinator: generation), false),
-            (.init(source: "試験", recovery: recovery), false),
-            (HazakuraNextApp.makeSandboxPreviewDelegate(), false)
+        let configured = AssistGenerationCoordinator(backends: .init(system: { _ in
+            Issue.record("Creating menus must not start the System backend.")
+            return nil
+        }, coreAI: { _, _, _ in
+            Issue.record("Creating menus must not start the Core AI backend.")
+            return nil
+        }))
+        let inputs: [(ScratchApplicationDelegate, system: Bool, coreAI: Bool)] = [
+            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: generation), true, false),
+            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: configured), true, true),
+            (.init(source: "試験", recovery: recovery, recoveryUnavailable: true, assistSystemCoordinator: configured), false, false),
+            (.init(source: "試験", assistSystemCoordinator: configured), false, false),
+            (.init(source: "試験", recovery: recovery), false, false),
+            (HazakuraNextApp.makeSandboxPreviewDelegate(), false, false)
         ]
-        for (delegate, expected) in inputs {
+        for (delegate, expected, expectsCoreAI) in inputs {
             let edit = try #require(delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
-            let request = edit.item(withTitle: "選択範囲を自然な文に整える（オンデバイス）")
+            let systemTitle = expectsCoreAI ? "選択範囲を System で整える" : "選択範囲を自然な文に整える（オンデバイス）"
+            let request = edit.item(withTitle: systemTitle)
+            let coreAI = edit.item(withTitle: "選択範囲を Core AI で整える（Gemma 4 E4B v2）")
+            #expect((coreAI != nil) == expectsCoreAI)
+            if let coreAI { #expect(!delegate.validateMenuItem(coreAI)) }
             let stop = edit.item(withTitle: "候補の生成を中止")
             let applied = edit.item(withTitle: "直近の採用差分…")
             #expect((request != nil) == expected)

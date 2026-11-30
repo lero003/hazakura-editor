@@ -31,10 +31,12 @@ final class WorkspaceAssistController: NSObject {
 
     init(session: WorkspaceSession) { self.session = session }
 
-    var canRequest: Bool {
+    var canRequest: Bool { canRequest(backend: .systemDefault) }
+
+    func canRequest(backend: AssistGenerationRequest.Backend) -> Bool {
         guard let session, let host = session.window, host.attachedSheet == nil,
               run == nil || canRetireDiscardedRun,
-              session.assistSystemCoordinator != nil, !session.isBusy, session.canEditSource, !session.hasUnconfirmedAssistEdit, !session.tabs.isComposing,
+              session.assistSystemCoordinator?.supportsWorkspaceBackend(backend) == true, !session.isBusy, session.canEditSource, !session.hasUnconfirmedAssistEdit, !session.tabs.isComposing,
               let tab = session.tabs.selectedTab, !tab.isReadOnly else { return false }
         return TextKitEditor.hasReviewedSelection(in: host, documentID: tab.id)
     }
@@ -48,8 +50,8 @@ final class WorkspaceAssistController: NSObject {
     var canStop: Bool { run?.task != nil }
     var canPresentAppliedReview: Bool { run == nil || canRetireDiscardedRun }
 
-    func request() {
-        guard canRequest, let session, let host = session.window, host.isKeyWindow, host.isVisible,
+    func request(backend: AssistGenerationRequest.Backend = .systemDefault) {
+        guard canRequest(backend: backend), let session, let host = session.window, host.isKeyWindow, host.isVisible,
               let coordinator = session.assistSystemCoordinator else { return }
         if let run {
             guard canRetireDiscardedRun else { return }
@@ -62,12 +64,16 @@ final class WorkspaceAssistController: NSObject {
         do {
             let current = Run(try AssistReviewHandoff.beginWorkspace(in: session))
             run = current
-            session.assistSystemNotice = "選択範囲の候補を生成しています…「編集」メニューから中止できます。"
+            let language = session.savedMenuLanguage
+            session.assistSystemNotice = language.title(
+                "選択範囲の候補を生成しています…「編集」メニューから中止できます。",
+                "Generating a suggestion for the selection… To stop, use the Edit menu.",
+                "えらんだぶんのこうほをつくっています…「へんしゅう」からやめられます。")
             let deadline = ContinuousClock().now.advanced(by: .seconds(30))
             current.task = Task { [weak self, weak current, weak host] in
                 guard let handoff = current?.handoff else { return }
                 do {
-                    let review = try await handoff.prepareSystemReview(instruction: "", deadline: deadline)
+                    let review = try await handoff.prepareWorkspaceReview(backend: backend, instruction: "", deadline: deadline)
                     try Task.checkCancellation()
                     guard let self, let current, run === current else { return }
                     guard let host, session.window === host, host.isVisible else {
@@ -79,7 +85,7 @@ final class WorkspaceAssistController: NSObject {
                     show(review, in: host, for: current)
                 } catch {
                     guard let self, let current, run === current else { return }
-                    finish(current, notice: Self.generationNotice(for: error))
+                    finish(current, notice: Self.generationNotice(for: error, backend: backend, language: language))
                 }
             }
         } catch {
@@ -232,8 +238,13 @@ final class WorkspaceAssistController: NSObject {
         session?.assistSystemNotice = notice
     }
 
-    private static func generationNotice(for error: any Error) -> String {
+    private static func generationNotice(for error: any Error, backend: AssistGenerationRequest.Backend,
+                                         language: WorkspaceMenuLanguage) -> String {
         switch error {
+        case AssistGenerationResponse.Failure.unavailable where backend == .coreAI(.gemma4E4BProviderV2):
+            language.title("Core AIモデルは利用できません。モデルの準備と対応環境を確認してください。Systemには自動で切り替えません。",
+                           "Core AI is unavailable. Check that the model is ready and your Mac is supported. System will not be used automatically.",
+                           "Core AIをつかえません。もでるのじゅんびと、このMacでつかえるかをたしかめてください。Systemにはかってにきりかえません。")
         case AssistGenerationResponse.Failure.unavailable:
             "Systemモデルは利用できません。Apple Intelligenceの対応機種・設定・モデルの準備・言語を確認してください。"
         case AssistGenerationResponse.Failure.timedOut, AssistGenerationSlot.StartError.deadlineElapsed:

@@ -31,7 +31,7 @@ struct AssistReviewHandoffTests {
         }
         let movedCursor = NSRange(location: 0, length: 0)
         fixture.editor.setSelectedRange(movedCursor)
-        let review = try await handoff.prepareSystemReview(instruction: instruction, deadline: deadline)
+        let review = try await handoff.prepareWorkspaceReview(instruction: instruction, deadline: deadline)
         requests.continuation.finish()
         var jobs = requests.stream.makeAsyncIterator()
         let received = await jobs.next()
@@ -54,6 +54,68 @@ struct AssistReviewHandoffTests {
         #expect(fixture.editor.selectedRange() == movedCursor)
         await recovery.waitForCurrentWorker()
         #expect(await checkpoints.writes.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func configuredCoreAIUsesThePinnedSelectionAndSameUndoableReview() async throws {
+        let backend = AssistGenerationRequest.Backend.coreAI(.gemma4E4BProviderV2)
+        let candidate = "新しい文"
+        let instruction = "短く整えて"
+        let backends = AssistGenerationBackends(system: { _ in
+            Issue.record("Core AI must not fall back to System.")
+            return nil
+        }, coreAI: { job, _, _ in
+            #expect(job.model == .gemma4E4BProviderV2)
+            #expect(job.selectedSource.utf8.elementsEqual("古い文".utf8))
+            #expect(job.instruction == instruction)
+            return .init(requestID: job.requestID, result: .success(candidate))
+        })
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery,
+                                  assistSystemCoordinator: AssistGenerationCoordinator(backends: backends))
+        defer { fixture.window.contentView = nil }
+        let controller = WorkspaceAssistController(session: fixture.session)
+        #expect(controller.canRequest(backend: backend))
+        let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        let review = try await handoff.prepareWorkspaceReview(
+            backend: backend, instruction: instruction, deadline: ContinuousClock().now.advanced(by: .seconds(120)))
+        #expect(review.before == "古い文")
+        #expect(review.after == candidate)
+        fixture.expectUnchanged()
+        #expect(await checkpoints.writes.isEmpty)
+        let sheet = try fixture.attachSimulatedSheet(for: handoff, review: review)
+        try #require(handoff.approve(reviewID: review.id, in: sheet))
+        fixture.endSimulatedSheet()
+        let committed = try handoff.sheetDidEnd(reviewID: review.id, sheet: sheet, response: .OK)
+        #expect(committed?.confirmation == .nativeCallback)
+        let expected = "前\r\n" + candidate + "\n後ろ"
+        #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.map(\.source) == [expected])
+        let undo = try #require(fixture.editor.undoManager)
+        try #require(undo.canUndo)
+        undo.undo()
+        await recovery.waitForCurrentWorker()
+        #expect(fixture.editor.string.utf8.elementsEqual(Fixture.source.utf8))
+        #expect(await checkpoints.writes.map(\.source) == [expected, Fixture.source])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unconfiguredCoreAIRejectsTheRequestWithoutCallingSystem() async throws {
+        let generation = AssistGenerationCoordinator(backend: { _ in
+            Issue.record("An unavailable choice must not dispatch any generation.")
+            return nil
+        })
+        let fixture = try Fixture(recovery: CheckpointRecorder().makeQueue(), assistSystemCoordinator: generation)
+        defer { fixture.window.contentView = nil }
+        let backend = AssistGenerationRequest.Backend.coreAI(.gemma4E4BProviderV2)
+        #expect(!WorkspaceAssistController(session: fixture.session).canRequest(backend: backend))
+        let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
+        await #expect(throws: AssistGenerationResponse.Failure.unavailable) {
+            _ = try await handoff.prepareWorkspaceReview(backend: backend, instruction: "", deadline: ContinuousClock().now.advanced(by: .seconds(120)))
+        }
+        fixture.expectUnchanged()
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -252,21 +314,45 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func workspaceControllerDefersRecordedReviewUntilApprovalCompletes() async throws {
-        let fixture = try Fixture(recovery: CheckpointRecorder().makeQueue(), systemCandidate: "新しい文")
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func workspaceMenuDefersRecordedReviewUntilApprovalCompletes(useCoreAI: Bool) async throws {
+        let backends = AssistGenerationBackends(system: { job in
+            #expect(!useCoreAI)
+            return .init(requestID: job.requestID, result: .success("新しい文"))
+        }, coreAI: { job, _, _ in
+            #expect(useCoreAI)
+            return .init(requestID: job.requestID, result: .success("新しい文"))
+        })
+        let delegate = ScratchApplicationDelegate(source: Fixture.source, recovery: CheckpointRecorder().makeQueue(),
+                                                  assistSystemCoordinator: AssistGenerationCoordinator(backends: backends))
+        let fixture = try Fixture(delegate: delegate)
         let host = fixture.window
-        let controller = WorkspaceAssistController(session: fixture.session)
         let presentations = AsyncStream<Void>.makeStream()
         defer {
             presentations.continuation.finish()
-            controller.abandon()
+            host.onSimulatedSheetBegin = nil
             host.contentView = nil
         }
         host.reportsVisible = true
         host.onSimulatedSheetBegin = { presentations.continuation.yield(()) }
-        try #require(controller.canRequest)
-        controller.request()
+        let edit = try #require(delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
+        let title = useCoreAI ? "選択範囲を Core AI で整える（Gemma 4 E4B v2）" : "選択範囲を System で整える"
+        let request = try #require(edit.item(withTitle: title))
+        let action = try #require(request.action)
+        let appliedDiff = try #require(edit.item(withTitle: "直近の採用差分…"))
+        try #require(delegate.validateMenuItem(request))
+        fixture.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(!delegate.validateMenuItem(request))
+        _ = delegate.perform(action, with: request)
+        #expect(fixture.session.assistSystemNotice == nil)
+        fixture.editor.setSelectedRange(Fixture.selection)
+        host.reportsKey = false
+        #expect(!delegate.validateMenuItem(request))
+        _ = delegate.perform(action, with: request)
+        #expect(fixture.session.assistSystemNotice == nil)
+        host.reportsKey = true
+        try #require(delegate.validateMenuItem(request))
+        _ = delegate.perform(action, with: request)
         for await _ in presentations.stream { break }
         let sheet = try #require(host.attachedSheet)
         let layout = try #require(sheet.contentView as? NSStackView)
@@ -275,11 +361,11 @@ struct AssistReviewHandoffTests {
         try sendButtonAction(approve)
         fixture.endSimulatedSheet()
         try #require(host.attachedSheet == nil)
-        #expect(!controller.canPresentAppliedReview)
+        #expect(!delegate.validateMenuItem(appliedDiff))
         fixture.expectUnchanged()
 
         await drainControllerCompletion()
-        #expect(controller.canPresentAppliedReview)
+        #expect(delegate.validateMenuItem(appliedDiff))
         #expect(fixture.session.canShowAppliedAssistReview)
         #expect(fixture.session.tabs.selectedTab?.document.revision == 1)
     }
@@ -332,7 +418,7 @@ struct AssistReviewHandoffTests {
         let demo = try AssistReviewHandoff.begin(in: fixture.session)
 
         await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
-            _ = try await demo.prepareSystemReview(instruction: "短く整えて",
+            _ = try await demo.prepareWorkspaceReview(instruction: "短く整えて",
                                                   deadline: ContinuousClock().now.advanced(by: .seconds(120)))
         }
         fixture.expectUnchanged()
@@ -355,7 +441,7 @@ struct AssistReviewHandoffTests {
         let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
         let deadline = ContinuousClock().now.advanced(by: .seconds(120))
         let pending = launchPreparation {
-            try await handoff.prepareSystemReview(instruction: "短く整えて", deadline: deadline)
+            try await handoff.prepareWorkspaceReview(instruction: "短く整えて", deadline: deadline)
         }
         defer { pending.task.cancel() }
         let requestID = try await next(from: backend.started.stream)
@@ -377,7 +463,7 @@ struct AssistReviewHandoffTests {
         await generation.waitForCurrentExecutionToEnd()
         #expect(generation.isBusy == false)
         await #expect(throws: AssistReviewHandoff.HandoffError.inactive) {
-            _ = try await handoff.prepareSystemReview(instruction: "別案に整えて", deadline: deadline)
+            _ = try await handoff.prepareWorkspaceReview(instruction: "別案に整えて", deadline: deadline)
         }
         #expect(backend.received == [requestID])
         fixture.expectUnchanged()
@@ -398,7 +484,7 @@ struct AssistReviewHandoffTests {
         let deadline = ContinuousClock().now.advanced(by: .seconds(120))
         // Run through the outer prepare until it hands off to its scheduled worker.
         let pending = Task.immediate { @MainActor in
-            try await handoff.prepareSystemReview(instruction: "", deadline: deadline)
+            try await handoff.prepareWorkspaceReview(instruction: "", deadline: deadline)
         }
         defer { pending.cancel() }
         try #require(fixture.window.makeFirstResponder(nil))
@@ -791,9 +877,20 @@ struct AssistReviewHandoffTests {
         private let coordinator: TextKitEditor.Coordinator
 
         init(recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
-             assistSystemCoordinator: AssistGenerationCoordinator? = nil) throws {
-            let session = WorkspaceSession(source: Self.source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
+             assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+             delegate: ScratchApplicationDelegate? = nil) throws {
+            let window = DismissalWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+                                         styleMask: [.titled], backing: .buffered, defer: true)
+            let session: WorkspaceSession
+            if let delegate {
+                _ = delegate.prepareWindow(makeWindow: { window })
+                session = try #require(delegate.session)
+                window.contentViewController = nil
+            } else {
+                session = WorkspaceSession(source: Self.source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                            assistSystemCoordinator: assistSystemCoordinator)
+                session.window = window
+            }
             let id = try #require(session.tabs.selectedID)
             let coordinator = TextKitEditor(initialText: Self.source, documentID: id,
                                             canEdit: { session.canEditSource },
@@ -802,10 +899,7 @@ struct AssistReviewHandoffTests {
             }.makeCoordinator()
             let scroll = TextKitEditor.makeScrollView(initialText: Self.source, documentID: id, coordinator: coordinator)
             let editor = try #require(scroll.documentView as? NSTextView)
-            let window = DismissalWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
-                                         styleMask: [.titled], backing: .buffered, defer: true)
             window.contentView = scroll
-            session.window = window
             try #require(window.makeFirstResponder(editor))
             editor.setSelectedRange(Self.selection)
             self.session = session
@@ -853,14 +947,14 @@ struct AssistReviewHandoffTests {
 
         func openSystemReview() async throws -> (AssistReviewHandoff, AssistProposalFlow.Review, NSWindow) {
             let handoff = try AssistReviewHandoff.beginWorkspace(in: session)
-            let review = try await handoff.prepareSystemReview(
+            let review = try await handoff.prepareWorkspaceReview(
                 instruction: "短く整えて", deadline: ContinuousClock().now.advanced(by: .seconds(120))
             )
             let sheet = try attachSimulatedSheet(for: handoff, review: review)
             return (handoff, review, sheet)
         }
 
-        private func attachSimulatedSheet(for handoff: AssistReviewHandoff, review: AssistProposalFlow.Review) throws -> NSWindow {
+        func attachSimulatedSheet(for handoff: AssistReviewHandoff, review: AssistProposalFlow.Review) throws -> NSWindow {
             try handoff.present(review)
             let sheet = makeSheet()
             window.simulatedSheet = sheet

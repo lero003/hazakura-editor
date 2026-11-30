@@ -66,13 +66,13 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         prepareWindow().makeKeyAndOrderFront(nil)
     }
 
-    func prepareWindow() -> NSWindow {
+    func prepareWindow(makeWindow: (() -> NSWindow)? = nil) -> NSWindow {
         if let window { return window }
         let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                        bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
                                        assistSystemCoordinator: assistSystemCoordinator,
                                        onMenuLanguageChange: { [weak self] in self?.installMenus() })
-        let window = NSWindow(
+        let window = makeWindow?() ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -276,7 +276,17 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("原文を検索…", "Find in Source…", "げんぶんをさがす…"), #selector(searchSource(_:)), "f", to: edit)
         if supportsSystemAssist {
             edit.addItem(.separator())
-            addCommand(language.title("選択範囲を自然な文に整える（オンデバイス）", "Refine Selection (On Device)", "えらんだぶんをしぜんにととのえる（おんでばいす）"), #selector(requestSystemAssist(_:)), "", to: edit)
+            let hasCoreAI = assistSystemCoordinator?.hasCoreAI == true
+            let systemTitle = hasCoreAI
+                ? language.title("選択範囲を System で整える", "Refine Selection with System", "えらんだぶんを System でととのえる")
+                : language.title("選択範囲を自然な文に整える（オンデバイス）", "Refine Selection (On Device)", "えらんだぶんをしぜんにととのえる（おんでばいす）")
+            addCommand(systemTitle, #selector(requestSystemAssist(_:)), "", to: edit)
+            if hasCoreAI {
+                addCommand(language.title("選択範囲を Core AI で整える（Gemma 4 E4B v2）",
+                                          "Refine Selection with Core AI (Gemma 4 E4B v2)",
+                                          "えらんだぶんを Core AI でととのえる（Gemma 4 E4B v2）"),
+                           #selector(requestCoreAIAssist(_:)), "", to: edit)
+            }
             addCommand(language.title("候補の生成を中止", "Stop Generating Suggestion", "こうほをつくるのをやめる"), #selector(stopSystemAssist(_:)), "", to: edit)
             addCommand(language.title("直近の採用差分…", "Last Applied Diff…", "さいごにさいようしたさぶん…"), #selector(showAppliedAssistReview(_:)), "", to: edit)
         }
@@ -384,6 +394,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         guard menuSession != nil else { return }
         workspaceAssist?.request()
     }
+    @objc private func requestCoreAIAssist(_ sender: Any?) {
+        guard menuSession != nil else { return }
+        workspaceAssist?.request(backend: .coreAI(.gemma4E4BProviderV2))
+    }
     @objc private func showAppliedAssistReview(_ sender: Any?) {
         guard workspaceAssist?.canPresentAppliedReview == true else { return }
         menuSession?.requestAppliedAssistReview()
@@ -445,6 +459,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
         case #selector(requestSystemAssist(_:)): menuSession != nil && workspaceAssist?.canRequest == true
+        case #selector(requestCoreAIAssist(_:)):
+            menuSession != nil && workspaceAssist?.canRequest(backend: .coreAI(.gemma4E4BProviderV2)) == true
         case #selector(stopSystemAssist(_:)): menuSession != nil && workspaceAssist?.canStop == true
         case #selector(showAppliedAssistReview(_:)): workspaceAssist?.canPresentAppliedReview == true && menuSession?.canShowAppliedAssistReview == true
         case #selector(undo(_:)): activeUndoManager?.canUndo == true

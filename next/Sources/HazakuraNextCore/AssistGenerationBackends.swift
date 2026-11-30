@@ -31,6 +31,7 @@ package struct AssistGenerationBackends: Sendable {
 
     private let system: AssistGenerationCoordinator.Backend
     private let coreAI: CoreAI?
+    package var hasCoreAI: Bool { coreAI != nil }
 
     package init(system: @escaping AssistGenerationCoordinator.Backend, coreAI: CoreAI? = nil) {
         self.system = system

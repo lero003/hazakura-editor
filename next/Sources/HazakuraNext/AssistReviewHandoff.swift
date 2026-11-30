@@ -80,9 +80,11 @@ final class AssistReviewHandoff {
         return try await prepare(using: coordinator, backend: .syntheticFixture, instruction: "", deadline: deadline)
     }
 
-    func prepareSystemReview(instruction: String, deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
+    func prepareWorkspaceReview(backend: AssistGenerationRequest.Backend = .systemDefault, instruction: String,
+                                deadline: ContinuousClock.Instant) async throws -> AssistProposalFlow.Review {
         guard origin == .workspace, let coordinator = session?.assistSystemCoordinator else { throw HandoffError.inactive }
-        return try await prepare(using: coordinator, backend: .systemDefault, instruction: instruction, deadline: deadline)
+        guard coordinator.supportsWorkspaceBackend(backend) else { throw AssistGenerationResponse.Failure.unavailable }
+        return try await prepare(using: coordinator, backend: backend, instruction: instruction, deadline: deadline)
     }
 
     /// The handoff owns the cancellable wait so target invalidation can stop it independently of the caller.

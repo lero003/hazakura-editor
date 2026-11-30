@@ -19,6 +19,7 @@ package final class AssistGenerationCoordinator {
 
     private let slot = AssistGenerationSlot()
     private let backend: ReportingBackend
+    package let hasCoreAI: Bool
     private let now: @MainActor () -> ContinuousClock.Instant
     private let sleepUntil: @MainActor (ContinuousClock.Instant) async throws -> Void
     private var active: Execution?
@@ -36,16 +37,39 @@ package final class AssistGenerationCoordinator {
 
     /// Await the reporter on transport loss so it is handled before any subsequent return.
     /// The backend must keep observing for actual termination even if cancellation is requested.
-    package init(
+    package convenience init(
         reportingBackend: @escaping ReportingBackend,
         now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock().now },
         sleepUntil: @escaping @MainActor (ContinuousClock.Instant) async throws -> Void = {
             try await ContinuousClock().sleep(until: $0)
         }
     ) {
+        self.init(reportingBackend: reportingBackend, hasCoreAI: false, now: now, sleepUntil: sleepUntil)
+    }
+
+    package convenience init(backends: AssistGenerationBackends) {
+        self.init(reportingBackend: { request, deadline, reportLoss in
+            await backends.generate(request, deadline: deadline, reportTransportLoss: reportLoss)
+        }, hasCoreAI: backends.hasCoreAI, now: { ContinuousClock().now }, sleepUntil: {
+            try await ContinuousClock().sleep(until: $0)
+        })
+    }
+
+    private init(reportingBackend: @escaping ReportingBackend, hasCoreAI: Bool,
+                 now: @escaping @MainActor () -> ContinuousClock.Instant,
+                 sleepUntil: @escaping @MainActor (ContinuousClock.Instant) async throws -> Void) {
         backend = reportingBackend
+        self.hasCoreAI = hasCoreAI
         self.now = now
         self.sleepUntil = sleepUntil
+    }
+
+    package func supportsWorkspaceBackend(_ backend: AssistGenerationRequest.Backend) -> Bool {
+        switch backend {
+        case .syntheticFixture: false
+        case .systemDefault: true
+        case .coreAI(.gemma4E4BProviderV2): hasCoreAI
+        }
     }
 
     package var isBusy: Bool { slot.isBusy }
