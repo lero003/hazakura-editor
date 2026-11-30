@@ -624,15 +624,26 @@ struct ScratchWorkspaceView: View {
         if session.isOpeningDroppedFile(id) {
             await session.readDroppedFile(id)
         } else if session.isOpeningForEditing(id) {
-            await session.openSelectedFileForEditing(id) {
+            await session.openSelectedFileForEditing(id) { encoding in
                 let language = openLanguage
                 let panel = Self.makeTextFilePanel()
-                panel.title = language.title("編集する原稿を選ぶ", "Choose a File to Edit", "へんしゅうするげんこうをえらぶ")
-                panel.message = language.title(
-                    "選んだ原稿を編集できます。原本への保存は「原本に保存」（⌘S）を選んだときだけ行います。",
-                    "The selected file will open for editing. To write changes to it, choose Save to Original (⌘S).",
-                    "えらんだげんこうをへんしゅうできます。もとのふぁいるには「もとのふぁいるにほぞん」（⌘S）をえらんだときだけかきこみます。"
-                )
+                if let encoding {
+                    let name = encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"
+                    panel.title = language.title("\(name)で編集する原稿を選ぶ", "Choose a File to Edit as \(name)",
+                                                 "\(name) でへんしゅうするげんこうをえらぶ")
+                    panel.message = language.title(
+                        "選んだ原稿を\(name)で開きます。⌘Sで原本に保存するときも、この文字コードを使います。",
+                        "The selected file will open as \(name). Save (⌘S) writes to the original using the same encoding.",
+                        "えらんだげんこうを \(name) でひらきます。⌘S でもとのふぁいるにほぞんするときも、おなじもじこーどをつかいます。"
+                    )
+                } else {
+                    panel.title = language.title("編集する原稿を選ぶ", "Choose a File to Edit", "へんしゅうするげんこうをえらぶ")
+                    panel.message = language.title(
+                        "選んだ原稿を編集できます。原本への保存は「原本に保存」（⌘S）を選んだときだけ行います。",
+                        "The selected file will open for editing. To write changes to it, choose Save to Original (⌘S).",
+                        "えらんだげんこうをへんしゅうできます。もとのふぁいるには「もとのふぁいるにほぞん」（⌘S）をえらんだときだけかきこみます。"
+                    )
+                }
                 panel.prompt = language.title("開く", "Open", "ひらく")
                 return try await chooseOpenAccess(panel) { session.isOpeningForEditing(id) }
             }

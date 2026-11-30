@@ -676,7 +676,9 @@ struct WorkspaceTabNavigationTests {
         let ordinary = try #require(file.item(withTitle: "読み取り専用で開く…"))
         let encodings = try #require(file.item(withTitle: "文字コードを指定して開く")?.submenu)
         #expect(ordinary.keyEquivalent == "o" && ordinary.keyEquivalentModifierMask == .command)
-        for title in ["Shift-JISで開く…", "EUC-JPで開く…"] {
+        #expect(encodings.item(withTitle: "Shift-JISで編集用に開く…") == nil)
+        #expect(encodings.item(withTitle: "EUC-JPで編集用に開く…") == nil)
+        for title in ["Shift-JISで開く（読み取り専用）…", "EUC-JPで開く（読み取り専用）…"] {
             let item = try #require(encodings.item(withTitle: title))
             let action = try #require(item.action)
             #expect(action != ordinary.action && item.target === delegate && item.keyEquivalent.isEmpty)

@@ -230,8 +230,13 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         }
         addCommand(language.openFile, #selector(openFile(_:)), supportsEditableOriginals ? "" : "o", to: file)
         let openEncodings = addMenu(language.openWithEncoding, to: file)
-        addCommand(language.title("Shift-JISで開く…", "Open as Shift-JIS…", "Shift-JISでひらく…"), #selector(openShiftJIS(_:)), "", to: openEncodings)
-        addCommand(language.title("EUC-JPで開く…", "Open as EUC-JP…", "EUC-JPでひらく…"), #selector(openEUCJP(_:)), "", to: openEncodings)
+        if supportsEditableOriginals {
+            addCommand(language.title("Shift-JISで編集用に開く…", "Open as Shift-JIS for Editing…", "Shift-JISでへんしゅうようにひらく…"), #selector(editShiftJIS(_:)), "", to: openEncodings)
+            addCommand(language.title("EUC-JPで編集用に開く…", "Open as EUC-JP for Editing…", "EUC-JPでへんしゅうようにひらく…"), #selector(editEUCJP(_:)), "", to: openEncodings)
+            openEncodings.addItem(.separator())
+        }
+        addCommand(language.title("Shift-JISで開く（読み取り専用）…", "Open as Shift-JIS (Read-Only)…", "Shift-JISでひらく（よみとりせんよう）…"), #selector(openShiftJIS(_:)), "", to: openEncodings)
+        addCommand(language.title("EUC-JPで開く（読み取り専用）…", "Open as EUC-JP (Read-Only)…", "EUC-JPでひらく（よみとりせんよう）…"), #selector(openEUCJP(_:)), "", to: openEncodings)
         let reopenEncodings = addMenu(language.title("選択中の原稿を文字コード指定で読み直す", "Reopen Current Manuscript with Encoding", "えらんだげんこうをもじこーどをえらんでよみなおす"), to: file)
         addCommand(language.title("UTF-8／BOM付きUTF-16で読み直す…", "Reopen as UTF-8 or UTF-16 with BOM…", "UTF-8／BOMつきUTF-16でよみなおす…"), #selector(reopenUnicode(_:)), "", to: reopenEncodings)
         addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
@@ -332,6 +337,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
     @objc private func selectNextTab(_ sender: Any?) { menuSession?.cycleTab(.next) }
     @objc private func openForEditing(_ sender: Any?) { menuSession?.requestOpenForEditing() }
+    @objc private func editShiftJIS(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .shiftJIS) }
+    @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
@@ -418,7 +425,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
-        case #selector(openForEditing(_:)): menuSession?.canOpenForEditing == true
+        case #selector(openForEditing(_:)), #selector(editShiftJIS(_:)), #selector(editEUCJP(_:)):
+            menuSession?.canOpenForEditing == true
         case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
             menuSession?.canReopenSelectedFile == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true

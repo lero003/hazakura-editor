@@ -2453,7 +2453,15 @@ final class WorkspaceSession {
                 }
             } catch {
                 guard window === owner else { return }
-                if error as? SelectedTextCopyWriter.WriteError == .unsupportedFileFormat {
+                if case .legacyJapanese = attempt.baseline.format.encoding,
+                   error as? SelectedTextCopyWriter.WriteError == .invalidText {
+                    let encoding = attempt.baseline.format.encoding.displayName(in: language)
+                    fileNotice = language.title(
+                        "\(encoding)で表せない文字、またはテキストとして扱えない文字があるため、原本に保存しませんでした。編集内容は残っています。必要なら文字コードを指定してUTF-8のコピーを保存してください。",
+                        "The original was not saved because the draft contains characters that cannot be represented in \(encoding) or are not supported as text. Your edits are still open. If needed, choose UTF-8 when saving a copy.",
+                        "\(encoding)であらわせないもじか、てきすととしてあつかえないもじがあるため、もとのふぁいるにほぞんしませんでした。へんしゅうはのこっています。ひつようなら UTF-8 をえらんでこぴーをほぞんしてください。"
+                    )
+                } else if error as? SelectedTextCopyWriter.WriteError == .unsupportedFileFormat {
                     fileNotice = language.title("原本に保存しませんでした。", "The original was not saved. ", "もとのふぁいるにほぞんしませんでした。")
                         + Self.copyWriteFailure(error, language: language)
                 } else {
@@ -3120,9 +3128,10 @@ final class WorkspaceSession {
     var supportsEditableOriginals: Bool { recovery != nil && !recoveryUnavailable }
     var canOpenForEditing: Bool { supportsEditableOriginals && canAddTab }
 
-    func requestOpenForEditing() {
+    func requestOpenForEditing(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {
         guard canOpenForEditing else { return }
-        enqueueOpen(OpenRequest(legacyEncoding: nil, replacingTabID: nil, language: savedMenuLanguage, forEditing: true))
+        enqueueOpen(OpenRequest(legacyEncoding: legacyEncoding, replacingTabID: nil,
+                                language: savedMenuLanguage, forEditing: true))
     }
 
     func canAcceptDroppedFile(from documentID: UUID?) -> Bool {
@@ -3207,13 +3216,18 @@ final class WorkspaceSession {
     }
 
     func openSelectedFileForEditing(
-        _ request: UUID, choose: () async throws -> SelectedOpenAccess?
+        _ request: UUID, choose: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedOpenAccess?
     ) async {
         guard isOpeningForEditing(request), supportsEditableOriginals else { return }
         let owner = window
-        await finishOpen(request) { _ in
-            guard let access = try await choose(), window === owner, beginOpenRead(request) else { return nil }
-            let file = try await SelectedTextFile.read(from: access.url)
+        await finishOpen(request) { encoding in
+            guard let access = try await choose(encoding), window === owner, beginOpenRead(request) else { return nil }
+            let file: SelectedTextFile
+            if let encoding {
+                file = try await SelectedTextFile.read(from: access.url, legacyEncoding: encoding)
+            } else {
+                file = try await SelectedTextFile.read(from: access.url)
+            }
             return (file, access)
         }
     }

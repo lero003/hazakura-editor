@@ -32,6 +32,99 @@ struct WorkspaceOriginalSaveTests {
         #expect(!session.canSaveOriginal)
     }
 
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func explicitlyOpenedLegacyOriginalKeepsItsEncodingOnSuccessAndRejectsLoss(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = Data(encoding == .shiftJIS ? [0x93, 0xFA, 0x0D, 0x0A, 0x23, 0x0A] : [0xC6, 0xFC, 0x0D, 0x0A, 0x23, 0x0A])
+        let kanji = Data(encoding == .shiftJIS ? [0x96, 0x7B] : [0xCB, 0xDC])
+        try original.write(to: fixture.file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let previous = session.tabs.selectedID
+        session.requestOpenForEditing(legacyEncoding: encoding)
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request, choose: { requested in
+            #expect(requested == encoding)
+            return SelectedOpenAccess(url: fixture.file)
+        })
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(tab.id != previous && !tab.isReadOnly)
+        #expect(tab.originalSaveBaseline?.format.encoding == .legacyJapanese(encoding))
+        #expect(tab.document.source.utf8.elementsEqual("日\r\n#\n".utf8))
+        #expect(!session.canSaveOriginal)
+        #expect(try Data(contentsOf: fixture.file) == original)
+
+        let edited = "日\r\n#\n本\r"
+        let expected = original + kanji + Data([0x0D])
+        session.applyCommittedSource(edited, to: tab.id)
+        let first = try #require(session.requestOriginalSave())
+        await first.value
+        #expect(try Data(contentsOf: fixture.file) == expected)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.format.encoding == .legacyJapanese(encoding))
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
+        #expect(!session.canSaveOriginal)
+
+        let unencodable = edited + "🌸"
+        session.applyCommittedSource(unencodable, to: tab.id)
+        let second = try #require(session.requestOriginalSave())
+        await second.value
+        #expect(try Data(contentsOf: fixture.file) == expected)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
+        #expect(session.tabs.selectedTab?.document.source == unencodable)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+        #expect(try await store.drafts() == [draft])
+        #expect(session.canSaveCopy)
+        let notice = try #require(session.fileNotice)
+        #expect(notice.contains(encoding == .shiftJIS ? "Shift-JIS" : "EUC-JP"))
+        #expect(notice.contains("UTF-8"))
+    }
+
+    @Test func editableEncodingMenuKeepsReadOnlyActionsAndRequiresAnActiveWindow() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: fixture.recoveryDirectory))
+        let delegate = ScratchApplicationDelegate(source: "合成原稿", recovery: queue)
+        let window = delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
+        let encodings = try #require(file.item(withTitle: "文字コードを指定して開く")?.submenu)
+        for name in ["Shift-JIS", "EUC-JP"] {
+            let editable = try #require(encodings.item(withTitle: "\(name)で編集用に開く…"))
+            let readOnly = try #require(encodings.item(withTitle: "\(name)で開く（読み取り専用）…"))
+            let action = try #require(editable.action)
+            #expect(action != readOnly.action)
+            #expect(editable.target === delegate)
+            #expect(editable.keyEquivalent.isEmpty)
+            #expect(!delegate.validateMenuItem(editable))
+            _ = delegate.perform(action, with: editable)
+            #expect(session.openRequest == nil)
+        }
+    }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
+    func editableLegacyOpenDoesNotFallBackToUnicode(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: fixture.recoveryDirectory))
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let previous = session.tabs.selectedID
+        session.requestOpenForEditing(legacyEncoding: encoding)
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request, choose: { requested in
+            #expect(requested == encoding)
+            return SelectedOpenAccess(url: fixture.file)
+        })
+        #expect(session.tabs.selectedID == previous)
+        #expect(session.tabs.tabs.count == 1)
+        #expect(session.fileNotice != nil)
+        #expect(!session.canSaveOriginal)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
     @Test func utf16CanFitOnDiskWhileTheNextEditExceedsTheRecoveryBudget() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -524,7 +617,10 @@ struct WorkspaceOriginalSaveTests {
         let previous = session.tabs.selectedID
         session.requestOpenForEditing()
         let request = try #require(session.openRequest)
-        await session.openSelectedFileForEditing(request, choose: { SelectedOpenAccess(url: url) })
+        await session.openSelectedFileForEditing(request, choose: { encoding in
+            #expect(encoding == nil)
+            return SelectedOpenAccess(url: url)
+        })
         let tab = try #require(session.tabs.selectedTab)
         try #require(tab.id != previous && tab.originalSaveBaseline != nil && tab.isReadOnly == false)
         return tab.id

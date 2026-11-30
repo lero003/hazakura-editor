@@ -62,7 +62,7 @@ struct WorkspaceFirstSaveTests {
 
         session.requestOpenForEditing()
         let reopen = try #require(session.openRequest)
-        await session.openSelectedFileForEditing(reopen, choose: { fixture.access })
+        await session.openSelectedFileForEditing(reopen, choose: { _ in fixture.access })
         let reopened = try #require(session.tabs.selectedTab)
         #expect(reopened.id != untitled.id)
         #expect(reopened.isReadOnly == false)
