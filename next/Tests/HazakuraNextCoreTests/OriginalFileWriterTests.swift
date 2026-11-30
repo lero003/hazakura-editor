@@ -52,6 +52,28 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func folderSnapshotCannotSaveThroughAnotherParentEvenWithTheSameFileVersion() async throws {
+        try await withOriginal { url, _ in
+            let folder = url.deletingLastPathComponent()
+            let other = folder.appending(path: "other", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+            let alias = other.appending(path: url.lastPathComponent)
+            try FileManager.default.linkItem(at: url, to: alias)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let entry = try #require(catalog.entries.first)
+            let baseline = try await catalog.readEntry(entry.id, from: folder)
+            let aliasSnapshot = try await SelectedTextFile.read(from: alias)
+            try #require(aliasSnapshot.version == baseline.version)
+
+            let outcome = try await OriginalFileWriter.save(source: baseline.source, baseline: baseline, at: alias)
+            guard case .conflict = outcome else {
+                Issue.record("A folder selection must not bind the same inode through another parent.")
+                return
+            }
+            #expect(try Data(contentsOf: alias) == baseline.originalBytes)
+        }
+    }
+
     @Test func identicalBytesStillCheckTheOriginalAndDoNotReplaceIt() async throws {
         try await withOriginal { url, baseline in
             let result = try await OriginalFileWriter.save(source: baseline.source, baseline: baseline, at: url)

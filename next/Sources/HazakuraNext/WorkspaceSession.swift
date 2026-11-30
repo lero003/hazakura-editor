@@ -136,8 +136,19 @@ final class WorkspaceSession {
         let entry: SelectedFolderCatalog.Entry
         let sidebarPresentationID: UUID?
         let language: WorkspaceMenuLanguage
+        let forEditing: Bool
         var isFromSidebar: Bool { sidebarPresentationID != nil }
         fileprivate(set) var hasStarted = false
+    }
+
+    struct FolderEntryRead {
+        let file: SelectedTextFile
+        let folderAccess: SelectedOpenAccess?
+
+        init(file: SelectedTextFile, folderAccess: SelectedOpenAccess? = nil) {
+            self.file = file
+            self.folderAccess = folderAccess
+        }
     }
 
     struct BookPreviewRequest: Identifiable {
@@ -1949,7 +1960,8 @@ final class WorkspaceSession {
         // A modal list and its reselection are one flow. Sidebar rows can outlive a settings change.
         let language = sidebarPresentationID == nil ? report.language : savedMenuLanguage
         folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry,
-                                               sidebarPresentationID: sidebarPresentationID, language: language)
+                                               sidebarPresentationID: sidebarPresentationID, language: language,
+                                               forEditing: sidebarPresentationID != nil && supportsEditableOriginals)
         return true
     }
 
@@ -1973,12 +1985,14 @@ final class WorkspaceSession {
         return true
     }
 
-    /// `read` receives only the reserved entry. It releases the fresh picker access before returning.
+    /// `read` receives only the reserved entry. An explicit folder selection can
+    /// outlive the picker only if the sidebar opens its verified file for editing.
     func readPreparedFolderEntry(
-        _ id: UUID, using read: @MainActor (FolderEntryOpening) async throws -> SelectedTextFile?
+        _ id: UUID, using read: @MainActor (FolderEntryOpening) async throws -> FolderEntryRead?
     ) async {
         guard let opening = folderEntryOpening, opening.id == id, opening.hasStarted,
               activeFolderReadID == nil else { return }
+        let owner = window
         activeFolderReadID = id
         defer {
             activeFolderReadID = nil
@@ -1986,16 +2000,28 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, canReadFolderEntry(id) else { return }
         do {
-            let file: SelectedTextFile?
+            let result: FolderEntryRead?
             if opening.isFromSidebar, !canReturnToSidebarParent, let access = sidebarRootAccess {
-                guard let window, window.attachedSheet == nil else { return }
+                guard let owner, owner.attachedSheet == nil else { return }
                 defer { withExtendedLifetime(access) {} }
-                file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+                let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+                result = FolderEntryRead(file: file, folderAccess: access)
             } else {
-                file = try await read(opening)
+                result = try await read(opening)
             }
-            guard let file, !Task.isCancelled, canReadFolderEntry(id) else { return }
-            _ = tabs.openReadOnly(file)
+            guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id) else { return }
+            if opening.forEditing, supportsEditableOriginals, owner != nil,
+               let folderAccess = result.folderAccess,
+               let url = opening.catalog.originalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file) {
+                openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: url, retaining: folderAccess),
+                                     language: opening.language)
+            } else if tabs.openReadOnly(result.file) != nil, opening.forEditing {
+                fileNotice = opening.language.title(
+                    "原本の保存先を確認できなかったため、読み取り専用で開きました。編集するにはファイルを直接開くか、編集用コピーを作成してください。",
+                    "Opened read-only because the original save location could not be verified. Open the file directly or make an editable copy.",
+                    "もとのほぞんさきをかくにんできなかったため、よみとりせんようでひらきました。へんしゅうするには、ふぁいるをちょくせつひらくか、へんしゅうようのこぴーをつくってください。"
+                )
+            }
         } catch is CancellationError {
             // A cancelled picker/read never creates a tab or a failure notice.
         } catch {
@@ -2283,6 +2309,24 @@ final class WorkspaceSession {
         }
     }
 
+    /// A replacement changes the listed directory's version too. Refresh only the
+    /// current matching list and never turn a confirmed save into a failed save.
+    private func refreshSidebarAfterOriginalSave(_ baseline: SelectedTextFile, using access: SelectedOpenAccess) async -> Bool {
+        guard let folder = access.listedParentURL, let report = sidebarFolderCatalog,
+              report.catalog.identifiesParent(of: baseline) else { return false }
+        let owner = window
+        let parent = sidebarFolderTrail.dropLast().last
+        let catalog = try? await report.catalog.refresh(from: folder)
+        guard window === owner, sidebarFolderCatalog?.id == report.id else { return false }
+        guard let catalog else { return true }
+        let updated = FolderCatalogReport(id: UUID(), catalog: catalog, language: report.language)
+        if let parent {
+            return !replaceSidebarChildReport(updated, replacing: report, in: parent)
+        }
+        sidebarFolderTrail = [updated]
+        return false
+    }
+
     var canSaveOriginal: Bool {
         guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
               let tab = tabs.selectedTab, selectedOriginalAccess[tab.id] != nil,
@@ -2368,6 +2412,13 @@ final class WorkspaceSession {
                         } catch {
                             cleanupFailed = true
                         }
+                        guard window === owner, selectedOriginalAccess[id] === access else { return }
+                        let listRefreshFailed: Bool
+                        if case .saved = receipt.outcome {
+                            listRefreshFailed = await refreshSidebarAfterOriginalSave(attempt.baseline, using: access)
+                        } else {
+                            listRefreshFailed = false
+                        }
                         guard window === owner, selectedOriginalAccess[id] === access,
                               let tab = tabs.selectedTab, tab.id == id else { return }
                         let laterInput = tabs.recoveryDraft(for: id) != nil || tabs.isComposing || hasNativeMarkedText
@@ -2380,6 +2431,11 @@ final class WorkspaceSession {
                             message += language.title(" 保存した版の復旧記録が残っている場合があります。",
                                                       " A recovery copy of the saved version may remain.",
                                                       " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
+                        }
+                        if listRefreshFailed {
+                            message += language.title(" 一覧は更新できませんでした。左ペインで一覧を更新してください。",
+                                                      " The folder list could not be refreshed. Refresh it in the sidebar.",
+                                                      " いちらんをこうしんできませんでした。ひだりがわでいちらんをこうしんしてください。")
                         }
                         currentFileNotice = .originalSaved(documentID: id, revision: tab.document.revision, message: message)
                     }
@@ -3162,6 +3218,16 @@ final class WorkspaceSession {
         }
     }
 
+    private func openEditableOriginal(_ file: SelectedTextFile, access: SelectedOpenAccess, language: WorkspaceMenuLanguage) {
+        guard let id = tabs.openEditable(file) else {
+            fileNotice = language.title("同じ原本がすでに開いているか、タブが上限に達しています。",
+                                        "The original is already open for editing, or the tab limit has been reached.",
+                                        "おなじもとのふぁいるがすでにひらいているか、たぶがいっぱいです。")
+            return
+        }
+        selectedOriginalAccess[id] = access
+    }
+
     private func finishOpen(
         _ request: UUID,
         read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> (SelectedTextFile, SelectedOpenAccess?)?
@@ -3181,13 +3247,7 @@ final class WorkspaceSession {
                   window === owner, canContinueOpen(request) else { return }
             if pendingOpen.forEditing {
                 guard let access, supportsEditableOriginals else { return }
-                guard let id = tabs.openEditable(file) else {
-                    fileNotice = language.title("同じ原本がすでに開いているか、タブが上限に達しています。",
-                                                "The original is already open for editing, or the tab limit has been reached.",
-                                                "おなじもとのふぁいるがすでにひらいているか、たぶがいっぱいです。")
-                    return
-                }
-                selectedOriginalAccess[id] = access
+                openEditableOriginal(file, access: access, language: language)
             } else if let replacingID = pendingOpen.replacingTabID {
                 switch (pendingOpen.legacyEncoding, file.format.encoding) {
                 case let (.some(requested), .legacyJapanese(actual)) where requested == actual:

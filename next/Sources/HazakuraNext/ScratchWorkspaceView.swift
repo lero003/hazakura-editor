@@ -971,23 +971,30 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func pickFolderForEntry(_ opening: WorkspaceSession.FolderEntryOpening) async throws -> SelectedTextFile? {
+    private func pickFolderForEntry(_ opening: WorkspaceSession.FolderEntryOpening) async throws -> WorkspaceSession.FolderEntryRead? {
         let panel = Self.makeFolderPanel(treatsPackagesAsDirectories: opening.isFromSidebar)
         let language = opening.language
         let name = opening.entry.name
         panel.title = language.title("一覧を取得したフォルダを選び直す", "Choose the Folder You Listed Again",
                                     "いちらんをとったふぉるだをえらびなおす")
-        panel.message = language.title(
+        panel.message = opening.forEditing ? language.title(
+            "「\(name)」を編集用に開くには、先ほどと同じフォルダを選んでください。開くだけでは原本を変更しません。",
+            "Choose the same folder to open “\(name)” for editing. Opening it does not change the original.",
+            "「\(name)」をへんしゅうようにひらくには、さきほどとおなじふぉるだをえらんでください。ひらくだけではもとのふぁいるはかわりません。"
+        ) : language.title(
             "「\(name)」の内容を確認し、対応するテキストなら読み取り専用で開きます。先ほどと同じフォルダを選んでください。",
             "Choose the same folder to check “\(name)” and open it read-only if it is supported text.",
             "「\(name)」のないようをたしかめ、よめるてきすとならよみとりせんようでひらきます。さきほどとおなじふぉるだをえらんでください。"
         )
         panel.prompt = language.title("ファイルを開く", "Open File", "ふぁいるをひらく")
-        return try await withChosenOpenURL(panel, folderEntryID: opening.id, isCurrent: {
+        guard let access = try await chooseOpenAccess(panel, folderEntryID: opening.id, isCurrent: {
             session.canReadFolderEntry(opening.id) && session.window?.isVisible == true
-        }) { folder in
-            try await opening.catalog.readEntry(opening.entry.id, from: folder)
-        }
+        }) else { return nil }
+        defer { withExtendedLifetime(access) {} }
+        let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+        guard session.canReadFolderEntry(opening.id), session.window?.isVisible == true else { return nil }
+        try Task.checkCancellation()
+        return .init(file: file, folderAccess: opening.forEditing ? access : nil)
     }
 
     static func makeFolderPanel(treatsPackagesAsDirectories: Bool = false) -> NSOpenPanel {

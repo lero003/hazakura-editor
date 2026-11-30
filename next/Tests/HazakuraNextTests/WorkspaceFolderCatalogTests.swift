@@ -67,6 +67,248 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func sidebarRootOpensTextForEditingAndSavesAfterTheListCloses() async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "設定.unknown")
+            let bom = Data([0xEF, 0xBB, 0xBF])
+            let original = bom + Data("名前=合成\r\n次の行\n".utf8)
+            try original.write(to: file, options: .withoutOverwriting)
+            let otherFile = folder.appending(path: "原稿.md")
+            let otherBytes = try Data(contentsOf: otherFile)
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery", directoryHint: .isDirectory))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "初稿", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let draftSource = "別タブの未保存原稿\r\n"
+            session.applyCommittedSource(draftSource, to: draftID)
+            let draft = try #require(session.tabs.recoveryDraft(for: draftID))
+            await queue.waitForCurrentWorker()
+
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            weak var selection: SelectedOpenAccess?
+            await session.readFolderCatalog(reportID, chooseSidebarRoot: {
+                let access = SelectedOpenAccess(droppedURL: folder)
+                selection = access
+                return access
+            }) {
+                Issue.record("The sidebar must read the explicitly selected root.")
+                return nil
+            }
+            let report = try #require(session.sidebarFolderCatalog)
+            let entry = try #require(report.catalog.entries.first { $0.name == file.lastPathComponent })
+            try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentationID, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            try #require(opening.hasStarted)
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("Opening a row in the retained root must not request another selection.")
+                return nil
+            }
+
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.id != draftID)
+            try #require(tab.isReadOnly == false)
+            #expect(tab.originalSaveBaseline?.originalBytes == original)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == nil)
+            #expect(session.canSaveOriginal == false)
+            let edited = "名前=編集\r\n次の行\n末尾\r"
+            session.applyCommittedSource(edited, to: tab.id)
+            await queue.waitForCurrentWorker()
+            #expect(session.canSaveOriginal)
+            #expect(try Data(contentsOf: file) == original)
+
+            session.dismissSidebarFolderCatalog(report.id)
+            #expect(session.sidebarFolderCatalog == nil)
+            #expect(selection != nil, "The editable tab must hold the selection independently of the list.")
+            let save = try #require(session.requestOriginalSave())
+            await save.value
+
+            let expected = bom + Data(edited.utf8)
+            #expect(try Data(contentsOf: file) == expected)
+            #expect(try Data(contentsOf: otherFile) == otherBytes)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
+            #expect(session.tabs.tabs.first(where: { $0.id == draftID })?.document.source == draftSource)
+            #expect(session.tabs.recoveryDrafts == [draft])
+            #expect(try await store.drafts() == [draft])
+            session.prepareTabClose()
+            #expect(session.tabs.tabs.map(\.id) == [draftID])
+            #expect(selection == nil, "Closing the saved tab must release its remaining selection.")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sidebarChildNeedsTheSelectedFolderAccessToEditOriginal(_ transfersSelection: Bool) async throws {
+        try await withFixture { root, _ in
+            let child = root.appending(path: "章.rtfd", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let file = child.appending(path: "本文")
+            let original = Data("子の原稿\r\n".utf8)
+            try original.write(to: file, options: .withoutOverwriting)
+            let other = child.appending(path: "補足.txt")
+            let otherBytes = Data("変更しない\n".utf8)
+            try otherBytes.write(to: other, options: .withoutOverwriting)
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: root.appending(path: ".recovery")))
+            let session = WorkspaceSession(source: "元のタブ", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let rootReport = try await selectSidebarRoot(root, in: session)
+            let row = try #require(rootReport.catalog.subfolders.first { $0.name == child.lastPathComponent })
+            try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
+            let childID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(childID) { try await rootReport.catalog.readSubfolder(row.id, from: root) }
+            let report = try #require(session.sidebarFolderCatalog)
+            try #require(report.id == childID)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let entry = try #require(report.catalog.entries.first { $0.name == file.lastPathComponent })
+            try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            #expect(opening.hasStarted == false, "The child row still needs a folder reselection.")
+            session.startOpeningFolderEntry(opening.id)
+            weak var selection: SelectedOpenAccess?
+            await session.readPreparedFolderEntry(opening.id) { opening in
+                let access = SelectedOpenAccess(droppedURL: child)
+                selection = access
+                let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+                return transfersSelection ? .init(file: file, folderAccess: access) : .init(file: file)
+            }
+
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.id != draftID)
+            #expect(tab.document.source == "子の原稿\r\n")
+            try #require(tab.isReadOnly == (transfersSelection == false))
+            #expect((selection != nil) == transfersSelection)
+            let edit = "子の原稿を編集\r\n"
+            session.applyCommittedSource(edit, to: tab.id)
+            if transfersSelection {
+                await queue.waitForCurrentWorker()
+                #expect(session.canSaveOriginal)
+                await (try #require(session.requestOriginalSave())).value
+                #expect(try Data(contentsOf: file) == Data(edit.utf8))
+                #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == Data(edit.utf8))
+            } else {
+                #expect(tab.originalSaveBaseline == nil)
+                #expect(session.tabs.selectedTab?.document.source == "子の原稿\r\n")
+                #expect(session.requestOriginalSave() == nil)
+                #expect(try Data(contentsOf: file) == original)
+            }
+            #expect(try Data(contentsOf: other) == otherBytes)
+            #expect(session.tabs.tabs.first(where: { $0.id == draftID })?.document.source == "元のタブ")
+            session.prepareTabClose()
+            #expect(session.tabs.tabs.map(\.id) == [draftID])
+            #expect(selection == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func verifiedSaveRefreshesTheOpenSidebarList(_ inChildFolder: Bool) async throws {
+        try await withFixture { root, _ in
+            let folder = inChildFolder ? root.appending(path: "章", directoryHint: .isDirectory) : root
+            if inChildFolder {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            }
+            let original = folder.appending(path: "開いた原稿.md")
+            let sibling = folder.appending(path: "次の原稿.txt")
+            let siblingSource = "次に開く原稿\r\n"
+            try Data("保存する前\r\n".utf8).write(to: original, options: .withoutOverwriting)
+            try Data(siblingSource.utf8).write(to: sibling, options: .withoutOverwriting)
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: root.appending(path: ".recovery")))
+            let session = WorkspaceSession(source: "初稿", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let rootReport = try await selectSidebarRoot(root, in: session)
+            if inChildFolder {
+                let row = try #require(rootReport.catalog.subfolders.first { $0.name == folder.lastPathComponent })
+                try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
+                let childID = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(childID) { try await rootReport.catalog.readSubfolder(row.id, from: root) }
+                try #require(session.sidebarFolderCatalog?.id == childID)
+            }
+            let report = try #require(session.sidebarFolderCatalog)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            var reselections = 0
+            @MainActor func openRow(_ report: WorkspaceSession.FolderCatalogReport, name: String) async throws {
+                let entry = try #require(report.catalog.entries.first { $0.name == name })
+                try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
+                let opening = try #require(session.folderEntryOpening)
+                if inChildFolder { session.startOpeningFolderEntry(opening.id) }
+                await session.readPreparedFolderEntry(opening.id) { opening in
+                    reselections += 1
+                    guard inChildFolder else {
+                        Issue.record("The retained root must not require another folder selection.")
+                        return nil
+                    }
+                    let access = SelectedOpenAccess(droppedURL: folder)
+                    let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+                    return .init(file: file, folderAccess: access)
+                }
+            }
+
+            try await openRow(report, name: original.lastPathComponent)
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.id != draftID && tab.isReadOnly == false)
+            let edited = "原本に保存した本文\r\n"
+            session.applyCommittedSource(edited, to: tab.id)
+            await queue.waitForCurrentWorker()
+            await (try #require(session.requestOriginalSave())).value
+            try #require(try Data(contentsOf: original) == Data(edited.utf8))
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == Data(edited.utf8))
+            #expect(reselections == (inChildFolder ? 1 : 0), "Saving must not request a folder selection.")
+            #expect(session.folderCatalogRequest == nil)
+
+            let refreshed = try #require(session.sidebarFolderCatalog)
+            try #require(refreshed.id != report.id)
+            #expect(refreshed.catalog.names == report.catalog.names)
+            let oldSibling = try #require(report.catalog.entries.first { $0.name == sibling.lastPathComponent })
+            #expect(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: oldSibling.id) == false)
+            try await openRow(refreshed, name: sibling.lastPathComponent)
+            let next = try #require(session.tabs.selectedTab)
+            #expect(next.id != tab.id && next.id != draftID)
+            #expect(next.document.source == siblingSource)
+            #expect(session.tabs.tabs.map(\.id) == [draftID, tab.id, next.id])
+            #expect(reselections == (inChildFolder ? 2 : 0))
+        }
+    }
+
+    @Test func independentListStaysReadOnlyEvenWithRecoveryAndASelectedFolder() async throws {
+        try await withFixture { folder, catalog in
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: folder.appending(path: ".recovery")))
+            let session = WorkspaceSession(source: "元のタブ", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            session.requestFolderCatalog()
+            let reportID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reportID) { catalog }
+            let entry = try #require(catalog.entries.first { $0.name == "原稿.md" })
+            try #require(session.prepareFolderEntry(reportID: reportID, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            session.startOpeningFolderEntry(opening.id)
+            weak var selection: SelectedOpenAccess?
+            await session.readPreparedFolderEntry(opening.id) { opening in
+                let access = SelectedOpenAccess(droppedURL: folder)
+                selection = access
+                let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+                return .init(file: file, folderAccess: access)
+            }
+
+            let tab = try #require(session.tabs.selectedTab)
+            #expect(tab.id != draftID && tab.document.source == "# 原稿\r\n")
+            #expect(tab.isReadOnly && tab.originalSaveBaseline == nil)
+            #expect(session.requestOriginalSave() == nil)
+            #expect(selection == nil)
+        }
+    }
+
     @Test func sidebarRenameUsesTheRetainedRootAndReplacesOnlyTheReport() async throws {
         try await withFixture { root, _ in
             let source = root.appending(path: "原稿.md")
@@ -871,7 +1113,7 @@ struct WorkspaceFolderCatalogTests {
             #expect(session.folderEntryOpening?.hasStarted == false)
             session.startOpeningFolderEntry(openingID)
             await session.readPreparedFolderEntry(openingID) { opening in
-                try await opening.catalog.readEntry(opening.entry.id, from: folder)
+                .init(file: try await opening.catalog.readEntry(opening.entry.id, from: folder))
             }
             #expect(session.tabs.selectedTab?.isReadOnly == true)
             #expect(session.tabs.selectedTab?.document.source == "# 原稿\r\n")
@@ -906,7 +1148,7 @@ struct WorkspaceFolderCatalogTests {
                     session.requestOpen()
                     #expect(session.openRequest == nil)
                     session.workspaceDocumentsLayoutChanged(width: 900)
-                    return file
+                    return .init(file: file)
                 }
             } else {
                 session.workspaceDocumentsLayoutChanged(width: 639)
@@ -931,7 +1173,7 @@ struct WorkspaceFolderCatalogTests {
             let newID = try #require(session.folderEntryOpening?.id)
             session.startOpeningFolderEntry(newID)
             await session.readPreparedFolderEntry(newID) { opening in
-                try await opening.catalog.readEntry(opening.entry.id, from: folder)
+                .init(file: try await opening.catalog.readEntry(opening.entry.id, from: folder))
             }
             #expect(session.tabs.tabs.count == 2)
             #expect(session.tabs.selectedTab?.isReadOnly == true)
@@ -953,7 +1195,7 @@ struct WorkspaceFolderCatalogTests {
                 let retiredID = session.workspaceDocumentsLayoutChanged(width: 639)
                 #expect(retiredID == nil)
                 #expect(session.canReadFolderEntry(id))
-                return try await opening.catalog.readEntry(opening.entry.id, from: folder)
+                return .init(file: try await opening.catalog.readEntry(opening.entry.id, from: folder))
             }
             #expect(session.tabs.tabs.count == 2)
             #expect(session.tabs.selectedTab?.isReadOnly == true)
@@ -1389,7 +1631,7 @@ struct WorkspaceFolderCatalogTests {
             #expect(opening.isFromSidebar)
             session.startOpeningFolderEntry(opening.id)
             await session.readPreparedFolderEntry(opening.id) { opening in
-                try await opening.catalog.readEntry(opening.entry.id, from: child)
+                .init(file: try await opening.catalog.readEntry(opening.entry.id, from: child))
             }
             #expect(session.tabs.selectedTab?.isReadOnly == true)
             #expect(session.tabs.selectedTab?.document.source == "子の原稿")
@@ -1557,7 +1799,7 @@ struct WorkspaceFolderCatalogTests {
                 #expect(!beforePicker, "The re-selection picker must not run during composition.")
                 let file = try await opening.catalog.readEntry(opening.entry.id, from: folder)
                 if !beforePicker { markText(in: view) }
-                return file
+                return .init(file: file)
             }
             #expect(view.hasMarkedText() && !session.tabs.isComposing)
             #expect(window.firstResponder === view)
@@ -1710,7 +1952,7 @@ struct WorkspaceFolderCatalogTests {
                     Issue.record("A running request must not be read twice.")
                     return nil
                 }
-                return try await opening.catalog.readEntry(opening.entry.id, from: folder)
+                return .init(file: try await opening.catalog.readEntry(opening.entry.id, from: folder))
             }
             #expect(session.folderEntryOpening == nil)
             #expect(session.isBusy == false)
@@ -1745,7 +1987,7 @@ struct WorkspaceFolderCatalogTests {
                 } else {
                     session.tabs.setComposing(true, in: draftID)
                 }
-                return file
+                return .init(file: file)
             }
             #expect(session.folderEntryOpening == nil)
             #expect(session.isBusy == false)

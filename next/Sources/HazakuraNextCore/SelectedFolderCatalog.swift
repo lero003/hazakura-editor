@@ -63,7 +63,8 @@ public struct SelectedFolderCatalog: Sendable {
                           beforePathRevalidation: beforePathRevalidation)
     }
 
-    /// Refresh a workspace root from a fresh selection, allowing its contents to change but not its identity.
+    /// Refresh a workspace list from the selected directory, allowing its contents
+    /// to change but not its identity or its exact name in a listed parent.
     @concurrent
     public func refresh(from url: URL) async throws -> Self {
         try refresh(from: url, beforePathRevalidation: {})
@@ -85,12 +86,13 @@ public struct SelectedFolderCatalog: Sendable {
                 let version = ObservedVersion(before)
                 if let previous {
                     guard version.identifiesSameObject(as: previous.rootVersion),
+                          previous.listedLeafID.map({ leaf?.elementsEqual($0) == true && before.st_flags & UInt32(UF_HIDDEN) == 0 }) != false,
                           let volume = previous.rootVolume, realVolume(of: fd) == volume else {
                         throw ScanError.selectionChanged
                     }
                 }
                 let catalog = try scan(folderName: folderName, in: fd, stream: stream, version: version,
-                                       includingSubfolders: includingSubfolders)
+                                       includingSubfolders: includingSubfolders, listedLeafID: previous?.listedLeafID)
 
                 try Task.checkCancellation()
                 try beforePathRevalidation()
@@ -476,7 +478,24 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    /// Requires the folder URL from a fresh explicit picker selection. The caller owns that
+    package func identifiesParent(of file: SelectedTextFile) -> Bool {
+        file.selectedParentVersion.map { rootVersion.identifiesSameObject(as: $0) } == true
+    }
+
+    /// Form the save URL only for the snapshot just read from the explicitly selected
+    /// folder. The writer rechecks the pinned parent identity and file before writing.
+    package func originalURL(for id: Data, in folder: URL, reading file: SelectedTextFile) -> URL? {
+        guard let entry = entries.first(where: { $0.id == id }),
+              let parent = file.selectedParentVersion, rootVersion.matches(parent),
+              entry.version.matches(file.version), file.name.utf8.elementsEqual(id),
+              SelectedFileURL.isLocalAbsolute(folder) else { return nil }
+        let url = folder.appendingPathComponent(entry.name, isDirectory: false)
+        guard let destination = try? SelectedTextCopyWriter.Destination(url),
+              destination.leaf.utf8.elementsEqual(id) else { return nil }
+        return url
+    }
+
+    /// Requires the folder URL from an explicit picker selection. The caller owns that
     /// selection's permission; neither the catalog nor the returned snapshot carries it forward.
     @concurrent
     public func readEntry(_ id: Data, from folder: URL) async throws -> SelectedTextFile {
@@ -502,7 +521,7 @@ public struct SelectedFolderCatalog: Sendable {
                 leaf.append(0)
                 return try leaf.withUnsafeBytes { raw in
                     guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
-                    return try Self.readPinnedEntry(entry, named: name, in: fd, rootDevice: before.st_dev) { child in
+                    return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before) { child in
                         try beforePathRevalidation()
                         try Task.checkCancellation()
                         // A case/normalization-insensitive lookup may still find a renamed inode.
@@ -628,14 +647,14 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     private static func readPinnedEntry(
-        _ entry: Entry, named name: UnsafePointer<CChar>, in root: Int32, rootDevice: dev_t,
+        _ entry: Entry, named name: UnsafePointer<CChar>, in root: Int32, parent: stat,
         revalidate: (Int32) throws -> Void
     ) throws -> SelectedTextFile {
         var named = stat()
         guard fstatat(root, name, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
             throw Self.lookupError(errno, invalid: .selectionChanged)
         }
-        guard named.st_mode & S_IFMT == S_IFREG, named.st_dev == rootDevice,
+        guard named.st_mode & S_IFMT == S_IFREG, named.st_dev == parent.st_dev,
               ObservedVersion(named) == entry.version else { throw ScanError.selectionChanged }
         guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
         try Task.checkCancellation()
@@ -649,7 +668,8 @@ public struct SelectedFolderCatalog: Sendable {
         guard ObservedVersion(opened) == entry.version else { throw ScanError.selectionChanged }
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ScanError.accessDenied }
         do {
-            return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened) { _ in
+            return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened,
+                                                   selectedParentVersion: .init(parent)) { _ in
                 try revalidate(fd)
             }
         } catch SelectedTextFile.ReadError.changedWhileReading {
@@ -863,6 +883,8 @@ public struct SelectedFolderCatalog: Sendable {
         func identifiesSameObject(as other: SelectedTextFile.Version) -> Bool {
             version.identifiesSameObject(as: other)
         }
+
+        func matches(_ other: SelectedTextFile.Version) -> Bool { version == other }
 
         init(_ info: stat) {
             version = SelectedTextFile.Version(info)

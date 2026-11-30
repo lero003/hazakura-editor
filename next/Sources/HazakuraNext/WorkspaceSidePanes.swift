@@ -337,16 +337,19 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(entry.name)
-        .accessibilityHint(Text(session.canReuseSidebarRootAccess ? language.title(
-            "対応するテキストだけを読み取り専用で開きます。",
-            "Only supported text opens read-only.",
-            "よめるてきすとだけをよみとりせんようでひらきます。"
-        ) : language.title(
-            "同じフォルダを選び直してください。対応するテキストだけを読み取り専用で開きます。",
-            "Choose the same folder again. Only supported text opens read-only.",
-            "おなじふぉるだをえらびなおしてください。よめるてきすとだけをよみとりせんようでひらきます。"
-        )))
+        .accessibilityHint(Text(folderEntryHint(language: language)))
         .disabled(!session.tabs.canCreateTab)
+    }
+
+    private func folderEntryHint(language: WorkspaceMenuLanguage) -> String {
+        let open = session.supportsEditableOriginals
+            ? language.title("対応するテキストを編集用に開きます。", "Opens supported text for editing.",
+                             "よめるてきすとをへんしゅうようにひらきます。")
+            : language.title("対応するテキストを読み取り専用で開きます。", "Opens supported text read-only.",
+                             "よめるてきすとをよみとりせんようでひらきます。")
+        guard !session.canReuseSidebarRootAccess else { return open }
+        return language.title("同じフォルダを選び直してください。", "Choose the same folder again. ",
+                              "おなじふぉるだをえらびなおしてください。") + open
     }
 
     private func documentButton(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage) -> some View {

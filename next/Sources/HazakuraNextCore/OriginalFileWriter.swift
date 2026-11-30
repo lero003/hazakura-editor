@@ -54,6 +54,10 @@ package enum OriginalFileWriter {
         let parent = try Copy.openParent(destination.parentPath)
         defer { _ = close(parent) }
         let parentInfo = try Copy.trustedParentInfo(parent)
+        if let selectedParent = baseline.selectedParentVersion {
+            guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
+                  destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return .conflict }
+        }
         let original = try openRegular(destination.leaf, in: parent)
         defer { _ = close(original) }
         let opened = try info(original)
@@ -201,7 +205,9 @@ package enum OriginalFileWriter {
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
             if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
-            let saved = try SelectedTextFile.readPinned(stage, name: destination.leaf, before: current, legacyEncoding: legacy) { version in
+            let saved = try SelectedTextFile.readPinned(stage, name: destination.leaf, before: current,
+                                                        legacyEncoding: legacy,
+                                                        selectedParentVersion: baseline.selectedParentVersion) { version in
                 guard matches(version, name: destination.leaf, in: parent),
                       try matchesParent(parentInfo, at: destination.parentPath),
                       identifies(directoryInfo, name: stageDirectory, in: parent),

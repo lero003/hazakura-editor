@@ -111,6 +111,9 @@ public struct SelectedTextFile: Sendable {
     public let format: Format
     public let originalBytes: Data
     public let version: Version
+    // A file opened through a folder selection stays bound to that directory's identity.
+    // Its contents and timestamps may change between saves.
+    let selectedParentVersion: Version?
     public var identity: Identity { version.identity }
 
     /// Accept only the URL delivered by the app's explicit open action. I/O is off the UI actor.
@@ -139,7 +142,7 @@ public struct SelectedTextFile: Sendable {
     /// The caller owns the descriptor and revalidates its selection before delivery.
     static func readPinned(
         _ fd: Int32, name: String, before: stat, legacyEncoding: LegacyJapaneseEncoding? = nil,
-        revalidate: (Version) throws -> Void
+        selectedParentVersion: Version? = nil, revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
         let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: byteLimit)
         guard !hasPDFHeader(bytes) else { throw ReadError.unsupportedFileFormat }
@@ -163,7 +166,8 @@ public struct SelectedTextFile: Sendable {
         try Task.checkCancellation()
         try revalidate(version)
         try Task.checkCancellation()
-        return SelectedTextFile(name: name, source: source, format: format, originalBytes: bytes, version: version)
+        return SelectedTextFile(name: name, source: source, format: format, originalBytes: bytes, version: version,
+                                selectedParentVersion: selectedParentVersion)
     }
 
     // Even a PDF with no binary marker can decode as plain ASCII. This check is

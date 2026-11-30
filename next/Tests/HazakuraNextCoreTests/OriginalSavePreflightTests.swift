@@ -149,7 +149,8 @@ struct OriginalSavePreflightTests {
             var differentBytes = baseline.originalBytes
             differentBytes[differentBytes.startIndex + 3] ^= 1
             let savedBaseline = SelectedTextFile(name: baseline.name, source: baseline.source, format: baseline.format,
-                                                 originalBytes: differentBytes, version: baseline.version)
+                                                 originalBytes: differentBytes, version: baseline.version,
+                                                 selectedParentVersion: baseline.selectedParentVersion)
             await #expect(throws: OriginalSavePreflight.Rejection.changedSinceOpening) {
                 try await OriginalSavePreflight.check(baseline: savedBaseline, draftSource: "編集済み", at: url) { _ in
                     Issue.record("Equal metadata alone is not enough to confirm.")
