@@ -15,8 +15,18 @@ struct AssistCoreAIXPCServiceSessionTests {
         }
         let replies = AsyncStream<AssistGenerationResponse>.makeStream()
         defer { replies.continuation.finish() }
-        let session = AssistCoreAIXPCServiceSession(owner: owner) { response, actualNonce in
+        let activity = Mutex<[String]>([])
+        let ended = AsyncStream<Void>.makeStream()
+        defer { ended.continuation.finish() }
+        let session = AssistCoreAIXPCServiceSession(owner: owner, beginExecutionTransaction: {
+            activity.withLock { $0.append("begin") }
+            return {
+                activity.withLock { $0.append("end") }
+                ended.continuation.yield(())
+            }
+        }) { response, actualNonce in
             #expect(actualNonce == nonce)
+            activity.withLock { $0.append("reply") }
             replies.continuation.yield(response)
         }
         let request = XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(job)))
@@ -27,8 +37,10 @@ struct AssistCoreAIXPCServiceSessionTests {
             AssistCoreAIXPCMessage.matchesConfirmationReply($0, nonce: nonce)
         })
         #expect(session.handleIncomingRequest(probe(UUID())) == nil)
+        #expect(activity.withLock { $0.isEmpty })
         #expect(session.handleIncomingRequest(request) == nil)
         #expect(session.hasAdmittedRequest)
+        #expect(activity.withLock { $0.first } == "begin")
 
         var responses = replies.stream.makeAsyncIterator()
         let response = try #require(await responses.next())
@@ -37,6 +49,9 @@ struct AssistCoreAIXPCServiceSessionTests {
         #expect(session.handleIncomingRequest(probe(UUID())) == nil)
         #expect(session.handleIncomingRequest(request) == nil)
         #expect(!session.cancelIfMatching(cancellation(job, nonce)))
+        var transactions = ended.stream.makeAsyncIterator()
+        try #require(await transactions.next() != nil)
+        #expect(activity.withLock { $0 } == ["begin", "reply", "end"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -134,8 +149,15 @@ struct AssistCoreAIXPCServiceSessionTests {
             }
         }
 
+        let activity = Mutex<[String]>([])
         try await confirmation(expectedCount: 0) { sent in
-            let session = AssistCoreAIXPCServiceSession(owner: owner) { _, _ in sent() }
+            let session = AssistCoreAIXPCServiceSession(owner: owner, beginExecutionTransaction: {
+                activity.withLock { $0.append("begin") }
+                return {
+                    #expect(executorReturned.withLock { $0 })
+                    activity.withLock { $0.append("end") }
+                }
+            }) { _, _ in sent() }
             _ = try #require(session.handleIncomingRequest(probe(nonce)))
             let request = XPCDictionary(try #require(AssistCoreAIXPCMessage.encodeRequest(job)))
             _ = session.handleIncomingRequest(request)
@@ -147,10 +169,12 @@ struct AssistCoreAIXPCServiceSessionTests {
             var cancellations = observedCancellation.stream.makeAsyncIterator()
             try #require(await cancellations.next() != nil)
             #expect(await owner.isBusy)
+            #expect(activity.withLock { $0 } == ["begin"])
             release.continuation.finish()
             await draining.value
             #expect(executorReturned.withLock { $0 })
             #expect(await owner.isBusy == false)
+            #expect(activity.withLock { $0 } == ["begin", "end"])
         }
     }
 

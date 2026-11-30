@@ -19,11 +19,23 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
 
     private let state = Mutex<State>(.awaitingConfirmation)
     private let owner: AssistCoreAIXPCExecutionOwner
+    private let beginExecutionTransaction: @Sendable () -> (@Sendable () -> Void)
     private let sendCompletion: @Sendable (AssistGenerationResponse, UUID) -> Void
 
-    package init(owner: AssistCoreAIXPCExecutionOwner,
-                 sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
+    package convenience init(owner: AssistCoreAIXPCExecutionOwner,
+                             sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
+        self.init(owner: owner, beginExecutionTransaction: {
+            xpc_transaction_begin()
+            return { xpc_transaction_end() }
+        }, sendCompletion: sendCompletion)
+    }
+
+    // Tests can observe the lifetime without relying on launchd idle-exit timing.
+    init(owner: AssistCoreAIXPCExecutionOwner,
+         beginExecutionTransaction: @escaping @Sendable () -> (@Sendable () -> Void),
+         sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.owner = owner
+        self.beginExecutionTransaction = beginExecutionTransaction
         self.sendCompletion = sendCompletion
     }
 
@@ -49,7 +61,11 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                     return XPCDictionary(reply)
                 case .confirmed(let nonce):
                     guard let job = AssistCoreAIXPCMessage.decodeRequest(message) else { return nil }
+                    // One-way XPC delivery's implicit transaction can end when this
+                    // message is released. Keep the service active across the task.
+                    let endTransaction = beginExecutionTransaction()
                     let task = Task { [self] in
+                        defer { endTransaction() }
                         let reply = await owner.run(job, sessionNonce: nonce)
                         finish(job.requestID, nonce: nonce, reply: reply)
                     }
