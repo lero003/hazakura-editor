@@ -485,6 +485,7 @@ final class WorkspaceSession {
         case ordinary(String)
         case blockedByComposition(String)
         case sourceReplacementRejected
+        case pasteLimit(documentID: UUID, revision: UInt64, message: String)
         case originalSaved(documentID: UUID, revision: UInt64, message: String)
     }
 
@@ -494,7 +495,7 @@ final class WorkspaceSession {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
             case .sourceReplacementRejected: return "対象の原稿や入力状態を確認できなかったため、置換していません。"
-            case .originalSaved(let id, let revision, let message):
+            case .pasteLimit(let id, let revision, let message), .originalSaved(let id, let revision, let message):
                 guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
                       !tabs.isComposing else { return nil }
                 return message
@@ -503,6 +504,11 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
+    var pasteLimitNotice: String? {
+        guard case .pasteLimit = currentFileNotice else { return nil }
+        return fileNotice
+    }
+
     var fileCompositionNotice: String? {
         guard case .blockedByComposition(let message) = currentFileNotice else { return nil }
         return message
@@ -3063,6 +3069,12 @@ final class WorkspaceSession {
         language.title("生成した\(format.name)が書き出しの上限（16 MiB）を超えています。",
                        "The generated \(format.name) exceeds the 16 MiB export limit.",
                        "つくった\(format.name)がかきだしのじょうげん（16 MiB）をこえています。")
+    }
+
+    func reportPasteLimit(_ rejection: EditorSourceAdmission.Rejection, for id: UUID) {
+        guard let tab = tabs.selectedTab, tab.id == id else { return }
+        currentFileNotice = .pasteLimit(documentID: id, revision: tab.document.revision,
+                                        message: Self.editorReplacementLimitNotice(rejection, language: savedMenuLanguage))
     }
 
     func applyCommittedSource(_ source: String, to id: UUID) {

@@ -13,10 +13,15 @@ package enum EditorSourceAdmission {
     /// paragraph breaks reset the UTF-8 budget: a soft break still leaves one
     /// large paragraph for TextKit to lay out. Do not split or copy the text.
     package static func rejection(for source: String) -> Rejection? {
+        rejection(in: source.unicodeScalars)
+    }
+
+    /// Scan a proposed edit's parts as one buffer, including CRLF across part boundaries.
+    package static func rejection(in scalars: some Sequence<Unicode.Scalar>) -> Rejection? {
         var lineCount = 1
         var paragraphBytes = 0
         var previousWasCR = false
-        for scalar in source.unicodeScalars {
+        for scalar in scalars {
             let value = scalar.value
             switch value {
             case 0x0A, 0x0D, 0x0085, 0x2028, 0x2029:

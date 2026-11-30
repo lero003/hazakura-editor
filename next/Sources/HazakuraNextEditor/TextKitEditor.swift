@@ -14,6 +14,11 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
+    private enum PastePreflight {
+        case pending
+        case refused(EditorSourceAdmission.Rejection?)
+    }
+    private var pastePreflight: PastePreflight?
     private(set) var isChangingHeadingFont = false
     private var needsLayoutAfterHeadingFont = false
     let headingMarkers = FocusHeadingMarkers()
@@ -23,7 +28,9 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         headingMarkers.configure(in: self, enabled: isActive && !isDismantled && window != nil
                                  && (enclosingScrollView as? EditorScrollView)?.isFocusLayout == true)
     }
-    var isProcessingEdit: Bool { textInputDepth > 0 || reviewedEditValidation != nil || isChangingHeadingFont }
+    var isProcessingEdit: Bool {
+        textInputDepth > 0 || reviewedEditValidation != nil || isChangingHeadingFont || pastePreflight != nil
+    }
 
     /// Attribute changes can enter AppKit's undo history even on a plain-text view.
     func updateHeadingFontAttributes(_ update: (NSTextStorage) -> Void) -> Bool {
@@ -147,10 +154,11 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     private var policyAllowsEdits: Bool { editorCoordinator?.canEdit() ?? true }
     private var canMutate: Bool {
-        !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && isEditable && policyAllowsEdits
+        !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && pastePreflight == nil
+            && isEditable && policyAllowsEdits
     }
     fileprivate var canApplyUndo: Bool {
-        isActive && !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil
+        isActive && !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && pastePreflight == nil
             && !isReadOnly && !hasMarkedText() && policyAllowsEdits
     }
     fileprivate var canRevealSource: Bool {
@@ -273,6 +281,19 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         guard !isChangingHeadingFont, reviewedEditValidation != nil || canContinueTextInput else { return false }
+        if let pastePreflight {
+            guard case .pending = pastePreflight else { return false }
+            let outcome: PastePreflight
+            if !hasMarkedText(), affectedRanges.count == 1, let replacementStrings, replacementStrings.count == 1 {
+                outcome = pasteOutcome(affectedRanges[0].rangeValue, replacementStrings[0])
+            } else {
+                outcome = .refused(nil)
+            }
+            if case .refused = outcome {
+                self.pastePreflight = outcome
+                return false
+            }
+        }
         if replacementStrings != nil {
             // Remove presentation fonts before AppKit captures attributed text for Undo.
             guard retireHeadingPresentationForInput() else { return false }
@@ -302,9 +323,55 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         super.cut(sender)
     }
 
+    private var canStartPaste: Bool {
+        // AppKit need not preserve multiple selections as one atomic paste.
+        canMutate && !hasMarkedText() && selectedRanges.count == 1
+    }
+
+    override func paste(_ sender: Any?) {
+        // Reject before the native menu action can end the current composition.
+        guard canStartPaste else { return }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard canStartPaste else { return }
+        super.pasteAsPlainText(sender)
+    }
+
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard canMutate, type == .string else { return false }
-        return super.readSelection(from: pboard, type: type)
+        guard type == .string, canStartPaste else { return false }
+        pastePreflight = .pending
+        let accepted = super.readSelection(from: pboard, type: type)
+        let outcome = pastePreflight
+        pastePreflight = nil
+        // Deliver source and warnings outside the native paste transaction.
+        reportEditsWhenIdle()
+        if case .refused(let limit) = outcome {
+            if let limit { editorCoordinator?.onPasteLimitExceeded(limit) }
+            return false
+        }
+        return accepted
+    }
+
+    private func pasteOutcome(_ range: NSRange, _ replacement: String) -> PastePreflight {
+        // Use AppKit's proposed edit (not a second read of the pasteboard). Scan
+        // scalar slices without concatenating a new document.
+        let source = string
+        let utf16 = source.utf16
+        let count = utf16.count
+        let scalars = source.unicodeScalars
+        guard (0...count).contains(range.location), (0...(count - range.location)).contains(range.length) else {
+            return .refused(nil)
+        }
+        let start = utf16.index(utf16.startIndex, offsetBy: range.location)
+        let end = utf16.index(start, offsetBy: range.length)
+        guard let first = start.samePosition(in: scalars), let last = end.samePosition(in: scalars) else {
+            return .refused(nil)
+        }
+        let parts = [scalars[..<first], replacement.unicodeScalars[...], scalars[last...]]
+        if let limit = EditorSourceAdmission.rejection(in: parts.joined()) { return .refused(limit) }
+        return .pending
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -442,6 +509,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let revealSourceSelection: @MainActor (String) -> NSRange?
     private let onEditorReady: (@MainActor (NSTextView) -> Void)?
     private let fileDropHandler: EditorFileDrop.Handler
+    private var pasteLimitHandler: (EditorSourceAdmission.Rejection) -> Void = { _ in }
     private let onChange: (String) -> Void
 
     /// `initialText` and `documentID` are bound when the native view is created;
@@ -504,12 +572,19 @@ public struct TextKitEditor: NSViewRepresentable {
         self.onChange = onChange
     }
 
+    package func onPasteLimitExceeded(_ handler: @escaping (EditorSourceAdmission.Rejection) -> Void) -> Self {
+        var editor = self
+        editor.pasteLimitHandler = handler
+        return editor
+    }
+
     public func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator(canEdit: canEdit, onCompositionChange: onCompositionChange,
                     focusesSourceReveal: focusesSourceReveal, revealSourceSelection: revealSourceSelection,
                      onChange: onChange)
         coordinator.onEditorReady = onEditorReady
         coordinator.fileDropHandler = fileDropHandler
+        coordinator.onPasteLimitExceeded = pasteLimitHandler
         return coordinator
     }
 
@@ -526,6 +601,7 @@ public struct TextKitEditor: NSViewRepresentable {
         context.coordinator.revealSourceSelection = revealSourceSelection
         context.coordinator.onEditorReady = onEditorReady
         context.coordinator.fileDropHandler = fileDropHandler
+        context.coordinator.onPasteLimitExceeded = pasteLimitHandler
         context.coordinator.onChange = onChange
         Self.setActive(isActive, in: nsView, readOnly: isReadOnly)
         Self.setFocusLayout(isFocusLayout, in: nsView)
@@ -695,6 +771,7 @@ public struct TextKitEditor: NSViewRepresentable {
         fileprivate var revealSourceSelection: @MainActor (String) -> NSRange?
         fileprivate var onEditorReady: (@MainActor (NSTextView) -> Void)?
         fileprivate var fileDropHandler = EditorFileDrop.Handler(canAccept: { true }, receive: nil)
+        fileprivate var onPasteLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in }
         fileprivate var onChange: (String) -> Void
         private weak var textView: MarkdownTextView?
         private weak var revealWindow: NSWindow?

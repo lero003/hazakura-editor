@@ -1,4 +1,5 @@
 import AppKit
+import HazakuraNextCore
 import Testing
 @testable import HazakuraNextEditor
 
@@ -708,6 +709,93 @@ struct TextKitEditorTests {
         pasteboard.setString("# 原文", forType: .string)
         #expect(textView.readSelection(from: pasteboard))
         #expect(textView.string == "# 原文")
+    }
+
+    @Test(arguments: [false, true])
+    func pasteChecksTheResultingParagraphAndLineLimits(tooManyLines: Bool) throws {
+        let source = tooManyLines ? String(repeating: "\n", count: 99_998) + "\r" : String(repeating: "x", count: 65_535)
+        let rejected = tooManyLines ? "x\n" : "日本"
+        // An LF adjoining the existing CR completes a CRLF, not another line.
+        let accepted = tooManyLines ? "\n" : "y"
+        var reported: [String] = []
+        var rejections: [EditorSourceAdmission.Rejection] = []
+        let coordinator = TextKitEditor(initialText: source) { reported.append($0) }
+            .onPasteLimitExceeded { rejections.append($0) }
+            .makeCoordinator()
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let undo = try #require(view.undoManager)
+        let selection = NSRange(location: source.utf16.count, length: 0)
+        view.setSelectedRange(selection)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        try #require(pasteboard.setString(rejected, forType: .string))
+
+        #expect(view.readSelection(from: pasteboard) == false)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == selection)
+        #expect(reported.isEmpty)
+        #expect(!undo.canUndo)
+        #expect(rejections == [tooManyLines ? .tooManyLines : .paragraphTooLong])
+
+        pasteboard.clearContents()
+        try #require(pasteboard.setString(accepted, forType: .string))
+        #expect(view.readSelection(from: pasteboard))
+        #expect(view.string.utf8.elementsEqual((source + accepted).utf8))
+        #expect(reported.count == 1)
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+    }
+
+    @Test
+    func pasteDoesNotPartiallyReplaceMultipleSelections() throws {
+        let source = String(repeating: "x", count: 65_534)
+        var rejections: [EditorSourceAdmission.Rejection] = []
+        var reported: [String] = []
+        let coordinator = TextKitEditor(initialText: source) { reported.append($0) }
+            .onPasteLimitExceeded { rejections.append($0) }
+            .makeCoordinator()
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let ranges = [NSValue(range: NSRange(location: 1, length: 1)),
+                      NSValue(range: NSRange(location: 4, length: 1))]
+        view.selectedRanges = ranges
+        try #require(view.selectedRanges == ranges)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        try #require(pasteboard.setString("yyy", forType: .string))
+        #expect(view.readSelection(from: pasteboard) == false)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRanges == ranges)
+        #expect(reported.isEmpty)
+        #expect(view.undoManager?.canUndo == false)
+        #expect(rejections.isEmpty)
+    }
+
+    @Test
+    func pasteDoesNotCommitOrReplaceMarkedText() throws {
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scrollView = TextKitEditor.makeScrollView(initialText: "原文", coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        setMarkedText("候補", in: view)
+        let source = view.string
+        let marked = view.markedRange()
+        let selection = view.selectedRange()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        try #require(pasteboard.setString("貼り付け", forType: .string))
+        try #require(view.hasMarkedText())
+        #expect(view.readSelection(from: pasteboard) == false)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.markedRange() == marked)
+        #expect(view.selectedRange() == selection)
     }
 
     @Test
