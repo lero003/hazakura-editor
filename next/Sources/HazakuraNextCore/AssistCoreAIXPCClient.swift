@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import System
 import XPC
 
 /// The named endpoint is only offered by the editor when its distribution configuration passes.
@@ -32,22 +33,54 @@ package enum AssistCoreAIXPCClient {
         _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant, connect: Connect,
         reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
     ) async throws -> AssistGenerationResponse? {
+        try await submitGeneration(job, deadline: deadline, connect: connect,
+                                   reportTransportLoss: reportTransportLoss) { _ in
+            AssistCoreAIXPCMessage.encodeRequest(job)
+        }
+    }
+
+    // Internal until the configured host can supply a verified private stage.
+    // The opener must not access the registration or the original model directory.
+    static func generateExternal(
+        _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant,
+        pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
+        openStagedFile: @Sendable (String) throws -> FileDescriptor, connect: Connect,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try await submitGeneration(job, deadline: deadline, connect: connect,
+                                   reportTransportLoss: reportTransportLoss) { nonce in
+            try AssistCoreAIExternalAssetTransfer.encodeGeneration(
+                job, sessionNonce: nonce, pins: pins, openStagedFile: openStagedFile
+            )
+        }
+    }
+
+    private static func submitGeneration(
+        _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant, connect: Connect,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter,
+        encode: @Sendable (UUID) throws -> xpc_object_t?
+    ) async throws -> AssistGenerationResponse? {
         guard AssistCoreAIXPCMessage.acceptsRequestText(job) else {
             return .init(requestID: job.requestID, result: .failure(.interrupted))
         }
         let connection = ConnectionEvents()
         return try await withConfirmation(deadline: deadline, connect: connect, events: connection) { session, nonce in
-            guard let message = AssistCoreAIXPCMessage.encodeRequest(job) else {
-                return .init(requestID: job.requestID, result: .failure(.interrupted))
-            }
             let run = Submission(requestID: job.requestID, nonce: nonce, reportTransportLoss: reportTransportLoss)
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
-            // Install before send so even an immediate completion has a receiver.
-            guard connection.install(Route(receive: run.receive, disconnect: run.transportLost)) else {
-                throw AssistCoreAIXPCProbe.Failure.unavailable
+            // End the local message's lifetime before waiting. In particular,
+            // do not keep the external descriptors alive in this async frame.
+            do {
+                guard let message = try encode(nonce) else {
+                    return .init(requestID: job.requestID, result: .failure(.interrupted))
+                }
+                // Preparing the file descriptors can take time, even after confirmation.
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
+                // Install before send so even an immediate completion has a receiver.
+                guard connection.install(Route(receive: run.receive, disconnect: run.transportLost)) else {
+                    throw AssistCoreAIXPCProbe.Failure.unavailable
+                }
+                try run.enqueue { try send(XPCDictionary(message), on: session) }
             }
-            try run.enqueue { try send(XPCDictionary(message), on: session) }
             return await withTaskCancellationHandler {
                 await run.execution.waitForCompletion()
             } onCancel: {

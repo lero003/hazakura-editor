@@ -215,6 +215,77 @@ struct AssistCoreAIExternalXPCExecutionTests {
         #expect(managedStages.withLock { $0 } == 0)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: Payload.allCases)
+    func hostSendsExternalAssetsOverTheConfirmedConnection(_ payload: Payload) async throws {
+        let fixture = try Fixture(payload: payload)
+        let job = makeJob()
+        let workerIDs = Mutex<[UUID]>([])
+        let managedCalls = Mutex(0)
+        let connectionCount = Mutex(0)
+        let owner = AssistCoreAIServiceExecution.makeOwner(withStagedPayload: { _ in
+            managedCalls.withLock { $0 += 1 }
+            return .failure(.interrupted)
+        }, receivedAssetStageParent: fixture.destination, runWorker: { job, _ in
+            workerIDs.withLock { $0.append(job.requestID) }
+            return .success("合成候補")
+        })
+        let listener = makeListener(.init(externalTransferPins: fixture.pins), owner: owner)
+        defer { listener.cancel() }
+
+        let result = try await AssistCoreAIXPCClient.generateExternal(
+            job, deadline: .now.advanced(by: .seconds(10)), pins: fixture.pins,
+            openStagedFile: fixture.openStagedFile, connect: { receive, disconnected in
+                connectionCount.withLock { $0 += 1 }
+                return try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: receive,
+                                      cancellationHandler: disconnected)
+            }, reportTransportLoss: { Issue.record("Unexpected transport loss") }
+        )
+        #expect(result?.requestID == job.requestID)
+        let expected: Result<String, AssistGenerationResponse.Failure> = payload == .pinned
+            ? .success("合成候補") : .failure(.interrupted)
+        #expect(result?.result == expected)
+        #expect(workerIDs.withLock { $0 } == (payload == .pinned ? [job.requestID] : []))
+        #expect(connectionCount.withLock { $0 } == 1)
+        #expect(managedCalls.withLock { $0 } == 0)
+        #expect(fixture.stageIsEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellationWhileOpeningTheLastExternalDescriptorDoesNotSubmit() async throws {
+        let fixture = try Fixture(payload: .pinned)
+        let job = makeJob()
+        let openCount = Mutex(0)
+        let owner = AssistCoreAIServiceExecution.makeOwner(withStagedPayload: { _ in
+            Issue.record("Unexpected managed fallback")
+            return .failure(.interrupted)
+        }, receivedAssetStageParent: fixture.destination, runWorker: { _, _ in
+            Issue.record("Unexpected external execution")
+            return .failure(.interrupted)
+        })
+        let listener = makeListener(.init(externalTransferPins: fixture.pins), owner: owner)
+        defer { listener.cancel() }
+
+        await #expect(throws: CancellationError.self) {
+            try await Task {
+                try await AssistCoreAIXPCClient.generateExternal(
+                    job, deadline: .now.advanced(by: .seconds(10)), pins: fixture.pins,
+                    openStagedFile: { path in
+                        let descriptor = try fixture.openStagedFile(path)
+                        openCount.withLock { $0 += 1 }
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return descriptor
+                    }, connect: { receive, disconnected in
+                        try XPCSession(endpoint: listener.endpoint, incomingMessageHandler: receive,
+                                       cancellationHandler: disconnected)
+                    }, reportTransportLoss: { Issue.record("Unsent work must not report a transport loss") }
+                )
+            }.value
+        }
+        #expect(openCount.withLock { $0 } == 1)
+        #expect(await owner.isBusy == false)
+        #expect(fixture.stageIsEmpty)
+    }
+
     private func makeListener(
         _ connections: AssistCoreAIXPCServiceListener.Connections, owner: AssistCoreAIXPCExecutionOwner,
         configure: @escaping @Sendable (XPCSession) -> Void = { _ in }
@@ -297,10 +368,12 @@ struct AssistCoreAIExternalXPCExecutionTests {
         deinit { try? FileManager.default.removeItem(at: directory) }
 
         func generation(_ job: AssistCoreAIJob, nonce: UUID) throws -> xpc_object_t {
-            try Transfer.encodeGeneration(job, sessionNonce: nonce, pins: pins) { path in
-                try FileDescriptor.open(FilePath(directory.appending(path: path).path), .readOnly,
-                                        options: [.closeOnExec, .noFollow])
-            }
+            try Transfer.encodeGeneration(job, sessionNonce: nonce, pins: pins, openStagedFile: openStagedFile)
+        }
+
+        func openStagedFile(_ path: String) throws -> FileDescriptor {
+            try FileDescriptor.open(FilePath(directory.appending(path: path).path), .readOnly,
+                                    options: [.closeOnExec, .noFollow])
         }
 
         func readStagedBytes(in root: URL) throws -> Data {
