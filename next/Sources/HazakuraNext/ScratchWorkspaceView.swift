@@ -297,6 +297,7 @@ struct ScratchWorkspaceView: View {
             session.cancelSourceNavigation()
             if let id = session.bookPreviewRequest?.id { session.dismissBookPreview(id) }
             if let id = session.appearanceSettingsRequest?.id { session.dismissAppearanceSettings(id) }
+            if let id = session.coreAIManagementRequest?.id { session.dismissCoreAIManagement(id) }
             if let id = session.assistReviewSample?.id { session.dismissAssistReviewSample(id) }
             if let id = session.appliedAssistReview?.id { session.dismissAppliedAssistReview(id) }
             if let id = session.exportRequest?.id { session.cancelExport(id) }
@@ -324,6 +325,17 @@ struct ScratchWorkspaceView: View {
         }
     }
 
+    private func attachingCoreAIManagementSheet<Content: View>(to content: Content) -> some View {
+        let id = session.coreAIManagementRequest?.id
+        return content.sheet(item: Binding(get: { session.coreAIManagementRequest }, set: { request in
+            if request == nil, let id { session.dismissCoreAIManagement(id) }
+        })) { request in
+            CoreAIModelManagementView(management: request.management, language: request.language) {
+                session.dismissCoreAIManagement(request.id)
+            }
+        }
+    }
+
     // Keep the modal modifier chain out of the editor expression's type-checking scope.
     private func attachingSheets<Content: View>(to content: Content) -> some View {
         let reportID = session.comparisonReport?.id
@@ -336,7 +348,7 @@ struct ScratchWorkspaceView: View {
         let assistSampleID = session.assistReviewSample?.id
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
-        return attachingFolderCatalogSheet(to: content).sheet(item: Binding(get: { session.comparisonReport }, set: { report in
+        return attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)).sheet(item: Binding(get: { session.comparisonReport }, set: { report in
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in
             OriginalFileComparisonView(session: session, report: report)

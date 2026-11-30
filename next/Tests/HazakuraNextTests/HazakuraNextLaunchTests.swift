@@ -89,6 +89,44 @@ struct HazakuraNextLaunchTests {
         }
     }
 
+    @MainActor
+    @Test func modelManagementIsOfferedOnlyWithConfiguredCoreAIAndRecovery() throws {
+        let recovery = RecoveryCheckpointQueue(backend: .init(checkpoint: { _ in }, candidates: { [] }, discardConfirmed: { _ in }))
+        let configured = AssistGenerationCoordinator(backends: .init(system: { _ in nil }, coreAI: { _, _, _ in nil }))
+        let systemOnly = AssistGenerationCoordinator(backend: { _ in nil })
+        let access = CoreAIModelManagement.Access(inspect: { _ in
+            Issue.record("Opening a management sheet must not inspect assets.")
+            return .unconfigured
+        }, mutate: { _, _ in
+            Issue.record("Opening a management sheet must not mutate assets.")
+            return .unconfigured
+        })
+        let inputs: [(ScratchApplicationDelegate, Bool)] = [
+            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: configured, coreAIManagementAccess: access), true),
+            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: configured), false),
+            (.init(source: "試験", recovery: recovery, assistSystemCoordinator: systemOnly, coreAIManagementAccess: access), false),
+            (.init(source: "試験", assistSystemCoordinator: configured, coreAIManagementAccess: access), false)
+        ]
+        for (delegate, expected) in inputs {
+            let edit = try #require(delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
+            #expect((edit.item(withTitle: "Core AIモデルを管理…") != nil) == expected)
+            let window = delegate.prepareWindow()
+            defer { window.close() }
+            let session = try #require(delegate.session)
+            #expect(session.canRequestCoreAIManagement == expected)
+            session.requestCoreAIManagement()
+            #expect((session.coreAIManagementRequest != nil) == expected)
+            if expected {
+                let request = try #require(session.coreAIManagementRequest)
+                #expect(session.isBusy)
+                session.window = nil
+                #expect(!session.isBusy)
+                #expect(session.coreAIManagementRequest == nil)
+                #expect(!request.management.canInspect)
+            }
+        }
+    }
+
     @Test func sandboxSaveRecoveryHomeRejectsTheNormalHomeAndOtherAppContainers() throws {
         let prefix = "/synthetic/account/Library/Containers/"
         let expected = prefix + "dev.hazakura.editor.next.sandbox-save-preview.dev/Data"

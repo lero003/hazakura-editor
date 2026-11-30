@@ -110,7 +110,8 @@ struct HazakuraNextApp {
             }
             withExtendedLifetime(lease) {
                 run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,
-                    assistSystemCoordinator: assistCoordinator)
+                    assistSystemCoordinator: assistCoordinator,
+                    coreAIManagementAccess: assistCoordinator?.hasCoreAI == true ? .live : nil)
             }
         } catch DraftRecoveryStore.StoreError.lockContended {
             // Launch Services brings the running app forward. If invoked directly, a second
@@ -132,11 +133,13 @@ struct HazakuraNextApp {
     @MainActor private static func run(
         source: String, recovery: RecoveryCheckpointQueue?, recoveryUnavailable: Bool = false,
         bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
-        assistSystemCoordinator: AssistGenerationCoordinator? = nil
+        assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+        coreAIManagementAccess: CoreAIModelManagement.Access? = nil
     ) {
         run(delegate: ScratchApplicationDelegate(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                                  bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
-                                                 assistSystemCoordinator: assistSystemCoordinator))
+                                                 assistSystemCoordinator: assistSystemCoordinator,
+                                                 coreAIManagementAccess: coreAIManagementAccess))
     }
 
     @MainActor private static func run(delegate: any NSApplicationDelegate) {

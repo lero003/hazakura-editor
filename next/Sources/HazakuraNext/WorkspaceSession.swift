@@ -218,6 +218,7 @@ final class WorkspaceSession {
                 appliedAssistReview = nil
                 pendingSourceReplacement = nil
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
+                if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 firstSaveWindowGeneration = UUID()
                 if let id = firstSaveRequest?.id { cancelFirstSave(id) }
@@ -454,6 +455,7 @@ final class WorkspaceSession {
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
     private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
+    private(set) var coreAIManagementRequest: CoreAIManagementRequest?
     private var confirmedBookInput: BookExportInput?
     private(set) var assistReviewSample: AssistReviewSample?
 
@@ -521,6 +523,7 @@ final class WorkspaceSession {
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
     let assistSystemCoordinator: AssistGenerationCoordinator?
+    private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
     private let onMenuLanguageChange: @MainActor () -> Void
@@ -528,11 +531,13 @@ final class WorkspaceSession {
     init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
          bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
          assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+         coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
          onMenuLanguageChange: @escaping @MainActor () -> Void = {}) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
         self.assistSystemCoordinator = assistSystemCoordinator
+        self.coreAIManagementAccess = coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         self.onMenuLanguageChange = onMenuLanguageChange
@@ -552,7 +557,7 @@ final class WorkspaceSession {
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
-            showsRecovery || isDiscarding || pendingSourceReplacement != nil
+            coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }
 
@@ -613,7 +618,8 @@ final class WorkspaceSession {
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
-            assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil
+            assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
+            coreAIManagementRequest == nil
     }
     private var canStartPresentationAction: Bool {
         !isBusy && window?.attachedSheet == nil && !tabs.isComposing && !hasNativeMarkedText
@@ -778,6 +784,29 @@ final class WorkspaceSession {
 
     var canSetAppearance: Bool { window != nil && canStartPresentationAction }
     var canRequestAppearanceSettings: Bool { appearanceStore != nil && canSetAppearance }
+
+    struct CoreAIManagementRequest: Identifiable {
+        let id = UUID()
+        let management: CoreAIModelManagement
+        let language: WorkspaceMenuLanguage
+    }
+
+    var canRequestCoreAIManagement: Bool {
+        coreAIManagementAccess != nil && recovery != nil && !recoveryUnavailable &&
+            assistSystemCoordinator?.hasCoreAI == true && canSetAppearance
+    }
+
+    func requestCoreAIManagement() {
+        guard canRequestCoreAIManagement, let coreAIManagementAccess else { return }
+        coreAIManagementRequest = .init(management: CoreAIModelManagement(access: coreAIManagementAccess),
+                                        language: savedMenuLanguage)
+    }
+
+    func dismissCoreAIManagement(_ id: UUID) {
+        guard let request = coreAIManagementRequest, request.id == id else { return }
+        request.management.invalidate()
+        coreAIManagementRequest = nil
+    }
 
     func requestAppearanceSettings() {
         guard canRequestAppearanceSettings, let appearanceStore else { return }

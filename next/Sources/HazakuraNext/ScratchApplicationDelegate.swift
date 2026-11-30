@@ -19,6 +19,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
     private let assistSystemCoordinator: AssistGenerationCoordinator?
+    private let coreAIManagementAccess: CoreAIModelManagement.Access?
+    private var supportsCoreAIManagement: Bool {
+        supportsSystemAssist && assistSystemCoordinator?.hasCoreAI == true && coreAIManagementAccess != nil
+    }
     private var workspaceAssist: WorkspaceAssistController?
     private var supportsSystemAssist: Bool { assistSystemCoordinator != nil && recovery != nil && !recoveryUnavailable }
     private let windowTitle: String
@@ -32,6 +36,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         bookCompositionStore: BookCompositionStore? = nil,
         appearanceStore: AppearancePreferenceStore? = nil,
         assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+        coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
@@ -42,6 +47,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         self.assistSystemCoordinator = assistSystemCoordinator
+        self.coreAIManagementAccess = coreAIManagementAccess
         self.windowTitle = windowTitle
         let includesRecovery = recovery != nil
         self.presentExit = presentExit ?? { window, ticket, completion in
@@ -71,6 +77,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                        bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
                                        assistSystemCoordinator: assistSystemCoordinator,
+                                       coreAIManagementAccess: supportsCoreAIManagement ? coreAIManagementAccess : nil,
                                        onMenuLanguageChange: { [weak self] in self?.installMenus() })
         let window = makeWindow?() ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
@@ -290,6 +297,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             addCommand(language.title("候補の生成を中止", "Stop Generating Suggestion", "こうほをつくるのをやめる"), #selector(stopSystemAssist(_:)), "", to: edit)
             addCommand(language.title("直近の採用差分…", "Last Applied Diff…", "さいごにさいようしたさぶん…"), #selector(showAppliedAssistReview(_:)), "", to: edit)
         }
+        if supportsCoreAIManagement {
+            addCommand(language.title("Core AIモデルを管理…", "Manage Core AI Model…", "Core AIもでるをかんり…"),
+                       #selector(openCoreAIManagement(_:)), "", to: edit)
+        }
         let view = addMenu(language.title("表示", "View", "ひょうじ"), to: bar)
         addCommand(language.title("原文の行へ移動…", "Go to Source Line…", "げんぶんのぎょうへいどう…"), #selector(jumpToSourceLine(_:)), "l", to: view)
         addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
@@ -388,6 +399,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
               let session = menuSession, session.window === window else { return }
         session.setAppearance(choice)
     }
+    @objc private func openCoreAIManagement(_ sender: Any?) { menuSession?.requestCoreAIManagement() }
     @objc private func openAppearanceSettings(_ sender: Any?) { menuSession?.requestAppearanceSettings() }
     @objc private func showAssistReviewSample(_ sender: Any?) { menuSession?.requestAssistReviewSample() }
     @objc private func requestSystemAssist(_ sender: Any?) {
@@ -436,6 +448,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return menuSession === session && session.canSetAppearance
         }
         return switch item.action {
+        case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
