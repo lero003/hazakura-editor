@@ -1,14 +1,28 @@
+import BackgroundAssets
 import Foundation
 import Synchronization
 import XPC
 
-/// Internal entry point for the future signed inference service. Not installed by
-/// the development probe or editor. The executor must provide its own stop proof.
+/// Internal entry point for the signed inference service. Not installed by the
+/// development probe or editor. The dedicated service must be the sole reaper.
 package enum AssistCoreAIXPCServiceListener {
     package static let hostID = "dev.hazakura.editor.next.dev"
     package static let serviceID = "dev.hazakura.editor.next.core-ai.service.dev"
 
-    package static func makeListener(owner: AssistCoreAIXPCExecutionOwner) throws -> XPCListener {
+    /// The service supplies distribution configuration and a stable private parent.
+    /// Neither is accepted from the peer, and this does not acquire model assets.
+    @available(macOS 27.2, *)
+    package static func makeManagedListener(
+        using configuredManager: AssetPackManager, expectedVersion: Int, privateStageParent: URL
+    ) throws -> XPCListener {
+        guard expectedVersion > 0 else { throw AssistCoreAIManagedPack.VerificationError.unconfiguredVersion }
+        let owner = AssistCoreAIServiceExecution.makeManagedOwner(
+            using: configuredManager, expectedVersion: expectedVersion, privateStageParent: privateStageParent
+        )
+        return try makeListener(owner: owner)
+    }
+
+    private static func makeListener(owner: AssistCoreAIXPCExecutionOwner) throws -> XPCListener {
         let connections = Connections()
         let host = XPCPeerRequirement.isFromSameTeam(andMatchesSigningIdentifier: hostID)
         return try XPCListener(service: serviceID, requirement: host) { incoming in
