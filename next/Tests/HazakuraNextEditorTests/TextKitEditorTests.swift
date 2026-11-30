@@ -832,30 +832,167 @@ struct TextKitEditorTests {
         #expect(view.string.utf8.elementsEqual(source.utf8))
     }
 
-    @Test
-    func typingRechecksTheWholeBufferAfterMarkedInputChangedIt() throws {
+    @Test(arguments: [false, true])
+    func oversizedCompositionPreservesTheCurrentCandidate(usesExplicitRange: Bool) async throws {
+        let source = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 3)
+        var events: [EditorEvent] = []
+        var rejections: [EditorSourceAdmission.Rejection] = []
+        let coordinator = TextKitEditor(initialText: source, onCompositionChange: { events.append(.composing($0)) }) {
+            events.append(.source($0))
+        }.onNativeEditLimitExceeded { rejections.append($0) }.makeCoordinator()
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let undo = try #require(view.undoManager)
+        let end = NSRange(location: source.utf16.count, length: 0)
+        view.setSelectedRange(end)
+        let startRange = usesExplicitRange ? end : implicitRange
+        let oversized = NSAttributedString(string: "日本")
+
+        view.setMarkedText(oversized, selectedRange: NSRange(location: 2, length: 0), replacementRange: startRange)
+        try #require(!view.hasMarkedText())
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == end)
+        #expect(events.isEmpty)
+        #expect(!undo.canUndo)
+        await nextMainQueueTurn()
+        #expect(rejections == [.paragraphTooLong])
+
+        setMarkedText("日", in: view)
+        try #require(view.hasMarkedText())
+        let marked = view.markedRange()
+        let selection = view.selectedRange()
+        let markedSource = source + "日"
+        // In this AppKit view the explicit replacement is a storage range,
+        // which can differ from both the marked range and the caret.
+        let updateRange = usesExplicitRange ? NSRange(location: 2, length: 1) : implicitRange
+        view.setMarkedText(oversized, selectedRange: NSRange(location: 2, length: 0), replacementRange: updateRange)
+        try #require(view.hasMarkedText())
+        #expect(view.markedRange() == marked)
+        #expect(view.selectedRange() == selection)
+        #expect(view.string.utf8.elementsEqual(markedSource.utf8))
+        #expect(events == [.composing(true)])
+        await nextMainQueueTurn()
+        #expect(rejections == [.paragraphTooLong, .paragraphTooLong])
+
+        view.insertText(oversized, replacementRange: updateRange)
+        try #require(view.hasMarkedText())
+        #expect(view.markedRange() == marked)
+        #expect(view.selectedRange() == selection)
+        #expect(view.string.utf8.elementsEqual(markedSource.utf8))
+        #expect(events == [.composing(true)])
+        await nextMainQueueTurn()
+        #expect(rejections == [.paragraphTooLong, .paragraphTooLong, .paragraphTooLong])
+
+        view.insertText("本", replacementRange: implicitRange)
+        let committed = source + "本"
+        #expect(!view.hasMarkedText())
+        #expect(view.string.utf8.elementsEqual(committed.utf8))
+        #expect(events == [.composing(true), .source(committed), .composing(false)])
+        try #require(undo.canUndo)
+        undo.undo()
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        undo.redo()
+        #expect(view.string.utf8.elementsEqual(committed.utf8))
+    }
+
+    @Test(arguments: [false, true])
+    func explicitCompositionRangeUsesItsOwnParagraph(commits: Bool) throws {
         let paragraph = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 1)
-        let source = paragraph + "\nb"
-        let coordinator = TextKitEditor.Coordinator { _ in }
+        let source = paragraph + "\nz"
+        var events: [EditorEvent] = []
+        let coordinator = TextKitEditor.Coordinator(onCompositionChange: { events.append(.composing($0)) }) {
+            events.append(.source($0))
+        }
         let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
         let window = makeWindow(containing: scrollView)
         defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
         let view = try #require(scrollView.documentView as? NSTextView)
         view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
-        view.insertText("a", replacementRange: implicitRange)
-        try #require(view.string.hasSuffix("\nba"))
+        setMarkedText("仮", in: view)
+        try #require(view.hasMarkedText())
+        let marked = view.markedRange()
+        let explicitRange = NSRange(location: 0, length: 1)
+        func replace(_ text: String) {
+            if commits {
+                view.insertText(text, replacementRange: explicitRange)
+            } else {
+                view.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0),
+                                   replacementRange: explicitRange)
+            }
+        }
 
-        view.setSelectedRange(NSRange(location: paragraph.utf16.count, length: 0))
+        // This replacement would fit in the marked paragraph, but not in the explicit destination.
+        let proposed = view.shouldChangeText(in: explicitRange, replacementString: "日")
+        #expect(!proposed)
+        replace("日")
+        #expect(view.markedRange() == marked)
+        #expect(view.string.utf8.elementsEqual((source + "仮").utf8))
+        #expect(events == [.composing(true)])
+
+        replace("ab")
+        #expect(view.hasMarkedText() != commits)
+        let accepted = "ab" + String(source.dropFirst()) + "仮"
+        #expect(view.string.utf8.elementsEqual(accepted.utf8))
+        if !commits { view.unmarkText() }
+        #expect(events == [.composing(true), .source(accepted), .composing(false)])
+    }
+
+    @Test
+    func compositionCannotAddALineAtTheLimit() throws {
+        let source = String(repeating: "\n", count: EditorSourceAdmission.maximumLineCount - 1)
+        var events: [EditorEvent] = []
+        let coordinator = TextKitEditor.Coordinator(onCompositionChange: { events.append(.composing($0)) }) {
+            events.append(.source($0))
+        }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
         setMarkedText("日", in: view)
         try #require(view.hasMarkedText())
-        view.unmarkText()
-        try #require(!view.hasMarkedText())
-        let committed = view.string
-        try #require(EditorSourceAdmission.rejection(for: committed) == .paragraphTooLong)
 
-        view.setSelectedRange(NSRange(location: committed.utf16.count, length: 0))
-        view.insertText("b", replacementRange: implicitRange)
+        view.insertText("本\r\n", replacementRange: implicitRange)
+        try #require(view.hasMarkedText())
+        #expect(view.string.utf8.elementsEqual(("日" + source).utf8))
+        #expect(events == [.composing(true)])
+        setMarkedText("", in: view)
+        #expect(!view.hasMarkedText())
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(events == [.composing(true), .composing(false)])
+    }
+
+    @Test
+    func unmarkKeepsAnAdmittedParagraphSeparatorAndRejectsOverlongDeletion() throws {
+        let half = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes / 2 + 1)
+        let source = half + "\n" + half
+        var reported: [String] = []
+        let coordinator = TextKitEditor.Coordinator { reported.append($0) }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? NSTextView)
+        view.setSelectedRange(NSRange(location: half.utf16.count, length: 1))
+        setMarkedText("\r\n", in: view)
+        try #require(view.hasMarkedText())
+        let marked = view.markedRange()
+        setMarkedText("", in: view)
+        try #require(view.hasMarkedText())
+        #expect(view.markedRange() == marked)
+        #expect(reported.isEmpty)
+        view.unmarkText()
+        #expect(!view.hasMarkedText())
+        let committed = half + "\r\n" + half
         #expect(view.string.utf8.elementsEqual(committed.utf8))
+        #expect(reported == [committed])
+    }
+
+    private func nextMainQueueTurn() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     @Test

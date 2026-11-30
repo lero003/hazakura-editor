@@ -14,8 +14,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     private var isDismantled = false
     private var reviewedEditValidation: (([NSValue], [String]?) -> Bool)?
     private var textInputDepth = 0
-    private var compositionInputDepth = 0
-    // Seeding, marked input and native history may bring in an unchecked buffer.
+    private var unmarkingDepth = 0
+    // Seeding, native unmark's intermediate steps and native history may need a fresh check.
     private var sourceIsAdmitted = false
     private var characterEditGeneration: UInt64 = 0
     private enum PastePreflight {
@@ -297,24 +297,12 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
                 self.pastePreflight = outcome
                 return false
             }
-        } else if reviewedEditValidation == nil, compositionInputDepth == 0, !hasMarkedText(),
+        } else if reviewedEditValidation == nil, unmarkingDepth == 0,
                   !editorUndoManager.isUndoing, !editorUndoManager.isRedoing,
                   let replacementStrings {
-            guard let storage = textContentStorage?.textStorage else { return false }
-            if !sourceIsAdmitted {
-                sourceIsAdmitted = EditorSourceAdmission.rejection(for: storage.string) == nil
-            }
-            switch NativeEditAdmission.check(storage.mutableString, ranges: affectedRanges.map(\.rangeValue),
-                                             replacements: replacementStrings, sourceIsAdmitted: sourceIsAdmitted) {
-            case .allowed: break
-            case .invalidRanges: return false
-            case .overLimit(let limit):
-                let generation = characterEditGeneration
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.characterEditGeneration == generation,
-                          self.canMutate, !self.hasMarkedText() else { return }
-                    self.editorCoordinator?.onNativeEditLimitExceeded(limit)
-                }
+            // Recheck AppKit's actual proposal. The input entry point checks
+            // composition before AppKit can change the marked range.
+            guard admitsEdit(ranges: affectedRanges.map(\.rangeValue), replacements: replacementStrings) else {
                 return false
             }
         }
@@ -330,11 +318,30 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
 
+    private func admitsEdit(ranges: [NSRange], replacements: [String]) -> Bool {
+        guard let storage = textContentStorage?.textStorage else { return false }
+        if !sourceIsAdmitted {
+            sourceIsAdmitted = EditorSourceAdmission.rejection(for: storage.string) == nil
+        }
+        switch NativeEditAdmission.check(storage.mutableString, ranges: ranges,
+                                         replacements: replacements, sourceIsAdmitted: sourceIsAdmitted) {
+        case .allowed: return true
+        case .invalidRanges: return false
+        case .overLimit(let limit):
+            let generation = characterEditGeneration
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.characterEditGeneration == generation, self.canMutate else { return }
+                self.editorCoordinator?.onNativeEditLimitExceeded(limit)
+            }
+            return false
+        }
+    }
+
     func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         if editedMask.contains(.editedCharacters) {
             characterEditGeneration &+= 1
-            if compositionInputDepth > 0 || hasMarkedText() || editorUndoManager.isUndoing || editorUndoManager.isRedoing {
+            if unmarkingDepth > 0 || editorUndoManager.isUndoing || editorUndoManager.isRedoing {
                 sourceIsAdmitted = false
             }
             headingMarkers.sourceWillProcess(in: self)
@@ -404,37 +411,45 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         return .pending
     }
 
+    private func admitsCompositionEdit(_ value: Any, replacementRange: NSRange) -> Bool {
+        guard let text = (value as? NSAttributedString)?.string ?? (value as? String) else { return false }
+        // For this NSTextView, NSNotFound means the active marked range or
+        // the primary selection; an explicit range is in storage coordinates.
+        // Keep the argument intact and also check the proposal from AppKit.
+        let range = replacementRange.location == NSNotFound
+            ? (hasMarkedText() ? markedRange() : selectedRange()) : replacementRange
+        return admitsEdit(ranges: [range], replacements: [text])
+    }
+
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        guard canMutate else { return }
+        guard textInputDepth == 0, canMutate,
+              admitsCompositionEdit(string, replacementRange: replacementRange) else { return }
         if !hasMarkedText() {
             guard retireHeadingPresentationForInput(), canMutate else { return }
         }
         textInputDepth += 1
-        compositionInputDepth += 1
-        defer { compositionInputDepth -= 1; finishTextInput() }
+        defer { finishTextInput() }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         guard reviewedEditValidation == nil, canContinueTextInput else { return }
-        if !hasMarkedText() {
+        if hasMarkedText() {
+            guard unmarkingDepth > 0 || admitsCompositionEdit(string, replacementRange: replacementRange) else { return }
+        } else {
             guard retireHeadingPresentationForInput(), reviewedEditValidation == nil, canContinueTextInput else { return }
         }
-        let isCommittingMarkedText = hasMarkedText()
         textInputDepth += 1
-        if isCommittingMarkedText { compositionInputDepth += 1 }
-        defer {
-            if isCommittingMarkedText { compositionInputDepth -= 1 }
-            finishTextInput()
-        }
+        defer { finishTextInput() }
         super.insertText(string, replacementRange: replacementRange)
     }
 
     override func unmarkText() {
-        // Ending an existing composition must still report any committed source.
+        // AppKit can remove and reinsert the same admitted candidate here.
+        // Its intermediate removal can temporarily join two paragraphs.
         textInputDepth += 1
-        compositionInputDepth += 1
-        defer { compositionInputDepth -= 1; finishTextInput() }
+        unmarkingDepth += 1
+        defer { unmarkingDepth -= 1; finishTextInput() }
         super.unmarkText()
     }
 
