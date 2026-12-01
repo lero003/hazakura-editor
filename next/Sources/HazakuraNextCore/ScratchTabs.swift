@@ -45,6 +45,9 @@ public struct ScratchTabs {
             return document.revision != savedRevision ? document.revision : nil
         }
 
+        /// Presentation hint only; does not claim the bytes are saved anywhere.
+        public var isDirty: Bool { editedScratchRevision != nil }
+
         var recoveryDraft: RecoveryDraft? {
             guard let recoveryID, let revision = editedScratchRevision else { return nil }
             return RecoveryDraft(id: recoveryID, revision: revision, source: document.source)
@@ -104,6 +107,8 @@ public struct ScratchTabs {
     }
 
     public var selectedTab: Tab? { tabs.first { $0.id == selectedID } }
+    /// Presentation hint only: the live document differs from its verified save baseline.
+    public var selectedTabIsDirty: Bool { selectedTab?.editedScratchRevision != nil }
     public var canCreateTab: Bool { !isComposing && tabs.count < Self.limit }
     public var recoveryDrafts: [RecoveryDraft] { tabs.compactMap(\.recoveryDraft) }
 

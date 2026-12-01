@@ -219,6 +219,7 @@ struct MarkdownPreviewView: View {
 }
 
 private struct MarkdownPreviewReadingPane: View {
+    @Environment(\.hazakuraTheme) private var theme
     let blocks: [MarkdownPreview.Block]
     let outline: MarkdownPreviewOutline
     let chapters: MarkdownReaderChapters
@@ -661,7 +662,7 @@ private struct MarkdownPreviewReadingPane: View {
             recordReadingBlock(blockIndex)
         }
         .frame(maxWidth: .infinity)
-        .background(.background, in: .rect(cornerRadius: 8))
+        .background(theme.paper, in: .rect(cornerRadius: 8))
         .clipShape(.rect(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(language.title("プレビュー本文", "Preview Text", "ぷれびゅーほんぶん"))
@@ -670,6 +671,7 @@ private struct MarkdownPreviewReadingPane: View {
 
 /// The whole reader row, including actions whose height contributes to pagination.
 struct MarkdownReaderBlockRow: View {
+    @Environment(\.hazakuraTheme) private var theme
     let block: MarkdownPreview.Block
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
@@ -694,7 +696,7 @@ struct MarkdownReaderBlockRow: View {
         .overlay {
             if isSearchResult {
                 RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .strokeBorder(theme.accent, lineWidth: 2)
                     .padding(-4)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -737,8 +739,19 @@ struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
     var textSize: MarkdownReaderTextSize = .standard
     let language: WorkspaceMenuLanguage
+    @Environment(\.hazakuraTheme) private var theme
 
     private var annotations: MarkdownPreviewAnnotations { .init(language: language) }
+    private var isQuote: Bool {
+        block.containers.contains {
+            if case .quote = $0 { return true }
+            return false
+        }
+    }
+    private var isHeading: Bool {
+        if case .heading = block.kind { return true }
+        return false
+    }
 
     var body: some View {
         if case .heading(let level) = block.kind {
@@ -761,7 +774,18 @@ struct MarkdownPreviewBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.leading, CGFloat(min(block.containers.count, 4)) * 12)
+        .padding(.leading, CGFloat(min(block.containers.count, 4)) * 12 + (isQuote ? 10 : 0))
+        .padding(.horizontal, isQuote ? 10 : 0)
+        .padding(.vertical, isQuote ? 7 : 0)
+        .background(isQuote ? theme.accentSoft.opacity(0.58) : .clear, in: .rect(cornerRadius: 5))
+        .overlay(alignment: .leading) {
+            if isQuote {
+                Capsule()
+                    .fill(theme.accent)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 5)
+            }
+        }
         .accessibilityElement(children: block.kind == .table ? .contain : .combine)
     }
 
@@ -785,7 +809,7 @@ struct MarkdownPreviewBlockView: View {
             if textSize == .large { symbols.font(textSize.bodyFont) } else { symbols }
         }
         .monospacedDigit()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.accent.opacity(0.9))
         .accessibilityLabel(Text(verbatim: markers.map(\.label).joined(separator: annotations.markerSeparator)))
     }
 
@@ -794,18 +818,30 @@ struct MarkdownPreviewBlockView: View {
         switch block.kind {
         case .heading, .paragraph:
             Text(styledText(block.runs, baseFont: baseFont))
+                .lineSpacing(isHeading ? 2 : 7)
                 .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(theme.text)
         case .codeBlock:
             let text = plainText
             Text(verbatim: text)
-                .font(textSize.bodyFont.monospaced())
+                .font(textSize.codeFont)
+                .foregroundStyle(theme.codeText)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 6))
+                .background(theme.codeBackground, in: .rect(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(theme.borderStrong.opacity(0.35), lineWidth: 1)
+                }
                 .accessibilityLabel(Text(verbatim: annotations.codeBlock(text)))
         case .thematicBreak:
-            Divider()
+            Rectangle()
+                .fill(theme.border)
+                .frame(height: 1)
+                .padding(.vertical, 7)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(annotations.divider)
         case .table:
@@ -828,12 +864,11 @@ struct MarkdownPreviewBlockView: View {
                         let isHeader = row == 0
                         Text(styledText(runs, baseFont: isHeader ? textSize.calloutFont.weight(.semibold) : textSize.calloutFont))
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background {
-                                Rectangle().fill(.background)
-                                if isHeader { Rectangle().fill(.primary.opacity(0.08)) }
+                                Rectangle().fill(isHeader ? theme.accentSoft : theme.paper)
                             }
                             .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
                             .accessibilityAddTraits(isHeader ? .isHeader : [])
@@ -842,7 +877,10 @@ struct MarkdownPreviewBlockView: View {
             }
         }
         .padding(1)
-        .background(.quaternary)
+        .background(theme.border)
+        .overlay {
+            RoundedRectangle(cornerRadius: 4).strokeBorder(theme.border, lineWidth: 1)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(annotations.table)
     }
@@ -860,7 +898,10 @@ struct MarkdownPreviewBlockView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 6))
+        .background(theme.navigation, in: .rect(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border, lineWidth: 1)
+        }
     }
 
     private var plainText: String { block.runs.map(\.text).joined() }

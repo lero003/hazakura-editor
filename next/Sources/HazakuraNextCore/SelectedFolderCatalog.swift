@@ -541,8 +541,9 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    /// Expand a single listed child from the freshly reselected parent. Neither the parent
-    /// selection nor a path to the child is retained in the returned metadata.
+    /// Expand a single listed child from a parent URL that the caller has retained or
+    /// explicitly reselected. The parent identity and the listed child are rechecked;
+    /// no path or access is stored in the returned metadata.
     @concurrent
     public func readSubfolder(_ id: Data, from parent: URL) async throws -> Self {
         try readSubfolder(id, from: parent, beforePathRevalidation: {})

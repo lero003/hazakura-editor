@@ -3,6 +3,7 @@ import HazakuraNextCore
 import SwiftUI
 
 struct MarkdownReaderPagePane: View {
+    @Environment(\.hazakuraTheme) private var theme
     // One immutable document snapshot; the parent owns the reading anchor and mode.
     let blocks: [MarkdownPreview.Block]
     let readingBlock: Int
@@ -64,7 +65,7 @@ struct MarkdownReaderPagePane: View {
                         .padding(LayoutKey.padding)
                 }
             }
-            .background(.background, in: .rect(cornerRadius: 8))
+            .background(theme.paper, in: .rect(cornerRadius: 8))
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
             pageNavigation(pages, visible: visible, columns: columns, at: key)
         }

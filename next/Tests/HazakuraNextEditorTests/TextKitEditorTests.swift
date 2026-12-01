@@ -27,6 +27,30 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func presentationTextSizeChangesWithoutTouchingSourceOrSelection() throws {
+        let source = "# 見出し\n本文です。\n"
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, textSize: 14, coordinator: nil)
+        let view = try #require(scrollView.documentView as? NSTextView)
+        let selection = NSRange(location: 2, length: 1)
+        view.setSelectedRange(selection)
+        #expect(view.font?.pointSize == 14)
+
+        TextKitEditor.setTextSize(16, in: scrollView)
+        #expect(view.font?.pointSize == 16)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == selection)
+
+        TextKitEditor.setFocusLayout(true, in: scrollView)
+        #expect(view.font?.pointSize == 20)
+        TextKitEditor.setTextSize(18, in: scrollView)
+        #expect(view.font?.pointSize == 22)
+        TextKitEditor.setFocusLayout(false, in: scrollView)
+        #expect(view.font?.pointSize == 18)
+        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(view.selectedRange() == selection)
+    }
+
+    @Test
     func focusLayoutDrawsOnlyVerifiedHeadingMarkersAndClearsThemOnEdit() async throws {
         let heading = String(repeating: "見出し", count: 15)
         let source = "前書き👩‍💻\r\n\r\n## \(heading) ##\r\n\r\n```\r\n# コード\r\n```"
@@ -310,7 +334,7 @@ struct TextKitEditorTests {
         let undoManager = try #require(textView.undoManager)
         let normalInset = textView.textContainerInset
         let font = try #require(textView.font)
-        #expect(normalInset == NSSize(width: 12, height: 12))
+        #expect(normalInset == NSSize(width: 24, height: 22))
 
         textView.insertText(insertion, replacementRange: NSRange(location: 0, length: 0))
         let selection = NSRange(location: 0, length: 2)
@@ -651,7 +675,7 @@ struct TextKitEditorTests {
         let container = try #require(textView.textContainer)
         let originalInset = textView.textContainerInset
         let originalFont = try #require(textView.font)
-        #expect((originalInset.width > 12) == !commits)
+        #expect((originalInset.width > 24) == !commits)
         textView.setSelectedRange(NSRange(location: 2, length: 0))
         setMarkedText("かな", in: textView)
         try #require(textView.hasMarkedText())
@@ -685,7 +709,7 @@ struct TextKitEditorTests {
             textView.unmarkText()
             #expect(textView.string.utf8.elementsEqual("# ".utf8))
             #expect(events == [.composing(true), .composing(false)])
-            #expect(textView.textContainerInset == NSSize(width: 12, height: 12))
+            #expect(textView.textContainerInset == NSSize(width: 24, height: 22))
             #expect((textView.font?.pointSize ?? .infinity) < originalFont.pointSize)
         }
         #expect(textView.hasMarkedText() == false)

@@ -21,59 +21,94 @@ struct DraftRecoveryView: View {
     private let deletionRetryNotice = "本文の変換を確定またはキャンセルしてから、もう一度復旧記録の削除を確認してください。"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("原稿の復元").font(.title2)
-            Text("退避された原稿を別の未保存タブに開きます。元のファイルや復旧記録は変更しません。")
-                .foregroundStyle(.secondary)
-            if let notice { Text(verbatim: notice).foregroundStyle(.secondary) }
-            if isLoading {
-                ProgressView("復旧記録を確認しています…")
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("原稿の復元")
+                    .font(.system(size: 18, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("退避された原稿を別の未保存タブに開きます。元のファイルや復旧記録は変更しません。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let notice {
+                    Text(verbatim: notice)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Rectangle().fill(theme.border).frame(height: 1)
+
+            Group {
+                if isLoading {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("復旧記録を確認しています…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.mutedText)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if candidates.isEmpty {
-                ContentUnavailableView("表示できる復旧記録はありません", systemImage: "doc.text")
-            } else {
-                List(selection: $selectedID) {
-                    ForEach(candidates, id: \.id) { draft in
-                        Text(verbatim: DraftRecoveryPresentation.label(for: draft)).lineLimit(1).tag(draft.id)
+                } else if candidates.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(theme.faintText)
+                            .accessibilityHidden(true)
+                        Text("表示できる復旧記録はありません")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.text)
+                        Text("編集を続けると、ここに復旧用の退避が表示されます。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.mutedText)
                     }
-                }
-                ScrollView {
-                    if let draft = selectedDraft {
-                        Text(verbatim: DraftRecoveryPresentation.excerpt(for: draft))
-                            .font(.system(.body, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 8) {
+                        List(selection: $selectedID) {
+                            ForEach(candidates, id: \.id) { draft in
+                                Text(verbatim: DraftRecoveryPresentation.label(for: draft))
+                                    .lineLimit(1)
+                                    .tag(draft.id)
+                            }
+                        }
+                        .listStyle(.inset)
+                        .scrollContentBackground(.hidden)
+                        .background(theme.paper)
+
+                        ScrollView {
+                            if let draft = selectedDraft {
+                                Text(verbatim: DraftRecoveryPresentation.excerpt(for: draft))
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(theme.mutedText)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10)
+                            } else {
+                                Text("記録を選択すると本文の抜粋を確認できます。")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.faintText)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .frame(height: 112)
+                        .background(theme.navigation, in: .rect(cornerRadius: 6))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border, lineWidth: 1)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
-                .frame(height: 120)
             }
-            HStack {
-                Button("記録を削除…") { pendingRemoval = selectedDraft }
-                    .disabled(selectedDraft == nil || busy)
-                Button("全文を保存…") {
-                    guard !busy, let draft = selectedDraft else { return }
-                    copyRequest = CopyRequest(draft: draft)
-                }
-                .disabled(selectedDraft == nil || busy)
-                Spacer()
-                Button("閉じる") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(isOperating)
-                Button("別のタブに開く") {
-                    guard !busy, let selectedDraft else { return }
-                    switch session.restore(selectedDraft) {
-                    case .restored:
-                        dismiss()
-                    case .unavailable:
-                        notice = "復元できませんでした。タブの数と変換状態を確認してください。"
-                    case .exceedsEditorLimit(let rejection):
-                        notice = WorkspaceSession.editorAdmissionNotice(rejection, language: .japanese) +
-                            "「全文を保存…」から別のファイルに保存できます。"
-                    }
-                }
-                .disabled(selectedDraft == nil || busy || !session.canRestoreRecoveryDraft)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle().fill(theme.border).frame(height: 1)
+            footer
         }
-        .padding(20)
         .frame(width: 520, height: 440)
         .interactiveDismissDisabled(isOperating)
         .task { await reload() }
@@ -108,6 +143,44 @@ struct DraftRecoveryView: View {
         } message: { _ in
             Text("削除すると、この記録からは復元できなくなります。原本は変更されません。")
         }
+    }
+
+    @Environment(\.hazakuraTheme) private var theme
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button("記録を削除…") { pendingRemoval = selectedDraft }
+                .buttonStyle(.borderless)
+                .foregroundStyle(theme.mutedText)
+                .disabled(selectedDraft == nil || busy)
+            Button("全文を保存…") {
+                guard !busy, let draft = selectedDraft else { return }
+                copyRequest = CopyRequest(draft: draft)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(theme.mutedText)
+            .disabled(selectedDraft == nil || busy)
+            Spacer()
+            Button("閉じる") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isOperating)
+            Button("別のタブに開く") {
+                guard !busy, let selectedDraft else { return }
+                switch session.restore(selectedDraft) {
+                case .restored:
+                    dismiss()
+                case .unavailable:
+                    notice = "復元できませんでした。タブの数と変換状態を確認してください。"
+                case .exceedsEditorLimit(let rejection):
+                    notice = WorkspaceSession.editorAdmissionNotice(rejection, language: .japanese) +
+                        "「全文を保存…」から別のファイルに保存できます。"
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(selectedDraft == nil || busy || !session.canRestoreRecoveryDraft)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+        .background(theme.chrome)
     }
 
     private func saveCopy(_ request: CopyRequest) async {

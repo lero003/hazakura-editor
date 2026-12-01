@@ -178,8 +178,8 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func sidebarChildNeedsTheSelectedFolderAccessToEditOriginal(_ transfersSelection: Bool) async throws {
+    @Test
+    func sidebarChildUsesTheRetainedRootSelectionForEditing() async throws {
         try await withFixture { root, _ in
             let child = root.appending(path: "章.rtfd", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
@@ -199,47 +199,96 @@ struct WorkspaceFolderCatalogTests {
             let row = try #require(rootReport.catalog.subfolders.first { $0.name == child.lastPathComponent })
             try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
             let childID = try #require(session.folderCatalogRequest)
-            await session.readFolderCatalog(childID) { try await rootReport.catalog.readSubfolder(row.id, from: root) }
+            await session.readFolderCatalog(childID) {
+                Issue.record("A retained root selection must list the validated child directly.")
+                return nil
+            }
             let report = try #require(session.sidebarFolderCatalog)
             try #require(report.id == childID)
+            #expect(Set(report.catalog.names) == ["補足.txt", "本文"])
             let presentation = try #require(session.workspaceDocumentsPresentationID)
             let entry = try #require(report.catalog.entries.first { $0.name == file.lastPathComponent })
             try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
             let opening = try #require(session.folderEntryOpening)
-            #expect(opening.hasStarted == false, "The child row still needs a folder reselection.")
-            session.startOpeningFolderEntry(opening.id)
-            weak var selection: SelectedOpenAccess?
-            await session.readPreparedFolderEntry(opening.id) { opening in
-                let access = SelectedOpenAccess(droppedURL: child)
-                selection = access
-                let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
-                return transfersSelection ? .init(file: file, folderAccess: access) : .init(file: file)
+            #expect(opening.hasStarted, "A retained root selection must open the child row directly.")
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("Opening a file below the retained root must not request another selection.")
+                return nil
             }
 
             let tab = try #require(session.tabs.selectedTab)
             try #require(tab.id != draftID)
             #expect(tab.document.source == "子の原稿\r\n")
-            try #require(tab.isReadOnly == (transfersSelection == false))
-            #expect((selection != nil) == transfersSelection)
+            #expect(tab.isReadOnly == false)
             let edit = "子の原稿を編集\r\n"
             session.applyCommittedSource(edit, to: tab.id)
-            if transfersSelection {
-                await queue.waitForCurrentWorker()
-                #expect(session.canSaveOriginal)
-                await (try #require(session.requestOriginalSave())).value
-                #expect(try Data(contentsOf: file) == Data(edit.utf8))
-                #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == Data(edit.utf8))
-            } else {
-                #expect(tab.originalSaveBaseline == nil)
-                #expect(session.tabs.selectedTab?.document.source == "子の原稿\r\n")
-                #expect(session.requestOriginalSave() == nil)
-                #expect(try Data(contentsOf: file) == original)
-            }
+            await queue.waitForCurrentWorker()
+            #expect(session.canSaveOriginal)
+            await (try #require(session.requestOriginalSave())).value
+            #expect(try Data(contentsOf: file) == Data(edit.utf8))
             #expect(try Data(contentsOf: other) == otherBytes)
-            #expect(session.tabs.tabs.first(where: { $0.id == draftID })?.document.source == "元のタブ")
             session.prepareTabClose()
             #expect(session.tabs.tabs.map(\.id) == [draftID])
-            #expect(selection == nil)
+        }
+    }
+
+    @Test
+    func nestedSidebarFoldersUseTheRetainedRootSelection() async throws {
+        try await withFixture { root, _ in
+            let chapter = root.appending(path: "章", directoryHint: .isDirectory)
+            let section = chapter.appending(path: "節", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: section, withIntermediateDirectories: true)
+            let file = section.appending(path: "本文.md")
+            try Data("節の原稿\r\n".utf8).write(to: file, options: .withoutOverwriting)
+
+            let session = WorkspaceSession(source: "元のタブ")
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let rootReport = try await selectSidebarRoot(root, in: session)
+            let chapterRow = try #require(rootReport.catalog.subfolders.first { $0.name == "章" })
+            try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: chapterRow.id))
+            let chapterID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(chapterID) {
+                Issue.record("The retained root must list the first child directly.")
+                return nil
+            }
+            let chapterReport = try #require(session.sidebarFolderCatalog)
+            let sectionRow = try #require(chapterReport.catalog.subfolders.first { $0.name == "節" })
+            try #require(session.requestSidebarSubfolder(reportID: chapterReport.id, childID: sectionRow.id))
+            let sectionID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(sectionID) {
+                Issue.record("The retained root must list the nested child directly.")
+                return nil
+            }
+            let sectionReport = try #require(session.sidebarFolderCatalog)
+            #expect(sectionReport.catalog.entries.map(\.name) == ["本文.md"])
+
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let entry = try #require(sectionReport.catalog.entries.first)
+            try #require(session.prepareSidebarFolderEntry(reportID: sectionReport.id,
+                                                           presentationID: presentation, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            #expect(opening.hasStarted)
+            await session.readPreparedFolderEntry(opening.id) { _ in
+                Issue.record("Opening a file two levels down must not request another selection.")
+                return nil
+            }
+            #expect(session.tabs.selectedTab?.document.source == "節の原稿\r\n")
+            #expect(session.tabs.selectedTab?.id != draftID)
+
+            try #require(session.requestSidebarRefresh(reportID: sectionReport.id))
+            let refreshID = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(refreshID) {
+                Issue.record("Refreshing a nested child must reuse the retained root.")
+                return nil
+            }
+            #expect(session.sidebarFolderCatalog?.id == refreshID)
+            #expect(session.sidebarFolderCatalog?.catalog.entries.map(\.name) == ["本文.md"])
+            session.returnToSidebarParent(from: refreshID)
+            #expect(session.sidebarFolderCatalog?.catalog.folderName == "章")
+            #expect(session.tabs.selectedTab?.document.source == "節の原稿\r\n")
         }
     }
 
@@ -266,26 +315,22 @@ struct WorkspaceFolderCatalogTests {
                 let row = try #require(rootReport.catalog.subfolders.first { $0.name == folder.lastPathComponent })
                 try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
                 let childID = try #require(session.folderCatalogRequest)
-                await session.readFolderCatalog(childID) { try await rootReport.catalog.readSubfolder(row.id, from: root) }
+                await session.readFolderCatalog(childID) {
+                    Issue.record("The retained root must list the child directly.")
+                    return nil
+                }
                 try #require(session.sidebarFolderCatalog?.id == childID)
             }
             let report = try #require(session.sidebarFolderCatalog)
             let presentation = try #require(session.workspaceDocumentsPresentationID)
-            var reselections = 0
             @MainActor func openRow(_ report: WorkspaceSession.FolderCatalogReport, name: String) async throws {
                 let entry = try #require(report.catalog.entries.first { $0.name == name })
                 try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
                 let opening = try #require(session.folderEntryOpening)
-                if inChildFolder { session.startOpeningFolderEntry(opening.id) }
-                await session.readPreparedFolderEntry(opening.id) { opening in
-                    reselections += 1
-                    guard inChildFolder else {
-                        Issue.record("The retained root must not require another folder selection.")
-                        return nil
-                    }
-                    let access = SelectedOpenAccess(droppedURL: folder)
-                    let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
-                    return .init(file: file, folderAccess: access)
+                #expect(opening.hasStarted, "The retained root must open the row directly.")
+                await session.readPreparedFolderEntry(opening.id) { _ in
+                    Issue.record("The retained root must not require another folder selection.")
+                    return nil
                 }
             }
 
@@ -298,7 +343,6 @@ struct WorkspaceFolderCatalogTests {
             await (try #require(session.requestOriginalSave())).value
             try #require(try Data(contentsOf: original) == Data(edited.utf8))
             #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == Data(edited.utf8))
-            #expect(reselections == (inChildFolder ? 1 : 0), "Saving must not request a folder selection.")
             #expect(session.folderCatalogRequest == nil)
 
             let refreshed = try #require(session.sidebarFolderCatalog)
@@ -311,7 +355,6 @@ struct WorkspaceFolderCatalogTests {
             #expect(next.id != tab.id && next.id != draftID)
             #expect(next.document.source == siblingSource)
             #expect(session.tabs.tabs.map(\.id) == [draftID, tab.id, next.id])
-            #expect(reselections == (inChildFolder ? 2 : 0))
         }
     }
 
