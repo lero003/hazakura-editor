@@ -415,7 +415,12 @@ let expected = [
                       entitlementKeys: sandboxPreviewEntitlements, expectedDisplayName: sandboxSavePreviewName),
 ]
 do {
-    if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
+    if args.count == 2, args[0] == "--device-qa", !args[1].isEmpty {
+        let name = "Hazakura Editor 5 Device QA"
+        try DevelopmentBundle(name: name, id: "dev.hazakura.editor.next.device-qa.dev",
+                              entitlementKeys: sandboxPreviewEntitlements, expectedDisplayName: name)
+            .verify(at: URL(fileURLWithPath: args[1], isDirectory: true))
+    } else if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 2, args[0] == "--signed-core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true), signing: .signedProbe)
@@ -429,7 +434,7 @@ do {
             try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
         }
     } else {
-        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --core-ai-xpc-probe <probe app path> | --signed-core-ai-xpc-probe <signed probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
+        stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --device-qa <QA app path> | --core-ai-xpc-probe <probe app path> | --signed-core-ai-xpc-probe <signed probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
     }
 } catch let failure as Failure {
     stop(failure.reason, status: 1)

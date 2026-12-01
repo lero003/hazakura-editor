@@ -5,12 +5,20 @@ import Security
 @main
 struct HazakuraNextApp {
     private static let sandboxSavePreviewBundleID = "dev.hazakura.editor.next.sandbox-save-preview.dev"
+    private static let storeBundleID = "dev.hazakura.editor"
+    private static let deviceQABundleID = "dev.hazakura.editor.next.device-qa.dev"
 
     enum LaunchMode: Equatable {
         case development(longSample: Bool), assistDemo, sandboxPreview, sandboxSavePreview
-        case rejectAssistArgument, rejectPreviewArgument
+        case storeCandidate, deviceQA
+        case rejectAssistArgument, rejectPreviewArgument, rejectCandidateArgument
 
         static func resolve(bundleID: String?, arguments: [String]) -> Self {
+            // Do not allow a distribution identity to take any of the dev/probe routes.
+            if bundleID == storeBundleID || bundleID == deviceQABundleID {
+                if arguments.contains(where: { $0.hasPrefix("--") }) { return .rejectCandidateArgument }
+                return bundleID == storeBundleID ? .storeCandidate : .deviceQA
+            }
             switch bundleID {
             case "dev.hazakura.editor.next.assist-demo.dev": return .assistDemo
             case "dev.hazakura.editor.next.sandbox-preview.dev": return .sandboxPreview
@@ -39,6 +47,15 @@ struct HazakuraNextApp {
             rejectLaunch("採用デモは専用バンドルか開発用起動スクリプトで開いてください。")
         case .rejectPreviewArgument:
             rejectLaunch("権限検証は専用バンドルで行ってください。")
+        case .storeCandidate:
+            guard isAppleSignedStoreCandidate() else {
+                rejectLaunch("配布用の署名を確認できません。実機確認には専用の確認版を使ってください。")
+            }
+            runCandidate(isStore: true)
+        case .deviceQA:
+            runCandidate(isStore: false)
+        case .rejectCandidateArgument:
+            rejectLaunch("この版は開発用の起動オプションを受け付けません。")
         case .development(let longSample):
             runDevelopment(longSample: longSample)
         }
@@ -58,7 +75,15 @@ struct HazakuraNextApp {
     private static let sandboxSaveTitle = "Hazakura Editor Next — 保存権限検証用"
 
     static func sandboxSaveRecoveryHome(home: String, hasSandboxEntitlement: Bool) throws -> URL {
-        let suffix = ["Library", "Containers", sandboxSavePreviewBundleID, "Data"]
+        try sandboxHome(home, hasSandboxEntitlement, bundleID: sandboxSavePreviewBundleID)
+    }
+
+    static func candidateSandboxHome(_ home: String, _ hasSandboxEntitlement: Bool, _ isStore: Bool) throws -> URL {
+        try sandboxHome(home, hasSandboxEntitlement, bundleID: isStore ? storeBundleID : deviceQABundleID)
+    }
+
+    private static func sandboxHome(_ home: String, _ hasSandboxEntitlement: Bool, bundleID: String) throws -> URL {
+        let suffix = ["Library", "Containers", bundleID, "Data"]
         let bytes = home.utf8
         let parts = bytes.split(separator: 0x2f)
         guard hasSandboxEntitlement, bytes.first == 0x2f, !bytes.contains(0),
@@ -79,13 +104,27 @@ struct HazakuraNextApp {
         return (ScratchApplicationDelegate(source: sample, recovery: recovery, windowTitle: sandboxSaveTitle), lease)
     }
 
-    @MainActor private static func runSandboxSavePreview() {
-        let entitlement = SecTaskCreateFromSelf(nil).flatMap {
-            SecTaskCopyValueForEntitlement($0, "com.apple.security.app-sandbox" as CFString, nil)
+    private static func hasSandboxEntitlement() -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) else {
+            return false
         }
-        let hasSandboxEntitlement = entitlement.map { CFGetTypeID($0) == CFBooleanGetTypeID() && ($0 as? Bool) == true } ?? false
+        return CFGetTypeID(value) == CFBooleanGetTypeID() && (value as? Bool) == true
+    }
+
+    private static func isAppleSignedStoreCandidate() -> Bool {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        let expression = "anchor apple generic and identifier \"\(storeBundleID)\""
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    @MainActor private static func runSandboxSavePreview() {
         do {
-            let home = try sandboxSaveRecoveryHome(home: NSHomeDirectory(), hasSandboxEntitlement: hasSandboxEntitlement)
+            let home = try sandboxSaveRecoveryHome(home: NSHomeDirectory(), hasSandboxEntitlement: hasSandboxEntitlement())
             let launch = try makeSandboxSavePreview(in: home)
             withExtendedLifetime(launch.lease) { run(delegate: launch.delegate) }
         } catch DraftRecoveryStore.StoreError.lockContended {
@@ -94,6 +133,39 @@ struct HazakuraNextApp {
             run(delegate: ScratchApplicationDelegate(source: sample, recoveryUnavailable: true,
                                                      windowTitle: sandboxSaveTitle + "（復旧を利用できません）"))
         }
+    }
+
+    @MainActor private static func runCandidate(isStore: Bool) {
+        let title = isStore ? "Hazakura Editor" : "Hazakura Editor — 実機確認用"
+        do {
+            let home = try candidateSandboxHome(NSHomeDirectory(), hasSandboxEntitlement(), isStore)
+            let launch = try makeCandidate(in: home, isStore: isStore, title: title)
+            withExtendedLifetime(launch.lease) { run(delegate: launch.delegate) }
+        } catch DraftRecoveryStore.StoreError.lockContended {
+            return
+        } catch {
+            rejectLaunch("第二世代専用の復旧領域を確認できないため起動できません。原稿と既存の設定は変更していません。")
+        }
+    }
+
+    @MainActor static func makeCandidate(in home: URL, isStore: Bool, title: String)
+        throws -> (delegate: ScratchApplicationDelegate, lease: DraftRecoveryStore.ApplicationSession) {
+        // The published product keeps its Bundle ID. The candidate never reads the previous
+        // generation's defaults, recovery, or app group, even in a previously used container.
+        let bundleID = isStore ? storeBundleID : deviceQABundleID
+        let directory = home.appending(path: "HazakuraSecondGenerationV5Recovery", directoryHint: .isDirectory)
+        let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)
+        let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: directory))
+        let domain = bundleID + ".second-generation.v5"
+        let assist = AssistGenerationCoordinator(backends: .init(system: { await AssistSystemBackend.generate($0) }))
+        let delegate = ScratchApplicationDelegate(
+            source: isStore ? "" : sample, recovery: recovery,
+            bookCompositionStore: BookCompositionStore(suiteName: domain + ".book-composition"),
+            appearanceStore: AppearancePreferenceStore(suiteName: domain + ".presentation"),
+            assistSystemCoordinator: assist,
+            windowTitle: title, applicationName: "Hazakura Editor"
+        )
+        return (delegate, lease)
     }
 
     @MainActor private static func runDevelopment(longSample: Bool) {

@@ -47,6 +47,32 @@ struct HazakuraNextLaunchTests {
         #expect(Mode.resolve(bundleID: nil, arguments: ["--assist-review-demo"]) == .rejectAssistArgument)
     }
 
+    @Test func testFlightAndDeviceQAHaveExplicitLaunchModes() {
+        typealias Mode = HazakuraNextApp.LaunchMode
+        let store = "dev.hazakura.editor"
+        let qa = "dev.hazakura.editor.next.device-qa.dev"
+        #expect(Mode.resolve(bundleID: store, arguments: []) == .storeCandidate)
+        #expect(Mode.resolve(bundleID: qa, arguments: []) == .deviceQA)
+        for id in [store, qa] {
+            #expect(Mode.resolve(bundleID: id, arguments: ["--long-sample"]) == .rejectCandidateArgument)
+            #expect(Mode.resolve(bundleID: id, arguments: ["--assist-review-demo"]) == .rejectCandidateArgument)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func candidateRequiresItsOwnSandboxHome(isStore: Bool) throws {
+        let id = isStore ? "dev.hazakura.editor" : "dev.hazakura.editor.next.device-qa.dev"
+        let other = isStore ? "dev.hazakura.editor.next.device-qa.dev" : "dev.hazakura.editor"
+        let root = "/isolated-home/Library/Containers/"
+        let expected = root + id + "/Data"
+        let resolve = HazakuraNextApp.candidateSandboxHome
+        #expect(try resolve(expected, true, isStore).path == expected)
+        for path in ["/isolated-home", root + other + "/Data", root + id + "/Data/subfolder", "/../" + String(expected.dropFirst())] {
+            #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(path, true, isStore) }
+        }
+        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(expected, false, isStore) }
+    }
+
     @MainActor
     @Test func systemCommandsRequireRecoveryAndAnInjectedCoordinator() throws {
         let generation = AssistGenerationCoordinator(backend: { _ in
