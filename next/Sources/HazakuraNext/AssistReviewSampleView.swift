@@ -89,6 +89,7 @@ struct AppliedAssistReviewView: View {
 
 /// A read-only projection; the containing surface owns any actions and their authorization.
 struct AssistReviewDiff: View {
+    @Environment(\.hazakuraTheme) private var theme
     private let rows: [LineDiff.Row]
     private let beforeByteCount: Int
     private let afterByteCount: Int
@@ -131,7 +132,7 @@ struct AssistReviewDiff: View {
                 }
                 .padding(.horizontal, 10)
             }
-            .background(.background, in: .rect(cornerRadius: 8))
+            .background(theme.paper, in: .rect(cornerRadius: 8))
             .accessibilityLabel("選択範囲の行差分")
         }
     }

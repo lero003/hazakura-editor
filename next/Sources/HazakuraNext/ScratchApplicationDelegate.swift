@@ -94,9 +94,20 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.title = windowTitle
-        window.contentMinSize = NSSize(width: 450, height: 300)
+        // The SwiftUI workspace owns the visible title row; the native title bar is
+        // only the traffic-light lane. Keep the standard close/zoom behavior intact.
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 0.078, green: 0.110, blue: 0.090, alpha: 1)
+                : NSColor(srgbRed: 0.969, green: 0.973, blue: 0.957, alpha: 1)
+        }
+        window.contentMinSize = NSSize(width: 720, height: 480)
         window.contentViewController = NSHostingController(rootView: ScratchWorkspaceView(session: session))
-        window.setContentSize(NSSize(width: 900, height: 660))
+        window.setContentSize(NSSize(width: 1_280, height: 820))
         window.center()
         return window
     }
@@ -249,6 +260,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
         addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
         addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
+        addCommand(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…", "わーくすぺーすふぉるだをひらく…"), #selector(openWorkspaceFolder(_:)), "O", to: file)
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {
@@ -367,6 +379,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func reopenShiftJIS(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: .shiftJIS) }
     @objc private func reopenEUCJP(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: .eucJP) }
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
+    @objc private func openWorkspaceFolder(_ sender: Any?) { menuSession?.requestFolderCatalog(in: .sidebar) }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
@@ -458,7 +471,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             menuSession?.canReopenSelectedFile == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
-        case #selector(showFolderCatalog(_:)): menuSession?.canRequestFolderCatalog == true
+        case #selector(showFolderCatalog(_:)), #selector(openWorkspaceFolder(_:)):
+            menuSession?.canRequestFolderCatalog == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true

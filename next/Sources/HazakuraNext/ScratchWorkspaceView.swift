@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 
 struct ScratchWorkspaceView: View {
     let session: WorkspaceSession
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("HazakuraEditorTextSize") private var editorTextSize = 14.0
     @State private var activeOpenPanel: OpenPanelPresentation?
     private var openPanel: NSOpenPanel? { activeOpenPanel?.panel }
     @State private var savePanel: NSSavePanel?
@@ -51,6 +53,8 @@ struct ScratchWorkspaceView: View {
     }
 
     private var openLanguage: WorkspaceMenuLanguage { session.openOperationLanguage ?? .japanese }
+    private var theme: HazakuraTheme { HazakuraTheme(colorScheme: colorScheme) }
+    private var selectedTab: ScratchTabs.Tab? { session.tabs.selectedTab }
 
     var body: some View {
         attachingSheets(to: workspaceContent)
@@ -67,130 +71,40 @@ struct ScratchWorkspaceView: View {
         let exportID = session.exportPickerID
         let compareID = session.comparisonRequestID
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(banner)
-                    if let saveAttemptID = session.cancellableOriginalSaveID {
-                        let language = session.savedMenuLanguage
-                        Button(language.title("保存準備を中止", "Cancel Save Preparation", "ほぞんのじゅんびをちゅうし")) {
-                            guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                  window.attachedSheet == nil else { return }
-                            session.cancelOriginalSave(saveAttemptID)
-                        }
-                    } else if let readID = session.cancellableOpenReadID {
-                        Button(openLanguage.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
-                            guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                  window.attachedSheet == nil else { return }
-                            session.cancelOpenRead(readID)
-                        }
-                    } else if let folderID, !session.isCreatingSidebarMarkdown,
-                              !session.hasSidebarRenameRequest, !session.hasSidebarTrashRequest {
-                        let language = session.folderCatalogLanguage(for: folderID) ?? .japanese
-                        Button(language.title("中止", "Cancel", "ちゅうし")) {
-                            guard session.folderCatalogRequest == folderID else { return }
-                            session.cancelFolderCatalog(folderID)
-                            openPanel?.cancel(nil)
-                        }
-                    } else if let folderOpening {
-                        let language = folderOpening.language
-                        if !folderOpening.hasStarted {
-                            let title = language.title("同じフォルダを選び直す…", "Choose the Same Folder Again…",
-                                                       "おなじふぉるだをえらびなおす…")
-                            Button(title) {
-                                guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                      window.attachedSheet == nil else { return }
-                                session.startOpeningFolderEntry(folderOpening.id)
-                            }
-                            .disabled(!session.canOpenFolderEntry)
-                        }
-                        Button(language.title("中止", "Cancel", "ちゅうし")) {
-                            guard session.folderEntryOpening?.id == folderOpening.id else { return }
-                            session.cancelFolderEntry(folderOpening.id)
-                            openPanel?.cancel(nil)
-                        }
-                    } else if let request = session.exportRequest, request.waitsForBookMetadata || request.waitsForDestination {
-                        epubExportActions(request)
-                    } else if let renderID = session.cancellableExportRenderID, let request = session.exportRequest {
-                        Button(request.language.title("書き出しを中止", "Cancel Export", "かきだしをちゅうし")) {
-                            guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                  window.attachedSheet == nil else { return }
-                            session.cancelExportRendering(renderID)
-                        }
-                    } else if let compareID, let language = session.originalComparisonLanguage(for: compareID) {
-                        Button(language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
-                            guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                  window.attachedSheet == nil else { return }
-                            session.cancelOriginalComparison(compareID)
-                        }
-                    }
-                }
-                if let warning = session.selectedOriginalSaveWarning {
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                } else if let conflict = session.selectedOriginalSaveConflict {
-                    originalSaveConflictActions(conflict)
-                }
-                if let notice = session.assistSystemNotice {
-                    Label(notice, systemImage: "text.badge.checkmark")
-                }
-                if session.hasUnconfirmedAssistEdit {
-                    assistRescueActions
-                }
-                if let status = session.selectedCopySaveStatus {
-                    let language = session.savedMenuLanguage
-                    let title = status == .currentRevision
-                        ? language.title("この版のコピーを作成済み", "Copy saved for this version", "このばんのこぴーをほぞんずみ")
-                        : language.title("以前の版のコピーを作成済み", "Copy saved for an earlier version", "まえのばんのこぴーをほぞんずみ")
-                    Label(title, systemImage: "doc.on.doc")
-                        .help(language.title(
-                            "コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。",
-                            "This records which version was copied. It does not check the saved file.",
-                            "こぴーをつくったときのきろくです。いまのふぁいるはかくにんしません。"
-                        ))
-                }
-                if let status = session.selectedRecoveryStatus {
-                    switch status {
-                    case .checkpointed:
-                        Label("この版は復旧用に退避済み", systemImage: "checkmark.circle")
-                            .help("原稿ファイルへの保存とは別です。")
-                    case .unconfirmed:
-                        Label("この版の復旧用退避は未確認", systemImage: "clock")
-                    }
-                }
-                if session.recoveryUnavailable {
-                    Label("復旧用の保存先を利用できません。この起動中の原稿は退避されません。", systemImage: "exclamationmark.triangle")
-                } else if let failure = session.recovery?.failure {
-                    Label(failure, systemImage: "exclamationmark.triangle")
-                    Button("復旧用の退避を再試行") { session.retryRecoveryCheckpoints() }
-                        .disabled(!session.canOfferRecoveryCheckpointRetry)
-                        .help("確定済みの原稿の退避だけをやり直します。原稿ファイルには保存しません。")
-                }
+            if session.isZenMode {
+                focusedTabBar
+            } else {
+                primaryChrome
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(12)
+            transientNoticeBar
             GeometryReader { geometry in
                 let layout = session.workspacePaneLayout(width: geometry.size.width)
                 VStack(spacing: 0) {
-                    if session.isZenMode {
-                        focusedTabBar
-                    } else {
-                        tabBar(showsTabs: layout.sidebarWidth == nil)
+                    if !session.isZenMode {
+                        tabBar(showsTabs: true)
                     }
-                    Divider()
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(height: 1)
                     HStack(spacing: 0) {
                         if let width = layout.sidebarWidth {
-                            WorkspaceOpenDocumentsPane(session: session).frame(width: width)
+                            WorkspaceOpenDocumentsPane(session: session)
+                                .frame(width: width)
                             WorkspacePaneDivider(pane: .documents, width: width, workspaceWidth: geometry.size.width,
                                                  session: session)
                         }
                         // Keep the editor in this slot at every width and in every display mode.
-                        editors.frame(width: layout.editorWidth).frame(maxHeight: .infinity)
+                        editors
+                            .frame(width: layout.editorWidth)
+                            .frame(maxHeight: .infinity)
+                            .background(theme.paper)
                         if let width = layout.previewWidth {
                             WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
                                                  session: session)
                             WorkspaceMarkdownPane(session: session)
                                 .id(session.workspacePreviewPresentationID)
                                 .frame(width: width)
+                                .background(theme.paper)
                         }
                     }
                 }
@@ -208,8 +122,14 @@ struct ScratchWorkspaceView: View {
                     }
                 }
             }
+            if !session.isZenMode {
+                statusBar
+            }
         }
-        .frame(minWidth: 450, minHeight: 300)
+        .frame(minWidth: 720, minHeight: 480)
+        .background(theme.windowBackground)
+        .hazakuraTheme(colorScheme)
+        .ignoresSafeArea(.container, edges: .top)
         .task(id: openID) {
             if let openID { await presentRequestedOpen(openID) }
         }
@@ -322,6 +242,7 @@ struct ScratchWorkspaceView: View {
             FolderCatalogView(catalog: report.catalog, language: report.language, canChoose: session.canOpenFolderEntry) { entryID in
                 session.prepareFolderEntry(reportID: report.id, entryID: entryID)
             }
+            .hazakuraSheet()
         }
     }
 
@@ -333,6 +254,7 @@ struct ScratchWorkspaceView: View {
             CoreAIModelManagementView(management: request.management, language: request.language) {
                 session.dismissCoreAIManagement(request.id)
             }
+            .hazakuraSheet()
         }
     }
 
@@ -352,32 +274,37 @@ struct ScratchWorkspaceView: View {
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in
             OriginalFileComparisonView(session: session, report: report)
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.sourceSearchRequest }, set: { request in
             if request == nil, let sourceSearchID { session.dismissSourceSearch(sourceSearchID) }
         })) { request in
             SourceSearchView(session: session, request: request)
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.lineJumpRequest }, set: { request in
             if request == nil, let lineJumpID { session.dismissLineJump(lineJumpID) }
         })) { request in
             SourceLineJumpView(title: request.title, move: { session.confirmLineJump(request.id, line: $0) },
                                cancel: { session.dismissLineJump(request.id) })
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.markdownPreview }, set: { preview in
             if preview == nil, let previewID { session.dismissMarkdownPreview(previewID) }
         })) { preview in
-            markdownPreviewSheet(preview)
+            markdownPreviewSheet(preview).hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
             if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
         })) { request in
             AppearanceSettingsView(session: session, request: request)
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.bookPreviewRequest }, set: { book in
             if book == nil, let bookID { session.dismissBookPreview(bookID) }
         })) { request in
             BookPreviewView(session: session, request: request, initialTextSize: session.readerTextSizeDefault)
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: {
             session.epubMetadataRequestID == nil ? nil : session.exportRequest
@@ -388,19 +315,23 @@ struct ScratchWorkspaceView: View {
                               accept: { session.confirmEPUBMetadata(request.id, metadata: $0, cover: $1) },
                               cancel: { session.cancelEPUBMetadata(request.id) },
                               isCurrent: { session.epubMetadataRequestID == request.id })
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.assistReviewSample }, set: { sample in
             if sample == nil, let assistSampleID { session.dismissAssistReviewSample(assistSampleID) }
         })) { _ in
             AssistReviewSampleView()
+                .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.appliedAssistReview }, set: { review in
             if review == nil, let appliedAssistReviewID { session.dismissAppliedAssistReview(appliedAssistReviewID) }
         })) { review in
             AppliedAssistReviewView(receipt: review.receipt)
+                .hazakuraSheet()
         }
         .sheet(isPresented: Binding(get: { session.showsRecovery }, set: { session.showsRecovery = $0 })) {
             DraftRecoveryView(session: session)
+                .hazakuraSheet()
         }
     }
 
@@ -538,39 +469,9 @@ struct ScratchWorkspaceView: View {
         }
         if session.isDiscarding { return "復旧記録を確認しています…" }
         if let notice = session.fileNotice { return notice }
-        if let tab = session.tabs.selectedTab, tab.isReadOnly {
-            return tab.isComparisonSnapshot
-                ? "読み取り専用 — 比較時のディスク版です。比較後の変更は反映されません。"
-                : "読み取り専用 — 開いた時点の原文です。編集用コピーは別のタブに作れます。"
-        }
-        if session.tabs.selectedTab?.originalSaveBaseline != nil {
-            return session.savedMenuLanguage.title(
-                "原本を編集中 — ⌘Sで原本に保存、⌘⇧Sで新しいファイルにコピーを保存します。",
-                "Editing the original — press ⌘S to save to it or ⌘⇧S to save a copy as a new file.",
-                "もとのふぁいるをへんしゅうちゅう — ⌘S でもとのふぁいるにほぞん、⌘⇧S であたらしいふぁいるにこぴーをほぞんします。"
-            )
-        }
-        return "原稿は新しいファイルにコピーを保存できます。元のファイルには書き込みません。"
-    }
-
-    private func originalSaveConflictActions(_ conflict: WorkspaceSession.OriginalSaveConflict) -> some View {
-        let language = conflict.language
-        return VStack(alignment: .leading, spacing: 4) {
-            Label(language.title(
-                "保存前の照合で一致を確認できず、原本は置き換えていません。手元の原稿はそのまま編集できます。",
-                "The pre-save check did not match. The original was not replaced. You can keep editing your draft.",
-                "ほぞんまえのかくにんでいっちしなかったため、もとのふぁいるはおきかえていません。てもとのげんこうはそのままへんしゅうできます。"
-            ), systemImage: "exclamationmark.triangle")
-            HStack {
-                Button(language.title("原本の版を比較…", "Compare Original Versions…", "げんぽんのばんをくらべる…")) {
-                    performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
-                }
-                Button(language.title("新しいファイルにコピーを保存…", "Save a Copy as a New File…", "あたらしいふぁいるにこぴーをほぞん…")) {
-                    performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
-                }
-            }
-            .disabled(!session.canOfferTabBarActions)
-        }
+        // Quiet states live in the status bar and document chrome. Only transient or
+        // actionable conditions use the notice band above the workspace.
+        return ""
     }
 
     private func performOriginalSaveConflictAction(_ action: WorkspaceSession.OriginalSaveConflictAction, conflictID: UUID) {
@@ -1209,175 +1110,804 @@ struct ScratchWorkspaceView: View {
         withExtendedLifetime(access) {}
     }
 
-    private func tabBar(showsTabs: Bool) -> some View {
-        HStack(spacing: 8) {
-            if showsTabs {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(session.tabs.tabs) { tab in
-                            tabButton(for: tab)
-                        }
-                    }
-                }
-            } else {
-                Spacer(minLength: 0)
-            }
-            Menu {
-                ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
-                    Toggle(isOn: Binding(get: { session.showsSidePane(pane) }, set: { visible in
-                        if visible != session.showsSidePane(pane) { session.toggleSidePane(pane) }
-                    })) {
-                        Text(pane.title)
-                    }
-                }
-            } label: {
-                Label("ペインの表示", systemImage: "rectangle.split.3x1").labelStyle(.iconOnly)
-            }
-            .menuIndicator(.hidden)
-            .help("ウィンドウ幅に応じて表示するペインを選ぶ")
-            if session.recovery != nil {
-                Button {
-                    session.requestRecovery()
-                } label: {
-                    Label("原稿を復元", systemImage: "clock.arrow.circlepath")
-                        .labelStyle(.iconOnly)
-                }
-                .help("退避された原稿を確認する")
-            }
+    // MARK: - Primary chrome
 
-            openFileButton
-
-            if session.tabs.selectedTab?.isReadOnly == true {
-                Button {
-                    session.makeEditableCopy()
-                } label: {
-                    Label("編集用コピーを開く", systemImage: "doc.on.doc").labelStyle(.iconOnly)
-                }
-                .help("元のファイルを変更せず、別のタブで編集する")
-                .disabled(!session.tabs.canCreateTab)
-            } else {
-                let language = session.savedMenuLanguage
-                Button {
-                    session.requestSaveCopy()
-                } label: {
-                    Label(language.title("コピーを保存", "Save a Copy", "こぴーをほぞん"), systemImage: "square.and.arrow.down")
-                        .labelStyle(.iconOnly)
-                }
-                .help(language.title(
-                    "原稿を新しいファイルに保存（⌘⇧S）",
-                    "Save the draft as a new file (⌘⇧S)",
-                    "げんこうをあたらしいふぁいるにほぞん（⌘⇧S）"
-                ))
-                .disabled(session.tabs.selectedTab?.isReadOnly != false)
-                if session.tabs.selectedTab?.copyOrigin != nil || session.tabs.selectedTab?.originalSaveBaseline != nil {
-                    Button {
-                        session.requestOriginalComparison()
-                    } label: {
-                        Label(session.savedMenuLanguage.compareOriginal, systemImage: "arrow.left.arrow.right").labelStyle(.iconOnly)
-                    }
-                    .help(session.savedMenuLanguage.title("ファイルを選び直し、基準版・ディスク版・編集版を比較する",
-                                                          "Select the file again to compare the baseline, disk, and edited versions.",
-                                                          "ふぁいるをえらびなおし、きじゅんばん・いまのふぁいる・へんしゅうしたげんこうをくらべます。"))
-                }
+    private var primaryChrome: some View {
+        ZStack {
+            HStack(spacing: 12) {
+                documentIdentity
+                Spacer(minLength: 8)
+                primaryActions
             }
-
-            Button {
-                session.requestMarkdownPreview()
-            } label: {
-                Label("Markdownプレビュー", systemImage: "doc.richtext").labelStyle(.iconOnly)
-            }
-            .help("選択中の原稿を読み取り専用でプレビューする")
-            .disabled(session.tabs.selectedTab == nil)
-
-            Button {
-                session.newTab()
-            } label: {
-                Label("新規タブ", systemImage: "plus")
-                    .labelStyle(.iconOnly)
-            }
-            .help("新規タブ（⌘T、最大\(ScratchTabs.limit)件）")
-            .disabled(!session.tabs.canCreateTab)
-
-            Button {
-                session.requestTabClose()
-            } label: {
-                Label("選択中のタブを閉じる", systemImage: "xmark")
-                    .labelStyle(.iconOnly)
-            }
-            .help("選択中のタブを閉じる")
-            .disabled(session.tabs.selectedID == nil)
+            viewModeSwitch
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.leading, 92)
+        .padding(.trailing, 16)
+        .frame(height: 44)
+        .background(theme.chrome)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(theme.border).frame(height: 1)
+        }
         .disabled(!session.canOfferTabBarActions)
     }
 
-    private var openFileButton: some View {
+    private var documentIdentity: some View {
+        let title = selectedTab.map { WorkspaceSession.title(for: $0) } ?? "新しい原稿"
+        let subtitle = session.sidebarFolderCatalog?.catalog.folderName ?? "Hazakura Editor Next"
+        let isDirty = session.tabs.selectedTabIsDirty
+        return HStack(spacing: 9) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(theme.accentSoft)
+                Image(systemName: "leaf.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 25, height: 25)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(verbatim: title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if isDirty {
+                        Circle()
+                            .fill(theme.accent)
+                            .frame(width: 5, height: 5)
+                            .accessibilityLabel("未保存の変更があります")
+                    }
+                    if let tab = selectedTab, tab.isReadOnly {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(theme.faintText)
+                            .accessibilityLabel("読み取り専用")
+                    }
+                }
+                Text(verbatim: subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.faintText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .frame(maxWidth: 240, alignment: .leading)
+        .layoutPriority(1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var viewModeSwitch: some View {
+        let previewVisible = session.showsSidePane(.preview)
+        return HStack(spacing: 1) {
+            modeSegment(title: "書く", systemImage: "pencil", isOn: !previewVisible) {
+                guard previewVisible else { return }
+                session.toggleSidePane(.preview)
+            }
+            modeSegment(title: "読む", systemImage: "book", isOn: previewVisible) {
+                guard !previewVisible else { return }
+                session.toggleSidePane(.preview)
+            }
+        }
+        .padding(2)
+        .background(theme.surface, in: .rect(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(theme.border, lineWidth: 1)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("編集とプレビューの表示")
+    }
+
+    private func modeSegment(title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 11.5, weight: isOn ? .semibold : .regular))
+            }
+            .foregroundStyle(isOn ? theme.text : theme.mutedText)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(isOn ? theme.accentSoft : .clear, in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? [.isSelected] : [])
+        .help(title == "書く"
+              ? "プレビューを閉じて編集面を広げる"
+              : "右ペインにプレビューを表示する")
+    }
+
+    private var primaryActions: some View {
+        HStack(spacing: 7) {
+            openMenu
+            HazakuraToolbarButton(
+                title: session.isSavingOriginal ? "保存中…" : "保存",
+                systemImage: "square.and.arrow.down",
+                emphasized: true,
+                isDisabled: !session.canSaveDocument || !session.canOfferTabBarActions
+            ) {
+                session.requestDocumentSave()
+            }
+            .help("この原稿を保存（⌘S）")
+
+            exportMenu
+        }
+    }
+
+    private var openMenu: some View {
         let language = session.savedMenuLanguage
-        let editable = session.supportsEditableOriginals
-        let title = editable ? language.title("開く…", "Open…", "ひらく…") : language.openFile
-        let help = editable
-            ? language.title("テキストを編集用に開く（⌘O）", "Open a text file for editing (⌘O)", "てきすとをへんしゅうようにひらく（⌘O）")
-            : language.title("テキストを読み取り専用で開く（⌘O）", "Open a text file as read-only (⌘O)", "てきすとをよみとりせんようでひらく（⌘O）")
-        return Button {
-            if editable {
-                session.requestOpenForEditing()
+        return Menu {
+            Button(session.supportsEditableOriginals
+                   ? language.title("ファイルを開く…", "Open File…", "ふぁいるをひらく…")
+                   : language.title("読み取り専用で開く…", "Open Read-Only…", "よみとりせんようでひらく…")) {
+                if session.supportsEditableOriginals {
+                    session.requestOpenForEditing()
+                } else {
+                    session.requestOpen()
+                }
+            }
+            .disabled(session.supportsEditableOriginals ? !session.canOpenForEditing : !session.canAddTab)
+            Button(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…",
+                                 "わーくすぺーすふぉるだをひらく…")) {
+                session.requestFolderCatalog(in: .sidebar)
+            }
+            .disabled(!session.canRequestFolderCatalog)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "folder")
+                    .font(.system(size: 12, weight: .medium))
+                Text(language.title("開く", "Open", "ひらく"))
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .foregroundStyle(theme.mutedText)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(theme.chrome, in: .rect(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+            .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!session.canOfferTabBarActions)
+        .help(language.title("原稿ファイルまたはワークスペースフォルダを開く",
+                             "Open a manuscript file or a workspace folder.",
+                             "げんこうふぁいる、またはわーくすぺーすふぉるだをひらく"))
+    }
+
+    private var exportMenu: some View {
+        Menu {
+            Button("HTML…") { session.requestExport(.html) }
+            Button("PDF…") { session.requestExport(.pdf) }
+            Button("EPUB…") { session.requestExport(.epub) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 12, weight: .medium))
+                Text("書き出す")
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .foregroundStyle(theme.mutedText)
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .background(theme.chrome, in: .rect(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+            .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!session.canExport || !session.canOfferTabBarActions)
+        .help("EPUB / PDF / HTML を書き出す")
+    }
+
+    // MARK: - Transient notices
+
+    @ViewBuilder
+    private var transientNoticeBar: some View {
+        let message = banner
+        let hasDetails = session.selectedOriginalSaveWarning != nil
+            || session.selectedOriginalSaveConflict != nil
+            || session.assistSystemNotice != nil
+            || session.hasUnconfirmedAssistEdit
+            || session.recoveryUnavailable
+            || session.recovery?.failure != nil
+        if !message.isEmpty || hasDetails {
+            VStack(alignment: .leading, spacing: 5) {
+                if !message.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: noticeSymbol(for: message))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(noticeTint(for: message))
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        bannerActions
+                    }
+                }
+                if let warning = session.selectedOriginalSaveWarning {
+                    noticeRow(warning, symbol: "exclamationmark.triangle", tint: theme.warning)
+                } else if let conflict = session.selectedOriginalSaveConflict {
+                    VStack(alignment: .leading, spacing: 4) {
+                        noticeRow(conflict.language.title(
+                            "保存前の照合で一致を確認できず、原本は置き換えていません。手元の原稿はそのまま編集できます。",
+                            "The pre-save check did not match. The original was not replaced. You can keep editing your draft.",
+                            "ほぞんまえのかくにんでいっちしなかったため、もとのふぁいるはおきかえていません。てもとのげんこうはそのままへんしゅうできます。"
+                        ), symbol: "exclamationmark.triangle", tint: theme.warning)
+                        HStack(spacing: 4) {
+                            HazakuraInlineAction(title: conflict.language.title("原本の版を比較…", "Compare Original Versions…",
+                                                                                "げんぽんのばんをくらべる…")) {
+                                performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+                            }
+                            HazakuraInlineAction(title: conflict.language.title("新しいファイルにコピーを保存…",
+                                                                                "Save a Copy as a New File…",
+                                                                                "あたらしいふぁいるにこぴーをほぞん…")) {
+                                performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+                            }
+                        }
+                        .disabled(!session.canOfferTabBarActions)
+                    }
+                }
+                if let assistNotice = session.assistSystemNotice {
+                    noticeRow(assistNotice, symbol: "text.badge.checkmark", tint: theme.accent)
+                }
+                if session.hasUnconfirmedAssistEdit {
+                    assistRescueActions
+                }
+                if session.recoveryUnavailable {
+                    noticeRow("復旧用の保存先を利用できません。この起動中の原稿は退避されません。",
+                              symbol: "exclamationmark.triangle", tint: theme.warning)
+                } else if let failure = session.recovery?.failure {
+                    HStack(spacing: 4) {
+                        noticeRow(failure, symbol: "exclamationmark.triangle", tint: theme.warning)
+                        HazakuraInlineAction(title: "復旧用の退避を再試行",
+                                             isDisabled: !session.canOfferRecoveryCheckpointRetry) {
+                            session.retryRecoveryCheckpoints()
+                        }
+                        .help("確定済みの原稿の退避だけをやり直します。原稿ファイルには保存しません。")
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(theme.accentSoft.opacity(colorScheme == .dark ? 0.55 : 0.42))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(theme.border).frame(height: 1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var bannerActions: some View {
+        if let saveAttemptID = session.cancellableOriginalSaveID {
+            let language = session.savedMenuLanguage
+            HazakuraInlineAction(title: language.title("保存準備を中止", "Cancel Save Preparation", "ほぞんのじゅんびをちゅうし")) {
+                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                      window.attachedSheet == nil else { return }
+                session.cancelOriginalSave(saveAttemptID)
+            }
+        } else if let readID = session.cancellableOpenReadID {
+            HazakuraInlineAction(title: openLanguage.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
+                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                      window.attachedSheet == nil else { return }
+                session.cancelOpenRead(readID)
+            }
+        } else if let folderID = session.folderCatalogRequest, !session.isCreatingSidebarMarkdown,
+                  !session.hasSidebarRenameRequest, !session.hasSidebarTrashRequest {
+            let language = session.folderCatalogLanguage(for: folderID) ?? .japanese
+            HazakuraInlineAction(title: language.title("中止", "Cancel", "ちゅうし")) {
+                guard session.folderCatalogRequest == folderID else { return }
+                session.cancelFolderCatalog(folderID)
+                openPanel?.cancel(nil)
+            }
+        } else if let folderOpening = session.folderEntryOpening {
+            let language = folderOpening.language
+            if !folderOpening.hasStarted {
+                HazakuraInlineAction(title: language.title("同じフォルダを選び直す…", "Choose the Same Folder Again…",
+                                                           "おなじふぉるだをえらびなおす…"),
+                                     isDisabled: !session.canOpenFolderEntry) {
+                    guard let window = session.window, window.isVisible, window.isKeyWindow,
+                          window.attachedSheet == nil else { return }
+                    session.startOpeningFolderEntry(folderOpening.id)
+                }
+            }
+            HazakuraInlineAction(title: language.title("中止", "Cancel", "ちゅうし")) {
+                guard session.folderEntryOpening?.id == folderOpening.id else { return }
+                session.cancelFolderEntry(folderOpening.id)
+                openPanel?.cancel(nil)
+            }
+        } else if let request = session.exportRequest, request.waitsForBookMetadata || request.waitsForDestination {
+            epubExportActions(request)
+        } else if let renderID = session.cancellableExportRenderID, let request = session.exportRequest {
+            HazakuraInlineAction(title: request.language.title("書き出しを中止", "Cancel Export", "かきだしをちゅうし")) {
+                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                      window.attachedSheet == nil else { return }
+                session.cancelExportRendering(renderID)
+            }
+        } else if let compareID = session.comparisonRequestID,
+                  let language = session.originalComparisonLanguage(for: compareID) {
+            HazakuraInlineAction(title: language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
+                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                      window.attachedSheet == nil else { return }
+                session.cancelOriginalComparison(compareID)
+            }
+        }
+    }
+
+    private func noticeRow(_ text: String, symbol: String, tint: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(theme.mutedText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func noticeSymbol(for message: String) -> String {
+        message.contains("できません") || message.contains("失敗") || message.contains("変わりました")
+            ? "exclamationmark.triangle" : "info.circle"
+    }
+
+    private func noticeTint(for message: String) -> Color {
+        noticeSymbol(for: message) == "exclamationmark.triangle" ? theme.warning : theme.accent
+    }
+
+    // MARK: - Status bar
+
+    private var statusBar: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(statusStateColor)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(statusStateText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.statusText)
+                .lineLimit(1)
+            if let recoveryStatus = session.selectedRecoveryStatus {
+                statusSeparator
+                Image(systemName: recoveryStatus == .checkpointed ? "checkmark.circle" : "clock")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(recoveryStatus == .checkpointed ? "この版は復旧用に退避済み" : "復旧用の退避は未確認")
+                    .font(.system(size: 10))
+                    .foregroundStyle(theme.statusText)
+                    .lineLimit(1)
+                    .help("原稿ファイルへの保存とは別に、復旧用の退避があることを示します。")
+            }
+            if let copyStatus = session.selectedCopySaveStatus {
+                statusSeparator
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 9.5))
+                Text(copyStatus == .currentRevision ? "この版のコピーを作成済み" : "以前の版のコピーを作成済み")
+                    .font(.system(size: 10))
+                    .foregroundStyle(theme.statusText)
+                    .lineLimit(1)
+                    .help("コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。")
+            }
+            Spacer(minLength: 8)
+            if let tab = selectedTab {
+                Text("Markdown")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.statusText)
+                statusSeparator
+                Text(shortByteCount(tab.document.source.utf8.count))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.statusText)
+                statusSeparator
+                Text("\(tab.document.source.count.formatted()) 文字")
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.statusText)
+                statusSeparator
+                Text("\(lineCount(in: tab.document.source)) 行")
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.statusText)
+                if let format = selectedFormatDescription(for: tab) {
+                    statusSeparator
+                    Text(format)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.statusText)
+                }
             } else {
-                session.requestOpen()
+                Text("タブがありません")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.statusText)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 26)
+        .background(theme.statusBar)
+        .overlay(alignment: .top) {
+            Rectangle().fill(theme.border).frame(height: 1)
+        }
+        .help(statusStateText)
+    }
+
+    private var statusSeparator: some View {
+        Rectangle()
+            .fill(theme.borderStrong.opacity(0.7))
+            .frame(width: 1, height: 10)
+    }
+
+    private var statusStateText: String {
+        if session.isDiscarding { return "復旧記録を確認しています…" }
+        if session.isSavingOriginal { return "原本に保存しています…" }
+        if session.firstSaveRequest != nil { return "原稿を保存しています…" }
+        if session.saveCopyRequest != nil { return "コピーを保存しています…" }
+        guard let tab = selectedTab else { return "タブがありません" }
+        if tab.isReadOnly {
+            return tab.isComparisonSnapshot ? "読み取り専用 — 比較時のディスク版" : "読み取り専用 — 開いた時点の原文"
+        }
+        if session.tabs.selectedTabIsDirty { return "未保存の変更があります" }
+        if tab.originalSaveBaseline != nil { return "原本に保存済み" }
+        return "新しい原稿"
+    }
+
+    private var statusStateColor: Color {
+        guard let tab = selectedTab else { return theme.faintText }
+        if tab.isReadOnly { return theme.faintText }
+        if session.tabs.selectedTabIsDirty { return theme.warning }
+        if session.isSavingOriginal || session.firstSaveRequest != nil || session.saveCopyRequest != nil {
+            return theme.accent
+        }
+        return theme.accent
+    }
+
+    private func lineCount(in source: String) -> Int {
+        source.isEmpty ? 1 : source.split(separator: "\n", omittingEmptySubsequences: false).count
+    }
+
+    private func shortByteCount(_ bytes: Int) -> String {
+        if bytes < 1_024 { return "\(bytes) B" }
+        let kib = Double(bytes) / 1_024
+        if kib < 1_024 { return String(format: "%.1f KB", kib) }
+        return String(format: "%.1f MB", kib / 1_024)
+    }
+
+    private func selectedFormatDescription(for tab: ScratchTabs.Tab) -> String? {
+        let file = tab.selectedFile ?? tab.originalSaveBaseline
+        let encoding = file?.format.encoding ?? tab.copyOrigin?.format.encoding
+        let lineEndings = file?.format.lineEndings ?? detectedLineEndings(tab.document.source)
+        let encodingName = encoding.map(shortEncodingName) ?? "UTF-8"
+        let endingName: String = switch lineEndings {
+        case .lf: "LF"
+        case .crlf: "CRLF"
+        case .cr: "CR"
+        case .mixed: "改行混在"
+        case .none: "改行なし"
+        }
+        return "\(endingName) · \(encodingName)"
+    }
+
+    private func shortEncodingName(_ encoding: SelectedTextFile.Encoding) -> String {
+        switch encoding {
+        case .utf8: "UTF-8"
+        case .utf8BOM: "UTF-8 BOM"
+        case .utf16LE: "UTF-16 LE"
+        case .utf16BE: "UTF-16 BE"
+        case .legacyJapanese(.shiftJIS): "Shift-JIS"
+        case .legacyJapanese(.eucJP): "EUC-JP"
+        }
+    }
+
+    private func detectedLineEndings(_ source: String) -> SelectedTextFile.LineEndings {
+        var crlf = 0
+        var lf = 0
+        var cr = 0
+        var previousWasCR = false
+        for scalar in source.unicodeScalars {
+            switch scalar.value {
+            case 0x0D:
+                cr += 1
+                previousWasCR = true
+            case 0x0A:
+                if previousWasCR { crlf += 1; cr -= 1 } else { lf += 1 }
+                previousWasCR = false
+            default:
+                previousWasCR = false
+            }
+        }
+        switch (crlf > 0, lf > 0, cr > 0) {
+        case (true, false, false): return .crlf
+        case (false, true, false): return .lf
+        case (false, false, true): return .cr
+        case (false, false, false): return .none
+        default: return .mixed
+        }
+    }
+
+    // MARK: - Tab strip
+
+    private func tabBar(showsTabs: Bool) -> some View {
+        HStack(spacing: 6) {
+            if showsTabs {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 2) {
+                        ForEach(session.tabs.tabs) { tab in
+                            tabButton(for: tab)
+                        }
+                        newTabButton
+                    }
+                    .padding(.trailing, 6)
+                }
+                .scrollIndicators(.hidden)
+            } else {
+                Spacer(minLength: 0)
+            }
+
+            Spacer(minLength: 4)
+
+            HazakuraIconButton(systemImage: "folder", label: session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…",
+                               isDisabled: session.supportsEditableOriginals ? !session.canOpenForEditing : !session.canAddTab) {
+                if session.supportsEditableOriginals {
+                    session.requestOpenForEditing()
+                } else {
+                    session.requestOpen()
+                }
+            }
+
+            paneMenu
+
+            HazakuraIconButton(systemImage: "doc.richtext", label: "Markdownプレビュー",
+                               isDisabled: !session.canPreviewMarkdown) {
+                session.requestMarkdownPreview()
+            }
+
+            if session.tabs.selectedTab?.isReadOnly == true {
+                HazakuraIconButton(systemImage: "doc.on.doc", label: "編集用コピーを開く",
+                                   isDisabled: !session.tabs.canCreateTab) {
+                    session.makeEditableCopy()
+                }
+            }
+
+            if session.recovery != nil {
+                HazakuraIconButton(systemImage: "clock.arrow.circlepath", label: "原稿を復元",
+                                   isDisabled: !session.canRequestRecovery) {
+                    session.requestRecovery()
+                }
+            }
+
+            overflowMenu
+            editorTextSizeMenu
+
+            HazakuraIconButton(systemImage: "xmark", label: "選択中のタブを閉じる",
+                               isDisabled: !session.canRequestTabClose) {
+                session.requestTabClose()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(theme.chrome)
+        .disabled(!session.canOfferTabBarActions)
+    }
+
+    private var editorTextSizeMenu: some View {
+        let language = session.savedMenuLanguage
+        return Menu {
+            Button { editorTextSize = 12 } label: {
+                textSizeMenuItem(language.title("小さく (12pt)", "Small (12pt)", "ちいさく (12pt)"), size: 12)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            Button { editorTextSize = 14 } label: {
+                textSizeMenuItem(language.title("標準 (14pt)", "Standard (14pt)", "ひょうじゅん (14pt)"), size: 14)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            Button { editorTextSize = 16 } label: {
+                textSizeMenuItem(language.title("大きく (16pt)", "Large (16pt)", "おおきく (16pt)"), size: 16)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+        } label: {
+            Text("Aa")
+                .font(.system(size: 12.5, weight: .semibold))
+                .frame(width: 26, height: 24)
+                .foregroundStyle(theme.mutedText)
+                .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(language.title("編集面の文字サイズ", "Editor Text Size", "へんしゅうめんのもじさいず"))
+        .accessibilityLabel(language.title("編集面の文字サイズ", "Editor Text Size", "へんしゅうめんのもじさいず"))
+    }
+
+    private func textSizeMenuItem(_ title: String, size: Double) -> some View {
+        HStack {
+            Text(title)
+            if abs(editorTextSize - size) < 0.5 {
+                Image(systemName: "checkmark")
+            }
+        }
+    }
+
+    private var newTabButton: some View {
+        Button {
+            session.newTab()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(theme.mutedText)
+                .background(theme.surface.opacity(0.55), in: .rect(cornerRadius: 5))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(theme.border, lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(!session.tabs.canCreateTab)
+        .help("新規タブ（⌘T、最大\(ScratchTabs.limit)件）")
+        .accessibilityLabel("新規タブ")
+    }
+
+    private var paneMenu: some View {
+        Menu {
+            ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
+                Toggle(isOn: Binding(get: { session.showsSidePane(pane) }, set: { visible in
+                    if visible != session.showsSidePane(pane) { session.toggleSidePane(pane) }
+                })) {
+                    Text(pane.title)
+                }
             }
         } label: {
-            Label(title, systemImage: "folder").labelStyle(.iconOnly)
+            Image(systemName: "rectangle.split.3x1")
+                .font(.system(size: 12.5, weight: .medium))
+                .frame(width: 26, height: 24)
+                .foregroundStyle(theme.mutedText)
+                .contentShape(.rect)
         }
-        .help(help)
-        .disabled(!session.tabs.canCreateTab)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("ペインの表示")
+        .accessibilityLabel("ペインの表示")
+    }
+
+    private var overflowMenu: some View {
+        Menu {
+            Button(session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…") {
+                if session.supportsEditableOriginals {
+                    session.requestOpenForEditing()
+                } else {
+                    session.requestOpen()
+                }
+            }
+            if session.tabs.selectedTab?.isReadOnly == true {
+                Button("編集用コピーを開く") { session.makeEditableCopy() }
+                    .disabled(!session.tabs.canCreateTab)
+            }
+            if session.canSaveCopy {
+                Button(session.savedMenuLanguage.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…")) {
+                    session.requestSaveCopy()
+                }
+            }
+            if selectedTab?.copyOrigin != nil || selectedTab?.originalSaveBaseline != nil {
+                Button(session.savedMenuLanguage.compareOriginal) {
+                    session.requestOriginalComparison()
+                }
+            }
+            if session.recovery != nil {
+                Divider()
+                Button("原稿を復元…") { session.requestRecovery() }
+                    .disabled(!session.canRequestRecovery)
+            }
+            Divider()
+            Button("このタブを閉じる") { session.requestTabClose() }
+                .disabled(!session.canRequestTabClose)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12.5, weight: .semibold))
+                .frame(width: 26, height: 24)
+                .foregroundStyle(theme.mutedText)
+                .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("その他の操作")
+        .accessibilityLabel("その他の操作")
     }
 
     private func tabButton(for tab: ScratchTabs.Tab) -> some View {
         let isSelected = session.tabs.selectedID == tab.id
         let title = WorkspaceSession.title(for: tab)
+        let dirty = tab.isDirty
         return Button {
             session.selectTab(tab.id)
         } label: {
-            HStack(spacing: 4) {
-                if tab.isReadOnly { Image(systemName: "lock").accessibilityHidden(true) }
-                Text(verbatim: title).lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(isSelected ? theme.accent : theme.faintText)
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? theme.text : theme.mutedText)
+                    .lineLimit(1)
+                if dirty {
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 4.5, height: 4.5)
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(maxWidth: 180)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: 220, minHeight: 30)
+            .background(isSelected ? theme.surface : .clear, in: .rect(cornerRadius: 5))
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Rectangle()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                        .padding(.horizontal, 7)
+                }
+            }
+            .contentShape(.rect)
         }
-        .buttonStyle(.bordered)
-        .tint(isSelected ? Color.accentColor : nil)
+        .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityValue(tab.isReadOnly ? "読み取り専用" : "")
-        .disabled(isSelected)
+        .help(title)
     }
 
     private var focusedTabBar: some View {
-        HStack(spacing: 8) {
-            if let tab = session.tabs.selectedTab {
+        HStack(spacing: 9) {
+            Image(systemName: "leaf.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.accent)
+                .accessibilityHidden(true)
+            if let tab = selectedTab {
                 let title = WorkspaceSession.title(for: tab)
-                Label {
-                    Text(verbatim: title)
-                        .lineLimit(1)
-                } icon: {
-                    Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
-                        .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                    .help(title)
+                if tab.isReadOnly {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.faintText)
                 }
-                .help(title)
-                .accessibilityValue(tab.isReadOnly ? "読み取り専用" : "")
             } else {
                 Text("タブがありません")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.mutedText)
             }
             Spacer(minLength: 8)
-            Button("集中表示を終了") {
+            HazakuraToolbarButton(title: "集中表示を終了", systemImage: "arrow.down.right.and.arrow.up.left",
+                                  isDisabled: !session.canOfferTabBarActions) {
                 guard session.isZenMode else { return }
                 session.toggleZenMode()
             }
-            .disabled(!session.canOfferTabBarActions)
-            .layoutPriority(1)
         }
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .padding(.leading, 92)
+        .padding(.trailing, 16)
+        .frame(height: 44)
+        .background(theme.chrome)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(theme.border).frame(height: 1)
+        }
     }
 
     private func sourceReplacementHandler(_ id: UUID?, documentID: UUID) -> (@MainActor (NSTextView) -> Void)? {
@@ -1402,6 +1932,7 @@ struct ScratchWorkspaceView: View {
                     isActive: isSelected,
                     isReadOnly: tab.isReadOnly,
                     isFocusLayout: isLMode,
+                    textSize: CGFloat(min(20, max(11, editorTextSize))),
                     canEdit: { session.canEditSource },
                     onCompositionChange: { session.tabs.setComposing($0, in: id) },
                     focusesSourceReveal: revealID.map { session.sourceRevealNeedsFocus($0, documentID: id) } ?? false,

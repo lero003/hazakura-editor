@@ -4,8 +4,9 @@ import SwiftUI
 enum MarkdownReaderTextSize: CaseIterable, Hashable {
     case standard, large
 
-    var bodyFont: Font { self == .standard ? .body : .system(size: 20) }
-    var calloutFont: Font { self == .standard ? .callout : .system(size: 18) }
+    var bodyFont: Font { self == .standard ? .system(size: 15, design: .serif) : .system(size: 20, design: .serif) }
+    var calloutFont: Font { self == .standard ? .system(size: 12.5) : .system(size: 18) }
+    var codeFont: Font { self == .standard ? .system(size: 12.5, design: .monospaced) : .system(size: 17, design: .monospaced) }
 
     func title(in language: WorkspaceMenuLanguage) -> String {
         switch self {
@@ -23,15 +24,16 @@ enum MarkdownReaderTextSize: CaseIterable, Hashable {
             case 4: 23
             default: 21
             }
-            return .system(size: size, weight: .semibold)
+            return .system(size: size, weight: .semibold, design: .serif)
         }
-        return switch level {
-        case 1: .largeTitle.weight(.semibold)
-        case 2: .title.weight(.semibold)
-        case 3: .title2.weight(.semibold)
-        case 4: .title3.weight(.semibold)
-        default: .headline
+        let size: CGFloat = switch level {
+        case 1: 27
+        case 2: 22
+        case 3: 17
+        case 4: 15.5
+        default: 14.5
         }
+        return .system(size: size, weight: .semibold, design: .serif)
     }
 }
 

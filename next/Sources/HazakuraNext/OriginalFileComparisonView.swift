@@ -302,6 +302,7 @@ private struct ComparisonVersionPreview: View {
 }
 
 private struct ComparisonSourcePreview: View {
+    @Environment(\.hazakuraTheme) private var theme
     private static let byteLimit = 16 * 1024
     private let text: String
     private let isTruncated: Bool
@@ -335,10 +336,10 @@ private struct ComparisonSourcePreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
-            .background(.background, in: .rect(cornerRadius: 8))
+            .background(theme.paper, in: .rect(cornerRadius: 8))
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(.quaternary)
+                    .strokeBorder(theme.border)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

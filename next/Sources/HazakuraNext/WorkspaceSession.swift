@@ -136,6 +136,7 @@ final class WorkspaceSession {
         let catalog: SelectedFolderCatalog
         let entry: SelectedFolderCatalog.Entry
         let sidebarPresentationID: UUID?
+        let sidebarReportID: UUID?
         let language: WorkspaceMenuLanguage
         let forEditing: Bool
         var isFromSidebar: Bool { sidebarPresentationID != nil }
@@ -407,15 +408,31 @@ final class WorkspaceSession {
     private var sidebarFolderTrail: [FolderCatalogReport] = [] {
         didSet { sidebarMutationNeedsRefresh.formIntersection(sidebarFolderTrail.map(\.id)) }
     }
-    // Only the URL from the sidebar's explicit root selection is retained. Child
-    // reports and the independent list never confer access of their own.
+    // The explicit root selection's scope is retained while its sidebar is visible.
+    // Child reports never confer access; paths below the root are revalidated against
+    // this grant and the listed parent before use.
     @ObservationIgnored private var sidebarRootAccess: SelectedOpenAccess?
+    // Names are held as URLs only in memory, aligned with sidebarFolderTrail.
+    @ObservationIgnored private var sidebarFolderURLs: [URL] = []
     private(set) var workspaceDocumentsPresentationID: UUID?
     static let sidebarFolderDepthLimit = 8
     var sidebarFolderCatalog: FolderCatalogReport? { sidebarFolderTrail.last }
     var canReturnToSidebarParent: Bool { sidebarFolderTrail.count > 1 }
     var canReuseSidebarRootAccess: Bool {
         sidebarFolderTrail.count == 1 && sidebarRootAccess != nil && window != nil
+    }
+    var canReuseSidebarFolderAccess: Bool {
+        window != nil && sidebarRootAccess != nil && !sidebarFolderTrail.isEmpty &&
+            sidebarFolderURLs.count == sidebarFolderTrail.count
+    }
+    private var retainedSidebarFolderURL: URL? {
+        guard canReuseSidebarFolderAccess else { return nil }
+        return sidebarFolderURLs.last
+    }
+    private func retainedSidebarFolderAccess() -> SelectedOpenAccess? {
+        guard let root = sidebarRootAccess, let url = retainedSidebarFolderURL else { return nil }
+        return sidebarFolderTrail.count == 1 ? root
+            : SelectedOpenAccess(validatedDescendant: url, retaining: root)
     }
     var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
@@ -1980,6 +1997,7 @@ final class WorkspaceSession {
     func returnToSidebarParent(from id: UUID) {
         guard canRequestFolderCatalog, canReturnToSidebarParent, sidebarFolderCatalog?.id == id else { return }
         sidebarFolderTrail.removeLast()
+        if sidebarFolderURLs.count > sidebarFolderTrail.count { sidebarFolderURLs.removeLast() }
         fileNotice = nil
     }
 
@@ -1987,6 +2005,7 @@ final class WorkspaceSession {
         guard canRequestFolderCatalog, sidebarFolderCatalog?.id == id else { return }
         sidebarRootAccess = nil
         sidebarFolderTrail = []
+        sidebarFolderURLs = []
     }
 
     func clearFolderCatalog() {
@@ -1994,6 +2013,7 @@ final class WorkspaceSession {
         folderCatalogReport = nil
         sidebarRootAccess = nil
         sidebarFolderTrail = []
+        sidebarFolderURLs = []
         folderEntryOpening = nil
     }
 
@@ -2016,7 +2036,7 @@ final class WorkspaceSession {
         }
         fileNotice = nil
         exitNotice = nil
-        if canReuseSidebarRootAccess {
+        if canReuseSidebarFolderAccess {
             folderEntryOpening?.hasStarted = true
         }
         return true
@@ -2030,7 +2050,9 @@ final class WorkspaceSession {
         // A modal list and its reselection are one flow. Sidebar rows can outlive a settings change.
         let language = sidebarPresentationID == nil ? report.language : savedMenuLanguage
         folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry,
-                                               sidebarPresentationID: sidebarPresentationID, language: language,
+                                               sidebarPresentationID: sidebarPresentationID,
+                                               sidebarReportID: sidebarPresentationID == nil ? nil : report.id,
+                                               language: language,
                                                forEditing: sidebarPresentationID != nil && supportsEditableOriginals)
         return true
     }
@@ -2050,7 +2072,10 @@ final class WorkspaceSession {
         guard canOpenFolderEntry, let opening = folderEntryOpening,
               opening.id == id, opening.hasStarted else { return false }
         if let presentationID = opening.sidebarPresentationID {
-            return isCurrentDocumentsPresentation(presentationID)
+            guard isCurrentDocumentsPresentation(presentationID) else { return false }
+        }
+        if let reportID = opening.sidebarReportID {
+            return sidebarFolderCatalog?.id == reportID
         }
         return true
     }
@@ -2071,7 +2096,7 @@ final class WorkspaceSession {
         guard !Task.isCancelled, canReadFolderEntry(id) else { return }
         do {
             let result: FolderEntryRead?
-            if opening.isFromSidebar, !canReturnToSidebarParent, let access = sidebarRootAccess {
+            if opening.isFromSidebar, let access = retainedSidebarFolderAccess() {
                 guard let owner, owner.attachedSheet == nil else { return }
                 defer { withExtendedLifetime(access) {} }
                 let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
@@ -2131,8 +2156,10 @@ final class WorkspaceSession {
         }
         guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
         do {
-            let snapshot: SelectedFolderCatalog?
+            var snapshot: SelectedFolderCatalog?
             var newRootAccess: SelectedOpenAccess?
+            var appendedFolderURL: URL?
+            var refreshedChildURL: URL?
             switch request.presentation {
             case .sidebar where chooseSidebarRoot != nil:
                 guard let chooseSidebarRoot, let owner = window,
@@ -2145,6 +2172,43 @@ final class WorkspaceSession {
                 guard let access = sidebarRootAccess, let window, window.attachedSheet == nil else { return }
                 defer { withExtendedLifetime(access) {} }
                 snapshot = try await root.catalog.refresh(from: access.url)
+            case let .sidebarChild(parent, child):
+                if canReuseSidebarFolderAccess, sidebarFolderCatalog?.id == parent.id,
+                   let root = sidebarRootAccess, let parentURL = retainedSidebarFolderURL {
+                    do {
+                        snapshot = try await parent.catalog.readSubfolder(child.id, from: parentURL)
+                        appendedFolderURL = parentURL.appendingPathComponent(child.name, isDirectory: true)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // The root grant was retained, but the listed parent changed.
+                        // Keep the old recovery path available instead of dead-ending.
+                        snapshot = try await read()
+                    }
+                    guard sidebarRootAccess === root else { return }
+                } else {
+                    snapshot = try await read()
+                }
+            case let .sidebarChildRefresh(parent, child):
+                if canReuseSidebarFolderAccess, sidebarFolderCatalog?.id == child.id,
+                   sidebarFolderTrail.dropLast().last?.id == parent.id,
+                   sidebarFolderURLs.count >= 2, let root = sidebarRootAccess {
+                    let parentURL = sidebarFolderURLs[sidebarFolderURLs.count - 2]
+                    do {
+                        let refreshed = try await parent.catalog.refreshSubfolder(child.catalog, from: parentURL)
+                        snapshot = refreshed
+                        if let name = refreshed.folderName {
+                            refreshedChildURL = parentURL.appendingPathComponent(name, isDirectory: true)
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        snapshot = try await read()
+                    }
+                    guard sidebarRootAccess === root else { return }
+                } else {
+                    snapshot = try await read()
+                }
             default:
                 snapshot = try await read()
             }
@@ -2156,12 +2220,18 @@ final class WorkspaceSession {
             case .sidebar:
                 sidebarRootAccess = newRootAccess
                 sidebarFolderTrail = [report]
+                sidebarFolderURLs = newRootAccess.map { [$0.url] } ?? []
             case .sidebarRootRefresh: sidebarFolderTrail = [report]
-            case .sidebarChild: sidebarFolderTrail.append(report)
+            case .sidebarChild:
+                sidebarFolderTrail.append(report)
+                if let appendedFolderURL { sidebarFolderURLs.append(appendedFolderURL) }
             case .sidebarCreate, .sidebarRename, .sidebarTrash: return // Writes have their own handlers.
             case let .sidebarChildRefresh(parent, child):
                 guard replaceSidebarChildReport(report, replacing: child, in: parent) else {
                     throw SelectedFolderCatalog.ScanError.selectionChanged
+                }
+                if let refreshedChildURL, sidebarFolderURLs.count == sidebarFolderTrail.count {
+                    sidebarFolderURLs[sidebarFolderURLs.count - 1] = refreshedChildURL
                 }
             }
         } catch is CancellationError {

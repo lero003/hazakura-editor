@@ -5,6 +5,7 @@ struct LineDiffView: View {
     let result: LineDiff.Result
     var compact = false
     let language: WorkspaceMenuLanguage
+    @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
         switch result {
@@ -30,7 +31,7 @@ struct LineDiffView: View {
                     }
                 }
             }
-            .background(.background, in: .rect(cornerRadius: 8))
+            .background(theme.paper, in: .rect(cornerRadius: 8))
             .clipShape(.rect(cornerRadius: 8))
         }
     }
@@ -67,8 +68,8 @@ struct LineDiffView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, Columns.inset)
         .padding(.vertical, 6)
-        .background(.background)
-        .overlay(alignment: .bottom) { Divider() }
+        .background(theme.navigation)
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.border).frame(height: 1) }
         .accessibilityHidden(true)
     }
 
