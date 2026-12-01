@@ -71,7 +71,7 @@
 
 ## 関連資料
 
-- [第一世代との機能差（P1/P2/P3）](first-gen-parity.md)
+- [第一世代との日常UX監査（P1/P2/P3・制限・移行・Assist）](first-gen-parity.md)
 
 ## 主な変更
 
