@@ -4,11 +4,11 @@ set -euo pipefail
 project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 mode="${1:-}"
 case "$mode" in
-    ''|--build-only|--long-sample|--assist-review-demo|--build-assist-review-demo|--build-sandbox-preview|--build-sandbox-save-preview) valid_mode=true ;;
+    ''|--build-only|--long-sample|--assist-review-demo|--build-assist-review-demo|--build-sandbox-preview|--build-sandbox-save-preview|--build-device-qa) valid_mode=true ;;
     *) valid_mode=false ;;
 esac
 if (( $# > 1 )) || [[ "$valid_mode" == false ]]; then
-    printf 'Usage: %s [--build-only | --long-sample | --assist-review-demo | --build-assist-review-demo | --build-sandbox-preview | --build-sandbox-save-preview]\n' "$0" >&2
+    printf 'Usage: %s [--build-only | --long-sample | --assist-review-demo | --build-assist-review-demo | --build-sandbox-preview | --build-sandbox-save-preview | --build-device-qa]\n' "$0" >&2
     exit 2
 fi
 
@@ -30,8 +30,12 @@ case "$mode" in
         bundle_name='Hazakura Editor Next Sandbox Save Preview'
         bundle_id=dev.hazakura.editor.next.sandbox-save-preview.dev
         ;;
+    --build-device-qa)
+        bundle_name='Hazakura Editor 5 Device QA'
+        bundle_id=dev.hazakura.editor.next.device-qa.dev
+        ;;
 esac
-if [[ "$mode" == --build-sandbox-preview || "$mode" == --build-sandbox-save-preview ]]; then
+if [[ "$mode" == --build-sandbox-preview || "$mode" == --build-sandbox-save-preview || "$mode" == --build-device-qa ]]; then
     sign_options+=(--entitlements "$project/Resources/SandboxPreview.entitlements")
 fi
 app="$bin_dir/$bundle_name.app"
@@ -51,7 +55,7 @@ codesign --verify --strict "$app"
 printf 'Development app: %s\n' "$app"
 
 case "$mode" in
-    --build-only|--build-assist-review-demo|--build-sandbox-preview|--build-sandbox-save-preview) ;;
+    --build-only|--build-assist-review-demo|--build-sandbox-preview|--build-sandbox-save-preview|--build-device-qa) ;;
     --long-sample) open "$app" --args --long-sample ;;
     *) open "$app" ;;
 esac

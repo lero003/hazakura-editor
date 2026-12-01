@@ -26,6 +26,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private var workspaceAssist: WorkspaceAssistController?
     private var supportsSystemAssist: Bool { assistSystemCoordinator != nil && recovery != nil && !recoveryUnavailable }
     private let windowTitle: String
+    private let applicationName: String
     private let presentExit: PresentExit
     private let replyToQuit: ReplyToQuit
 
@@ -38,6 +39,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         assistSystemCoordinator: AssistGenerationCoordinator? = nil,
         coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
+        applicationName: String = "Hazakura Editor Next",
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
     ) {
@@ -49,6 +51,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.assistSystemCoordinator = assistSystemCoordinator
         self.coreAIManagementAccess = coreAIManagementAccess
         self.windowTitle = windowTitle
+        self.applicationName = applicationName
         let includesRecovery = recovery != nil
         self.presentExit = presentExit ?? { window, ticket, completion in
             Self.presentNativeExit(window, ticket, includesRecovery: includesRecovery,
@@ -218,15 +221,15 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func makeMainMenu() -> NSMenu {
         let language = appearanceStore?.loadMenuLanguage() ?? .japanese
         let bar = NSMenu()
-        let app = addMenu("Hazakura Editor Next", to: bar)
+        let app = addMenu(applicationName, to: bar)
         if appearanceStore != nil {
             addCommand(language.title("設定…", "Settings…", "せってい…"), #selector(openAppearanceSettings(_:)), ",", to: app)
             app.addItem(.separator())
         }
-        app.addItem(withTitle: language.title("Hazakura Editor Next を隠す", "Hide Hazakura Editor Next", "Hazakura Editor Next をかくす"),
+        app.addItem(withTitle: language.title("\(applicationName) を隠す", "Hide \(applicationName)", "\(applicationName) をかくす"),
                     action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())
-        app.addItem(withTitle: language.title("Hazakura Editor Next を終了", "Quit Hazakura Editor Next", "Hazakura Editor Next をおわる"),
+        app.addItem(withTitle: language.title("\(applicationName) を終了", "Quit \(applicationName)", "\(applicationName) をおわる"),
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu(language.fileMenu, to: bar)

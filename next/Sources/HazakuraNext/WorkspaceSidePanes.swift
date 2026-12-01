@@ -236,7 +236,8 @@ struct WorkspaceOpenDocumentsPane: View {
                                 if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
                                     SidebarRenameRow(session: session, entry: entry, reportID: report.id,
                                                      presentationID: presentationID, language: language, row: row)
-                                        .id([report.id, presentationID])
+                                        .id(SidebarRenameRowIdentity(reportID: report.id, presentationID: presentationID,
+                                                                     entryID: entry.id))
                                 } else {
                                     row
                                 }
@@ -296,16 +297,18 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(child.name)
-        .accessibilityHint(Text(language.title(
-            "一覧を表示するには、続けて親フォルダを選び直します。",
-            "Choose the parent folder again to list this subfolder’s contents.",
-            "いちらんをみるには、つづけておやのふぉるだをえらびなおします。"
-        )))
+        .accessibilityHint(Text(session.canReuseSidebarFolderAccess
+            ? language.title("このフォルダ内の一覧を表示します。",
+                             "Lists the contents of this folder.",
+                             "このふぉるだのないようのいちらんをひょうじします。")
+            : language.title("一覧を表示するには、続けて親フォルダを選び直します。",
+                             "Choose the parent folder again to list this subfolder’s contents.",
+                             "いちらんをみるには、つづけておやのふぉるだをえらびなおします。")))
         .disabled(session.sidebarFolderDepthLimitReached)
     }
 
     private func folderRefreshHint(language: WorkspaceMenuLanguage) -> String {
-        if session.canReuseSidebarRootAccess {
+        if session.canReuseSidebarFolderAccess {
             return language.title("選択中のフォルダの直下だけを更新します。本文は読み込みません。",
                                   "Refresh only the items directly in the selected folder. No file contents will be read.",
                                   "えらんでいるふぉるだのすぐしただけをこうしんします。ほんぶんはよみこみません。")
@@ -347,7 +350,7 @@ struct WorkspaceOpenDocumentsPane: View {
                              "よめるてきすとをへんしゅうようにひらきます。")
             : language.title("対応するテキストを読み取り専用で開きます。", "Opens supported text read-only.",
                              "よめるてきすとをよみとりせんようでひらきます。")
-        guard !session.canReuseSidebarRootAccess else { return open }
+        guard !session.canReuseSidebarFolderAccess else { return open }
         return language.title("同じフォルダを選び直してください。", "Choose the same folder again. ",
                               "おなじふぉるだをえらびなおしてください。") + open
     }
@@ -376,6 +379,13 @@ struct WorkspaceOpenDocumentsPane: View {
         .accessibilityValue(Text(tab.isReadOnly ? language.title("読み取り専用", "Read-only", "よみとりせんよう") : ""))
         .disabled(selected)
     }
+}
+
+// Reset rename input when the list changes without giving sibling rows the same identity.
+private struct SidebarRenameRowIdentity: Hashable {
+    let reportID: UUID
+    let presentationID: UUID
+    let entryID: Data
 }
 
 private struct SidebarRenameRow<Row: View>: View {

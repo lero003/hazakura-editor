@@ -160,6 +160,9 @@ package actor AssistCoreAIExternalRegistrationStore {
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             throw errno == EWOULDBLOCK ? Failure.busy : Failure.ioFailure
         }
+        // Release at the end of the transaction even if a concurrent spawn
+        // still holds a reference to the descriptor before close-on-exec.
+        defer { _ = flock(fd, LOCK_UN) }
         var named = stat()
         guard fstatat(parentFD, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
               named.st_dev == info.st_dev, named.st_ino == info.st_ino else { throw Failure.unsafeLocation }
