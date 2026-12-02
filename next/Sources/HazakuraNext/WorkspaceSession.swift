@@ -3576,7 +3576,14 @@ final class WorkspaceSession {
             let destination = access.url.standardizedFileURL.path
             guard !selectedOriginalAccess.values.contains(where: {
                 $0.url.standardizedFileURL.path.caseInsensitiveCompare(destination) == .orderedSame
-            }) else { throw SelectedTextCopyWriter.WriteError.alreadyExists }
+            }) else {
+                fileNotice = language.title(
+                    "開いているタブの保存先です。別の名前を選んでください。",
+                    "An open tab uses this save location. Choose a different name.",
+                    "ひらいているたぶのほぞんさきです。べつのなまえをえらんでください。"
+                )
+                return
+            }
             let receipt = try await writer(attempt, access.url)
             guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id,
                   selectedOriginalAccess[attempt.documentID] === priorAccess else { return }

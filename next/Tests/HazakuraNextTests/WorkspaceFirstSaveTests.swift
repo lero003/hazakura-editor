@@ -171,7 +171,7 @@ struct WorkspaceFirstSaveTests {
         #expect(session.canSaveOriginal == false)
         #expect(session.canSaveDocument)
         #expect(session.isBusy == false)
-        #expect(session.fileNotice != nil)
+        #expect(session.fileNotice?.contains("同じ名前の項目が既にあります。別の名前を選んでください。") == true)
     }
 
     @Test func editingWhileTheWriterIsRunningSavesOnlyTheCapturedRevision() async throws {
@@ -714,6 +714,31 @@ struct WorkspaceFirstSaveTests {
         #expect(session.tabs.recoveryDraft(for: target) == draft)
         #expect(try await fixture.store.drafts() == [draft])
         #expect(session.firstSaveRequest == nil && session.isBusy == false)
+        let notice = try #require(session.fileNotice)
+        #expect(notice.contains("開いているタブの保存先です。別の名前を選んでください。"))
+        #expect(notice.contains("同じ名前の項目が既にあります。") == false)
+
+        let retryDestination = fixture.directory.appending(path: "retry.md")
+        let retryAccess = SelectedOpenAccess(url: retryDestination, needsStop: false)
+        let retry = try #require(saveAs ? session.requestSaveAs() : session.requestFirstSave())
+        await session.writeRequestedFirstSave(retry, to: retryAccess)
+        await fixture.queue.waitForCurrentWorker()
+
+        let savedBytes = Data(draft.source.utf8)
+        #expect(try Data(contentsOf: retryDestination) == savedBytes)
+        #expect(session.tabs.selectedID == target)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.name == retryDestination.lastPathComponent)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == savedBytes)
+        #expect(session.tabs.recoveryDraft(for: target) == nil)
+        #expect(try await fixture.store.drafts().isEmpty)
+        #expect(session.firstSaveRequest == nil && session.isBusy == false)
+
+        let retainedBaseline = session.tabs.tabs.first(where: { $0.id == other.id })?.originalSaveBaseline
+        #expect(retainedBaseline?.name == fixture.file.lastPathComponent)
+        #expect(retainedBaseline?.version == otherBaseline.version)
+        #expect(FileManager.default.fileExists(atPath: fixture.file.path) == false)
+        #expect(try Data(contentsOf: moved) == otherBytes)
+        #expect(try Data(contentsOf: fixture.original) == originalBytes)
     }
 
     private func openOriginal(_ bytes: Data, in fixture: Fixture) async throws -> ScratchTabs.Tab {
