@@ -621,7 +621,9 @@ struct ScratchWorkspaceView: View {
     }
 
     private func presentRequestedOpen(_ id: UUID) async {
-        if session.isOpeningDroppedFile(id) {
+        if session.isOpeningLatestAfterConflict(id) {
+            await session.openLatestAfterConflict(id)
+        } else if session.isOpeningDroppedFile(id) {
             await session.readDroppedFile(id)
         } else if session.isOpeningForEditing(id) {
             await session.openSelectedFileForEditing(id) { encoding in
@@ -1457,6 +1459,9 @@ struct ScratchWorkspaceView: View {
                                 performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
                             }
                             .disabled(!session.canSaveAs)
+                            HazakuraInlineAction(title: conflict.language.title("最新版を別タブで編集", "Edit Latest in New Tab", "さいしんばんをべつのたぶでへんしゅう")) {
+                                performOriginalSaveConflictAction(.openLatest, conflictID: conflict.id)
+                            }
                         }
                         .disabled(!session.canOfferTabBarActions)
                     }

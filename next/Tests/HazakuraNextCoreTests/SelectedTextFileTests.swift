@@ -4,6 +4,34 @@ import Foundation
 import Testing
 
 struct SelectedTextFileTests {
+    @Test func latestReadOfAListedFileRequiresTheSameSelectedParent() async throws {
+        try await withFixture { folder in
+            let fs = FileManager.default
+            let selected = folder.appending(path: "selected", directoryHint: .isDirectory)
+            let other = folder.appending(path: "other", directoryHint: .isDirectory)
+            for directory in [selected, other] {
+                try fs.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+            let file = selected.appending(path: "原稿.md")
+            try Data("最初の版\r\n".utf8).write(to: file)
+            let catalog = try await SelectedFolderCatalog.read(from: selected)
+            let id = try #require(catalog.entries.first?.id)
+            let baseline = try await catalog.readEntry(id, from: selected)
+            try #require(baseline.selectedParentVersion != nil)
+
+            let bytes = Data("外部で編集した版\r\n".utf8)
+            try bytes.write(to: file)
+            let latest = try await SelectedTextFile.readLatest(from: file, matching: baseline)
+            #expect(latest.originalBytes == bytes && latest.selectedParentVersion == baseline.selectedParentVersion)
+
+            let alias = other.appending(path: file.lastPathComponent)
+            try fs.linkItem(at: file, to: alias)
+            await #expect(throws: SelectedTextFile.ReadError.changedWhileReading) {
+                try await SelectedTextFile.readLatest(from: alias, matching: baseline)
+            }
+        }
+    }
+
     @Test(arguments: ["specimen.unknown", "specimen.txt", "specimen"])
     func rejectsAnASCIIPDFHeaderRegardlessOfName(_ name: String) async throws {
         try await withFixture { folder in

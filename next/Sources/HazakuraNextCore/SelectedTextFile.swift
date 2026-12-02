@@ -152,6 +152,37 @@ public struct SelectedTextFile: Sendable {
         try read(from: url, legacyEncoding: legacyEncoding, beforePathRevalidation: {})
     }
 
+    /// Reread only the same authorized file object, without falling back to a new path or decoder.
+    @concurrent
+    package static func readLatest(from url: URL, matching baseline: Self) async throws -> Self {
+        guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
+        guard url.lastPathComponent.utf8.elementsEqual(baseline.name.utf8) else { throw ReadError.changedWhileReading }
+        let legacy: LegacyJapaneseEncoding?
+        if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
+
+        func checkParent() throws {
+            guard let selected = baseline.selectedParentVersion else { return }
+            let matches = url.deletingLastPathComponent().withUnsafeFileSystemRepresentation { path in
+                guard let path else { return false }
+                var info = stat()
+                return fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 &&
+                    info.st_mode & S_IFMT == S_IFDIR && selected.identifiesSameObject(as: Version(info))
+            }
+            guard matches else { throw ReadError.changedWhileReading }
+        }
+
+        try checkParent()
+        return try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+            guard baseline.version.identifiesSameObject(as: Version(before)) else { throw ReadError.changedWhileReading }
+            try checkParent()
+            return try readPinned(fd, name: baseline.name, before: before, legacyEncoding: legacy,
+                                  selectedParentVersion: baseline.selectedParentVersion) { version in
+                try revalidate(version)
+                try checkParent()
+            }
+        }
+    }
+
     // Per-read, module-internal test seam. The selected descriptor is still pinned here.
     static func read(from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil,
                      beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {

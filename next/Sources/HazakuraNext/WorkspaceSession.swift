@@ -252,7 +252,7 @@ final class WorkspaceSession {
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 firstSaveWindowGeneration = UUID()
                 if let id = firstSaveRequest?.id { cancelFirstSave(id) }
-                if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
+                if let pendingOpen, pendingOpen.droppedAccess != nil || pendingOpen.conflictID != nil { cancelOpen(pendingOpen.id) }
                 pendingSystemDocuments = nil
                 selectedOriginalAccess.removeAll()
                 workspaceTabHistoryTarget = nil
@@ -404,6 +404,7 @@ final class WorkspaceSession {
         let language: WorkspaceMenuLanguage
         var forEditing = false
         var droppedAccess: SelectedOpenAccess? = nil
+        var conflictID: UUID? = nil
     }
 
     private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
@@ -413,7 +414,7 @@ final class WorkspaceSession {
     }
 
     enum OriginalSaveConflictAction {
-        case compare, saveAs
+        case compare, saveAs, openLatest
     }
 
     private var originalSaveConflicts: [UUID: OriginalSaveConflict] = [:]
@@ -427,6 +428,17 @@ final class WorkspaceSession {
         switch action {
         case .compare: requestOriginalComparison()
         case .saveAs: requestSaveAs()
+        case .openLatest:
+            guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
+                  let conflict = selectedOriginalSaveConflict, let id = tabs.selectedID,
+                  selectedOriginalAccess[id] != nil else { return }
+            guard tabs.canCreateTab else {
+                fileNotice = conflict.language.title("別タブで開くには、先にほかのタブを閉じてください。手元の原稿はそのままです。",
+                    "Close another tab to make room. Your draft is unchanged.",
+                    "べつのたぶでひらくには、ほかのたぶをとじてください。てもとのげんこうはそのままです。")
+                return
+            }
+            enqueueOpen(OpenRequest(legacyEncoding: nil, replacingTabID: id, language: conflict.language, conflictID: conflictID))
         }
     }
 
@@ -4195,7 +4207,63 @@ final class WorkspaceSession {
     }
 
     func isReopeningFile(_ id: UUID) -> Bool {
-        pendingOpen?.id == id && pendingOpen?.replacingTabID != nil
+        pendingOpen?.id == id && pendingOpen?.replacingTabID != nil && pendingOpen?.conflictID == nil
+    }
+
+    func isOpeningLatestAfterConflict(_ id: UUID) -> Bool {
+        pendingOpen?.id == id && pendingOpen?.conflictID != nil
+    }
+
+    func openLatestAfterConflict(
+        _ request: UUID, read: @MainActor (URL, SelectedTextFile) async throws -> SelectedTextFile = {
+            try await SelectedTextFile.readLatest(from: $0, matching: $1)
+        }
+    ) async {
+        guard isOpeningLatestAfterConflict(request), let pendingOpen, let conflictID = pendingOpen.conflictID,
+              let id = pendingOpen.replacingTabID, activeOpen == nil else { return }
+        let owner = window
+        let language = pendingOpen.language
+        activeOpen = (.reading, language)
+        defer {
+            activeOpen = nil
+            cancelOpen(request)
+        }
+        guard selectedOriginalSaveConflict?.id == conflictID, let access = selectedOriginalAccess[id],
+              canContinueOpen(request), supportsEditableOriginals, canOutputSelectedSource,
+              window?.attachedSheet == nil, let attempt = tabs.prepareOriginalSave(for: id) else { return }
+        let unchanged = language.title("最新版を開けませんでした。手元の原稿はそのままです。",
+                                      "Could not open the latest version. Your draft is unchanged.",
+                                      "さいしんばんをひらけませんでした。てもとのげんこうはそのままです。")
+        func canFinish() -> Bool {
+            window === owner && selectedOriginalSaveConflict?.id == conflictID &&
+                selectedOriginalAccess[id] === access && window?.attachedSheet == nil &&
+                canOutputSelectedSource && canContinueOpen(request)
+        }
+        do {
+            let latest = try await read(access.url, attempt.baseline)
+            guard canFinish(), admitSourceToEditor(latest.source, language: language) else { return }
+            guard let latestID = tabs.openLatestOriginal(latest, preserving: attempt) else {
+                fileNotice = unchanged
+                return
+            }
+            selectedOriginalAccess[id] = nil
+            selectedOriginalAccess[latestID] = access
+            originalSaveConflicts[id] = nil
+            fileNotice = language.title("ディスクの最新版を編集用に開きました。手元の原稿は保存先を持たない別タブに残っています。",
+                                        "Opened the latest disk version for editing. Your draft remains in its tab, without a save location.",
+                                        "でぃすくのさいしんばんをへんしゅうようにひらきました。てもとのげんこうは、ほぞんさきのないべつのたぶにのこっています。")
+        } catch is CancellationError {
+            return
+        } catch {
+            guard canFinish() else { return }
+            if error as? SelectedTextFile.ReadError == .changedWhileReading {
+                fileNotice = unchanged + language.title(" 同じファイルであることを確認できません。比較または別名保存をお試しください。",
+                    " Could not verify the same file. Try comparing versions or saving your draft under a new name.",
+                    " おなじふぁいるかかくにんできません。くらべるか、べつのなまえでほぞんしてください。")
+            } else {
+                fileNotice = unchanged + " " + Self.readFailure(error, language: language)
+            }
+        }
     }
 
     private func enqueueOpen(_ request: OpenRequest) {
@@ -4226,7 +4294,7 @@ final class WorkspaceSession {
     func openSelectedFile(
         _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
     ) async {
-        guard !isOpeningForEditing(request), !isOpeningDroppedFile(request) else { return }
+        guard !isOpeningForEditing(request), !isOpeningDroppedFile(request), !isOpeningLatestAfterConflict(request) else { return }
         await finishOpen(request) { encoding in
             guard let file = try await read(encoding) else { return nil }
             return (file, nil)

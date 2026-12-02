@@ -19,7 +19,7 @@ public struct ScratchTabs {
         public fileprivate(set) var document: ScratchDocument
         public let number: Int
         fileprivate var file: FileAssociation?
-        public let copyOrigin: CopyOrigin?
+        public fileprivate(set) var copyOrigin: CopyOrigin?
         package let isComparisonSnapshot: Bool
         let recoveryID: UUID?
         public var id: UUID { document.id }
@@ -146,6 +146,22 @@ public struct ScratchTabs {
             return nil
         }
         return appendTab(ScratchDocument(source: file.source), file: .editable(baseline: file, savedRevision: 0))
+    }
+
+    /// Transfer the editable binding only after all checks pass, leaving the draft's
+    /// document, recovery ID and edit revision intact under the same tab identity.
+    package mutating func openLatestOriginal(_ latest: SelectedTextFile, preserving attempt: OriginalSaveAttempt) -> UUID? {
+        guard canCreateTab, selectedID == attempt.documentID, let index = tabs.firstIndex(where: { $0.id == selectedID }),
+              let baseline = tabs[index].originalSaveBaseline, baseline.version == attempt.baseline.version,
+              baseline.originalBytes == attempt.baseline.originalBytes, tabs[index].recoveryDraft == attempt.draft,
+              baseline.version.identifiesSameObject(as: latest.version), baseline.name.utf8.elementsEqual(latest.name.utf8),
+              baseline.selectedParentVersion == latest.selectedParentVersion,
+              baseline.version != latest.version || baseline.originalBytes != latest.originalBytes,
+              !tabs.contains(where: { $0.id != attempt.documentID &&
+                  $0.originalSaveBaseline?.version.identifiesSameObject(as: latest.version) == true }) else { return nil }
+        tabs[index].file = nil
+        tabs[index].copyOrigin = CopyOrigin(baseline: baseline)
+        return appendTab(ScratchDocument(source: latest.source), file: .editable(baseline: latest, savedRevision: 0))
     }
 
     package func prepareFirstSave(for id: UUID, replacingBinding: Bool = false) -> FirstSaveAttempt? {
