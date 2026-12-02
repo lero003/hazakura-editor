@@ -264,6 +264,8 @@ final class WorkspaceSession {
         let source: String
         let readingResume: MarkdownReadingResume
         let language: WorkspaceMenuLanguage
+        fileprivate var workspaceImageTargetID: UUID? = nil
+        var includesWorkspaceImage: Bool { workspaceImageTargetID != nil }
     }
 
     struct SourceNavigationRequest: Identifiable {
@@ -339,6 +341,7 @@ final class WorkspaceSession {
     }
 
     fileprivate struct WorkspaceImageTarget {
+        let id = UUID()
         let revision: MarkdownPreviewRevision
         let blockIndex: Int
         let leaf: LocalMarkdownImageReference.Leaf
@@ -1833,10 +1836,27 @@ final class WorkspaceSession {
         return selected.id == snapshot.documentID && selected.document.revision == snapshot.revision
     }
 
-    /// The pane's action is tied to the document and revision that offered it.
+    /// Only the right pane can hand its current, already decoded raster to this Reader snapshot.
     func requestMarkdownPreview(fromPane revision: MarkdownPreviewRevision) {
-        guard canOfferMarkdownPaneAction(for: revision) else { return }
-        requestMarkdownPreview()
+        guard canOfferMarkdownPaneAction(for: revision),
+              var snapshot = captureMarkdownPreview(language: savedMenuLanguage) else { return }
+        if let window, window.isVisible, window.isKeyWindow,
+           let displayed = displayedWorkspaceImage, displayed.target.revision == revision,
+           matchesWorkspaceImage(displayed.target) {
+            snapshot.workspaceImageTargetID = displayed.target.id
+        }
+        sourceReveal = nil
+        markdownPreview = snapshot
+    }
+
+    func workspaceImageForMarkdownReader(_ previewID: UUID, blockIndex: Int,
+                                         leaf: LocalMarkdownImageReference.Leaf) -> CGImage? {
+        guard window != nil, let snapshot = markdownPreview, snapshot.id == previewID,
+              let targetID = snapshot.workspaceImageTargetID,
+              let displayed = displayedWorkspaceImage, displayed.target.id == targetID,
+              displayed.target.blockIndex == blockIndex, displayed.target.leaf == leaf,
+              matchesWorkspaceImage(displayed.target) else { return nil }
+        return displayed.image
     }
 
     func requestMarkdownPreview() {

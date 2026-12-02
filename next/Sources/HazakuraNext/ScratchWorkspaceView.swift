@@ -433,10 +433,20 @@ struct ScratchWorkspaceView: View {
     }
 
     private func markdownPreviewSheet(_ preview: WorkspaceSession.MarkdownPreviewSnapshot) -> MarkdownPreviewView {
-        MarkdownPreviewView(
+        let previewID = preview.id
+        let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
+        if preview.includesWorkspaceImage {
+            workspaceImage = { [session] index, leaf in
+                session.workspaceImageForMarkdownReader(previewID, blockIndex: index, leaf: leaf)
+            }
+        } else {
+            workspaceImage = nil
+        }
+        return MarkdownPreviewView(
             title: preview.title, source: preview.source, readingResume: preview.readingResume,
             initialTextSize: session.readerTextSizeDefault, language: preview.language,
-            isCurrent: { session.markdownPreview?.id == preview.id },
+            isCurrent: { session.markdownPreview?.id == previewID },
+            workspaceImage: workspaceImage,
             rememberReadingBlock: { index, anchor in
                 session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
             }

@@ -73,7 +73,7 @@ package enum MarkdownPreview {
         package let strong: Bool
         package let code: Bool
         package let strikethrough: Bool
-        /// Inert name only, exposed by the workspace projection for a later explicit file selection.
+        /// Inert name only, available to opted-in projections for a later explicit file selection.
         package fileprivate(set) var siblingImage: LocalMarkdownImageReference.Leaf? = nil
     }
 
@@ -86,8 +86,9 @@ package enum MarkdownPreview {
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
     // projections serial even when a dismissed sheet is still finishing its scan.
     private actor ReaderProjection {
-        func render(_ source: String, includesReadingAnchors: Bool) throws -> Result {
-            try MarkdownPreview.project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: false)
+        func render(_ source: String, includesReadingAnchors: Bool, includesSiblingImages: Bool) throws -> Result {
+            try MarkdownPreview.project(source, includesReadingAnchors: includesReadingAnchors,
+                                        includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
         }
     }
     private static let blockLimit = 2_000
@@ -98,13 +99,17 @@ package enum MarkdownPreview {
     // Charge parsed runs and intent components even for fallbacks, and every cell in displayed tables.
     private static let projectionWorkLimit = 8_192
 
+    /// Sibling image metadata is opt-in and never opens files.
     @concurrent
-    package static func renderForReader(_ source: String, includesReadingAnchors: Bool = true) async throws -> Result {
+    package static func renderForReader(
+        _ source: String, includesReadingAnchors: Bool = true, includesSiblingImages: Bool = false
+    ) async throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(readerByteLimit + 1).count <= readerByteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
-        return try await readerProjection.render(source, includesReadingAnchors: includesReadingAnchors)
+        return try await readerProjection.render(source, includesReadingAnchors: includesReadingAnchors,
+                                                 includesSiblingImages: includesSiblingImages)
     }
 
     @concurrent

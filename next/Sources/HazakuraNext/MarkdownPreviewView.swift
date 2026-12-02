@@ -1,3 +1,4 @@
+import CoreGraphics
 import HazakuraNextCore
 import HazakuraNextEditor
 import SwiftUI
@@ -14,6 +15,7 @@ struct MarkdownPreviewView: View {
     private let initialTextSize: MarkdownReaderTextSize
     private let language: WorkspaceMenuLanguage
     private let isCurrent: () -> Bool
+    private let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
     private let rememberReadingBlock: (Int, MarkdownReadingAnchor?) -> Void
     private let reveal: (MarkdownPreview.HeadingLocation) -> Bool
 
@@ -29,6 +31,7 @@ struct MarkdownPreviewView: View {
     init(
         title: String, source: String, readingResume: MarkdownReadingResume, initialTextSize: MarkdownReaderTextSize,
         language: WorkspaceMenuLanguage, isCurrent: @escaping () -> Bool,
+        workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
         rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
         reveal: @escaping (MarkdownPreview.HeadingLocation) -> Bool
     ) {
@@ -38,6 +41,7 @@ struct MarkdownPreviewView: View {
         self.initialTextSize = initialTextSize
         self.language = language
         self.isCurrent = isCurrent
+        self.workspaceImage = workspaceImage
         self.rememberReadingBlock = rememberReadingBlock
         self.reveal = reveal
     }
@@ -66,11 +70,19 @@ struct MarkdownPreviewView: View {
             "This read-only preview shows the manuscript as it was when you opened it. It supports headings, emphasis, quotes, lists, and code.",
             "ひらいたときのかくていしたげんこうを、よみとりせんようでひょうじします。みだし、きょうちょう、いんよう、りすと、こーどなどをひょうじできます。"
         )
-        let safetyNote = language.title(
-            "リンクは文字として表示し、開きません。画像や参照先のファイルは読み込まず、HTMLは実行しません。未対応の箇所は注記または文字で表示します。",
-            "Links appear as text and do not open. The preview does not load images or referenced files or run HTML. Unsupported content appears as notes or text.",
-            "りんくはもじでひょうじし、ひらきません。がぞうやさんしょうさきのふぁいるはよみこまず、HTMLはじっこうしません。たいおうしていないところは、ちゅうきやもじでひょうじします。"
-        )
+        let safetyNote = if workspaceImage != nil {
+            language.title(
+                "右プレビューで表示済みの画像は、スクロールで読むときだけ見られます。リンクは文字のまま表示し、参照先の読み込みやHTMLの実行は行いません。",
+                "An image already shown in the side preview appears only in scrolling views. Links stay as text; the Reader does not load referenced files or run HTML.",
+                "みぎのぷれびゅーでひょうじしたがぞうは、すくろーるでよむときだけみられます。りんくはもじのままひょうじし、さんしょうさきのよみこみやHTMLのじっこうはしません。"
+            )
+        } else {
+            language.title(
+                "リンクは文字として表示し、開きません。画像や参照先のファイルは読み込まず、HTMLは実行しません。未対応の箇所は注記または文字で表示します。",
+                "Links appear as text and do not open. The preview does not load images or referenced files or run HTML. Unsupported content appears as notes or text.",
+                "りんくはもじでひょうじし、ひらきません。がぞうやさんしょうさきのふぁいるはよみこまず、HTMLはじっこうしません。たいおうしていないところは、ちゅうきやもじでひょうじします。"
+            )
+        }
         return VStack(alignment: .leading, spacing: 5) {
             Text(heading)
                 .font(.title2)
@@ -183,7 +195,8 @@ struct MarkdownPreviewView: View {
         } else {
             MarkdownPreviewReadingPane(
                 blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: resume.blockIndex,
-                initialTextSize: initialTextSize, language: language, rememberReadingBlock: { index in
+                initialTextSize: initialTextSize, language: language, workspaceImage: workspaceImage,
+                rememberReadingBlock: { index in
                     rememberReadingBlock(index, MarkdownReadingAnchor.capture(blockIndex: index, in: blocks))
                 },
                 readerIsCurrent: { !isClosing && isCurrent() }
@@ -210,7 +223,7 @@ struct MarkdownPreviewView: View {
         guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         let outcome: Phase
         do {
-            let projection = try await MarkdownPreview.renderForReader(source)
+            let projection = try await MarkdownPreview.renderForReader(source, includesSiblingImages: workspaceImage != nil)
             guard !Task.isCancelled, !isClosing, isCurrent() else { return }
             switch projection {
             case .rendered(let blocks):
@@ -250,6 +263,7 @@ private struct MarkdownPreviewReadingPane: View {
     let outline: MarkdownPreviewOutline
     let chapters: MarkdownReaderChapters
     let language: WorkspaceMenuLanguage
+    let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
     let rememberReadingBlock: (Int) -> Void
     let readerIsCurrent: () -> Bool
     let reveal: (MarkdownPreview.HeadingLocation) -> Void
@@ -284,6 +298,7 @@ private struct MarkdownPreviewReadingPane: View {
     init(
         blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
         readingBlockIndex: Int?, initialTextSize: MarkdownReaderTextSize, language: WorkspaceMenuLanguage,
+        workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?,
         rememberReadingBlock: @escaping (Int) -> Void,
         readerIsCurrent: @escaping () -> Bool, reveal: @escaping (MarkdownPreview.HeadingLocation) -> Void
     ) {
@@ -291,6 +306,7 @@ private struct MarkdownPreviewReadingPane: View {
         self.outline = outline
         self.chapters = chapters
         self.language = language
+        self.workspaceImage = workspaceImage
         self.rememberReadingBlock = rememberReadingBlock
         self.readerIsCurrent = readerIsCurrent
         self.reveal = reveal
@@ -668,8 +684,11 @@ private struct MarkdownPreviewReadingPane: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 // Keep global block IDs even when only one chapter is visible.
                 ForEach(range, id: \.self) { index in
-                    MarkdownReaderBlockRow(block: blocks[index], isSearchResult: index == activeSearchBlock,
-                                           reveal: reveal, textSize: textSize, language: language)
+                    MarkdownReaderScrollRow(
+                        block: blocks[index], blockIndex: index, isSearchResult: index == activeSearchBlock,
+                        readerIsCurrent: readerIsCurrent, workspaceImage: workspaceImage,
+                        reveal: reveal, textSize: textSize, language: language
+                    )
                 }
             }
             .scrollTargetLayout()
@@ -695,9 +714,70 @@ private struct MarkdownPreviewReadingPane: View {
     }
 }
 
-/// The whole reader row, including actions whose height contributes to pagination.
+/// Only the single-document scroll viewport can ask for an already available image.
+private struct MarkdownReaderScrollRow: View {
+    let block: MarkdownPreview.Block
+    let blockIndex: Int
+    let isSearchResult: Bool
+    let readerIsCurrent: () -> Bool
+    let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
+    let reveal: (MarkdownPreview.HeadingLocation) -> Void
+    let textSize: MarkdownReaderTextSize
+    let language: WorkspaceMenuLanguage
+
+    var body: some View {
+        if let workspaceImage, block.runs.count == 1,
+           let run = block.runs.first, let leaf = run.siblingImage, readerIsCurrent(),
+           let image = workspaceImage(blockIndex, leaf) {
+            MarkdownReaderWorkspaceFigure(image: image, fallback: run.text)
+                .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
+                .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
+        } else {
+            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
+                                   textSize: textSize, language: language)
+        }
+    }
+}
+
+private struct MarkdownReaderWorkspaceFigure: View {
+    let image: CGImage
+    let fallback: String
+
+    var body: some View {
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let scale = min(1, 320 / height)
+        return labelledImage
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: width * scale, maxHeight: height * scale, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var labelledImage: Image {
+        if let altText {
+            Image(image, scale: 1, label: Text(verbatim: altText))
+        } else {
+            Image(decorative: image, scale: 1)
+        }
+    }
+
+    private var altText: String? {
+        // The projection preserves its text fallback for search and pages. Strip only its image annotation.
+        let prefix = "［画像："
+        let scalars = fallback.unicodeScalars
+        guard scalars.starts(with: prefix.unicodeScalars), scalars.last == "］" else { return nil }
+        let alt = scalars.dropFirst(prefix.unicodeScalars.count).dropLast().filter { scalar in
+            scalar != "\u{FFFC}" && !scalar.properties.isBidiControl &&
+                (scalar.properties.isWhitespace || scalar.properties.generalCategory != .control)
+        }
+        let label = String(String.UnicodeScalarView(alt)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return label.isEmpty ? nil : label
+    }
+}
+
+/// The whole text row, including actions whose height contributes to pagination.
 struct MarkdownReaderBlockRow: View {
-    @Environment(\.hazakuraTheme) private var theme
     let block: MarkdownPreview.Block
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
@@ -719,7 +799,16 @@ struct MarkdownReaderBlockRow: View {
                     ))
             }
         }
-        .overlay {
+        .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
+    }
+}
+
+private struct MarkdownReaderSearchHighlight: ViewModifier {
+    @Environment(\.hazakuraTheme) private var theme
+    let isSearchResult: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay {
             if isSearchResult {
                 RoundedRectangle(cornerRadius: 5)
                     .strokeBorder(theme.accent, lineWidth: 2)

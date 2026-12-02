@@ -61,6 +61,7 @@
 
 | ID・通常版の追加確認 | 第二世代 | 観測結果・再現手順 |
 |---|---|---|
+| [W10（右プレビューで選んだ図版をReaderで見る）](next-native-acceptance.md#w10-reader-workspace-image) | 未測定 | 再ピッカーなし、選択位置だけ、スクロール／ページ・見開きの差、代替テキスト、ペイン・版の失効、原文・画像・復旧の不変。 |
 | [W9（選択した本文にMarkdown装飾を付ける）](next-native-acceptance.md#w9-markdown-bold) | 未測定 | メニュー、本文の再選択、Undo/Redo、日本語IME、明示保存前の原本と復旧。 |
 | [W8（保存版の記録と比較）](next-native-acceptance.md#w8-saved-version-history) | 未測定 | 明示記録、未保存本文との比較方向、原本保存後の引継ぎ、別実体の確認と取消、VoiceOver、原本・選択・Undo・復旧の不変。 |
 | [W7（右プレビューで本文画像を表示）](next-native-acceptance.md#w7-workspace-image-preview) | 未測定 | 実ピッカー、同じ親と名前、1枚だけの表示、閉鎖・本文変更・比較後の代替表示、VoiceOver、ファイルのハッシュ。 |

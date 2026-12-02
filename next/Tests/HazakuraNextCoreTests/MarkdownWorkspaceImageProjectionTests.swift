@@ -17,6 +17,30 @@ struct MarkdownWorkspaceImageProjectionTests {
         #expect(blocks.flatMap(\.runs).map(\.siblingImage) == [nil, expectedLeaf, nil, expectedLeaf])
     }
 
+    @Test func readerOptInMatchesWorkspaceMetadataAndPreservesReadingPositions() async throws {
+        let source = "# 一章 🌸\r\n\r\n![挿絵](./%E6%8C%BF%E7%B5%B5.png)\r\n\r\n本文\r\n\r\n## 二章\r\n\r\n![](./cover.jpg)"
+        let standard = try await renderedBlocks(MarkdownPreview.renderForReader(source))
+        let workspace = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+        let reader = try await renderedBlocks(MarkdownPreview.renderForReader(source, includesSiblingImages: true))
+        let withoutAnchors = try await renderedBlocks(MarkdownPreview.renderForReader(
+            source, includesReadingAnchors: false, includesSiblingImages: true
+        ))
+
+        #expect(withoutAnchors == workspace)
+        #expect(reader.map(\.kind) == standard.map(\.kind))
+        #expect(reader.map(\.headingLocation) == standard.map(\.headingLocation))
+        #expect(reader.map { $0.runs.map(\.text) } == standard.map { $0.runs.map(\.text) })
+        let imageBlocks = reader.indices.filter { index in reader[index].runs.contains { $0.siblingImage != nil } }
+        #expect(imageBlocks == [1, 4])
+        #expect(reader.map { $0.runs.map(\.siblingImage) } == workspace.map { $0.runs.map(\.siblingImage) })
+        #expect(standard.flatMap(\.runs).allSatisfy { $0.siblingImage == nil })
+        for index in [0, 3] {
+            let anchor = try #require(MarkdownReadingAnchor.capture(blockIndex: index, in: standard))
+            #expect(MarkdownReadingAnchor.capture(blockIndex: index, in: reader) == anchor)
+            #expect(anchor.resolve(in: reader) == index)
+        }
+    }
+
     @Test(arguments: [
         "https://example.invalid/image.png", "//example.invalid/image.png", "file:///synthetic/image.jpg",
         "/synthetic/image.png", "../image.png", "./assets/image.png",
@@ -24,9 +48,11 @@ struct MarkdownWorkspaceImageProjectionTests {
     func nonSiblingImagesKeepOnlyTheirAltFallback(destination: String) async throws {
         let source = "![挿絵](\(destination))"
         let blocks = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+        let reader = try await renderedBlocks(MarkdownPreview.renderForReader(source, includesSiblingImages: true))
 
         #expect(blocks.flatMap(\.runs).map(\.text) == ["［画像：挿絵］"])
         #expect(blocks.flatMap(\.runs).allSatisfy { $0.siblingImage == nil })
+        #expect(reader == blocks)
     }
 
     @Test(arguments: [
@@ -46,8 +72,12 @@ struct MarkdownWorkspaceImageProjectionTests {
     func otherMarkdownContextsKeepTheDefaultProjection(source: String) async throws {
         let workspace = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
         let standard = try await renderedBlocks(MarkdownPreview.render(source))
+        let reader = try await renderedBlocks(MarkdownPreview.renderForReader(
+            source, includesReadingAnchors: false, includesSiblingImages: true
+        ))
 
         #expect(workspace == standard)
+        #expect(reader == standard)
     }
 
     @Test func standardReaderAndExportProjectionsKeepImageReferencesInert() async throws {
