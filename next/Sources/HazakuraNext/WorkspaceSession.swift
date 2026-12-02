@@ -3846,10 +3846,13 @@ final class WorkspaceSession {
                 throw CancellationError()
             }
         }
+        var usedRestoredSnapshot = false
         do {
             try requireCurrentTarget()
             if let draft = attempt.draft {
-                try await recovery.checkpointBeforeOriginalSave(draft, revalidate: requireCurrentTarget)
+                usedRestoredSnapshot = try await recovery.checkpointBeforeOriginalSave(
+                    draft, restoredSnapshot: attempt.restoredSnapshot, revalidate: requireCurrentTarget
+                )
                 try requireCurrentTarget()
             }
         } catch is CancellationError {
@@ -3901,7 +3904,7 @@ final class WorkspaceSession {
             let cleanupFailed: Bool
             if let draft = attempt.draft {
                 do {
-                    try await recovery.removeSavedCheckpoint(draft)
+                    try await recovery.removeSavedCheckpoint(draft, usedRestoredSnapshot: usedRestoredSnapshot)
                     cleanupFailed = false
                 } catch {
                     cleanupFailed = true

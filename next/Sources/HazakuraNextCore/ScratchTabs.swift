@@ -22,6 +22,8 @@ public struct ScratchTabs {
         public fileprivate(set) var copyOrigin: CopyOrigin?
         package let isComparisonSnapshot: Bool
         let recoveryID: UUID?
+        // Provenance only. The restored tab always owns a separate live recovery ID.
+        fileprivate var restoredFrom: (id: UUID, revision: UInt64)? = nil
         public var id: UUID { document.id }
         public var isReadOnly: Bool { selectedFile != nil }
 
@@ -77,6 +79,7 @@ public struct ScratchTabs {
         package let source: String
         package let encoding: SelectedTextFile.Encoding
         package let draft: RecoveryDraft?
+        package let restoredSnapshot: RecoveryDraft?
         package let priorOriginal: SelectedTextFile?
         fileprivate let recoveryID: UUID
 
@@ -174,8 +177,10 @@ public struct ScratchTabs {
         let inheritedEncoding = priorOriginal?.format.encoding ?? tab.copyOrigin?.format.encoding ?? .utf8
         let encoding: SelectedTextFile.Encoding = inheritedEncoding == .utf8 && source.unicodeScalars.first?.value == 0xFEFF
             ? .utf8BOM : inheritedEncoding
+        let restoredSnapshot = tab.restoredFrom.map { RecoveryDraft(id: $0.id, revision: $0.revision, source: source) }
         return FirstSaveAttempt(documentID: id, revision: tab.document.revision, source: source,
-                                encoding: encoding, draft: tab.recoveryDraft, priorOriginal: priorOriginal, recoveryID: recoveryID)
+                                encoding: encoding, draft: tab.recoveryDraft, restoredSnapshot: restoredSnapshot,
+                                priorOriginal: priorOriginal, recoveryID: recoveryID)
     }
 
     /// Bind the same editing tab to a verified new file, without recreating its editor or draft.
@@ -190,6 +195,7 @@ public struct ScratchTabs {
               SourceEquality.matches(file.source, attempt.source),
               !tabs.contains(where: { $0.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true }) else { return false }
         tabs[index].file = .editable(baseline: file, savedRevision: attempt.revision)
+        tabs[index].restoredFrom = nil
         return true
     }
 
@@ -252,16 +258,18 @@ public struct ScratchTabs {
     @discardableResult
     public mutating func restoreDraft(_ draft: RecoveryDraft) -> UUID? {
         guard draft.revision > 0, draft.source.utf8.count <= RecoveryDraft.sourceByteLimit else { return nil }
-        return appendTab(ScratchDocument(recoveredSource: draft.source))
+        return appendTab(ScratchDocument(recoveredSource: draft.source), restoredFrom: (draft.id, draft.revision))
     }
 
     private mutating func appendTab(_ document: ScratchDocument, file: FileAssociation? = nil,
-                                    copyOrigin: CopyOrigin? = nil, isComparisonSnapshot: Bool = false) -> UUID? {
+                                    copyOrigin: CopyOrigin? = nil, isComparisonSnapshot: Bool = false,
+                                    restoredFrom: (id: UUID, revision: UInt64)? = nil) -> UUID? {
         guard canCreateTab else { return nil }
         let recoveryID: UUID?
         if case .readOnly = file { recoveryID = nil } else { recoveryID = UUID() }
         let tab = Tab(document: document, number: nextNumber, file: file,
-                      copyOrigin: copyOrigin, isComparisonSnapshot: isComparisonSnapshot, recoveryID: recoveryID)
+                      copyOrigin: copyOrigin, isComparisonSnapshot: isComparisonSnapshot, recoveryID: recoveryID,
+                      restoredFrom: restoredFrom)
         nextNumber += 1
         tabs.append(tab)
         selectedID = tab.id
@@ -302,6 +310,8 @@ public struct ScratchTabs {
         let revision = tabs[index].document.revision
         tabs[index].document.replaceSource(source)
         guard revision != tabs[index].document.revision else { return nil }
+        // Even a later Undo to identical bytes is no longer an untouched restoration.
+        tabs[index].restoredFrom = nil
         return tabs[index].recoveryDraft
     }
 

@@ -77,6 +77,92 @@ struct WorkspaceFirstSaveTests {
         #expect(session.tabs.recoveryDraft(for: reopened.id) == nil)
     }
 
+    enum FullRecoverySaveCase: CaseIterable { case unchanged, normalizedEdit, changedStoredBytes }
+
+    @Test(arguments: FullRecoverySaveCase.allCases)
+    func firstSaveFromFullRecoveryStoreRequiresTheRestoredBytesToBeUnchanged(_ scenario: FullRecoverySaveCase) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let session = fixture.session
+        let source = "# か\u{3099}🌸\r\n本文\n末尾\r"
+        let editedSource = "# が🌸\r\n本文\n末尾\r"
+        let expectedBytes = Data(source.utf8)
+        // A canonically equivalent edit still changes the UTF-8 bytes that would need protection.
+        try #require(editedSource == source && Data(editedSource.utf8) != expectedBytes)
+        let chosen = RecoveryDraft(id: UUID(), revision: 17, source: source)
+        let stored = (1...32).map { number in
+            number == 17 ? chosen : RecoveryDraft(id: UUID(), revision: UInt64(number), source: "別の合成原稿 \(number)\n")
+        }
+        for draft in stored { try await fixture.store.checkpoint(draft) }
+        let overflow = RecoveryDraft(id: UUID(), revision: 1, source: "上限照合\n")
+        await #expect(throws: DraftRecoveryStore.StoreError.capacityExceeded) {
+            try await fixture.store.checkpoint(overflow)
+        }
+
+        session.requestRecovery()
+        let candidates = try await session.recoveryCandidates()
+        try #require(candidates == stored)
+        let candidate = try #require(candidates.first { $0.id == chosen.id })
+        try #require(session.restore(candidate) == .restored)
+        session.showsRecovery = false // Model the recovery sheet closing before ⌘S.
+        let restored = try #require(session.tabs.selectedTab)
+        let copy = try #require(session.tabs.recoveryDraft(for: restored.id))
+        try #require(copy.id != candidate.id && Data(copy.source.utf8) == expectedBytes)
+        try #require(restored.originalSaveBaseline == nil)
+        let tabIDs = session.tabs.tabs.map(\.id)
+        let liveSource = scenario == .normalizedEdit ? editedSource : source
+        if scenario == .normalizedEdit { session.applyCommittedSource(liveSource, to: restored.id) }
+        let live = try #require(session.tabs.recoveryDraft(for: restored.id))
+        try #require(Data(live.source.utf8) == Data(liveSource.utf8))
+        if scenario == .normalizedEdit { try #require(live.revision > copy.revision) }
+        await fixture.queue.waitForCurrentWorker()
+        var expectedRecords = stored
+        if scenario == .changedStoredBytes {
+            // Simulate a stale recovery listing: same stored ID/revision, other UTF-8 bytes.
+            let changed = RecoveryDraft(id: chosen.id, revision: chosen.revision, source: editedSource)
+            try #require(try await fixture.store.discard(chosen))
+            try await fixture.store.checkpoint(changed)
+            expectedRecords = stored.filter { $0.id != chosen.id } + [changed]
+        }
+        try #require(FileManager.default.fileExists(atPath: fixture.file.path) == false)
+
+        session.requestDocumentSave()
+        let request = try #require(session.firstSaveRequest)
+        var writerWasCalled = false
+        await session.writeRequestedFirstSave(request.id, to: fixture.access) { attempt, url in
+            writerWasCalled = true
+            return try await SelectedTextCopyWriter.writeFirstSave(attempt, to: url)
+        }
+        await fixture.queue.waitForCurrentWorker()
+
+        #expect(try await fixture.store.drafts() == expectedRecords, "Saving must not change any of the 32 stored records.")
+        #expect(session.tabs.tabs.map(\.id) == tabIDs)
+        #expect(session.firstSaveRequest == nil && session.isBusy == false)
+        let tab = try #require(session.tabs.selectedTab)
+        #expect(tab.id == restored.id)
+        #expect(tab.document.revision == live.revision)
+        #expect(Data(tab.document.source.utf8) == Data(liveSource.utf8))
+
+        if scenario != .unchanged {
+            #expect(writerWasCalled == false, "Without an exact recovery snapshot, publication must not start.")
+            #expect(FileManager.default.fileExists(atPath: fixture.file.path) == false)
+            #expect(tab.originalSaveBaseline == nil && tab.isDirty)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == live)
+            #expect(session.selectedRecoveryStatus == .unconfirmed)
+        } else {
+            try #require(FileManager.default.fileExists(atPath: fixture.file.path),
+                         "An untouched restore should save at capacity when its exact recovery record still exists.")
+            let reopened = try await SelectedTextFile.read(from: fixture.file)
+            #expect(reopened.originalBytes == expectedBytes)
+            let baseline = try #require(tab.originalSaveBaseline)
+            #expect(baseline.name == fixture.file.lastPathComponent)
+            #expect(baseline.originalBytes == expectedBytes && baseline.version == reopened.version)
+            #expect(tab.isDirty == false && session.tabs.recoveryDraft(for: tab.id) == nil)
+            #expect(fixture.queue.failure == nil && !fixture.queue.canRetryFailedCheckpoints)
+            #expect(session.canSaveAs, "The verified first save must retain access to the chosen file.")
+        }
+    }
+
     @Test func saveCommandUsesTheKnownEncodingOfAnEditableCopy() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

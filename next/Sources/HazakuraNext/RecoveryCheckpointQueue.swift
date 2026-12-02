@@ -125,30 +125,54 @@ final class RecoveryCheckpointQueue {
     /// Ask the store even if the revision was acknowledged: the store compares the bytes too.
     /// This reserves only the store when called. The workspace must reserve the save synchronously
     /// before starting its task, then check its state again just before calling the original writer.
-    func checkpointBeforeOriginalSave(_ draft: RecoveryDraft, revalidate: () throws -> Void) async throws {
+    /// Returns true only if a first save was protected by the original recovery snapshot at capacity.
+    @discardableResult
+    func checkpointBeforeOriginalSave(
+        _ draft: RecoveryDraft, restoredSnapshot: RecoveryDraft? = nil, revalidate: () throws -> Void
+    ) async throws -> Bool {
         guard let backend else { throw QueueError.storeUnavailable }
-        try await withPausedCheckpoints(backend) {
+        var usedRestoredSnapshot = false
+        try await withPausedCheckpoints(backend, retryFailuresOnResume: restoredSnapshot == nil) {
             try revalidate()
             try requireCurrentCheckpoint(draft)
-            // Leave even repeat enqueues in the backlog until this write succeeds. On failure,
-            // the save caller gets the error and the ordinary worker still owns those enqueues.
-            try await backend.checkpoint(draft)
-            // Account for a committed checkpoint even if the save no longer has permission to proceed.
-            acknowledge(draft)
-            pending.removeAll { $0.id == draft.id && ($0.revision < draft.revision || $0 == draft) }
-            if pending.isEmpty { failure = nil }
+            do {
+                try await backend.checkpoint(draft)
+                // Account for a committed checkpoint even if the save no longer has permission to proceed.
+                acknowledge(draft)
+                pending.removeAll { $0.id == draft.id && ($0.revision < draft.revision || $0 == draft) }
+                if pending.isEmpty { failure = nil }
+            } catch DraftRecoveryStore.StoreError.capacityExceeded {
+                try Task.checkCancellation()
+                // Only an unchanged restored snapshot can stand in for a duplicate at capacity.
+                // Read the disk store now; the recovery list shown before restoring is not evidence.
+                guard let restoredSnapshot, restoredSnapshot.id != draft.id,
+                      SourceEquality.matches(restoredSnapshot.source, draft.source),
+                      try await backend.candidates().contains(restoredSnapshot) else {
+                    throw DraftRecoveryStore.StoreError.capacityExceeded
+                }
+                usedRestoredSnapshot = true
+                // Do not acknowledge the live ID or drop its queued draft before publication.
+            }
             try Task.checkCancellation()
             try revalidate()
             try requireCurrentCheckpoint(draft)
         }
+        return usedRestoredSnapshot
     }
 
     /// After a verified original save, retire only the checkpoint for the written snapshot.
     /// A different pending snapshot belongs to the ordinary worker, even if cleanup fails.
-    func removeSavedCheckpoint(_ draft: RecoveryDraft) async throws {
+    func removeSavedCheckpoint(_ draft: RecoveryDraft, usedRestoredSnapshot: Bool = false) async throws {
         let backend = try requireBackend()
         guard let discardExact = backend.discardExact else { throw QueueError.storeUnavailable }
         try await withPausedCheckpoints(backend, retryFailuresOnResume: false) {
+            if usedRestoredSnapshot {
+                // Publication was verified. Retire only the now-saved duplicate from the
+                // backlog; the original recovery ID and any later live edit are untouched.
+                pending.removeAll { $0 == draft }
+                if failedRevisions[draft.id] == draft.revision { failedRevisions[draft.id] = nil }
+                if pending.isEmpty { failure = nil }
+            }
             guard checkpointedRevisions[draft.id] == draft.revision,
                   !pending.contains(where: { $0.id == draft.id && $0 != draft }) else { return }
             // A store mismatch (including a newer on-disk version) is a safe no-op.
