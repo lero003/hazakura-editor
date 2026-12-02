@@ -1,0 +1,143 @@
+import AppKit
+import Darwin
+import Foundation
+import HazakuraNextCore
+import HazakuraNextEditor
+import Testing
+@testable import HazakuraNext
+
+@MainActor
+struct WorkspaceMarkdownFormattingTests {
+    @Test func boldKeepsExactSelectedTextAndAnIndependentUndoBeforeExplicitSave() async throws {
+        let parent = try #require(Self.canonicalPath(FileManager.default.temporaryDirectory))
+        let fixture = URL(filePath: parent, directoryHint: .isDirectory)
+            .appending(path: "hazakura-bold-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { if Self.canonicalPath(fixture) == fixture.path { try? FileManager.default.removeItem(at: fixture) } }
+        let file = fixture.appending(path: "原稿.md")
+        let store = DraftRecoveryStore(directory: fixture.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let before = "前🌸\r\n"
+        let chosen = "か\u{3099} e\u{301} 🧑🏽‍💻"
+        let after = "\r\n後"
+        let source = before + chosen + after
+        let formatted = before + "**" + chosen + "**" + after
+        try Data(source.utf8).write(to: file, options: .withoutOverwriting)
+        let session = WorkspaceSession(source: "", recovery: queue)
+        let window = Self.makeWindow()
+        session.window = window
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request, choose: { _ in SelectedOpenAccess(url: file, needsStop: false) })
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(tab.originalSaveBaseline != nil)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        let selection = NSRange(location: before.utf16.count, length: chosen.utf16.count)
+        editor.view.setSelectedRange(selection)
+        try #require(session.canBoldSelectedMarkdown)
+        session.boldSelectedMarkdown()
+        #expect(editor.view.selectedRange() == NSRange(location: selection.location + 2, length: selection.length))
+        try await expectState(editor, text: formatted, queue: queue, store: store)
+        #expect(try Data(contentsOf: file) == Data(source.utf8))
+        try #require(editor.undo.canUndo)
+        editor.undo.undo()
+        try await expectState(editor, text: source, queue: queue, store: store)
+        #expect(!editor.undo.canUndo)
+        try #require(editor.undo.canRedo)
+        editor.undo.redo()
+        try await expectState(editor, text: formatted, queue: queue, store: store)
+        #expect(try Data(contentsOf: file) == Data(source.utf8))
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: file) == Data(formatted.utf8))
+        #expect(try await store.drafts().isEmpty)
+    }
+
+    enum Disallowed: CaseIterable, Sendable { case empty, spaces, multiline, existingMarker, composing, noFocus }
+
+    @Test(arguments: Disallowed.allCases)
+    func unavailableFormattingDoesNotMutateOrRegisterUndo(_ scenario: Disallowed) throws {
+        let source = "一 行\r\n**既存**"
+        let session = WorkspaceSession(source: source)
+        let window = Self.makeWindow()
+        session.window = window
+        let tab = try #require(session.tabs.selectedTab)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        let selection: NSRange = switch scenario {
+        case .empty: NSRange(location: 1, length: 0)
+        case .spaces: NSRange(location: 1, length: 2)
+        case .multiline: NSRange(location: 0, length: source.utf16.count)
+        case .existingMarker: (source as NSString).range(of: "既存")
+        case .composing, .noFocus: NSRange(location: 0, length: 1)
+        }
+        editor.view.setSelectedRange(selection)
+        if scenario == .composing { session.tabs.setComposing(true, in: tab.id) }
+        if scenario == .noFocus { _ = window.makeFirstResponder(nil) }
+        if scenario == .empty || scenario == .composing || scenario == .noFocus { #expect(!session.canBoldSelectedMarkdown) }
+        session.boldSelectedMarkdown()
+        #expect(Data(editor.view.string.utf8) == Data(source.utf8))
+        #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
+        #expect(!editor.undo.canUndo)
+    }
+
+    private func expectState(_ editor: Editor, text: String, queue: RecoveryCheckpointQueue,
+                             store: DraftRecoveryStore) async throws {
+        let tab = try #require(editor.session.tabs.selectedTab)
+        let draft = try #require(editor.session.tabs.recoveryDraft(for: tab.id))
+        await queue.waitForCurrentWorker()
+        #expect(Data(editor.view.string.utf8) == Data(text.utf8))
+        #expect(Data(tab.document.source.utf8) == Data(text.utf8))
+        #expect(try await store.drafts() == [draft])
+    }
+
+    private static func canonicalPath(_ url: URL) -> String? {
+        guard let path = Darwin.realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        return String(cString: path)
+    }
+
+    private static func makeWindow() -> KeyWindow {
+        _ = NSApplication.shared
+        return KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                         backing: .buffered, defer: true)
+    }
+
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isVisible: Bool { true }
+    }
+
+    @MainActor
+    private struct Editor {
+        let session: WorkspaceSession
+        let window: KeyWindow
+        let view: NSTextView
+        let undo: UndoManager
+        let coordinator: TextKitEditor.Coordinator
+
+        init(session: WorkspaceSession, window: KeyWindow, tab: ScratchTabs.Tab) throws {
+            self.session = session
+            self.window = window
+            let id = tab.id
+            let source = tab.document.source
+            coordinator = TextKitEditor(initialText: source, documentID: id,
+                                        canEdit: { session.canEditSource },
+                                        onCompositionChange: { session.tabs.setComposing($0, in: id) }) { text in
+                session.applyCommittedSource(text, to: id)
+            }.makeCoordinator()
+            let scroll = TextKitEditor.makeScrollView(initialText: source, documentID: id, coordinator: coordinator)
+            view = try #require(scroll.documentView as? NSTextView)
+            undo = try #require(view.undoManager)
+            window.contentView = scroll
+            try #require(window.makeFirstResponder(view) && window.firstResponder === view)
+        }
+
+        func detach() {
+            window.contentView = nil
+            withExtendedLifetime(coordinator) {}
+        }
+    }
+}

@@ -108,7 +108,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     func performReviewedReplacement(
         _ selection: NSRange, with replacement: String, in window: NSWindow, undo: UndoManager,
-        source: String, requiresMatchingSelection: Bool = false, stillCurrent: @escaping @MainActor () -> Bool
+        source: String, requiresMatchingSelection: Bool = false, resultingSelection: NSRange? = nil,
+        stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
         let validate = {
             // The caller and policy can synchronously change the native selection. Check
@@ -139,7 +140,12 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         }
         guard validate() else { return false }
         awaitingNativeValidation = true
-        return performValidatedReplacement(in: selection, with: NSAttributedString(string: replacement))
+        guard performValidatedReplacement(in: selection, with: NSAttributedString(string: replacement)) else {
+            return false
+        }
+        // Install the final selection before the deferred coordinator callback publishes the source.
+        if let resultingSelection { setSelectedRange(resultingSelection) }
+        return true
     }
 
     private func beginReviewedUndoGroup(_ undo: UndoManager) -> (() -> Void)? {
@@ -820,9 +826,11 @@ public struct TextKitEditor: NSViewRepresentable {
     }
 
     /// Replace exactly the captured range, only while the same focused editor and selection are current.
+    /// `selectionInReplacement` is relative to the replacement's UTF-16 start; `nil` keeps the native caret.
     /// The caller supplies the live session check; the native edit reports committed source via `onChange`.
     package static func applyExplicitEdit(
         _ target: ExplicitEditTarget, in window: NSWindow, documentID: UUID, replacement: String,
+        selectionInReplacement: NSRange? = nil,
         onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
         stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
@@ -833,15 +841,33 @@ public struct TextKitEditor: NSViewRepresentable {
               SourceEquality.matches(view.string, target.source),
               let range = characterRange(target.range, in: target.source),
               !target.source[range].utf8.elementsEqual(replacement.utf8) else { return false }
+        let resultingSelection: NSRange?
+        if let relative = selectionInReplacement {
+            let length = replacement.utf16.count
+            guard relative.location != NSNotFound, (0...length).contains(relative.location),
+                  (0...(length - relative.location)).contains(relative.length) else { return false }
+            let (location, overflow) = target.range.location.addingReportingOverflow(relative.location)
+            guard !overflow else { return false }
+            resultingSelection = NSRange(location: location, length: relative.length)
+        } else {
+            resultingSelection = nil
+        }
         let scalars = target.source.unicodeScalars
         let parts = [scalars[..<range.lowerBound], replacement.unicodeScalars[...], scalars[range.upperBound...]]
         if let rejection = EditorSourceAdmission.rejection(inParts: parts) {
             onLimitExceeded(rejection)
             return false
         }
+        if let resultingSelection {
+            // A boundary in the replacement alone can disappear at either join.
+            var candidate = String(target.source[..<range.lowerBound])
+            candidate.append(contentsOf: replacement)
+            candidate.append(contentsOf: target.source[range.upperBound...])
+            guard characterRange(resultingSelection, in: candidate) != nil else { return false }
+        }
         return view.performReviewedReplacement(target.range, with: replacement, in: window, undo: undo,
                                                source: target.source, requiresMatchingSelection: true,
-                                               stillCurrent: stillCurrent)
+                                               resultingSelection: resultingSelection, stillCurrent: stillCurrent)
     }
 
     /// Replace the exact committed source as one native edit, independently of the selection's location.

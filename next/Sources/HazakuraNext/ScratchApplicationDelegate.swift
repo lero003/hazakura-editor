@@ -434,6 +434,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("コピー", "Copy", "こぴー"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: language.title("ペースト", "Paste", "はりつける"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        addCommand(language.title("選択範囲を太字にする（Markdown）", "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）"),
+                   #selector(boldSelectedMarkdown(_:)), "", to: edit)
         addCommand(language.title("画像参照を挿入…", "Insert Image Reference…", "がぞうさんしょうをいれる…"),
                    #selector(insertImageReference(_:)), "", to: edit)
         edit.addItem(.separator())
@@ -557,6 +559,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openImagePreview(_ sender: Any?) { menuSession?.requestImagePreview() }
+    @objc private func boldSelectedMarkdown(_ sender: Any?) { menuSession?.boldSelectedMarkdown() }
     @objc private func insertImageReference(_ sender: Any?) { menuSession?.requestImageInsertion() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
@@ -662,6 +665,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
+        case #selector(boldSelectedMarkdown(_:)): menuSession?.canBoldSelectedMarkdown == true
         case #selector(insertImageReference(_:)): menuSession?.canRequestImageInsertion == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true

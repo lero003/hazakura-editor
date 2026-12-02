@@ -31,6 +31,7 @@ struct ExplicitNativeEditTests {
         try #require(fixture.apply(target, replacement))
         #expect(bytes(fixture.view.string) == bytes(result))
         #expect(fixture.changes == [bytes(result)])
+        #expect(fixture.view.selectedRange() == NSRange(location: result.utf16.count, length: 0))
         try #require(fixture.undo.canUndo)
         fixture.undo.undo()
         #expect(bytes(fixture.view.string) == bytes(source))
@@ -42,6 +43,81 @@ struct ExplicitNativeEditTests {
         #expect(fixture.changes == [result, source, result].map(bytes))
         #expect(fixture.window.firstResponder === fixture.view)
         #expect(fixture.view.textLayoutManager === layout)
+    }
+
+    @Test
+    func selectsTheWrappedCharactersBeforePublishingTheNativeEdit() throws {
+        let prefix = "前👀"
+        let inner = "か\u{3099}👩‍💻"
+        let suffix = "後"
+        let source = prefix + inner + suffix
+        let replacement = "**" + inner + "**"
+        let result = prefix + replacement + suffix
+        let fixture = try EditorFixture(source)
+        defer { fixture.detach() }
+        let originalRange = NSRange(location: prefix.utf16.count, length: inner.utf16.count)
+        fixture.view.setSelectedRange(originalRange)
+        let target = try #require(fixture.capture())
+        let relative = NSRange(location: 2, length: inner.utf16.count)
+        let expected = NSRange(location: prefix.utf16.count + relative.location, length: relative.length)
+        var publishedSelections: [NSRange] = []
+        fixture.state.didPublish = { [weak view = fixture.view] in
+            if let view { publishedSelections.append(view.selectedRange()) }
+        }
+
+        try #require(fixture.apply(target, replacement, selectionInReplacement: relative))
+        #expect(bytes(fixture.view.string) == bytes(result))
+        #expect(fixture.view.selectedRange() == expected)
+        #expect(fixture.changes == [bytes(result)])
+        #expect(publishedSelections == [expected])
+
+        try #require(fixture.undo.canUndo)
+        fixture.undo.undo()
+        #expect(bytes(fixture.view.string) == bytes(source))
+        #expect(fixture.undo.canUndo == false)
+        try #require(fixture.undo.canRedo)
+        fixture.undo.redo()
+        #expect(bytes(fixture.view.string) == bytes(result))
+        #expect(fixture.undo.canRedo == false)
+        #expect(fixture.changes == [result, source, result].map(bytes))
+    }
+
+    @Test(arguments: [NSRange(location: 8, length: 0), NSRange(location: 7, length: 1),
+                      NSRange(location: 1, length: Int.max), NSRange(location: NSNotFound, length: 1),
+                      NSRange(location: 1, length: 0), NSRange(location: 2, length: 1)])
+    func rejectsInvalidReplacementSelectionWithoutEditing(_ relative: NSRange) throws {
+        let fixture = try EditorFixture("前稿後")
+        defer { fixture.detach() }
+        let originalRange = NSRange(location: 1, length: 1)
+        fixture.view.setSelectedRange(originalRange)
+        let target = try #require(fixture.capture())
+        // 7 UTF-16 units: offsets 1 and 3 split respectively a decomposed
+        // character and an emoji. The suffix must not extend the allowed range.
+        #expect(fixture.apply(target, "か\u{3099}👩‍💻", selectionInReplacement: relative) == false)
+        #expect(fixture.view.string == "前稿後")
+        #expect(fixture.view.selectedRange() == originalRange)
+        #expect(fixture.changes.isEmpty)
+        #expect(fixture.undo.canUndo == false)
+    }
+
+    @Test(arguments: [true, false])
+    func rejectsBoundariesThatMergeWithSourceOutsideTheReplacement(joinsPrefix: Bool) throws {
+        let source = joinsPrefix ? "か稿後" : "前稿\u{1161}後"
+        let replacement = joinsPrefix ? "\u{3099}" : "\u{1100}"
+        let fixture = try EditorFixture(source)
+        defer { fixture.detach() }
+        let originalRange = NSRange(location: 1, length: 1)
+        fixture.view.setSelectedRange(originalRange)
+        let target = try #require(fixture.capture())
+        try #require(target.range == originalRange)
+        // In isolation the whole replacement is selectable. After the edit it
+        // combines with the preceding kana or following Hangul vowel jamo.
+        let relative = NSRange(location: 0, length: 1)
+        #expect(fixture.apply(target, replacement, selectionInReplacement: relative) == false)
+        #expect(bytes(fixture.view.string) == bytes(source))
+        #expect(fixture.view.selectedRange() == originalRange)
+        #expect(fixture.changes.isEmpty)
+        #expect(fixture.undo.canUndo == false)
     }
 
     @Test
@@ -273,6 +349,7 @@ struct ExplicitNativeEditTests {
     private final class State {
         var changes: [[UInt8]] = []
         var canEdit: @MainActor () -> Bool = { true }
+        var didPublish: @MainActor () -> Void = {}
     }
 
     @MainActor
@@ -292,7 +369,10 @@ struct ExplicitNativeEditTests {
             // Use the real native buffer and storage-backed notification path.
             let state = State()
             self.state = state
-            coordinator = TextKitEditor.Coordinator(canEdit: { state.canEdit() }) { state.changes.append(Array($0.utf8)) }
+            coordinator = TextKitEditor.Coordinator(canEdit: { state.canEdit() }) {
+                state.changes.append(Array($0.utf8))
+                state.didPublish()
+            }
             scroll = TextKitEditor.makeScrollView(initialText: source, documentID: id, coordinator: coordinator)
             view = try #require(scroll.documentView as? MarkdownTextView)
             undo = try #require(view.undoManager)
@@ -308,10 +388,11 @@ struct ExplicitNativeEditTests {
             TextKitEditor.captureExplicitEdit(in: window, documentID: id)
         }
 
-        func apply(_ target: ExplicitEditTarget, _ replacement: String,
+        func apply(_ target: ExplicitEditTarget, _ replacement: String, selectionInReplacement: NSRange? = nil,
                    onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
                    stillCurrent: @escaping @MainActor () -> Bool = { true }) -> Bool {
             TextKitEditor.applyExplicitEdit(target, in: window, documentID: id, replacement: replacement,
+                                            selectionInReplacement: selectionInReplacement,
                                             onLimitExceeded: onLimitExceeded, stillCurrent: stillCurrent)
         }
     }

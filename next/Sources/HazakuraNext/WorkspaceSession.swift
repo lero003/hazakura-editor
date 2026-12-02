@@ -5161,6 +5161,46 @@ final class WorkspaceSession {
         imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage)
     }
 
+    var canBoldSelectedMarkdown: Bool {
+        guard canChangeTab, canEditSource, !hasUnconfirmedAssistEdit,
+              let window, window.isVisible, window.isKeyWindow,
+              let tab = tabs.selectedTab, !tab.isReadOnly else { return false }
+        return TextKitEditor.hasReviewedSelection(in: window, documentID: tab.id)
+    }
+
+    /// An explicit source edit in the current native buffer. Never saves or requires a file grant.
+    func boldSelectedMarkdown() {
+        guard canBoldSelectedMarkdown, let window, let tab = tabs.selectedTab,
+              let target = TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id),
+              SourceEquality.matches(target.source, tab.document.source),
+              let range = Range(target.range, in: target.source), !range.isEmpty else { return }
+        let selection = target.source[range]
+        let following = target.source[range.upperBound...].first
+        let preceding = target.source[..<range.lowerBound].last
+        // The first slice wraps a single line; do not insert a partial marker beside an existing one.
+        guard let first = selection.first, let last = selection.last, !first.isWhitespace, !last.isWhitespace,
+              first != "*", last != "*", following != "*", preceding != "*", preceding != "\\",
+              !selection.contains(where: \.isNewline) else {
+            let language = savedMenuLanguage
+            fileNotice = language.title("空白や既存の太字記号を端に含まない、1行の本文を選んでください。",
+                                        "Select text on one line, without whitespace or existing bold markers at the edges.",
+                                        "くうはくやふとじのきごうをはしにふくまない、1ぎょうのほんぶんをえらんでください。")
+            return
+        }
+        let replacement = "**" + selection + "**"
+        let inside = NSRange(location: 2, length: target.range.length)
+        _ = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: replacement,
+                                           selectionInReplacement: inside,
+                                           onLimitExceeded: { self.reportNativeEditLimit($0, for: tab.id) },
+                                           stillCurrent: {
+            // Do not recapture here: TextKit calls this while its edit transaction is active.
+            self.window === window && window.isVisible && window.isKeyWindow && self.canChangeTab && self.canEditSource
+                && !self.hasUnconfirmedAssistEdit && self.tabs.selectedID == tab.id
+                && self.tabs.selectedTab?.document.revision == tab.document.revision
+                && self.tabs.selectedTab?.isReadOnly == false
+        })
+    }
+
     var canRequestImageInsertion: Bool {
         guard supportsEditableOriginals, canOpenImagePreview, canEditSource,
               let window, window.isVisible, window.isKeyWindow,
