@@ -1774,19 +1774,37 @@ struct ScratchWorkspaceView: View {
 
     // MARK: - Tab strip
 
+    private struct TabStripReveal: Equatable {
+        let selectedID: UUID?
+        let tabCount: Int
+    }
+
+    private var scrollingTabStrip: some View {
+        let target = TabStripReveal(selectedID: session.tabs.selectedID, tabCount: session.tabs.tabs.count)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(session.tabs.tabs) { tab in
+                        tabButton(for: tab)
+                            .id(tab.id)
+                    }
+                    newTabButton
+                }
+                .padding(.trailing, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: target, initial: true) { _, current in
+                // With no anchor, move only far enough to show the current tab.
+                // Keep focus and the editor's scroll position outside this operation.
+                if let id = current.selectedID { proxy.scrollTo(id) }
+            }
+        }
+    }
+
     private func tabBar(showsTabs: Bool) -> some View {
         HStack(spacing: 6) {
             if showsTabs {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        ForEach(session.tabs.tabs) { tab in
-                            tabButton(for: tab)
-                        }
-                        newTabButton
-                    }
-                    .padding(.trailing, 6)
-                }
-                .scrollIndicators(.hidden)
+                scrollingTabStrip
             } else {
                 Spacer(minLength: 0)
             }
