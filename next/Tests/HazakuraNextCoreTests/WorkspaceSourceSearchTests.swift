@@ -148,6 +148,60 @@ struct WorkspaceSourceSearchTests {
         }
     }
 
+    @Test func findsAndReopensTenMiBManuscriptWhileSkippingOneByteOver() async throws {
+        try await withFixture { root in
+            // Use the documented long-manuscript fixture shape (short Japanese paragraphs, LF, no BOM).
+            let limit = 10 * 1_024 * 1_024
+            let query = "長文の終点A"
+            let opening = "# 第1原稿 — 川辺の長編\n\n"
+            let ending = "\n\n## 終章\n\n"
+            let paragraph = String(repeating: "川辺の石段を降りると、春の風に桜の枝が静かに揺れていた。", count: 5) + "\n\n"
+            let (count, padding) = (limit - opening.utf8.count - ending.utf8.count - query.utf8.count)
+                .quotientAndRemainder(dividingBy: paragraph.utf8.count)
+            let beforeMatch = opening + String(repeating: paragraph, count: count) + String(repeating: "x", count: padding) + ending
+            let manuscriptBytes = Data((beforeMatch + query).utf8)
+            let oversizedBytes = manuscriptBytes + Data([0x21])
+            try #require(manuscriptBytes.count == limit)
+            try #require(oversizedBytes.count == limit + 1)
+
+            let manuscript = root.appending(path: "04-manuscript-10m.md")
+            let oversized = root.appending(path: "06-manuscript-over-10m.md")
+            let short = root.appending(path: "07-short.md")
+            let files = [
+                (url: manuscript, bytes: manuscriptBytes),
+                (url: oversized, bytes: oversizedBytes),
+                (url: short, bytes: Data("短い章にも\(query)の記録がある。\n".utf8)),
+            ]
+            for file in files {
+                try file.bytes.write(to: file.url)
+            }
+
+            let snapshot = try await scan(root)
+            let report = try await WorkspaceSourceSearch.search(query, using: snapshot, at: root)
+            let hit = try #require(report.hits.first(where: { $0.name == manuscript.lastPathComponent }),
+                                   "The 10 MiB manuscript must produce a hit.")
+            #expect(report.hits.map(\.name).sorted() == [manuscript.lastPathComponent, short.lastPathComponent])
+            #expect(report.skippedFileCount == 1)
+            #expect(report.isPartial)
+            let expectedLine = 1 + opening.filter(\.isNewline).count + 2 * count + ending.filter(\.isNewline).count
+            #expect(hit.firstLine == expectedLine)
+            #expect(hit.firstExcerpt == query)
+            #expect(hit.matchCount == 1)
+            #expect(hit.firstRange == NSRange(location: beforeMatch.utf16.count, length: query.utf16.count))
+
+            let reopened = try await WorkspaceSourceSearch.reopen(hit, using: snapshot, at: root)
+            #expect(reopened.url.path == manuscript.path)
+            #expect(reopened.file.format.encoding == .utf8)
+            #expect(reopened.file.originalBytes == manuscriptBytes)
+            for file in files {
+                let onDisk = try Data(contentsOf: file.url)
+                #expect(onDisk == file.bytes, "Search and reopen must not modify \(file.url.lastPathComponent).")
+            }
+            let onDiskNames = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            #expect(onDiskNames.sorted() == files.map { $0.url.lastPathComponent }.sorted())
+        }
+    }
+
     @Test func disclosesInvalidOversizedBinaryAndStaleFilesAsSkipped() async throws {
         try await withFixture { root in
             try Data([0xFF, 0x41]).write(to: root.appending(path: "invalid.md"))

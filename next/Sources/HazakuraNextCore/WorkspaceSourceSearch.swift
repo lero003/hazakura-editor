@@ -37,8 +37,8 @@ package enum WorkspaceSourceSearch {
     }
 
     private static let fileLimit = 256
-    // Folder-wide scanning does not inherit the direct-open and save limit.
-    private static let perFileByteLimit = 2 * 1_024 * 1_024
+    // A manuscript can be as large as a directly opened file. The independent
+    // workspace budget still limits the total I/O, including each growth probe.
     private static let byteLimit = 32 * 1_024 * 1_024
     private static let resultLimit = 64
 
@@ -62,7 +62,7 @@ package enum WorkspaceSourceSearch {
             let size = candidate.observedByteCount
             // Account for the bounded reader's possible one-byte probe for growth.
             // Its descriptor must match the observed version (including size) before I/O.
-            guard size >= 0, size <= perFileByteLimit, size < remainingBytes else {
+            guard size >= 0, size <= SelectedTextFile.byteLimit, size < remainingBytes else {
                 skipped += 1
                 continue
             }
