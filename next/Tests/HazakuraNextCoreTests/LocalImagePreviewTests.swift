@@ -48,6 +48,57 @@ struct LocalImagePreviewTests {
         }
     }
 
+    @Test func readsOnlyTheExplicitlySelectedMatchingSibling() async throws {
+        try await withFixture { folder in
+            let manuscript = folder.appending(path: "原稿.md")
+            let png = try Self.raster(width: 7, height: 4, type: .png)
+            let selected = folder.appending(path: "挿絵 (#%).png")
+            try png.write(to: selected, options: .withoutOverwriting)
+            let source = try LocalMarkdownImageReference.make(image: selected, manuscript: manuscript)
+            let projected = try await MarkdownPreview.renderForWorkspacePreview(source)
+            guard case let .rendered(blocks) = projected else {
+                Issue.record("The generated image reference must render a preview block.")
+                return
+            }
+            let run = try #require(blocks.first?.runs.first)
+            #expect(run.text == "［画像］")
+            let leaf = try #require(run.siblingImage)
+            let preview = try #require(try await LocalImagePreview.readMatchingSibling(
+                leaf, selectedImage: selected, manuscript: manuscript
+            ))
+            #expect(preview.image.width == 7 && preview.image.height == 4)
+            #expect(try Data(contentsOf: selected) == png)
+            #expect(FileManager.default.fileExists(atPath: manuscript.path) == false)
+
+            // This URL does not exist; any attempted read would throw instead of returning nil.
+            let wrongFile = folder.appending(path: "not-selected.png")
+            #expect(try await LocalImagePreview.readMatchingSibling(
+                leaf, selectedImage: wrongFile, manuscript: manuscript
+            ) == nil)
+            let wrongFolder = folder.appending(path: "elsewhere/挿絵 (#%).png")
+            await #expect(throws: LocalMarkdownImageReference.ReferenceError.notSameDirectory) {
+                try await LocalImagePreview.readMatchingSibling(leaf, selectedImage: wrongFolder, manuscript: manuscript)
+            }
+        }
+    }
+
+    @Test func matchingASiblingNameDoesNotAuthorizeFollowingALink() async throws {
+        try await withFixture { folder in
+            let manuscript = folder.appending(path: "draft.md")
+            let original = folder.appending(path: "other.png")
+            let selected = folder.appending(path: "figure.png")
+            let png = try Self.raster(width: 3, height: 2, type: .png)
+            try png.write(to: original, options: .withoutOverwriting)
+            try FileManager.default.createSymbolicLink(at: selected, withDestinationURL: original)
+            let destination = try #require(URL(string: "./figure.png"))
+            let leaf = try #require(LocalMarkdownImageReference.parse(destination))
+            await #expect(throws: ReadError.accessDenied) {
+                try await LocalImagePreview.readMatchingSibling(leaf, selectedImage: selected, manuscript: manuscript)
+            }
+            #expect(try Data(contentsOf: original) == png)
+        }
+    }
+
     @Test func doesNotTrustTheFileExtension() async throws {
         try await withFixture { folder in
             let url = folder.appending(path: "disguised.png")

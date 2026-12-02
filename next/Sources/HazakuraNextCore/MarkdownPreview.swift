@@ -73,6 +73,8 @@ package enum MarkdownPreview {
         package let strong: Bool
         package let code: Bool
         package let strikethrough: Bool
+        /// Inert name only, exposed by the workspace projection for a later explicit file selection.
+        package fileprivate(set) var siblingImage: LocalMarkdownImageReference.Leaf? = nil
     }
 
     package static let standardInputByteLimit = 128 * 1_024
@@ -113,6 +115,13 @@ package enum MarkdownPreview {
                            includesQuoteMarkers: includesQuoteMarkers)
     }
 
+    /// Opt-in metadata for the right workspace pane only. Parsing does not open files.
+    @concurrent
+    package static func renderForWorkspacePreview(_ source: String) async throws -> Result {
+        try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: false,
+                           includesQuoteMarkers: false, includesSiblingImages: true)
+    }
+
     /// Only standalone HTML opts into this budget. All projection work limits still apply.
     @concurrent
     static func renderForHTMLExport(_ source: String) async throws -> Result {
@@ -128,17 +137,19 @@ package enum MarkdownPreview {
     }
 
     private static func projectBounded(
-        _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool
+        _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool,
+        includesSiblingImages: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
-        return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers)
+        return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers,
+                           includesSiblingImages: includesSiblingImages)
     }
 
     private static func project(
-        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool
+        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         // Parse in memory with no base URL or extended attributes. The parser's attributed
@@ -226,7 +237,16 @@ package enum MarkdownPreview {
                         headingSpans[blockIndex] = nil
                     }
                 }
-                let projected = displayRun(run, in: parsed, inline: inline)
+                var projected = displayRun(run, in: parsed, inline: inline)
+                if includesSiblingImages, kind == .paragraph, blocks[blockIndex].containers.isEmpty {
+                    // This first slice shows only an image on its own, not embedded inline content.
+                    // A subsequent run disqualifies the whole paragraph, keeping the original text.
+                    if blocks[blockIndex].runs.isEmpty, inline.isEmpty, run.link == nil, let destination = run.imageURL {
+                        projected.siblingImage = LocalMarkdownImageReference.parse(destination)
+                    } else if blocks[blockIndex].runs.count == 1 {
+                        blocks[blockIndex].runs[0].siblingImage = nil
+                    }
+                }
                 if includesQuoteMarkers, kind == .paragraph, components.count == 2,
                    case .blockQuote = components[1].kind {
                     // A second run, including a synthetic line break, disqualifies the paragraph.

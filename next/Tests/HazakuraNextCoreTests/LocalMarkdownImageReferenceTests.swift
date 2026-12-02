@@ -97,6 +97,76 @@ struct LocalMarkdownImageReferenceTests {
         }
     }
 
+    @Test(arguments: [
+        ("figure.png", "figure.png"),
+        ("./%66igure%2eJpEg", "figure.JpEg"),
+        ("./%e6%8c%bf%e7%b5%b5%20%23%3f%5c.PNG", "%E6%8C%BF%E7%B5%B5%20%23%3F%5C.PNG"),
+        ("./%CC%81figure.jpg", "%CC%81figure.jpg"),
+        ("./photo%252f.png", "photo%252f.png"),
+        ("./%2500.png", "%2500.png"),
+    ])
+    func parsesOnlyTheLeafAndMatchesTheSameSelectedName(destination: String, selectedName: String) throws {
+        let leaf = try #require(LocalMarkdownImageReference.parse(url(destination)))
+        let image = try url("file:///books/\(selectedName)")
+        let manuscript = try url("file:///books/chapter.md")
+        #expect(try LocalMarkdownImageReference.matches(leaf, image: image, manuscript: manuscript))
+        let inserted = try LocalMarkdownImageReference.make(image: image, manuscript: manuscript)
+        let markdown = try AttributedString(markdown: inserted)
+        let insertedDestination = try #require(markdown.runs.compactMap { $0.imageURL }.first)
+        #expect(LocalMarkdownImageReference.parse(insertedDestination) == leaf)
+    }
+
+    @Test(arguments: [
+        "https://example.invalid/figure.png", "//example.invalid/figure.png", "//localhost/figure.png",
+        "file:///books/figure.png", "file:figure.png", "data:image/png,figure.png", "C:figure.png",
+        "/figure.png", "../figure.png", "part/figure.png", "./part/figure.png", "././figure.png",
+        "~/figure.png", "figure.png/", "%2E/figure.png", "a%2Fb.png", "a%2fb.png", "./%2Ffigure.png",
+        "figure%00.png", "./%FF.png", "%C0%AF.png", "figure%252epng",
+        "figure.png?", "figure.png#", "figure.png?download=1", "figure.png#section",
+        "./", ".", "..", ".png", "figure.gif", "figure.svg", "figure.png.txt",
+    ])
+    func rejectsIneligibleDestinations(destination: String) throws {
+        #expect(try LocalMarkdownImageReference.parse(url(destination)) == nil)
+    }
+
+    @Test func rejectsDestinationWithBaseURL() throws {
+        let base = try url("file:///books/")
+        let destination = try #require(URL(string: "./figure.png", relativeTo: base))
+        #expect(LocalMarkdownImageReference.parse(destination) == nil)
+    }
+
+    @Test(arguments: [
+        ("figure.png", "Figure.png"),
+        ("figure.JPG", "figure.jpg"),
+        ("%C3%A9.png", "e%CC%81.png"),
+        ("photo%252f.png", "photo%252F.png"),
+    ])
+    func doesNotFoldCaseNormalizeUnicodeOrDecodeTwice(destination: String, differentName: String) throws {
+        let leaf = try #require(LocalMarkdownImageReference.parse(url(destination)))
+        let otherLeaf = try #require(LocalMarkdownImageReference.parse(url(differentName)))
+        let differentImage = try url("file:///books/\(differentName)")
+        let manuscript = try url("file:///books/chapter.md")
+        #expect(leaf != otherLeaf)
+        #expect(try LocalMarkdownImageReference.matches(leaf, image: differentImage, manuscript: manuscript) == false)
+    }
+
+    @Test(arguments: [
+        ("file:///Books/figure.png", "file:///books/chapter.md", ReferenceError.notSameDirectory),
+        ("file:///books/caf%C3%A9/figure.png", "file:///books/cafe%CC%81/chapter.md", .notSameDirectory),
+        ("file:///books/./figure.png", "file:///books/chapter.md", .invalidSelection),
+        ("file:///books/figure.png", "file:///books/chapter.md#", .invalidSelection),
+        ("file:///books/figure.png", "file:///books/chapter.txt", .unsupportedManuscript),
+        ("file:///books/figure.gif", "file:///books/chapter.md", .unsupportedImage),
+    ])
+    func checksBothSelectionsBeforeNameMatching(
+        image: String, manuscript: String, error: LocalMarkdownImageReference.ReferenceError
+    ) throws {
+        let leaf = try #require(LocalMarkdownImageReference.parse(url("./figure.png")))
+        #expect(throws: error) {
+            try LocalMarkdownImageReference.matches(leaf, image: url(image), manuscript: url(manuscript))
+        }
+    }
+
     // URL literals keep these tests lexical; no fixture paths are opened or probed.
     private func url(_ literal: String) throws -> URL {
         try #require(URL(string: literal, encodingInvalidCharacters: false))

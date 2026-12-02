@@ -1,0 +1,82 @@
+import Foundation
+import HazakuraNextCore
+import Testing
+
+struct MarkdownWorkspaceImageProjectionTests {
+    @Test func generatedSiblingReferenceAddsMetadataWithoutChangingFallbackText() async throws {
+        let reference = try LocalMarkdownImageReference.make(
+            image: URL(filePath: "/synthetic/挿絵 (%)#].png"), manuscript: URL(filePath: "/synthetic/原稿.md")
+        )
+        let destination = try #require(URL(string: "./%E6%8C%BF%E7%B5%B5%20%28%25%29%23%5D.png"))
+        let expectedLeaf = try #require(LocalMarkdownImageReference.parse(destination))
+        let source = "前\n\n\(reference)\n\n後\n\n![挿絵](\(destination.relativeString))"
+        let blocks = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+
+        #expect(blocks.map(\.kind) == [.paragraph, .paragraph, .paragraph, .paragraph])
+        #expect(blocks.map { $0.runs.map(\.text) } == [["前"], ["［画像］"], ["後"], ["［画像：挿絵］"]])
+        #expect(blocks.flatMap(\.runs).map(\.siblingImage) == [nil, expectedLeaf, nil, expectedLeaf])
+    }
+
+    @Test(arguments: [
+        "https://example.invalid/image.png", "//example.invalid/image.png", "file:///synthetic/image.jpg",
+        "/synthetic/image.png", "../image.png", "./assets/image.png",
+    ])
+    func nonSiblingImagesKeepOnlyTheirAltFallback(destination: String) async throws {
+        let source = "![挿絵](\(destination))"
+        let blocks = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+
+        #expect(blocks.flatMap(\.runs).map(\.text) == ["［画像：挿絵］"])
+        #expect(blocks.flatMap(\.runs).allSatisfy { $0.siblingImage == nil })
+    }
+
+    @Test(arguments: [
+        "`![挿絵](./image.png)`",
+        "```text\n![挿絵](./image.png)\n```",
+        "[挿絵](./image.png)",
+        "[![挿絵](./image.png)](https://example.invalid)",
+        "<img src=\"./image.png\">",
+        "前 <img src=\"./image.png\"> 後",
+        "前 ![挿絵](./image.png)",
+        "![挿絵](./image.png) 後",
+        "# ![挿絵](./image.png)",
+        "> ![挿絵](./image.png)",
+        "- ![挿絵](./image.png)",
+        "| ![挿絵](./image.png) |\n| --- |",
+    ])
+    func otherMarkdownContextsKeepTheDefaultProjection(source: String) async throws {
+        let workspace = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+        let standard = try await renderedBlocks(MarkdownPreview.render(source))
+
+        #expect(workspace == standard)
+    }
+
+    @Test func standardReaderAndExportProjectionsKeepImageReferencesInert() async throws {
+        let source = "![挿絵](./image.png)"
+        let blocks = try await renderedBlocks(MarkdownPreview.render(source))
+        let reader = try await renderedBlocks(MarkdownPreview.renderForReader(source))
+        let epub = try await MarkdownHTMLExport.projectedBlocksForSingleEPUB(source: source)
+        let html = try await MarkdownHTMLExport.render(source: source)
+        let pdfHTML = try await MarkdownHTMLExport.renderForPDF(source: source)
+
+        #expect(blocks.flatMap(\.runs).map(\.text) == ["［画像：挿絵］"])
+        #expect(blocks.flatMap(\.runs).allSatisfy { $0.siblingImage == nil })
+        #expect(reader == blocks)
+        #expect(epub == blocks)
+        #expect(html.contains("<p>［画像：挿絵］</p>"))
+        #expect(html.contains("./image.png") == false)
+        #expect(pdfHTML == html)
+    }
+
+    @Test func workspaceProjectionUsesTheStandardInputBudget() async throws {
+        let oversized = String(repeating: "a", count: MarkdownPreview.standardInputByteLimit + 1)
+        #expect(try await MarkdownPreview.renderForWorkspacePreview(oversized) == .unavailable(.inputTooLarge))
+    }
+
+    private func renderedBlocks(
+        _ result: MarkdownPreview.Result, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws -> [MarkdownPreview.Block] {
+        let blocks: [MarkdownPreview.Block]?
+        if case .rendered(let rendered) = result { blocks = rendered } else { blocks = nil }
+        return try #require(blocks, "Expected a Markdown projection, got \(result)", sourceLocation: sourceLocation)
+    }
+}

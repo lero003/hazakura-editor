@@ -2574,7 +2574,7 @@
         "implementationStatus": "未着手",
         "verificationStatus": "未実施",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "通常版の「画像参照を挿入…」で、保存先のあるMarkdownと同じフォルダからPNG/JPEGを選び、相対参照だけを編集面へ挿入できる。挿入・Undo・復旧と保存前の原本不変を自動確認。実ピッカーは未測定。本文画像のプレビュー・Reader・出力とリモート取得は未実装（この項目の表示状態は未着手）。",
+        "missingParts": "通常版の「画像参照を挿入…」で、保存先のあるMarkdownと同じフォルダからPNG/JPEGを選び、相対参照だけを編集面へ挿入できる。挿入・Undo・復旧と保存前の原本不変を自動確認。実ピッカーは未測定。独立した画像段落から候補名を抽出し、明示選択で同じ親・名前に一致した画像だけを読むコアも自動確認。右ペインの実表示、Reader・出力の図版、リモート取得は未実装。",
         "evidence": [
           {
             "label": "MarkdownPreviewView.swift",

@@ -1,12 +1,48 @@
 import Foundation
 
-/// Builds source text only. The caller must independently validate the selected image with `LocalImagePreview.read`.
+/// Lexical image references only. Matching a name does not validate or authorize an image read.
 package enum LocalMarkdownImageReference {
     package enum ReferenceError: Error, Equatable {
         case invalidSelection, notSameDirectory, unsupportedManuscript, unsupportedImage
     }
 
+    package struct Leaf: Sendable, Hashable {
+        // ASCII encoding gives byte-exact identity without String's Unicode canonical equivalence.
+        fileprivate let percentEncodedName: String
+
+        fileprivate init(percentEncodedName: String) {
+            self.percentEncodedName = percentEncodedName
+        }
+    }
+
     package static func make(image: URL, manuscript: URL) throws -> String {
+        let name = try selectedImageName(image: image, manuscript: manuscript)
+        return "![](./\(name))"
+    }
+
+    package static func parse(_ destination: URL) -> Leaf? {
+        guard destination.baseURL == nil,
+              let components = URLComponents(url: destination, resolvingAgainstBaseURL: false),
+              components.scheme == nil, components.percentEncodedHost == nil,
+              components.percentEncodedQuery == nil, components.percentEncodedFragment == nil else { return nil }
+
+        // Strip at most one literal "./" and decode once. A percent-encoded slash or
+        // NUL is ineligible; a filename containing a literal "%2F" or "%00" is not.
+        let path = components.percentEncodedPath.utf8
+        let rawLeaf = path.starts(with: "./".utf8) ? path.dropFirst(2) : path[...]
+        guard let decoded = String(decoding: rawLeaf, as: UTF8.self).removingPercentEncoding,
+              !decoded.utf8.contains(where: { $0 == 0x2F || $0 == 0 }),
+              isSupportedImage(decoded.utf8[...]) else { return nil }
+        return Leaf(percentEncodedName: encode(decoded.utf8[...]))
+    }
+
+    package static func matches(_ leaf: Leaf, image: URL, manuscript: URL) throws -> Bool {
+        try selectedImageName(image: image, manuscript: manuscript) == leaf.percentEncodedName
+    }
+
+    private typealias PathBytes = String.UTF8View.SubSequence
+
+    private static func selectedImageName(image: URL, manuscript: URL) throws -> String {
         let imagePath = try filePath(image)
         let manuscriptPath = try filePath(manuscript)
         guard imagePath.parent.elementsEqual(manuscriptPath.parent) else {
@@ -16,28 +52,32 @@ package enum LocalMarkdownImageReference {
         case "md", "markdown": break
         default: throw ReferenceError.unsupportedManuscript
         }
-        switch fileExtension(imagePath.leaf) {
-        case "png", "jpg", "jpeg": break
-        default: throw ReferenceError.unsupportedImage
-        }
-
-        let hex = Array("0123456789ABCDEF".utf8)
-        var reference = Array("![](./".utf8)
-        for byte in imagePath.leaf {
-            switch byte {
-            case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x2E, 0x5F, 0x7E: // RFC 3986 unreserved
-                reference.append(byte)
-            default:
-                reference.append(0x25) // %
-                reference.append(hex[Int(byte >> 4)])
-                reference.append(hex[Int(byte & 0x0F)])
-            }
-        }
-        reference.append(0x29) // )
-        return String(decoding: reference, as: UTF8.self)
+        guard isSupportedImage(imagePath.leaf) else { throw ReferenceError.unsupportedImage }
+        return encode(imagePath.leaf)
     }
 
-    private typealias PathBytes = String.UTF8View.SubSequence
+    private static func isSupportedImage(_ name: PathBytes) -> Bool {
+        switch fileExtension(name) {
+        case "png", "jpg", "jpeg": true
+        default: false
+        }
+    }
+
+    private static func encode(_ name: PathBytes) -> String {
+        let hex = Array("0123456789ABCDEF".utf8)
+        var encoded: [UInt8] = []
+        for byte in name {
+            switch byte {
+            case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x2E, 0x5F, 0x7E: // RFC 3986 unreserved
+                encoded.append(byte)
+            default:
+                encoded.append(0x25) // %
+                encoded.append(hex[Int(byte >> 4)])
+                encoded.append(hex[Int(byte & 0x0F)])
+            }
+        }
+        return String(decoding: encoded, as: UTF8.self)
+    }
 
     private static func filePath(_ url: URL) throws -> (parent: PathBytes, leaf: PathBytes) {
         let slash: UInt8 = 0x2F

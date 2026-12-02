@@ -28,6 +28,17 @@ package struct LocalImagePreview: Sendable {
         return try await prepare(bytes)
     }
 
+    /// Nothing in the manuscript permits I/O: the caller supplies one explicitly selected file.
+    /// An unrelated selection is neither opened nor substituted for the referenced image.
+    @concurrent
+    package static func readMatchingSibling(
+        _ leaf: LocalMarkdownImageReference.Leaf, selectedImage: URL, manuscript: URL
+    ) async throws -> Self? {
+        try Task.checkCancellation()
+        guard try LocalMarkdownImageReference.matches(leaf, image: selectedImage, manuscript: manuscript) else { return nil }
+        return try await read(from: selectedImage)
+    }
+
     @concurrent
     package static func prepare(_ bytes: Data) async throws -> Self {
         try Task.checkCancellation()
