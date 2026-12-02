@@ -33,6 +33,39 @@ struct WorkspaceSourceSearchTests {
         #expect(session.tabs.recoveryDrafts == recovery)
     }
 
+    @Test func returnsToTheOnlyMatchWithoutReopeningTheSearchSheet() async throws {
+        let source = "🌸序章\r\n\r\n桜のしおり"
+        let session = WorkspaceSession(source: "")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let drafts = session.tabs.recoveryDrafts
+        let range = NSRange(location: "🌸序章\r\n\r\n".utf16.count, length: 5)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "桜のしおり"))
+        let match = try #require(report.results.matches.first)
+        #expect(report.results.matches.count == 1 && !report.results.hasMore)
+        try #require(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id))
+        #expect(session.sourceRevealNeedsFocus(request.id, documentID: documentID))
+        #expect(session.takeSourceReveal(request.id, documentID: documentID, editorSource: source) == range)
+
+        for direction: SourceSearch.Direction in [.next, .previous] {
+            try #require(session.canRepeatSourceSearch(direction))
+            let lookup = session.repeatSourceSearch(direction) { _, _, _, _ in
+                Issue.record("The current result already contains the only match.")
+                return nil
+            }
+            #expect(lookup == nil)
+            let next = try #require(session.readySourceRevealID)
+            #expect(next != request.id && session.sourceSearchRequest == nil)
+            #expect(!session.sourceRevealNeedsFocus(next, documentID: documentID))
+            #expect(session.takeSourceReveal(next, documentID: documentID, editorSource: source) == range)
+        }
+        #expect(session.tabs.selectedTab?.document.source == source && session.tabs.recoveryDrafts == drafts)
+        session.applyCommittedSource(source + "\n追記", to: documentID)
+        #expect(!session.canRepeatSourceSearch(.next) && !session.canRepeatSourceSearch(.previous))
+    }
+
     @Test(arguments: [false, true])
     func repeatsSearchFromTheSelectedMatchWithoutOpeningAnotherSheet(truncated: Bool) async throws {
         let source = String(repeating: "窓\r\n", count: truncated ? 65 : 3)

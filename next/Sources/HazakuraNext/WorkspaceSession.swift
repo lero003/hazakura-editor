@@ -1672,7 +1672,7 @@ final class WorkspaceSession {
               let index = report.results.matches.firstIndex(where: { $0.id == matchID }) else { return false }
         let match = report.results.matches[index]
         recentSourceMatches = RecentSourceMatches(request: request, results: report.results, query: report.query, location: match.id)
-        revealSourceSearchRange(match.range, id: id, in: tab)
+        revealSourceSearchRange(match.range, id: id, in: tab, focusesEditor: true)
         dismissSourceSearch(id)
         return true
     }
@@ -1680,7 +1680,7 @@ final class WorkspaceSession {
     private var currentRepeatedSearch: RecentSourceMatches? {
         guard repeatedSourceLookup == nil, sourceReveal == nil, canStartPresentationAction,
               let recent = recentSourceMatches, matchesSourceNavigation(recent.request),
-              recent.results.matches.count > 1 else { return nil }
+              !recent.results.matches.isEmpty else { return nil }
         return recent
     }
 
@@ -1735,13 +1735,13 @@ final class WorkspaceSession {
 
     private func revealRepeatedSourceMatch(_ match: SourceSearch.Match, in tab: ScratchTabs.Tab) {
         recentSourceMatches?.location = match.id
-        revealSourceSearchRange(match.range, id: UUID(), in: tab)
+        revealSourceSearchRange(match.range, id: UUID(), in: tab, focusesEditor: false)
     }
 
-    private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab) {
+    private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab, focusesEditor: Bool) {
         sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: tab.document.revision,
                                     source: tab.document.source, range: range,
-                                    changedNotice: "原稿が変わったため、検索結果に移動していません。")
+                                    changedNotice: "原稿が変わったため、検索結果に移動していません。", focusesEditor: focusesEditor)
     }
 
     var canReplaceSourceSearchMatch: Bool {
