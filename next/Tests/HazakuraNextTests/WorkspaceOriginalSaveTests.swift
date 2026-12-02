@@ -79,6 +79,86 @@ struct WorkspaceOriginalSaveTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func selectingAnExternallyEditedOriginalFlagsTheChangeWithoutReplacingTheDraft(_ dirty: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        if dirty { session.applyCommittedSource("手元の推敲\r\n", to: id) }
+        await queue.waitForCurrentWorker()
+        let draft = session.tabs.recoveryDraft(for: id)
+        let source = try #require(session.tabs.selectedTab?.document.source)
+        let append = Data("外部から追記\r\n".utf8)
+        let handle = try FileHandle(forWritingTo: fixture.file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: append)
+        try handle.close()
+        let disk = try await SelectedTextFile.read(from: fixture.file)
+        try #require(disk.workspaceTabFingerprint == baseline.workspaceTabFingerprint)
+        session.newTab()
+        let ids = session.tabs.tabs.map(\.id)
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request) { _ in
+            SelectedOpenAccess(url: fixture.file, needsStop: false)
+        }
+        #expect(session.tabs.selectedID == id && session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == (draft.map { [$0] } ?? []))
+        #expect(session.selectedOriginalSaveConflict == nil)
+        #expect(session.fileNotice?.contains("ディスク") == true)
+        #expect(session.comparisonRequestID == nil, "Comparison is an explicit action.")
+        #expect(try Data(contentsOf: fixture.file) == disk.originalBytes)
+
+        let change = try #require(session.reopenedDiskChange)
+        session.tabs.setComposing(true, in: id)
+        session.requestReopenedDiskComparison(change.id)
+        #expect(session.comparisonRequestID == nil)
+        session.tabs.setComposing(false, in: id)
+        session.requestReopenedDiskComparison(change.id)
+        let comparisonID = try #require(session.comparisonRequestID)
+        let newerBytes = disk.originalBytes + Data("その後の追記\n".utf8)
+        let secondWrite = try FileHandle(forWritingTo: fixture.file)
+        try secondWrite.seekToEnd()
+        try secondWrite.write(contentsOf: Data("その後の追記\n".utf8))
+        try secondWrite.close()
+        await session.readOriginalComparison(comparisonID) { _ in
+            Issue.record("Already observed the disk version; do not open another picker.")
+            return nil
+        }
+        let report = try #require(session.comparisonReport)
+        #expect(report.comparison.diskStatus == .modified)
+        #expect(report.comparison.baseline.version == baseline.version)
+        #expect(report.comparison.disk.originalBytes == disk.originalBytes)
+        #expect(report.comparison.draftSource.utf8.elementsEqual(source.utf8))
+        session.dismissOriginalComparison(report.id)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == (draft.map { [$0] } ?? []))
+        #expect(try Data(contentsOf: fixture.file) == newerBytes)
+        session.requestReopenedDiskComparison(change.id)
+        #expect(session.comparisonRequestID == nil)
+
+        session.requestOpenForEditing()
+        let again = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(again) { _ in
+            SelectedOpenAccess(url: fixture.file, needsStop: false)
+        }
+        let freshChange = try #require(session.reopenedDiskChange)
+        let otherID = try #require(ids.first(where: { $0 != id }))
+        session.selectTab(otherID)
+        session.selectTab(id)
+        #expect(session.reopenedDiskChange == nil)
+        session.requestReopenedDiskComparison(freshChange.id)
+        #expect(session.comparisonRequestID == nil)
+    }
+
     @Test func selectingAReplacedPathDoesNotCreateAnotherWritableTab() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

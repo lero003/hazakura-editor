@@ -1570,6 +1570,13 @@ struct ScratchWorkspaceView: View {
                 guard session.tabComparisonRequestID == tabComparisonID else { return }
                 session.dismissTabComparison(tabComparisonID)
             }
+        } else if session.exitNotice == nil, let change = session.reopenedDiskChange {
+            HazakuraInlineAction(title: change.language.title("選択時のディスク版と比較…", "Compare with Selected Disk Version…",
+                                                              "えらんだときのふぁいるとくらべる…"),
+                                 isDisabled: !session.canOfferOriginalComparison) {
+                guard let window = session.window, window.isVisible, window.isKeyWindow else { return }
+                session.requestReopenedDiskComparison(change.id)
+            }
         }
     }
 

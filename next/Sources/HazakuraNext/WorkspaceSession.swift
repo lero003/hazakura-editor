@@ -96,6 +96,7 @@ final class WorkspaceSession {
         let baseline: SelectedTextFile
         let draftSource: String
         let language: WorkspaceMenuLanguage
+        var capturedDisk: SelectedTextFile? = nil
     }
 
     struct ComparisonReport: Identifiable {
@@ -291,6 +292,8 @@ final class WorkspaceSession {
                 workspaceTabHistoryTarget = nil
                 initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
+                if case .reopenedDiskChange = currentFileNotice { currentFileNotice = nil }
+                if let request = comparisonRequest, request.capturedDisk != nil { cancelOriginalComparison(request.id) }
                 if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
             }
         }
@@ -376,6 +379,13 @@ final class WorkspaceSession {
                 if let selected = tabs.selectedID, deferredEditorIDs.contains(selected) { deferredEditorIDs.remove(selected) }
                 let removed = deferredEditorIDs.filter { id in !tabs.tabs.contains { $0.id == id } }
                 if !removed.isEmpty { deferredEditorIDs.subtract(removed) }
+            }
+            if case .reopenedDiskChange(let change) = currentFileNotice, !matchesReopenedDiskChange(change) {
+                currentFileNotice = nil
+            }
+            if let request = comparisonRequest, request.capturedDisk != nil,
+               tabs.selectedID != request.documentID || tabs.selectedTab?.document.revision != request.revision || tabs.isComposing {
+                cancelOriginalComparison(request.id)
             }
             // Check each mutation, so a round trip to another tab cannot revive the request.
             activeAssistReview?.invalidateIfTargetChanged(in: tabs)
@@ -669,8 +679,17 @@ final class WorkspaceSession {
         didSet { if recentSourceMatches == nil { cancelRepeatedSourceLookup() } }
     }
     @ObservationIgnored private var repeatedSourceLookup: (id: UUID, task: Task<Void, Never>)?
+    struct ReopenedDiskChange {
+        let id = UUID()
+        let language: WorkspaceMenuLanguage
+        fileprivate let documentID: UUID
+        fileprivate let baselineVersion: SelectedTextFile.Version
+        fileprivate let disk: SelectedTextFile
+    }
+
     private enum FileNotice {
         case ordinary(String)
+        case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
         case sourceReplacementRejected
         case nativeEditLimit(documentID: UUID, revision: UInt64, message: String)
@@ -682,6 +701,11 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
+            case .reopenedDiskChange(let change):
+                guard matchesReopenedDiskChange(change) else { return nil }
+                return change.language.title("ディスク上の原稿が変更されています。手元の本文はそのままです。",
+                    "The draft on disk has changed. Your open text is unchanged.",
+                    "でぃすくのげんこうがかわっています。てもとのほんぶんはそのままです。")
             case .sourceReplacementRejected: return "対象の原稿や入力状態を確認できなかったため、置換していません。"
             case .nativeEditLimit(let id, let revision, let message), .originalSaved(let id, let revision, let message):
                 guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
@@ -692,6 +716,17 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
+    var reopenedDiskChange: ReopenedDiskChange? {
+        guard case .reopenedDiskChange(let change) = currentFileNotice,
+              matchesReopenedDiskChange(change) else { return nil }
+        return change
+    }
+
+    private func matchesReopenedDiskChange(_ change: ReopenedDiskChange) -> Bool {
+        guard let tab = tabs.selectedTab, tab.id == change.documentID else { return false }
+        return tab.originalSaveBaseline?.version == change.baselineVersion
+    }
+
     var nativeEditLimitNotice: String? {
         guard case .nativeEditLimit = currentFileNotice else { return nil }
         return fileNotice
@@ -1903,6 +1938,17 @@ final class WorkspaceSession {
         requestOriginalComparison(in: .sheet)
     }
 
+    func requestReopenedDiskComparison(_ id: UUID) {
+        guard canCompareOriginal, canOutputSelectedSource, let change = reopenedDiskChange, change.id == id,
+              let tab = tabs.selectedTab, let baseline = tab.originalSaveBaseline else { return }
+        fileNotice = nil
+        exitNotice = nil
+        comparisonRequest = ComparisonRequest(presentation: .sheet, documentID: tab.id,
+                                              revision: tab.document.revision, baseline: baseline,
+                                              draftSource: tab.document.source, language: change.language,
+                                              capturedDisk: change.disk)
+    }
+
     private func requestOriginalComparison(in presentation: ComparisonPresentation) {
         guard canCompareOriginal, let selected = tabs.selectedTab, let baseline = selectedComparisonBaseline else { return }
         fileNotice = nil
@@ -2022,7 +2068,13 @@ final class WorkspaceSession {
             } else {
                 legacyEncoding = nil
             }
-            guard let disk = try await readSelected(legacyEncoding), canFinishOriginalComparison(request) else { return }
+            let disk: SelectedTextFile?
+            if let captured = request.capturedDisk {
+                disk = captured
+            } else {
+                disk = try await readSelected(legacyEncoding)
+            }
+            guard let disk, canFinishOriginalComparison(request) else { return }
             if let legacyEncoding, disk.format.encoding != .legacyJapanese(legacyEncoding) {
                 throw SelectedTextFile.ReadError.invalidLegacyEncoding
             }
@@ -4640,7 +4692,12 @@ final class WorkspaceSession {
                     )
                     return
                 }
-                tabs.select(existing.id)
+                guard tabs.select(existing.id) else { return }
+                if file.originalBytes != baseline.originalBytes {
+                    currentFileNotice = .reopenedDiskChange(ReopenedDiskChange(
+                        language: language, documentID: existing.id, baselineVersion: baseline.version, disk: file
+                    ))
+                }
                 return
             }
             guard admitSourceToEditor(file.source, language: language) else { return }
