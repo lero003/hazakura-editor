@@ -28,6 +28,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
     private let recentWorkspaceStore: RecentWorkspaceStore?
+    private let savedVersionHistoryStore: SavedVersionHistoryStore?
     private let assistSystemCoordinator: AssistGenerationCoordinator?
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private var supportsCoreAIManagement: Bool {
@@ -60,6 +61,15 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         self.recentWorkspaceStore = recentWorkspaceStore
+        // Only the normal development bundle may resolve this development-only archive.
+        // Resolving the URL and constructing the store do not create or open it.
+        if Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID,
+           recovery != nil, !recoveryUnavailable,
+           let directory = try? SavedVersionHistoryStore.defaultDirectory() {
+            self.savedVersionHistoryStore = SavedVersionHistoryStore(directory: directory)
+        } else {
+            self.savedVersionHistoryStore = nil
+        }
         self.assistSystemCoordinator = assistSystemCoordinator
         self.coreAIManagementAccess = coreAIManagementAccess
         self.windowTitle = windowTitle
@@ -119,6 +129,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                                        recentWorkspaceStore: recentWorkspaceStore,
                                        assistSystemCoordinator: assistSystemCoordinator,
                                        coreAIManagementAccess: supportsCoreAIManagement ? coreAIManagementAccess : nil,
+                                       savedVersionHistoryStore: savedVersionHistoryStore,
                                        onMenuLanguageChange: { [weak self] in self?.installMenus() })
         let window = makeWindow?() ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
@@ -186,6 +197,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         session?.clearFolderCatalog()
         if let id = session?.bookPreviewRequest?.id { session?.dismissBookPreview(id) }
         if let id = session?.appearanceSettingsRequest?.id { session?.dismissAppearanceSettings(id) }
+        if let id = session?.savedHistoryPanel?.id { session?.dismissSavedHistory(id) }
         session?.window = nil
         window = nil
         session = nil
@@ -392,6 +404,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
             addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
         }
+        if savedVersionHistoryStore != nil {
+            addCommand(language.title("保存版履歴…", "Saved Version History…", "ほぞんばんの りれき…"),
+                       #selector(showSavedHistory(_:)), "", to: file)
+        }
         addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
@@ -555,6 +571,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
     @objc private func saveAs(_ sender: Any?) { menuSession?.requestSaveAs() }
+    @objc private func showSavedHistory(_ sender: Any?) { menuSession?.requestSavedHistory() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
 
     private static let copyEncodings: [SelectedTextFile.Encoding] = [
@@ -664,6 +681,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(compareWithTab(_:)): tabComparisonSelection(item) != nil
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true
         case #selector(saveAs(_:)): menuSession?.canSaveAs == true
+        case #selector(showSavedHistory(_:)): menuSession?.canRequestSavedHistory == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
         case #selector(saveEncodedCopy(_:)):
             Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true

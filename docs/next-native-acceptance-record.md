@@ -60,6 +60,7 @@
 
 | ID・通常版の追加確認 | 第二世代 | 観測結果・再現手順 |
 |---|---|---|
+| [W8（保存版の記録と比較）](next-native-acceptance.md#w8-saved-version-history) | 未測定 | 明示記録、未保存本文との比較方向、原本保存後の引継ぎ、別実体の確認と取消、VoiceOver、原本・選択・Undo・復旧の不変。 |
 | [W7（右プレビューで本文画像を表示）](next-native-acceptance.md#w7-workspace-image-preview) | 未測定 | 実ピッカー、同じ親と名前、1枚だけの表示、閉鎖・本文変更・比較後の代替表示、VoiceOver、ファイルのハッシュ。 |
 | [W6（Markdownへの画像参照挿入）](next-native-acceptance.md#w6-local-image-insertion) | 未測定 | 同じ親の画像・選択置換・空の保存済み原稿、挿入直後のUndo/Redo、明示保存前後のハッシュ、復旧、別フォルダ・取消・未確定入力の拒否。画像描画とは別。 |
 | [W5（画像を読み取り専用で開く）](next-native-acceptance.md#w5-local-image-preview) | 未測定 | PNG透過とJPEG、閉じる／Esc、ピッカー取消、変換中、偽装拒否、読取り中止、元の原稿・選択・Undoと復旧の維持、原稿ファイルと画像のハッシュ。実ピッカーのSandbox Previewは別記。 |

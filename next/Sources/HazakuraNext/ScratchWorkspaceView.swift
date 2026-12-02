@@ -325,6 +325,17 @@ struct ScratchWorkspaceView: View {
             }
     }
 
+    private func attachingSavedHistorySheet<Content: View>(to content: Content) -> some View {
+        let id = session.savedHistoryPanel?.id
+        return content.sheet(item: Binding(get: { session.savedHistoryPanel }, set: { panel in
+            if panel == nil, let id { session.dismissSavedHistory(id) }
+        })) { panel in
+            SavedVersionHistoryView(session: session, panel: panel)
+                .id(panel.id)
+                .hazakuraSheet()
+        }
+    }
+
     // Keep the modal modifier chain out of the editor expression's type-checking scope.
     private func attachingSheets<Content: View>(to content: Content) -> some View {
         let reportID = session.comparisonReport?.id
@@ -340,7 +351,8 @@ struct ScratchWorkspaceView: View {
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
         let withWorkspaceSheets = attachingQuickOpenSheet(to: attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)))
-        return attachingImagePreview(to: attachingTabComparisonSheet(to: withWorkspaceSheets))
+        let withComparisonSheets = attachingSavedHistorySheet(to: attachingTabComparisonSheet(to: withWorkspaceSheets))
+        return attachingImagePreview(to: withComparisonSheets)
             .sheet(item: Binding(get: { session.comparisonReport }, set: { report in
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in

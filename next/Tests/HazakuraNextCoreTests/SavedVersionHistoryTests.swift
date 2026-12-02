@@ -90,7 +90,8 @@ struct SavedVersionHistoryTests {
         var invalidText = Data(record.dropLast(32)); invalidText[invalidText.index(before: invalidText.endIndex)] = 0xFF
         var tooMany = Data(record.dropLast(32)); tooMany[tooMany.startIndex + 8] = 0xFF
         var tooLong = Data(record.dropLast(32)); tooLong[tooLong.endIndex - 2] = 0xFF
-        for payload in [extra, invalidText, tooMany, tooLong] {
+        var invalidLocationFlag = Data(record.dropLast(32)); invalidLocationFlag[12 + 32] = 2
+        for payload in [extra, invalidText, tooMany, tooLong, invalidLocationFlag] {
             let forged = payload + Data(SHA256.hash(data: payload))
             #expect(throws: SavedVersionHistory.Failure.corruptArchive) { try SavedVersionHistory.decode(forged) }
         }
@@ -122,6 +123,133 @@ struct SavedVersionHistoryTests {
         var archive = SavedVersionHistory()
         try archive.record("saved text", for: key, at: Date(timeIntervalSinceReferenceDate: 1))
         #expect(archive.encoded().range(of: Data("/synthetic/".utf8)) == nil)
+    }
+
+    @Test func earlierFilesOnlyReturnsOtherObjectsAtTheExactLocationWithoutWriting() async throws {
+        let current = try locationKey(inode: 17)
+        let previous = try locationKey(inode: 7)
+        let oldest = try locationKey(inode: 5)
+        let unrelated = [try locationKey("file:///synthetic/cafe%CC%81.md", inode: 7),
+                         try locationKey("file:///other/caf%C3%A9.md", inode: 7),
+                         try locationKey("file:///synthetic/Caf%C3%A9.md", inode: 7), try key(99)]
+        let path = try #require(FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            guard let path, let resolved = realpath(path, nil) else { return nil as String? }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        })
+        var template = "\(path)/hazakura-earlier-files-XXXXXX".utf8CString
+        let folderPath = try #require(template.withUnsafeMutableBufferPointer { buffer in
+            buffer.baseAddress.flatMap { mkdtemp($0) }.map { String(cString: $0) }
+        })
+        let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
+        var created = stat()
+        try #require(lstat(folderPath, &created) == 0)
+        defer {
+            var current = stat()
+            if lstat(folderPath, &current) == 0, current.st_mode & S_IFMT == S_IFDIR,
+               current.st_dev == created.st_dev, current.st_ino == created.st_ino, current.st_gen == created.st_gen {
+                do { try FileManager.default.removeItem(at: folder) }
+                catch { Issue.record("Could not remove the earlier-files fixture: \(error)") }
+            } else {
+                Issue.record("The earlier-files fixture changed; cleanup was refused.")
+            }
+        }
+        let directory = folder.appending(path: "history", directoryHint: .isDirectory)
+        let store = SavedVersionHistoryStore(directory: directory)
+        #expect(try await store.earlierFiles(at: current).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folderPath).isEmpty)
+
+        let time = Date(timeIntervalSinceReferenceDate: 1)
+        let oldEntry = try await store.record("first", for: oldest, at: time.addingTimeInterval(10))
+        let currentEntry = try await store.record("current", for: current, at: time)
+        let previousEntry = try await store.record("previous", for: previous, at: time)
+        for key in unrelated { _ = try await store.record("unrelated", for: key, at: time) }
+
+        let manifest = directory.appending(path: "versions.manifest")
+        let committed = try Data(contentsOf: manifest)
+        let reopened = SavedVersionHistoryStore(directory: directory)
+        #expect(try await reopened.versions(for: current) == [currentEntry])
+        let samePathBytes = try locationKey("file:///synthetic/%63af%c3%a9.md", inode: 17)
+        #expect(try await reopened.earlierFiles(at: samePathBytes) == [previousEntry, oldEntry])
+        #expect(try await reopened.earlierFiles(at: key(99)).isEmpty)
+        #expect(try await reopened.versions(for: previous) == [previousEntry])
+        #expect(try await reopened.remove(previousEntry.id, for: current) == false)
+        #expect(try Data(contentsOf: manifest) == committed)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["versions.manifest", "versions.lock"])
+    }
+
+    @Test func legacyRecordsStillMatchTheirIdentityButOnlyAVerifiedCarryForwardCanAssociateThem() throws {
+        let previous = try locationKey(inode: 7)
+        let current = try locationKey(inode: 17)
+        let future = try locationKey(inode: 27)
+        let id = UUID()
+        let when = Date(timeIntervalSinceReferenceDate: 1)
+        let source = "legacy\r\n原稿"
+        let entry = SavedVersionHistory.Entry(id: id, source: source, recordedAt: when)
+        // Precomputed independently with the v1 identity/path digest for /synthetic/café.md and inode 7.
+        let legacyDigest: [UInt8] = [0x0d, 0x65, 0xee, 0x2e, 0x26, 0xe8, 0x99, 0x0a, 0x62, 0xc2, 0x7a, 0x12,
+                                     0x89, 0xa7, 0x42, 0xa7, 0x68, 0xa6, 0x96, 0x15, 0x99, 0xef, 0x8c, 0x2f,
+                                     0xa9, 0xa5, 0x30, 0xeb, 0xb0, 0xe6, 0xbd, 0x3a]
+        var v1 = Data("HAZVERS1".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { v1.append(contentsOf: $0) }
+        }
+        append(UInt32(1))
+        v1.append(contentsOf: legacyDigest)
+        withUnsafeBytes(of: id.uuid) { v1.append(contentsOf: $0) }
+        append(when.timeIntervalSinceReferenceDate.bitPattern)
+        append(UInt32(source.utf8.count))
+        v1.append(contentsOf: source.utf8)
+        let checksummed = v1 + Data(SHA256.hash(data: v1))
+        var tampered = checksummed
+        tampered[12] ^= 1
+        #expect(throws: SavedVersionHistory.Failure.corruptArchive) { try SavedVersionHistory.decode(tampered) }
+        v1.append(0)
+        let invalidFraming = v1 + Data(SHA256.hash(data: v1))
+        #expect(throws: SavedVersionHistory.Failure.corruptArchive) { try SavedVersionHistory.decode(invalidFraming) }
+
+        var archive = try SavedVersionHistory.decode(checksummed)
+        #expect(archive.versions(for: previous) == [entry])
+        #expect(archive.versions(for: current).isEmpty)
+        #expect(archive.earlierFiles(at: current).isEmpty)
+        let repeatEntry = try archive.record(source, for: previous, at: when)
+        #expect(repeatEntry == entry)
+        let newer = try archive.record("newly captured", for: previous, at: when)
+        archive = try SavedVersionHistory.decode(archive.encoded())
+        #expect(archive.versions(for: previous) == [newer, entry])
+        #expect(archive.earlierFiles(at: current) == [newer])
+
+        let carried = try archive.carryForward(from: previous, to: current)
+        #expect(carried)
+        archive = try SavedVersionHistory.decode(archive.encoded())
+        #expect(archive.versions(for: previous).isEmpty)
+        #expect(archive.versions(for: current) == [newer, entry])
+        #expect(archive.earlierFiles(at: current).isEmpty)
+        #expect(archive.earlierFiles(at: future) == [newer, entry])
+    }
+
+    @Test func carryForwardCannotAssociateOtherPathsOrKeysWithoutVerifiedLocations() throws {
+        let previous = try locationKey(inode: 7)
+        let anotherPath = try locationKey("file:///synthetic/cafe%CC%81.md", inode: 17)
+        let withoutLocation = try key(1)
+        var archive = SavedVersionHistory()
+        let when = Date(timeIntervalSinceReferenceDate: 1)
+        try archive.record("known location", for: previous, at: when)
+        try archive.record("no location", for: withoutLocation, at: when)
+        let committed = archive.encoded()
+        let movedToDifferentPath = try archive.carryForward(from: previous, to: anotherPath)
+        let movedFromUnknownPath = try archive.carryForward(from: withoutLocation, to: anotherPath)
+        let movedToUnknownPath = try archive.carryForward(from: previous, to: key(2))
+        #expect(movedToDifferentPath == false)
+        #expect(movedFromUnknownPath == false)
+        #expect(movedToUnknownPath == false)
+        #expect(archive.encoded() == committed)
+    }
+
+    private func locationKey(_ path: String = "file:///synthetic/caf%C3%A9.md", inode: ino_t) throws -> SavedVersionHistory.DocumentKey {
+        var metadata = stat()
+        metadata.st_ino = inode
+        return try .init(exactFileURL: #require(URL(string: path)), version: SelectedTextFile.Version(metadata))
     }
 
     private func key(_ byte: UInt8) throws -> SavedVersionHistory.DocumentKey {

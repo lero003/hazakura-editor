@@ -11,10 +11,27 @@ package struct SavedVersionHistory: Sendable {
 
     package struct DocumentKey: Hashable, Sendable {
         fileprivate let bytes: Data
+        fileprivate let location: Data?
 
         init(bytes: Data) throws {
-            guard bytes.count == 32 else { throw Failure.invalidDocument }
+            try self.init(bytes: bytes, location: nil)
+        }
+
+        fileprivate init(bytes: Data, location: Data?) throws {
+            guard bytes.count == 32, location == nil || location?.count == 32 else { throw Failure.invalidDocument }
             self.bytes = bytes
+            self.location = location
+        }
+
+        // The location is supplemental archive metadata, not part of the existing identity key.
+        package static func == (lhs: Self, rhs: Self) -> Bool { lhs.bytes == rhs.bytes }
+
+        package func hash(into hasher: inout Hasher) { hasher.combine(bytes) }
+
+        var hasLocation: Bool { location != nil }
+
+        func canCarryForward(to current: Self) -> Bool {
+            self != current && hasLocation && location == current.location
         }
 
         /// Construct from an already authorized, validated original; does not inspect the filesystem.
@@ -28,10 +45,16 @@ package struct SavedVersionHistory: Sendable {
                   parts.count == raw.utf8.split(separator: 0x2F, omittingEmptySubsequences: false).count,
                   parts.dropFirst().allSatisfy({ !$0.isEmpty && !$0.elementsEqual([0x2E]) && !$0.elementsEqual([0x2E, 0x2E]) })
             else { throw Failure.invalidDocument }
-            var hash = SHA256()
-            hash.update(data: version.identityFingerprint(domain: "hazakura-next/saved-version-history/document/1"))
-            hash.update(data: Data(path.utf8))
-            bytes = Data(hash.finalize())
+            let pathBytes = Data(path.utf8)
+            var identityHash = SHA256()
+            identityHash.update(data: version.identityFingerprint(domain: "hazakura-next/saved-version-history/document/1"))
+            identityHash.update(data: pathBytes)
+            bytes = Data(identityHash.finalize())
+
+            var locationHash = SHA256()
+            locationHash.update(data: Data("hazakura-next/saved-version-history/location/1".utf8))
+            locationHash.update(data: pathBytes)
+            location = Data(locationHash.finalize())
         }
     }
 
@@ -55,9 +78,11 @@ package struct SavedVersionHistory: Sendable {
     package static let maximumTotalSourceBytes = 8 * 1_024 * 1_024
     package static let maximumEntriesPerDocument = 8
     package static let maximumEntries = 64
-    private static let magic = Data("HAZVERS1".utf8)
+    private static let legacyMagic = Data("HAZVERS1".utf8)
+    private static let magic = Data("HAZVERS2".utf8)
     private static let digestBytes = 32
-    private static let recordOverhead = 32 + 16 + 8 + 4
+    private static let legacyRecordOverhead = digestBytes + 16 + 8 + 4
+    private static let recordOverhead = legacyRecordOverhead + 1 + digestBytes
     static let minimumEncodedBytes = magic.count + 4 + digestBytes
     static let maximumEncodedBytes = minimumEncodedBytes + maximumEntries * recordOverhead + maximumTotalSourceBytes
 
@@ -69,6 +94,12 @@ package struct SavedVersionHistory: Sendable {
     /// Newest captured first, irrespective of wall-clock changes.
     func versions(for key: DocumentKey) -> [Entry] {
         records.reversed().filter { $0.key == key }.map(\.entry)
+    }
+
+    /// Read-only fallback at the exact selection; it never treats other objects as this document's versions.
+    func earlierFiles(at key: DocumentKey) -> [Entry] {
+        guard let location = key.location else { return [] }
+        return records.reversed().filter { $0.key != key && $0.key.location == location }.map(\.entry)
     }
 
     /// An exact repeat of the latest record is a no-op. At capacity fail without silently evicting history.
@@ -94,11 +125,15 @@ package struct SavedVersionHistory: Sendable {
 
     /// Rebinds only the exact old key, without merging histories or changing entries or budgets.
     mutating func carryForward(from previous: DocumentKey, to current: DocumentKey) throws -> Bool {
-        guard previous != current, records.contains(where: { $0.key == previous }) else { return false }
+        guard previous.canCarryForward(to: current) else { return false }
+        let matching = records.indices.filter { records[$0].key == previous }
+        guard !matching.isEmpty else { return false }
         guard !records.contains(where: { $0.key == current }) else { throw Failure.destinationHistoryExists }
-        for index in records.indices where records[index].key == previous {
-            records[index].key = current
+        // Only this verified transition may supply the location missing from a legacy record.
+        guard matching.allSatisfy({ records[$0].key.location == nil || records[$0].key.location == previous.location }) else {
+            throw Failure.corruptArchive
         }
+        for index in matching { records[index].key = current }
         return true
     }
 
@@ -106,10 +141,16 @@ package struct SavedVersionHistory: Sendable {
         guard records.count < Self.maximumEntries,
               records.lazy.filter({ $0.key == record.key }).count < Self.maximumEntriesPerDocument,
               record.sourceBytes <= Self.maximumTotalSourceBytes - totalSourceBytes else { throw Failure.capacityExceeded }
+        if let location = record.key.location,
+           records.contains(where: { $0.key == record.key && $0.key.location != nil && $0.key.location != location }) {
+            throw Failure.corruptArchive
+        }
         records.append(record)
         totalSourceBytes += record.sourceBytes
     }
 
+    // v2 inserts a one-byte location flag and, when present, a 32-byte digest after each identity.
+    // All other framing, including the trailing SHA-256 checksum, is shared with v1.
     func encoded() -> Data {
         var bytes = Self.magic
         bytes.reserveCapacity(Self.minimumEncodedBytes + records.count * Self.recordOverhead + totalSourceBytes)
@@ -119,6 +160,12 @@ package struct SavedVersionHistory: Sendable {
         appendInteger(UInt32(records.count))
         for record in records {
             bytes.append(record.key.bytes)
+            if let location = record.key.location {
+                bytes.append(1)
+                bytes.append(location)
+            } else {
+                bytes.append(0)
+            }
             Swift.withUnsafeBytes(of: record.entry.id.uuid) { bytes.append(contentsOf: $0) }
             appendInteger(record.entry.recordedAt.timeIntervalSinceReferenceDate.bitPattern)
             appendInteger(UInt32(record.sourceBytes))
@@ -130,7 +177,12 @@ package struct SavedVersionHistory: Sendable {
 
     static func decode(_ bytes: Data) throws -> Self {
         guard (minimumEncodedBytes...maximumEncodedBytes).contains(bytes.count) else { throw Failure.corruptArchive }
-        guard bytes.starts(with: magic) else {
+        let legacy = bytes.starts(with: legacyMagic)
+        if legacy {
+            guard bytes.count <= minimumEncodedBytes + maximumEntries * legacyRecordOverhead + maximumTotalSourceBytes else {
+                throw Failure.corruptArchive
+            }
+        } else if !bytes.starts(with: magic) {
             throw bytes.starts(with: "HAZVERS".utf8) ? Failure.unsupportedArchive : Failure.corruptArchive
         }
         let payload = bytes.dropLast(digestBytes)
@@ -151,7 +203,16 @@ package struct SavedVersionHistory: Sendable {
         var archive = Self()
         var ids = Set<UUID>()
         for _ in 0..<count {
-            let key = try DocumentKey(bytes: Data(take(32)))
+            let identity = try Data(take(digestBytes))
+            var location: Data?
+            if !legacy {
+                switch try number(UInt8.self) {
+                case 0: break
+                case 1: location = try Data(take(digestBytes))
+                default: throw Failure.corruptArchive
+                }
+            }
+            let key = try DocumentKey(bytes: identity, location: location)
             let uuid = try take(16).withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) }
             let id = UUID(uuid: uuid)
             let interval = Double(bitPattern: try number(UInt64.self))

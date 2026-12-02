@@ -364,9 +364,25 @@ final class WorkspaceSession {
     private var activeImagePreviewID: UUID?
 
     @ObservationIgnored private var firstSaveWindowGeneration = UUID()
+    struct SavedHistoryPanel: Identifiable {
+        let id = UUID()
+        let title: String
+        let language: WorkspaceMenuLanguage
+        fileprivate let documentID: UUID
+        fileprivate let revision: UInt64
+        fileprivate let baselineVersion: SelectedTextFile.Version
+        fileprivate let key: SavedVersionHistory.DocumentKey
+        fileprivate weak var association: SelectedOpenAccess?
+    }
+
+    private(set) var savedHistoryPanel: SavedHistoryPanel?
+    // Keep the reservation after dismissing a sheet until its operation actually returns.
+    private var activeSavedHistoryOperationID: UUID?
+
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
             if oldValue !== window {
+                savedHistoryPanel = nil
                 activeAssistReview?.cancel()
                 tabComparisonRequest = nil
                 tabComparisonReport = nil
@@ -545,6 +561,7 @@ final class WorkspaceSession {
             }
             if let request = tabComparisonRequest, !matchesTabComparison(request.pair) { tabComparisonRequest = nil }
             if let report = tabComparisonReport, !matchesTabComparison(report.pair) { tabComparisonReport = nil }
+            if let panel = savedHistoryPanel, !matchesSavedHistoryPanel(panel) { savedHistoryPanel = nil }
             if let pendingSourceReplacement, !matchesSourceNavigation(pendingSourceReplacement.request) {
                 self.pendingSourceReplacement = nil
             }
@@ -951,7 +968,8 @@ final class WorkspaceSession {
             imagePreviewRequest != nil || activeImagePreviewID != nil || imagePreviewReport != nil ||
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
-            tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
+            tabComparisonReport != nil || savedHistoryPanel != nil || activeSavedHistoryOperationID != nil ||
+            markdownPreview != nil || bookPreviewRequest != nil ||
             workspaceBookRequest != nil || isLoadingWorkspaceBook ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
@@ -2387,6 +2405,79 @@ final class WorkspaceSession {
     func cancelOriginalComparison(_ id: UUID) {
         guard comparisonRequest?.id == id else { return }
         comparisonRequest = nil
+    }
+
+    var canRequestSavedHistory: Bool {
+        guard savedVersionHistoryStore != nil, canOfferTabBarActions, let tab = tabs.selectedTab,
+              !tab.isReadOnly, tab.originalSaveBaseline != nil, selectedOriginalAccess[tab.id] != nil,
+              unverifiedOriginalSaves[tab.id] == nil else { return false }
+        return true
+    }
+
+    func requestSavedHistory() {
+        guard canRequestSavedHistory, canChangeTab, let window, window.isVisible, window.isKeyWindow,
+              let tab = tabs.selectedTab, let baseline = tab.originalSaveBaseline,
+              let association = selectedOriginalAccess[tab.id],
+              let key = try? SavedVersionHistory.DocumentKey(exactFileURL: association.url, version: baseline.version)
+        else { return }
+        let language = savedMenuLanguage
+        savedHistoryPanel = SavedHistoryPanel(title: Self.title(for: tab, language: language), language: language,
+                                              documentID: tab.id, revision: tab.document.revision,
+                                              baselineVersion: baseline.version, key: key, association: association)
+    }
+
+    func dismissSavedHistory(_ id: UUID) {
+        guard savedHistoryPanel?.id == id else { return }
+        savedHistoryPanel = nil
+    }
+
+    private func matchesSavedHistoryPanel(_ panel: SavedHistoryPanel) -> Bool {
+        guard let association = panel.association, selectedOriginalAccess[panel.documentID] === association,
+              !tabs.isComposing, !hasNativeMarkedText, let tab = tabs.selectedTab, tab.id == panel.documentID,
+              !tab.isReadOnly, tab.document.revision == panel.revision, tab.originalSaveBaseline?.version == panel.baselineVersion,
+              unverifiedOriginalSaves[tab.id] == nil else { return false }
+        return true
+    }
+
+    /// The operation uses snapshots only. No source path or grant is passed to persistence or comparison.
+    private func performSavedHistoryOperation<Output>(
+        _ id: UUID,
+        using operation: @MainActor (SavedVersionHistoryStore, SavedHistoryPanel, ScratchTabs.Tab) async throws -> Output?
+    ) async throws -> Output? {
+        guard activeSavedHistoryOperationID == nil, let panel = savedHistoryPanel, panel.id == id,
+              let store = savedVersionHistoryStore, let owner = window, owner.isVisible,
+              matchesSavedHistoryPanel(panel), let tab = tabs.selectedTab else { return nil }
+        try Task.checkCancellation()
+        activeSavedHistoryOperationID = id
+        defer { activeSavedHistoryOperationID = nil }
+        let output = try await operation(store, panel, tab)
+        try Task.checkCancellation()
+        guard savedHistoryPanel?.id == id, window === owner, owner.isVisible, matchesSavedHistoryPanel(panel) else { return nil }
+        return output
+    }
+
+    func loadSavedHistory(_ id: UUID, earlierFiles: Bool) async throws -> [SavedVersionHistory.Entry]? {
+        try await performSavedHistoryOperation(id) { store, panel, _ in
+            if earlierFiles { return try await store.earlierFiles(at: panel.key) }
+            return try await store.versions(for: panel.key)
+        }
+    }
+
+    func recordSavedHistory(_ id: UUID) async throws -> SavedVersionHistory.Entry? {
+        try await performSavedHistoryOperation(id) { store, panel, tab in
+            guard let savedSource = tab.originalSaveBaseline?.source else { return nil }
+            return try await store.record(savedSource, for: panel.key, at: .now)
+        }
+    }
+
+    func compareSavedHistory(_ entryID: UUID, earlierFiles: Bool, for panelID: UUID) async throws -> LineDiff.Result? {
+        try await performSavedHistoryOperation(panelID) { store, panel, tab in
+            let entries = if earlierFiles { try await store.earlierFiles(at: panel.key) }
+                          else { try await store.versions(for: panel.key) }
+            guard savedHistoryPanel?.id == panelID, matchesSavedHistoryPanel(panel),
+                  let entry = entries.first(where: { $0.id == entryID }) else { return nil }
+            return try await LineDiff.compare(before: entry.source, after: tab.document.source)
+        }
     }
 
     func dismissOriginalComparison(_ id: UUID) {

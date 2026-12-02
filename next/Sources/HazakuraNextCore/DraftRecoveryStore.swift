@@ -182,6 +182,19 @@ package actor SavedVersionHistoryStore {
         }
     }
 
+    /// For an explicit lookup at an already validated selection. Never initializes or changes the archive.
+    package func earlierFiles(at key: SavedVersionHistory.DocumentKey) async throws -> [SavedVersionHistory.Entry] {
+        try Task.checkCancellation()
+        guard key.hasLocation,
+              let fd = try PrivateManifestFiles.openDirectory(directory, localOnly: true, create: false) else { return [] }
+        defer { _ = close(fd) }
+        guard try PrivateManifestFiles.namedFile(in: fd, named: Self.manifestName) != nil else { return [] }
+        return try await PrivateManifestFiles.withLock(in: fd, named: Self.lockName, createLock: false, isolation: self) { fd in
+            let (history, _) = try Self.readHistory(in: fd)
+            return history.earlierFiles(at: key)
+        }
+    }
+
     package func record(_ source: String, for key: SavedVersionHistory.DocumentKey,
                         at date: Date) async throws -> SavedVersionHistory.Entry {
         try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
@@ -195,7 +208,7 @@ package actor SavedVersionHistoryStore {
 
     /// Rebinds existing history only for a verified original save. Never initializes an archive.
     package func carryForward(_ transition: OriginalFileWriter.HistoryTransition) async throws -> Bool {
-        guard transition.previous != transition.current else { return false }
+        guard transition.previous.canCarryForward(to: transition.current) else { return false }
         try Task.checkCancellation()
         guard let fd = try PrivateManifestFiles.openDirectory(directory, localOnly: true, create: false) else { return false }
         defer { _ = close(fd) }
