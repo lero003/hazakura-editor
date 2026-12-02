@@ -1,3 +1,5 @@
+import Foundation
+
 package enum SourceLineLookup {
     /// Same source lines as line navigation, including the empty line after a trailing terminator.
     /// Count directly in the existing representation, without building an array of lines.
@@ -31,7 +33,7 @@ package enum SourceLineLookup {
         // Do not transcode the whole string just to find an early line. A Swift
         // string bridged from AppKit may still have UTF-16 backing storage.
         guard source.isContiguousUTF8 else {
-            return offset(after: oneBasedLine - 1, in: source.utf16) { _ in 1 }
+            return bridgedOffset(after: oneBasedLine - 1, in: source as NSString)
         }
         var storage = source
         return storage.withUTF8 { bytes in
@@ -39,6 +41,37 @@ package enum SourceLineLookup {
                 // Continuation bytes add no units. A supplementary scalar adds two.
                 byte & 0xC0 == 0x80 ? 0 : (byte >= 0xF0 ? 2 : 1)
             }
+        }
+    }
+
+    /// AppKit backing is UTF-16. Bulk reads avoid a bridge call per unit without making a full copy.
+    private static func bridgedOffset(after breaks: Int, in text: NSString) -> Int? {
+        let length = text.length
+        let blockSize = 4_096
+        return withUnsafeTemporaryAllocation(of: UInt16.self, capacity: blockSize) { block in
+            guard let units = block.baseAddress else { return nil }
+            var remaining = breaks
+            var start = 0
+            var previousWasCR = false
+            while start < length {
+                let count = min(block.count, length - start)
+                text.getCharacters(units, range: NSRange(location: start, length: count))
+                for index in 0..<count {
+                    let unit = units[index]
+                    if unit == 0x0D || (unit == 0x0A && !previousWasCR) {
+                        remaining -= 1
+                        if remaining == 0 {
+                            let next = start + index + 1
+                            guard unit == 0x0D, next < length else { return next }
+                            let following = index + 1 < count ? units[index + 1] : text.character(at: next)
+                            return following == 0x0A ? next + 1 : next
+                        }
+                    }
+                    previousWasCR = unit == 0x0D
+                }
+                start += count
+            }
+            return nil
         }
     }
 

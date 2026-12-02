@@ -72,6 +72,24 @@ struct SourceLineLookupTests {
         #expect(SourceLineLookup.utf16Offset(of: 3_002, in: input) == nil)
     }
 
+    @Test func findsLineStartsAcrossFoundationUTF16Blocks() throws {
+        let source = [
+            String(repeating: "甲", count: 4_095) + "\r\n", // CR and LF straddle 4,096.
+            String(repeating: "乙", count: 4_094) + "\r", // CR before non-LF at 8,192.
+            String(repeating: "丙", count: 4_095) + "😀\n", // Surrogate pair straddles 12,288.
+            String(repeating: "丁", count: 4_093) + "\r", // EOF at 16,384, immediately after CR.
+        ].joined()
+        let units = Array(source.utf16)
+        let input = NSString(characters: units, length: units.count) as String
+        try #require(input.isContiguousUTF8 == false, "The fixture must exercise the NSString-backed path.")
+
+        let offsets = (1...6).map { SourceLineLookup.utf16Offset(of: $0, in: input) }
+
+        #expect(offsets == [0, 4_097, 8_192, 12_290, 16_384, nil])
+        #expect(SourceLineLookup.lineCount(in: input) == 5)
+        #expect(input.utf8.elementsEqual(source.utf8))
+    }
+
     @Test func findsTheFinalLineAtTheWorkspaceSizeLimit() {
         let count = 1_048_576
         let source = String(repeating: "\r\n", count: count) // Exactly 2 MiB in UTF-8.
