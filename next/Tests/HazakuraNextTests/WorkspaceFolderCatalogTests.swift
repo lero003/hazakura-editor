@@ -404,6 +404,100 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func resumingReorderedSameNameTabsUsesSavedFilesAndPreservesRecovery() async throws {
+        try await withFixture { parent, _ in
+            let workspace = parent.appending(path: "作業", directoryHint: .isDirectory)
+            let child = workspace.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let rootFile = workspace.appending(path: "原稿.md")
+            let childFile = child.appending(path: "原稿.md")
+            let rootBytes = Data("# ルートの保存版\r\n".utf8)
+            let childBytes = Data("# 子フォルダの保存版\n".utf8)
+            try rootBytes.write(to: rootFile, options: .withoutOverwriting)
+            try childBytes.write(to: childFile, options: .withoutOverwriting)
+            let suite = "hazakura-next-tests.reordered-workspace.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            // Creating a checkpoint must not change the selected workspace directory.
+            let recoveryDirectory = parent.appending(path: ".recovery", directoryHint: .isDirectory)
+            let oldDraft: RecoveryDraft
+            do {
+                let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+                let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: recoveryDirectory))
+                let window = makeWindow()
+                let session = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+                session.window = window
+                defer {
+                    session.window = nil
+                    withExtendedLifetime(window) {}
+                }
+                _ = try await selectSidebarRoot(workspace, in: session)
+                for url in [childFile, rootFile] {
+                    session.requestOpenForEditing()
+                    await session.openSelectedFileForEditing(try #require(session.openRequest)) { _ in
+                        SelectedOpenAccess(droppedURL: url)
+                    }
+                }
+                let originals = session.tabs.tabs.filter { $0.originalSaveBaseline != nil }
+                try #require(originals.map { $0.originalSaveBaseline?.originalBytes } == [childBytes, rootBytes])
+                let childID = originals[0].id
+                let rootID = originals[1].id
+                session.selectTab(childID)
+                try #require(session.tabs.selectedID == childID)
+                session.moveTab(rootID, relativeTo: childID, after: false)
+                #expect(session.tabs.tabs.filter { $0.originalSaveBaseline != nil }.map(\.id) == [rootID, childID])
+                #expect(session.tabs.selectedID == childID)
+
+                let unsaved = "# 未保存の続稿\n"
+                session.applyCommittedSource(unsaved, to: childID)
+                oldDraft = try #require(session.tabs.recoveryDraft(for: childID))
+                #expect(oldDraft.source == unsaved)
+                await queue.waitForCurrentWorker()
+                #expect(try await queue.candidates() == [oldDraft])
+                // Exercise the history hook, not AppKit's actual quit or confirmation flow.
+                session.rememberWorkspaceTabsOnExit()
+            }
+
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: recoveryDirectory))
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            reopened.window = window
+            #expect(reopened.sidebarFolderCatalog == nil)
+            #expect(reopened.tabs.tabs.map(\.document.source) == [""])
+            let record = try #require(history.load())
+            // Select the second tab on resume, not the first-tab fallback.
+            #expect(history.loadTabs(for: record)?.selectedIndex == 1)
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest), reselectRecentRoot: { _ in
+                Issue.record("The remembered workspace must resume without a new selection.")
+                return nil
+            }) { nil }
+
+            let resumed = reopened.tabs.tabs
+            #expect(resumed.map { Data($0.document.source.utf8) } == [rootBytes, childBytes])
+            #expect(resumed.map { $0.originalSaveBaseline?.originalBytes } == [rootBytes, childBytes])
+            #expect(resumed.allSatisfy { !$0.isDirty && !$0.isReadOnly })
+            #expect(resumed.map { reopened.tabQualifier(for: $0, in: .japanese) } == ["作業/", "章/"])
+            let selected = try #require(reopened.tabs.selectedTab)
+            try #require(selected.originalSaveBaseline?.originalBytes == childBytes)
+            #expect(try await queue.candidates() == [oldDraft])
+            #expect(try Data(contentsOf: rootFile) == rootBytes)
+            #expect(try Data(contentsOf: childFile) == childBytes)
+
+            // Save a new edit to the same original that had the old unsaved draft.
+            let newSource = "# 再開後の明示保存\n"
+            reopened.applyCommittedSource(newSource, to: selected.id)
+            await (try #require(reopened.requestOriginalSave())).value
+            await queue.waitForCurrentWorker()
+            #expect(try Data(contentsOf: childFile) == Data(newSource.utf8))
+            #expect(try Data(contentsOf: rootFile) == rootBytes)
+            #expect(reopened.tabs.selectedTab?.isDirty == false)
+            #expect(try await queue.candidates() == [oldDraft])
+        }
+    }
+
     @Test func recentWorkspaceDoesNotBindAnAlreadyOpenPathToASecondEditableTab() async throws {
         try await withFixture { parent, _ in
             let folder = parent.appending(path: "作業", directoryHint: .isDirectory)
