@@ -114,6 +114,84 @@ struct WorkspaceTabComparisonTests {
         #expect(FileManager.default.fileExists(atPath: file.path) == false)
     }
 
+    @Test func fileMenuRebuildsTabComparisonChoicesAfterSelectionChanges() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let child = directory.appending(path: "別の章", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+        let beforeFile = directory.appending(path: "原稿.md")
+        let afterFile = child.appending(path: "原稿.md")
+        let before = "共通\n比較元の本文\n"
+        let after = "共通\n比較先の本文\n"
+        try Data(before.utf8).write(to: beforeFile)
+        try Data(after.utf8).write(to: afterFile)
+        let beforeSnapshot = try await SelectedTextFile.read(from: beforeFile)
+        let afterSnapshot = try await SelectedTextFile.read(from: afterFile)
+
+        let domain = "WorkspaceTabComparisonTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: domain))
+        preferences.saveMenuLanguage(.japanese)
+        let delegate = ScratchApplicationDelegate(source: "未命名の本文\n", appearanceStore: preferences)
+        let window = MenuWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        window.contentViewController = nil
+        let session = try #require(delegate.session)
+        let untitled = try #require(session.tabs.selectedTab)
+        let beforeID = session.tabs.openReadOnly(beforeSnapshot)
+        let beforeTab = try #require(session.tabs.selectedTab)
+        try #require(beforeTab.id == beforeID)
+        let afterID = session.tabs.openReadOnly(afterSnapshot)
+        let afterTab = try #require(session.tabs.selectedTab)
+        try #require(afterTab.id == afterID)
+
+        let untitledTitle = session.tabDisplayTitle(for: untitled, in: .japanese)
+        let beforeTitle = session.tabDisplayTitle(for: beforeTab, in: .japanese)
+        let afterTitle = session.tabDisplayTitle(for: afterTab, in: .japanese)
+        try #require(beforeTitle != afterTitle, "Same-name manuscripts must be distinguishable.")
+        session.selectTab(untitled.id)
+        try #require(session.tabs.selectedID == untitled.id)
+
+        let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
+        #expect(file.delegate === delegate)
+        let compare = try #require(file.item(withTitle: "別のタブと比較"))
+        let submenu = try #require(compare.submenu)
+        delegate.menuNeedsUpdate(file)
+        #expect(compare.isEnabled)
+        #expect(submenu.items.map(\.title) == [beforeTitle, afterTitle])
+        let stale = try #require(submenu.item(withTitle: afterTitle))
+        let staleAction = try #require(stale.action)
+        try #require(delegate.validateMenuItem(stale))
+
+        // The old target is still open and non-selected, so only its comparison source is stale.
+        session.selectTab(beforeTab.id)
+        try #require(session.tabs.selectedID == beforeTab.id)
+        #expect(delegate.validateMenuItem(stale) == false)
+        _ = delegate.perform(staleAction, with: stale)
+        try #require(session.tabComparisonRequestID == nil, "Invoking a stale item must not request a comparison.")
+
+        delegate.menuNeedsUpdate(file)
+        #expect(compare.isEnabled)
+        #expect(submenu.items.map(\.title) == [untitledTitle, afterTitle])
+        let fresh = try #require(submenu.item(withTitle: afterTitle))
+        let freshAction = try #require(fresh.action)
+        #expect(fresh.target === delegate)
+        try #require(delegate.validateMenuItem(fresh))
+        _ = delegate.perform(freshAction, with: fresh)
+        let request = try #require(session.tabComparisonRequestID)
+        await session.readTabComparison(request)
+
+        let report = try #require(session.tabComparisonReport)
+        #expect(report.id == request)
+        #expect(report.beforeTitle == beforeTitle)
+        #expect(report.afterTitle == afterTitle)
+        let expectedDiff = try await LineDiff.compare(before: before, after: after)
+        #expect(report.diff == expectedDiff)
+        #expect(session.tabs.selectedID == beforeTab.id)
+    }
+
     @Test func comparisonRejectsSameMissingAndComposingTabs() throws {
         let session = WorkspaceSession(source: "最初の原稿")
         let first = try #require(session.tabs.selectedID)
@@ -227,6 +305,11 @@ struct WorkspaceTabComparisonTests {
         let report = try #require(session.tabComparisonReport)
         #expect(report.diff == .exceedsBudget)
         #expect(session.tabs.selectedID == beforeID)
+    }
+
+    private final class MenuWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isVisible: Bool { true }
     }
 
     private func temporaryDirectory() throws -> URL {

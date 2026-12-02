@@ -2173,7 +2173,7 @@ struct ScratchWorkspaceView: View {
     private func tabComparisonMenu(fromID: UUID) -> some View {
         let language = session.savedMenuLanguage
         let otherTabs = session.tabs.tabs.filter { $0.id != fromID }
-        return Menu(language.title("別のタブと比較", "Compare with Tab", "べつのたぶとくらべる")) {
+        return Menu(language.compareWithTab) {
             ForEach(otherTabs) { tab in
                 Button(session.tabDisplayTitle(for: tab, in: language)) {
                     guard session.canCompareTabs, session.tabs.selectedID == fromID else { return }

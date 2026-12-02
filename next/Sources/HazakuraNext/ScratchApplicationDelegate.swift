@@ -4,7 +4,13 @@ import SwiftUI
 
 /// AppKit owns the single window and both exit paths; SwiftUI owns its contents.
 @MainActor
-final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
+    private static let tabComparisonMenuTag = 0x485A
+
+    private struct TabComparisonTarget {
+        let beforeID: UUID
+        let afterID: UUID
+    }
     typealias SaveBeforeClose = @MainActor () -> Void
     typealias PresentExit = @MainActor (NSWindow, WindowExitGate.Ticket, SaveBeforeClose?, @escaping @MainActor (Bool) -> Void) -> Void
     typealias ReplyToQuit = @MainActor (NSApplication, Bool) -> Void
@@ -349,6 +355,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu(language.fileMenu, to: bar)
+        file.delegate = self
         let supportsEditableOriginals = session?.supportsEditableOriginals ?? (recovery != nil && !recoveryUnavailable)
         addCommand(language.title("新規タブ", "New Tab", "あたらしいたぶ"), #selector(newTab(_:)), "t", to: file)
         if supportsEditableOriginals {
@@ -375,6 +382,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         }
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
+        let compareTabs = NSMenuItem(title: language.compareWithTab, action: nil, keyEquivalent: "")
+        compareTabs.tag = Self.tabComparisonMenuTag
+        compareTabs.submenu = NSMenu(title: language.compareWithTab)
+        compareTabs.isEnabled = false
+        file.addItem(compareTabs)
         if supportsEditableOriginals {
             addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
             addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
@@ -482,6 +494,32 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         guard presentedExit == nil, let window, window.isKeyWindow, window.isVisible,
               window.attachedSheet == nil else { return nil }
         return session
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let item = menu.item(withTag: Self.tabComparisonMenuTag), let submenu = item.submenu else { return }
+        submenu.removeAllItems()
+        item.isEnabled = false
+        guard let session = menuSession, session.canCompareTabs, let beforeID = session.tabs.selectedID else { return }
+        for tab in session.tabs.tabs where tab.id != beforeID {
+            let title = session.tabDisplayTitle(for: tab, in: session.savedMenuLanguage)
+            let choice = submenu.addItem(withTitle: title, action: #selector(compareWithTab(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = TabComparisonTarget(beforeID: beforeID, afterID: tab.id)
+        }
+        item.isEnabled = submenu.numberOfItems > 0
+    }
+
+    private func tabComparisonSelection(_ item: NSMenuItem) -> (WorkspaceSession, UUID)? {
+        guard let selection = item.representedObject as? TabComparisonTarget, let session = menuSession,
+              session.canCompareTabs, session.tabs.selectedID == selection.beforeID,
+              session.tabs.tabs.contains(where: { $0.id == selection.afterID }) else { return nil }
+        return (session, selection.afterID)
+    }
+
+    @objc private func compareWithTab(_ sender: NSMenuItem) {
+        guard let (session, otherID) = tabComparisonSelection(sender) else { return }
+        session.requestTabComparison(with: otherID)
     }
 
     private var activeUndoManager: UndoManager? {
@@ -616,6 +654,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(quickOpen(_:)), #selector(searchWorkspaceSource(_:)): menuSession?.canRequestQuickOpen == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
+        case #selector(compareWithTab(_:)): tabComparisonSelection(item) != nil
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true
         case #selector(saveAs(_:)): menuSession?.canSaveAs == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true

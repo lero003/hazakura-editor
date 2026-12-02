@@ -14,6 +14,7 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     }
     var workspaceSourceSearchTitle: String { workspaceSourceSearchHeading + "…" }
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
+    var compareWithTab: String { title("別のタブと比較", "Compare with Tab", "べつのたぶとくらべる") }
     var saveAsTitle: String { title("別名で保存…", "Save As…", "べつめいでほぞん…") }
     var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 
