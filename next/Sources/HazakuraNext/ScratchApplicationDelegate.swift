@@ -454,6 +454,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         // AppKit delivers Shift-Tab as NSBackTabCharacter, not a plain Tab with Shift.
         addCommand(language.title("前のタブ", "Previous Tab", "まえのたぶ"), #selector(selectPreviousTab(_:)), "\u{19}", to: view, modifiers: [.control, .shift])
         addCommand(language.title("次のタブ", "Next Tab", "つぎのたぶ"), #selector(selectNextTab(_:)), "\t", to: view, modifiers: .control)
+        addCommand(language.title("選択中のタブを左へ移動", "Move Selected Tab Left", "えらんだたぶをひだりへいどう"),
+                   #selector(moveSelectedTabLeft(_:)), "", to: view)
+        addCommand(language.title("選択中のタブを右へ移動", "Move Selected Tab Right", "えらんだたぶをみぎへいどう"),
+                   #selector(moveSelectedTabRight(_:)), "", to: view)
         let development = addMenu(language.title("開発用", "Development", "かいはつよう"), to: bar)
         addCommand(language.title("提案差分の表示サンプル…", "Suggestion Diff Sample…", "ていあんさぶんのひょうじさんぷる…"), #selector(showAssistReviewSample(_:)), "", to: development)
         return bar
@@ -489,6 +493,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func closeTab(_ sender: Any?) { menuSession?.requestTabClose() }
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
     @objc private func selectNextTab(_ sender: Any?) { menuSession?.cycleTab(.next) }
+    @objc private func moveSelectedTabLeft(_ sender: Any?) { menuSession?.moveSelectedTab(.previous) }
+    @objc private func moveSelectedTabRight(_ sender: Any?) { menuSession?.moveSelectedTab(.next) }
     @objc private func openForEditing(_ sender: Any?) { menuSession?.requestOpenForEditing() }
     @objc private func editShiftJIS(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .shiftJIS) }
     @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
@@ -603,6 +609,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             menuSession?.canReopenSelectedFile == true
         case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
+        case #selector(moveSelectedTabLeft(_:)): menuSession?.canMoveSelectedTab(.previous) == true
+        case #selector(moveSelectedTabRight(_:)): menuSession?.canMoveSelectedTab(.next) == true
         case #selector(showFolderCatalog(_:)), #selector(openWorkspaceFolder(_:)):
             menuSession?.canRequestFolderCatalog == true
         case #selector(quickOpen(_:)), #selector(searchWorkspaceSource(_:)): menuSession?.canRequestQuickOpen == true

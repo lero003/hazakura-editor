@@ -1884,11 +1884,11 @@ struct ScratchWorkspaceView: View {
 
     private struct TabStripReveal: Equatable {
         let selectedID: UUID?
-        let tabCount: Int
+        let orderedIDs: [UUID]
     }
 
     private var scrollingTabStrip: some View {
-        let target = TabStripReveal(selectedID: session.tabs.selectedID, tabCount: session.tabs.tabs.count)
+        let target = TabStripReveal(selectedID: session.tabs.selectedID, orderedIDs: session.tabs.tabs.map(\.id))
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {

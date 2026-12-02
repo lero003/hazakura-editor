@@ -207,7 +207,10 @@ struct WorkspaceTabNavigationTests {
 
     private final class SheetStateWindow: NSWindow {
         var simulatedSheet: NSWindow?
+        var reportsActive = false
         override var attachedSheet: NSWindow? { simulatedSheet }
+        override var isKeyWindow: Bool { reportsActive || super.isKeyWindow }
+        override var isVisible: Bool { reportsActive || super.isVisible }
     }
 
     @Test func nativeMarkedTextBlocksSelectionEvenBeforeModelNotification() throws {
@@ -722,6 +725,65 @@ struct WorkspaceTabNavigationTests {
                            replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
+    @Test func nativeMenuOffersTabReorderingWithoutChangingTheCycleShortcuts() throws {
+        let delegate = ScratchApplicationDelegate(source: "初稿")
+        let menu = try #require(delegate.makeMainMenu().item(withTitle: "表示")?.submenu)
+        for title in ["選択中のタブを左へ移動", "選択中のタブを右へ移動"] {
+            let item = try #require(menu.item(withTitle: title))
+            #expect(item.target === delegate && item.action != nil && item.keyEquivalent.isEmpty)
+            #expect(!delegate.validateMenuItem(item))
+        }
+    }
+
+    @Test func movingTheSelectedTabKeepsItsDocumentAndUsesTheNewOrderForCycling() throws {
+        let delegate = ScratchApplicationDelegate(source: "一番目")
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        window.reportsActive = true
+        let session = try #require(delegate.session)
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let selected = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存 か\u{3099}\r\n🌸", to: selected)
+        session.newTab()
+        let last = try #require(session.tabs.selectedID)
+        session.selectTab(selected)
+        let tab = try #require(session.tabs.selectedTab)
+        let drafts = session.tabs.recoveryDrafts
+        let editor = try installTextView(in: window)
+        editor.string = tab.document.source
+        let selection = NSRange(location: 1, length: 0)
+        editor.setSelectedRange(selection)
+        let menu = try #require(delegate.makeMainMenu().item(withTitle: "表示")?.submenu)
+        let left = try #require(menu.item(withTitle: "選択中のタブを左へ移動"))
+        let right = try #require(menu.item(withTitle: "選択中のタブを右へ移動"))
+        let moveLeft = try #require(left.action)
+        let moveRight = try #require(right.action)
+
+        try #require(delegate.validateMenuItem(left))
+        _ = delegate.perform(moveLeft, with: left)
+        #expect(session.tabs.tabs.map(\.id) == [selected, first, last])
+        #expect(!delegate.validateMenuItem(left))
+        _ = delegate.perform(moveLeft, with: left)
+        #expect(session.tabs.tabs.map(\.id) == [selected, first, last])
+        try #require(delegate.validateMenuItem(right))
+        _ = delegate.perform(moveRight, with: right)
+        _ = delegate.perform(moveRight, with: right)
+        #expect(session.tabs.tabs.map(\.id) == [first, last, selected])
+        #expect(!delegate.validateMenuItem(right))
+        _ = delegate.perform(moveRight, with: right)
+        #expect(session.tabs.tabs.map(\.id) == [first, last, selected])
+        #expect(session.tabs.selectedID == selected)
+        #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(tab.document.source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(window.firstResponder === editor && editor.selectedRange() == selection)
+        session.cycleTab(.previous)
+        #expect(session.tabs.selectedID == last)
+    }
+
     @Test func nativeMenuBindsBothCommandsButCannotSwitchAnOffscreenWindow() throws {
         let delegate = ScratchApplicationDelegate(source: "一番目")
         let window = delegate.prepareWindow()
@@ -853,6 +915,9 @@ struct WorkspaceTabNavigationTests {
         let ids = session.tabs.tabs.map(\.id)
         #expect(!session.canCycleTabs)
         #expect(!session.canRequestTabClose)
+        #expect(!session.canMoveSelectedTab(.previous) && !session.canMoveSelectedTab(.next))
+        session.moveSelectedTab(.previous)
+        session.moveSelectedTab(.next)
         session.cycleTab(.next)
         session.cycleTab(.previous)
         session.selectTab(target)

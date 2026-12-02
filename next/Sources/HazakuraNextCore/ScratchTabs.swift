@@ -275,6 +275,14 @@ public struct ScratchTabs {
         return true
     }
 
+    /// Move the selected tab by one position without changing its identity or the selected document.
+    package mutating func moveSelected(by step: Int) {
+        guard !isComposing, step == -1 || step == 1,
+              let index = tabs.firstIndex(where: { $0.id == selectedID }),
+              tabs.indices.contains(index + step) else { return }
+        tabs.swapAt(index, index + step)
+    }
+
     /// Accepts only the final buffer from TextKit's committed-source callback, never marked text.
     /// AppKit can report that commit before its composition-end notification.
     @discardableResult

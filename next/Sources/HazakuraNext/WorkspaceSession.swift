@@ -1083,6 +1083,16 @@ final class WorkspaceSession {
         tabs.select(tabs.tabs[(index + direction.rawValue + count) % count].id)
     }
 
+    func canMoveSelectedTab(_ direction: TabDirection) -> Bool {
+        guard canChangeTab, let index = tabs.tabs.firstIndex(where: { $0.id == tabs.selectedID }) else { return false }
+        return tabs.tabs.indices.contains(index + direction.rawValue)
+    }
+
+    func moveSelectedTab(_ direction: TabDirection) {
+        guard canMoveSelectedTab(direction) else { return }
+        tabs.moveSelected(by: direction.rawValue)
+    }
+
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && !hasQuickOpenOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
