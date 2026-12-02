@@ -450,17 +450,65 @@ struct WorkspaceSourceSearchTests {
         #expect(session.takeSourceReveal(request.id, documentID: tabID, editorSource: source) == first.range)
     }
 
-    @Test func byteDifferentNativeBufferCannotApplyASelection() async throws {
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func byteDifferentNativeBufferCannotApplyASelection(_ language: WorkspaceMenuLanguage) async throws {
         let source = "か\u{3099} 原稿"
-        let session = WorkspaceSession(source: source)
-        let id = try #require(session.tabs.selectedID)
+        let domain = "WorkspaceSourceSearchTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let appearance = try #require(AppearancePreferenceStore(suiteName: domain))
+        appearance.saveMenuLanguage(language)
+        let session = WorkspaceSession(source: source, appearanceStore: appearance)
+        let tab = try #require(session.tabs.selectedTab)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        #expect(request.language == language)
+        #expect(request.title == language.title("原稿 \(tab.number)", "Manuscript \(tab.number)", "げんこう \(tab.number)"))
+        // A continuation of this sheet should use the same language even if the stored preference changes.
+        appearance.saveMenuLanguage(language == .english ? .japanese : .english)
+        let report = try #require(await session.searchSource(request.id, query: "原稿"))
+        let match = try #require(report.results.matches.first)
+        #expect(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id))
+        #expect(session.takeSourceReveal(request.id, documentID: tab.id, editorSource: "が 原稿") == nil)
+        #expect(session.readySourceRevealID == nil)
+        #expect(session.fileNotice == language.title("原稿が変わったため、検索結果に移動していません。",
+            "The manuscript changed. The cursor was not moved to the match.",
+            "げんこうがかわったため、けんさくけっかにいどうしていません。"))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+    }
+
+    @Test func aDeferredReplacementReportsRejectionInTheSearchLanguage() async throws {
+        _ = NSApplication.shared
+        let domain = "WorkspaceSourceSearchTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let appearance = try #require(AppearancePreferenceStore(suiteName: domain))
+        appearance.saveMenuLanguage(.english)
+        let source = "元の原稿"
+        let session = WorkspaceSession(source: source, appearanceStore: appearance)
+        let tab = try #require(session.tabs.selectedTab)
+        let host = ReplacementHost(contentRect: .init(x: 0, y: 0, width: 300, height: 200),
+                                   styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let editor = NSTextView(frame: host.contentLayoutRect)
+        editor.string = "別の本文"
+        host.contentView = editor
+        session.window = host
         session.requestSourceSearch()
         let request = try #require(session.sourceSearchRequest)
         let report = try #require(await session.searchSource(request.id, query: "原稿"))
         let match = try #require(report.results.matches.first)
-        #expect(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id))
-        #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: "が 原稿") == nil)
-        #expect(session.readySourceRevealID == nil)
+        try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "変更"))
+        let pending = try #require(session.readySourceReplacementID)
+
+        appearance.saveMenuLanguage(.kana)
+        session.performSourceReplacement(pending, documentID: tab.id, in: editor)
+
+        #expect(session.readySourceReplacementID == nil)
+        #expect(session.fileNotice == "The manuscript or its input state could not be verified. Nothing was replaced.")
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect(editor.string == "別の本文")
     }
 
     @Test(arguments: ["Moon", ""], [false, true])

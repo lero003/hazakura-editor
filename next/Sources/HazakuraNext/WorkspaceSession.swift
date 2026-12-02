@@ -266,12 +266,15 @@ final class WorkspaceSession {
         fileprivate let revision: UInt64
         let title: String
         let initialQuery: String
+        let language: WorkspaceMenuLanguage
 
-        fileprivate init(documentID: UUID, revision: UInt64, title: String, initialQuery: String = "") {
+        fileprivate init(documentID: UUID, revision: UInt64, title: String, initialQuery: String = "",
+                         language: WorkspaceMenuLanguage = .japanese) {
             self.documentID = documentID
             self.revision = revision
             self.title = title
             self.initialQuery = initialQuery
+            self.language = language
         }
     }
 
@@ -773,7 +776,7 @@ final class WorkspaceSession {
         case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
-        case sourceReplacementRejected
+        case sourceReplacementRejected(WorkspaceMenuLanguage)
         case nativeEditLimit(documentID: UUID, revision: UInt64, message: String)
         case originalSaved(documentID: UUID, revision: UInt64, message: String)
     }
@@ -795,7 +798,10 @@ final class WorkspaceSession {
                 return change.language.title("ディスク上の原稿が変更されています。手元の本文はそのままです。",
                     "The draft on disk has changed. Your open text is unchanged.",
                     "でぃすくのげんこうがかわっています。てもとのほんぶんはそのままです。")
-            case .sourceReplacementRejected: return "対象の原稿や入力状態を確認できなかったため、置換していません。"
+            case .sourceReplacementRejected(let language):
+                return language.title("対象の原稿や入力状態を確認できなかったため、置換していません。",
+                    "The manuscript or its input state could not be verified. Nothing was replaced.",
+                    "たいしょうのげんこうやにゅうりょくのじょうたいをかくにんできなかったため、おきかえていません。")
             case .nativeEditLimit(let id, let revision, let message), .originalSaved(let id, let revision, let message):
                 guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
                       !tabs.isComposing else { return nil }
@@ -1842,8 +1848,10 @@ final class WorkspaceSession {
         // Cancel any pending reveal or lookup, but keep the last selected match
         // when the user opens and dismisses Find without changing the search.
         sourceReveal = nil
+        let language = savedMenuLanguage
         sourceSearchRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
-                                                     title: Self.title(for: tab), initialQuery: lastSourceQueryByTab[tab.id] ?? "")
+                                                      title: tabDisplayTitle(for: tab, in: language),
+                                                      initialQuery: lastSourceQueryByTab[tab.id] ?? "", language: language)
     }
 
     private func matchesSourceNavigation(_ request: SourceNavigationRequest) -> Bool {
@@ -1902,7 +1910,7 @@ final class WorkspaceSession {
               let index = report.results.matches.firstIndex(where: { $0.id == matchID }) else { return false }
         let match = report.results.matches[index]
         recentSourceMatches = RecentSourceMatches(request: request, results: report.results, query: report.query, location: match.id)
-        revealSourceSearchRange(match.range, id: id, in: tab, focusesEditor: true)
+        revealSourceSearchRange(match.range, id: id, in: tab, language: request.language, focusesEditor: true)
         dismissSourceSearch(id)
         return true
     }
@@ -1967,13 +1975,17 @@ final class WorkspaceSession {
 
     private func revealRepeatedSourceMatch(_ match: SourceSearch.Match, in tab: ScratchTabs.Tab) {
         recentSourceMatches?.location = match.id
-        revealSourceSearchRange(match.range, id: UUID(), in: tab, focusesEditor: false)
+        revealSourceSearchRange(match.range, id: UUID(), in: tab, language: savedMenuLanguage, focusesEditor: false)
     }
 
-    private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab, focusesEditor: Bool) {
+    private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab,
+                                         language: WorkspaceMenuLanguage, focusesEditor: Bool) {
         sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: tab.document.revision,
                                     source: tab.document.source, range: range,
-                                    changedNotice: "原稿が変わったため、検索結果に移動していません。", focusesEditor: focusesEditor)
+                                    changedNotice: language.title("原稿が変わったため、検索結果に移動していません。",
+                                        "The manuscript changed. The cursor was not moved to the match.",
+                                        "げんこうがかわったため、けんさくけっかにいどうしていません。"),
+                                    focusesEditor: focusesEditor)
     }
 
     var canReplaceSourceSearchMatch: Bool {
@@ -2083,7 +2095,7 @@ final class WorkspaceSession {
                                              selection: pending.range, replacement: pending.text,
                                              resultingSource: pending.result,
                                              stillCurrent: { targetIsCurrent() && !self.isBusy }) else {
-            currentFileNotice = .sourceReplacementRejected
+            currentFileNotice = .sourceReplacementRejected(pending.request.language)
             return
         }
     }
