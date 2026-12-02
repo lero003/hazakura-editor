@@ -163,8 +163,10 @@ struct WorkspaceSourceSearchTests {
         #expect(session.tabs.recoveryDrafts == drafts)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func pendingOverflowLookupCannotOverrideAnEditOrLineJump(editsSource: Bool) async throws {
+    enum OverflowInterruption: CaseIterable, Sendable { case edit, lineJump, reopenFind }
+
+    @Test(.timeLimit(.minutes(1)), arguments: OverflowInterruption.allCases)
+    func pendingOverflowLookupCannotOverrideAnotherAction(_ interruption: OverflowInterruption) async throws {
         let source = String(repeating: "窓\n", count: 1_025)
         let session = WorkspaceSession(source: source)
         let id = try #require(session.tabs.selectedID)
@@ -194,18 +196,23 @@ struct WorkspaceSourceSearchTests {
         })
         for await _ in started.stream { break }
         #expect(!session.canRepeatSourceSearch(.next))
-        if editsSource {
+        switch interruption {
+        case .edit:
             session.applyCommittedSource(source + "追記", to: id)
-        } else {
+        case .lineJump:
             session.requestLineJump()
             let line = try #require(session.lineJumpRequest)
             #expect(session.confirmLineJump(line.id, line: 2))
             #expect(session.takeSourceReveal(line.id, documentID: id, editorSource: source) == NSRange(location: 2, length: 0))
+        case .reopenFind:
+            session.requestSourceSearch()
+            let reopened = try #require(session.sourceSearchRequest)
+            session.cancelSourceSearch(reopened.id)
         }
         resume.continuation.finish()
         await lookup.value
         #expect(session.readySourceRevealID == nil)
-        #expect(session.canRepeatSourceSearch(.next) == !editsSource)
+        #expect(session.canRepeatSourceSearch(.next) == (interruption != .edit))
     }
 
     @Test func rejectsSupersededReportsAndDropsPendingResultsOnComposition() async throws {
@@ -224,6 +231,53 @@ struct WorkspaceSourceSearchTests {
         session.requestSourceSearch()
         #expect(session.sourceSearchRequest == nil)
         #expect(session.readySourceRevealID == nil)
+    }
+
+    @Test func dismissingReopenedFindKeepsNavigationUntilADifferentQueryCompletes() async throws {
+        let query = "が"
+        let differentBytes = "か\u{3099}"
+        let source = "初稿：\(query) \(differentBytes) \(query) \(differentBytes) \(query)"
+        let session = WorkspaceSession(source: source)
+        let documentID = try #require(session.tabs.selectedID)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSourceSearch()
+        let initial = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(initial.id, query: query))
+        try #require(report.results.matches.count == 3)
+        let selected = report.results.matches[1]
+        try #require(session.selectSourceSearchMatch(initial.id, reportID: report.id, matchID: selected.id))
+        #expect(session.takeSourceReveal(initial.id, documentID: documentID, editorSource: source) == selected.range)
+
+        session.requestSourceSearch()
+        let reopened = try #require(session.sourceSearchRequest)
+        #expect(!session.canRepeatSourceSearch(.next))
+        // The view resets its local result when the user edits the field without submitting.
+        session.resetSourceSearch(reopened.id)
+        session.cancelSourceSearch(reopened.id)
+        #expect(session.readySourceRevealID == nil)
+        try #require(session.canRepeatSourceSearch(.next))
+        session.repeatSourceSearch(.next)
+        let next = try #require(session.readySourceRevealID)
+        #expect(session.takeSourceReveal(next, documentID: documentID, editorSource: source) == report.results.matches[2].range)
+
+        session.requestSourceSearch()
+        let same = try #require(session.sourceSearchRequest)
+        _ = try #require(await session.searchSource(same.id, query: query))
+        session.cancelSourceSearch(same.id)
+        try #require(session.canRepeatSourceSearch(.previous))
+        session.repeatSourceSearch(.previous)
+        let previous = try #require(session.readySourceRevealID)
+        #expect(session.takeSourceReveal(previous, documentID: documentID, editorSource: source) == selected.range)
+
+        session.requestSourceSearch()
+        let different = try #require(session.sourceSearchRequest)
+        let differentReport = try #require(await session.searchSource(different.id, query: differentBytes))
+        #expect(differentReport.results.matches.count == 2)
+        session.cancelSourceSearch(different.id)
+        #expect(!session.canRepeatSourceSearch(.next))
+        #expect(session.readySourceRevealID == nil)
+        #expect(session.tabs.selectedTab?.document.source == source)
+        #expect(session.tabs.recoveryDrafts == drafts)
     }
 
     @Test func reopensFindWithTheLastSubmittedQueryButNotTheOldResults() async throws {

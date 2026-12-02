@@ -1839,7 +1839,8 @@ final class WorkspaceSession {
 
     func requestSourceSearch() {
         guard canRequestSourceSearch, let tab = tabs.selectedTab else { return }
-        recentSourceMatches = nil
+        // Cancel any pending reveal or lookup, but keep the last selected match
+        // when the user opens and dismisses Find without changing the search.
         sourceReveal = nil
         sourceSearchRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
                                                      title: Self.title(for: tab), initialQuery: lastSourceQueryByTab[tab.id] ?? "")
@@ -1882,6 +1883,10 @@ final class WorkspaceSession {
         guard !Task.isCancelled, !sourceSearchHasMarkedText, sourceSearchRunID == runID,
               sourceSearchRequest?.id == id, matchesSourceNavigation(request), let results else { return nil }
         let report = SourceSearchReport(id: runID, results: results, query: query)
+        if let recent = recentSourceMatches, !recent.query.utf8.elementsEqual(query.utf8) {
+            // Search is byte-exact, even for canonically equivalent Unicode spellings.
+            recentSourceMatches = nil
+        }
         lastSourceQueryByTab[request.documentID] = query
         sourceSearchReport = report
         return report
