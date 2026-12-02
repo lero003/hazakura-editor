@@ -135,6 +135,7 @@ Safe Editor Mode は任意コマンド実行を持たない。ただし、ユー
 PDF書き出しは外部コマンドや印刷UIへ渡さず、アプリ内WebViewとWebKit PDF生成APIで完結させる。
 Rust側でURL scheme、PDF保存先の拡張子、HTMLの空入力、ウィンドウラベルを
 検査し、危険なscheme、`.pdf` 以外の保存先、Agent Window からの呼び出しを拒否する。
+第二世代では、書き出しが成功したときだけ、直近の成功通知から利用者が明示した操作で、その書き出し先URLをAppKitに渡してFinderで選択する。ファイルを開く操作や任意パスの入力は増やさず、URLを永続化しない。Finderの選択は書き出し時のファイルの実体・版を再確認する操作ではない。
 
 ## Security Report Triage
 

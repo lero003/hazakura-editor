@@ -2730,7 +2730,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "リンク/画像埋込未対応（2 MiB・128 KiB入力上限）。実機保存とブラウザ表示確認（R2）が未了。",
+        "missingParts": "リンク/画像埋込未対応（2 MiB・128 KiB入力上限）。成功通知のファイル名と明示操作でのFinder表示を追加。成功した宛先だけを渡すことは自動検証済み。実機保存・ブラウザ表示・Finderでの選択（R2）は未測定。",
         "evidence": [
           {
             "label": "MarkdownHTMLExport.swift",
@@ -2748,7 +2748,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "現在は縦長1ページ試作（幅720×高さ12,000pt・8秒タイムアウト）。用紙サイズ・改ページ・Book書き出し・8秒制限の実機検証（R2）が未了。",
+        "missingParts": "単一原稿をA4相当の固定用紙で最大16ページに生成。生成期限は8秒。成功通知のファイル名と明示操作でのFinder表示を追加。複数原稿のPDFは未実装。改ページ・生成期限・Finderでの選択（R2）の実機確認は未測定。",
         "evidence": [
           {
             "label": "MarkdownPDFExport.swift",
@@ -2766,7 +2766,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "書名固定・言語und固定・表紙/メタデータ編集/画像未対応。合成EPUB 2件はEPUBCheck 5.4.0合格だが、Apple Books実機確認（R2）が未了。",
+        "missingParts": "書名・著者・言語と任意のローカル表紙に対応。本文中の画像同梱は未対応。合成出力はEPUBCheck 5.4.0で確認済み。成功通知のファイル名と明示操作でのFinder表示を追加。Apple Booksでの閲覧・Finderでの選択（R2）は未測定。",
         "evidence": [
           {
             "label": "MarkdownEPUBExport.swift",

@@ -67,6 +67,52 @@ struct WorkspaceHTMLExportTests {
         #expect(session.fileNotice?.contains("書き出しました") == true)
     }
 
+    @Test func finderHandoffUsesOnlyTheCurrentSuccessfulExport() async throws {
+        let session = WorkspaceSession(source: "# 初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("# 確定した下書き\r\n", to: documentID)
+        let before = session.tabs.recoveryDrafts
+        let target = URL(fileURLWithPath: "/synthetic/桜の原稿 #1.html")
+        var handedOff: [URL] = []
+        let selectInFinder: @MainActor @Sendable (URL) -> Void = { handedOff.append($0) }
+
+        session.requestExport(.html)
+        let first = try #require(session.exportRequest?.id)
+        session.revealExport(first, selectInFinder: selectInFinder)
+        #expect(handedOff.isEmpty)
+        await session.writeRequestedExport(first, to: target, using: .init(renderHTML: { _ in "<h1>原稿</h1>" }, writeHTML: { _, url in
+            #expect(url == target)
+            await session.revealExport(first, selectInFinder: selectInFinder)
+        }))
+        #expect(handedOff.isEmpty)
+        let success = try #require(session.completedExport)
+        #expect(session.fileNotice?.contains(target.lastPathComponent) == true)
+        session.revealExport(UUID(), selectInFinder: selectInFinder)
+        #expect(handedOff.isEmpty)
+        session.tabs.setComposing(true, in: documentID)
+        session.revealExport(success.id, selectInFinder: selectInFinder)
+        #expect(handedOff.isEmpty)
+        session.tabs.setComposing(false, in: documentID)
+        session.revealExport(success.id, selectInFinder: selectInFinder)
+        #expect(handedOff == [target])
+
+        session.requestExport(.html)
+        let retry = try #require(session.exportRequest?.id)
+        #expect(session.completedExport == nil)
+        await session.writeRequestedExport(retry, to: target, using: .init(renderHTML: { _ in "<h1>原稿</h1>" }, writeHTML: { _, _ in
+            throw SelectedTextCopyWriter.WriteError.alreadyExists
+        }))
+        #expect(session.completedExport == nil)
+        session.revealExport(success.id, selectInFinder: selectInFinder)
+        session.revealExport(retry, selectInFinder: selectInFinder)
+        #expect(handedOff == [target])
+
+        session.requestExport(.html)
+        session.cancelExport(try #require(session.exportRequest?.id))
+        #expect(session.completedExport == nil)
+        #expect(session.tabs.recoveryDrafts == before && session.tabs.selectedID == documentID)
+    }
+
     @Test(arguments: [WorkspaceMenuLanguage.english, .kana])
     func htmlExportFailureKeepsTheLanguageFromBeforeRendering(_ language: WorkspaceMenuLanguage) async throws {
         let domain = "dev.hazakura.export-language-test.\(UUID())"

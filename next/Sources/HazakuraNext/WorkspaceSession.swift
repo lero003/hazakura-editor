@@ -711,8 +711,16 @@ final class WorkspaceSession {
         fileprivate let skippedSearchJump: Bool
     }
 
+    struct CompletedExport {
+        let id: UUID
+        let language: WorkspaceMenuLanguage
+        fileprivate let destination: URL
+        fileprivate let message: String
+    }
+
     private enum FileNotice {
         case ordinary(String)
+        case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
         case sourceReplacementRejected
@@ -725,6 +733,7 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
+            case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
                 guard matchesReopenedDiskChange(change) else { return nil }
                 if change.skippedSearchJump {
@@ -4039,6 +4048,19 @@ final class WorkspaceSession {
         }
     }
 
+    var completedExport: CompletedExport? {
+        guard case .completedExport(let export) = currentFileNotice else { return nil }
+        return export
+    }
+
+    var canRevealExport: Bool { completedExport != nil && exitNotice == nil && canStartPresentationAction }
+
+    func revealExport(_ id: UUID, selectInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }) {
+        guard canRevealExport, let export = completedExport, export.id == id else { return }
+        // This is an explicit Finder selection, not a request to open or run the file.
+        selectInFinder(export.destination)
+    }
+
     func requestExport(_ format: ExportFormat) {
         guard canExport, let selected = tabs.selectedTab else { return }
         exitNotice = nil
@@ -4197,9 +4219,11 @@ final class WorkspaceSession {
         do {
             try await write(payload, destination)
             // The writer may return after cancellation if it already published the file.
-            fileNotice = language.title("\(name)を書き出しました。原稿と元のファイルはそのままです。",
-                                        "Exported \(name). The draft and original file are unchanged.",
-                                        "\(name)をかきだしました。げんこうともとのふぁいるはそのままです。")
+            let filename = destination.lastPathComponent
+            let message = language.title("\(name)を書き出しました：「\(filename)」。原稿はそのままです。",
+                                         "Exported \(name): “\(filename)”. The draft is unchanged.",
+                                         "\(name)をかきだしました：「\(filename)」。げんこうはそのままです。")
+            currentFileNotice = .completedExport(.init(id: request.id, language: language, destination: destination, message: message))
         } catch is CancellationError {
             // The writer only reports cancellation before publishing the new file.
         } catch {
