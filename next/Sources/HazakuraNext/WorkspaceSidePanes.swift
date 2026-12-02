@@ -690,7 +690,7 @@ struct WorkspaceMarkdownPane: View {
                 }
                 .accessibilityValue(followsEdits ? "オン" : "オフ")
                 previewTextSizeMenu(language: language, isDisabled: !session.canOfferTabBarActions)
-                HazakuraIconButton(systemImage: "book", label: language.title("読書表示で開く", "Open in Reader", "どくしょひょうじでひらく"),
+                HazakuraIconButton(systemImage: "book", label: language.openInReaderTitle,
                                    help: language.title("目次・章・本文検索つきの読み取り専用表示を開きます",
                                                         "Open a read-only reader with table of contents, chapters, and search.",
                                                         "もくじ・しょう・ほんぶんけんさくつきのよみとりせんようひょうじをひらきます。"),
@@ -920,7 +920,8 @@ private struct WorkspaceLiveMarkdownPane: View {
         let mayRender = session.canOfferMarkdownPaneAction(for: revision)
         VStack(alignment: .leading, spacing: 0) {
             if let output, session.markdownPreviewRevision == revision {
-                WorkspaceMarkdownResultView(result: output.result, language: language, textSize: textSize)
+                WorkspaceMarkdownResultView(result: output.result, revision: revision, session: session,
+                                            language: language, textSize: textSize)
             } else {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -966,7 +967,8 @@ private struct WorkspaceMarkdownPaneBody: View {
     var body: some View {
         Group {
             if let result {
-                WorkspaceMarkdownResultView(result: result, language: language, textSize: textSize)
+                WorkspaceMarkdownResultView(result: result, revision: revision, session: session,
+                                            language: language, textSize: textSize)
             } else {
                 ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
             }
@@ -987,8 +989,16 @@ private struct WorkspaceMarkdownPaneBody: View {
     }
 }
 
+private extension WorkspaceMenuLanguage {
+    var openInReaderTitle: String {
+        title("読書表示で開く", "Open in Reader", "どくしょひょうじでひらく")
+    }
+}
+
 private struct WorkspaceMarkdownResultView: View {
     let result: MarkdownPreview.Result
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     var textSize: MarkdownReaderTextSize = .standard
     @Environment(\.hazakuraTheme) private var theme
@@ -1014,10 +1024,10 @@ private struct WorkspaceMarkdownResultView: View {
             }
         case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
             previewMessage(language.title(
-                "このペインのプレビュー上限を超えています。「読書表示で開く」か、編集ペインで原文を確認してください。",
-                "This manuscript exceeds the side preview limit. Choose Open in Reader or read the source in the editor.",
-                "このぺいんのぷれびゅーのじょうげんをこえています。「どくしょひょうじでひらく」か、へんしゅうぺいんでげんぶんをかくにんしてください。"
-            ), symbol: "exclamationmark.triangle")
+                "このペインのプレビュー上限を超えています。原文は編集ペインでも確認できます。",
+                "This manuscript exceeds the side preview limit. You can still read the source in the editor.",
+                "このぺいんのぷれびゅーのじょうげんをこえています。げんぶんはへんしゅうぺいんでもかくにんできます。"
+            ), symbol: "exclamationmark.triangle", offersReader: true)
         case .unavailable(.parseFailed):
             previewMessage(language.title(
                 "Markdownを読み取れませんでした。原文は編集ペインで確認できます。",
@@ -1027,7 +1037,7 @@ private struct WorkspaceMarkdownResultView: View {
         }
     }
 
-    private func previewMessage(_ text: String, symbol: String) -> some View {
+    private func previewMessage(_ text: String, symbol: String, offersReader: Bool = false) -> some View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .light))
@@ -1039,6 +1049,13 @@ private struct WorkspaceMarkdownResultView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
                 .fixedSize(horizontal: false, vertical: true)
+            if offersReader {
+                Button(language.openInReaderTitle) {
+                    session.requestMarkdownPreview(fromPane: revision)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!session.canOfferMarkdownPaneAction(for: revision))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
