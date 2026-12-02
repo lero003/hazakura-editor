@@ -722,6 +722,14 @@ final class WorkspaceSession {
         return change
     }
 
+    private func reopenedDiskChange(for tab: ScratchTabs.Tab, disk: SelectedTextFile,
+                                    language: WorkspaceMenuLanguage) -> ReopenedDiskChange? {
+        // Both callers have already verified the selected path and file identity.
+        guard let baseline = tab.originalSaveBaseline, baseline.format.encoding == disk.format.encoding,
+              baseline.originalBytes != disk.originalBytes else { return nil }
+        return ReopenedDiskChange(language: language, documentID: tab.id, baselineVersion: baseline.version, disk: disk)
+    }
+
     private func matchesReopenedDiskChange(_ change: ReopenedDiskChange) -> Bool {
         guard let tab = tabs.selectedTab, tab.id == change.documentID else { return false }
         return tab.originalSaveBaseline?.version == change.baselineVersion
@@ -4432,6 +4440,7 @@ final class WorkspaceSession {
             return true
         }
         var firstSelected: UUID?
+        var firstDiskChange: ReopenedDiskChange?
         var failed = request.selection.skipped
         var firstFailure: String?
         for access in request.selection.files {
@@ -4453,7 +4462,12 @@ final class WorkspaceSession {
                         snapshot.originalBytes == file.originalBytes
                 }
                 if let existing {
-                    firstSelected = firstSelected ?? existing.id
+                    if firstSelected == nil {
+                        firstSelected = existing.id
+                        if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, access.url.path) {
+                            firstDiskChange = reopenedDiskChange(for: existing, disk: file, language: language)
+                        }
+                    }
                     continue
                 }
                 // A replaced path may still have an unsaved editable tab. Do not open it for writing again.
@@ -4498,6 +4512,8 @@ final class WorkspaceSession {
             fileNotice = language.title("開けなかったファイル：\(failed)件。",
                                         failed == 1 ? "1 file could not be opened." : "\(failed) files could not be opened.",
                                         "ひらけなかったふぁいる：\(failed)けん。") + (firstFailure.map { " \($0)" } ?? "")
+        } else if let firstDiskChange, matchesReopenedDiskChange(firstDiskChange) {
+            currentFileNotice = .reopenedDiskChange(firstDiskChange)
         }
     }
 
@@ -4700,10 +4716,8 @@ final class WorkspaceSession {
                     return
                 }
                 guard tabs.select(existing.id) else { return }
-                if file.originalBytes != baseline.originalBytes {
-                    currentFileNotice = .reopenedDiskChange(ReopenedDiskChange(
-                        language: language, documentID: existing.id, baselineVersion: baseline.version, disk: file
-                    ))
+                if let change = reopenedDiskChange(for: existing, disk: file, language: language) {
+                    currentFileNotice = .reopenedDiskChange(change)
                 }
                 return
             }
