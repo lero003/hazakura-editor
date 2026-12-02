@@ -676,37 +676,42 @@ struct WorkspaceFirstSaveTests {
         #expect(session.requestSaveAs() == nil)
     }
 
-    @Test func saveAsCannotRecreateAnOpenEditableDestinationMovedOffDisk() async throws {
+    @Test(arguments: [false, true])
+    func newFileSaveCannotRecreateAnOpenEditableDestinationMovedOffDisk(saveAs: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let session = fixture.session
+        let untitled = try #require(session.tabs.selectedID)
         let originalBytes = Data("保存元の合成原稿\n".utf8)
         let opened = try await openOriginal(originalBytes, in: fixture)
-        let prior = try #require(opened.originalSaveBaseline)
         let otherBytes = Data("別タブの合成原稿\n".utf8)
         try otherBytes.write(to: fixture.file, options: .withoutOverwriting)
         session.requestOpenForEditing()
         let open = try #require(session.openRequest)
         await session.openSelectedFileForEditing(open, choose: { _ in fixture.access })
         let other = try #require(session.tabs.selectedTab)
-        try #require(other.id != opened.id && other.originalSaveBaseline?.originalBytes == otherBytes)
-        session.selectTab(opened.id)
-        session.applyCommittedSource("未保存の本文\n", to: opened.id)
-        let draft = try #require(session.tabs.recoveryDraft(for: opened.id))
+        let otherBaseline = try #require(other.originalSaveBaseline)
+        try #require(other.id != opened.id && otherBaseline.originalBytes == otherBytes)
 
+        let target = saveAs ? opened.id : untitled
+        session.selectTab(target)
+        let prior = session.tabs.selectedTab?.originalSaveBaseline?.version
+        session.applyCommittedSource("未保存の本文\n", to: target)
+        let draft = try #require(session.tabs.recoveryDraft(for: target))
         let moved = fixture.directory.appending(path: "moved.txt")
         try FileManager.default.moveItem(at: fixture.file, to: moved)
         try #require(FileManager.default.fileExists(atPath: fixture.file.path) == false)
-        let request = try #require(session.requestSaveAs())
-        await session.writeRequestedFirstSave(request, to: fixture.access, using: unexpectedWriter)
+        let request = try #require(saveAs ? session.requestSaveAs() : session.requestFirstSave())
+        await session.writeRequestedFirstSave(request, to: fixture.access)
         await fixture.queue.waitForCurrentWorker()
 
         #expect(FileManager.default.fileExists(atPath: fixture.file.path) == false)
         #expect(try Data(contentsOf: moved) == otherBytes)
         #expect(try Data(contentsOf: fixture.original) == originalBytes)
-        #expect(session.tabs.selectedID == opened.id)
-        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == prior.version)
-        #expect(session.tabs.recoveryDraft(for: opened.id) == draft)
+        #expect(session.tabs.selectedID == target)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == prior)
+        #expect(session.tabs.tabs.first(where: { $0.id == other.id })?.originalSaveBaseline?.version == otherBaseline.version)
+        #expect(session.tabs.recoveryDraft(for: target) == draft)
         #expect(try await fixture.store.drafts() == [draft])
         #expect(session.firstSaveRequest == nil && session.isBusy == false)
     }

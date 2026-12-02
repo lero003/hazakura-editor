@@ -336,7 +336,8 @@ struct ScratchWorkspaceView: View {
         .sheet(item: Binding(get: { session.lineJumpRequest }, set: { request in
             if request == nil, let lineJumpID { session.dismissLineJump(lineJumpID) }
         })) { request in
-            SourceLineJumpView(title: request.title, move: { session.confirmLineJump(request.id, line: $0) },
+            SourceLineJumpView(title: request.title, language: session.savedMenuLanguage,
+                               move: { session.confirmLineJump(request.id, line: $0) },
                                cancel: { session.dismissLineJump(request.id) })
                 .hazakuraSheet()
         }

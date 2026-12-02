@@ -3571,14 +3571,12 @@ final class WorkspaceSession {
             return
         }
         do {
-            if attempt.priorOriginal != nil {
-                // A removed file's path can still belong to an open tab. Do not
-                // publish there or create two editing sessions for one name.
-                let destination = access.url.standardizedFileURL.path
-                guard !selectedOriginalAccess.values.contains(where: {
-                    $0.url.standardizedFileURL.path.caseInsensitiveCompare(destination) == .orderedSame
-                }) else { throw SelectedTextCopyWriter.WriteError.alreadyExists }
-            }
+            // An open tab can still hold a path after its file is moved off disk.
+            // Neither first save nor Save As may publish a second original there.
+            let destination = access.url.standardizedFileURL.path
+            guard !selectedOriginalAccess.values.contains(where: {
+                $0.url.standardizedFileURL.path.caseInsensitiveCompare(destination) == .orderedSame
+            }) else { throw SelectedTextCopyWriter.WriteError.alreadyExists }
             let receipt = try await writer(attempt, access.url)
             guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id,
                   selectedOriginalAccess[attempt.documentID] === priorAccess else { return }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SourceLineJumpView: View {
     let title: String
+    let language: WorkspaceMenuLanguage
     let move: (Int) -> Bool
     let cancel: () -> Void
     @State private var input = ""
@@ -10,23 +11,30 @@ struct SourceLineJumpView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("原文の行へ移動").font(.headline)
+            Text(language.title("原文の行へ移動", "Go to Source Line", "げんぶんのぎょうへいどう"))
+                .font(.headline)
             Text(verbatim: title).lineLimit(1).foregroundStyle(.secondary)
-            TextField("行番号", text: $input, prompt: Text("例：25"))
+            TextField(language.title("行番号", "Line Number", "ぎょうばんごう"),
+                      text: $input, prompt: Text(language.title("例：25", "e.g. 25", "れい：25")))
                 .focused($isLineFieldFocused)
                 .onChange(of: input) { rejected = false }
-            Text("行番号は1以上の半角数字で入力してください。")
+            Text(language.title("行番号は1以上の半角数字で入力してください。",
+                                "Enter a line number of 1 or greater using digits 0–9.",
+                                "ぎょうばんごうは1いじょうのはんかくすうじでにゅうりょくしてください。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if rejected {
-                Text("指定の行に移動できません。行番号と原稿を確認してください。")
+                Text(language.title("指定の行に移動できません。行番号と原稿を確認してください。",
+                                    "Couldn’t go to that line. Check the line number and draft.",
+                                    "していのぎょうにいどうできません。ぎょうばんごうとげんこうをかくにんしてください。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("キャンセル", action: cancel).keyboardShortcut(.cancelAction)
-                Button("移動") {
+                Button(language.title("キャンセル", "Cancel", "きゃんせる"), action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(language.title("移動", "Go", "いどう")) {
                     guard let line else { return }
                     rejected = !move(line)
                 }
