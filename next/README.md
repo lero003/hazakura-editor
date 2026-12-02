@@ -69,19 +69,21 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 ### CIと同じ順序でSwiftテストを実行する
 
-CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。XPCの6スイートだけは並列実行も無効にします。署名済みサービスや実モデルは使いません。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイートを個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。
+CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。匿名XPCの6スイートは並列実行も無効にします。署名済みサービスや実モデルは使いません。復旧ストア満杯時の初回保存を調べる1試験は、ケースごとに復旧記録32件を書き込むため、全ケースを専用プロセスで直列実行します。同じスイートの他の試験は残りの試験群に含めます。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイート、満杯時の初回保存試験を個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。
 
 ```bash
 (
   set -e -o pipefail
   export PDF_TEST_SUITE='^HazakuraNextTests\.MarkdownPDFExportTests/'
   export PROBE_TEST_FILTER='^HazakuraNextModelProbeTests\.'
+  export FULL_RECOVERY_FIRST_SAVE_TEST='^HazakuraNextTests\.WorkspaceFirstSaveTests/firstSaveFromFullRecoveryStoreRequiresTheRestoredBytesToBeUnchanged\('
   export XPC_TEST_SUITES='AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
   swift test --package-path next list | awk '
     BEGIN { xpcCount = split(ENVIRON["XPC_TEST_SUITES"], xpcSuites, " ") }
     $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
     $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
     $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
+    $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
     {
       for (i = 1; i <= xpcCount; i++) {
         if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
@@ -91,20 +93,22 @@ CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実
       if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
       if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
       if (!command) print "No model probe command tests discovered." > "/dev/stderr"
+      if (!fullRecoveryFirstSave) print "No first save test from a full recovery store discovered." > "/dev/stderr"
       for (i = 1; i <= xpcCount; i++) {
         if (!xpcFound[i]) {
           print "No tests discovered for " xpcSuites[i] "." > "/dev/stderr"
           missingXPC = 1
         }
       }
-      if (!pdf || !deadline || !command || !xpcCount || missingXPC) exit 1
+      if (!pdf || !deadline || !command || !fullRecoveryFirstSave || !xpcCount || missingXPC) exit 1
     }
   '
   XPC_TEST_FILTER="^HazakuraNextCoreTests\.(${XPC_TEST_SUITES// /|})/"
   swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
   swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
   swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
-  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER"
+  swift test --package-path next --skip-build --no-parallel --filter "$FULL_RECOVERY_FIRST_SAVE_TEST"
+  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST"
 )
 ```
 

@@ -17,6 +17,7 @@ jobs:
     env:
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
       PROBE_TEST_FILTER: '^HazakuraNextModelProbeTests\.'
+      FULL_RECOVERY_FIRST_SAVE_TEST: '^HazakuraNextTests\.WorkspaceFirstSaveTests/firstSaveFromFullRecoveryStoreRequiresTheRestoredBytesToBeUnchanged\('
       # These suites use real anonymous XPC endpoints in-process (no models or signed services).
       XPC_TEST_SUITES: 'AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
     steps:
@@ -47,6 +48,7 @@ jobs:
             $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
+            $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
             {
               for (i = 1; i <= xpcCount; i++) {
                 if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
@@ -56,13 +58,14 @@ jobs:
               if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
               if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
               if (!command) print "No model probe command tests discovered." > "/dev/stderr"
+              if (!fullRecoveryFirstSave) print "No first save test from a full recovery store discovered." > "/dev/stderr"
               for (i = 1; i <= xpcCount; i++) {
                 if (!xpcFound[i]) {
                   print "No tests discovered for " xpcSuites[i] "." > "/dev/stderr"
                   missingXPC = 1
                 }
               }
-              if (!pdf || !deadline || !command || !xpcCount || missingXPC) exit 1
+              if (!pdf || !deadline || !command || !fullRecoveryFirstSave || !xpcCount || missingXPC) exit 1
             }
           '
           printf 'XPC_TEST_FILTER=^HazakuraNextCoreTests\\.(%s)/\n' "${XPC_TEST_SUITES// /|}" >> "$GITHUB_ENV"
@@ -76,9 +79,13 @@ jobs:
       - name: Run anonymous XPC peer tests sequentially in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
+      # Keep the full recovery store's repeated checkpoints off the parallel test path.
+      - name: Run the full recovery store first-save test sequentially in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$FULL_RECOVERY_FIRST_SAVE_TEST"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
