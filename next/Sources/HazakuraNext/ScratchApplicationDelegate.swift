@@ -311,9 +311,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {
             addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
-            addCommand(language.saveAsTitle, #selector(saveAs(_:)), "", to: file)
+            addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
         }
-        addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
+        addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
             let name = encoding.displayName(in: language)

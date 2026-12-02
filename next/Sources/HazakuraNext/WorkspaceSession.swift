@@ -3000,14 +3000,16 @@ final class WorkspaceSession {
 
     var canSaveAs: Bool {
         guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
-              let tab = tabs.selectedTab, tab.originalSaveBaseline != nil else { return false }
+              let tab = tabs.selectedTab, !tab.isReadOnly else { return false }
+        if tab.originalSaveBaseline == nil { return true }
         return selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil
     }
 
     @discardableResult
     func requestSaveAs() -> UUID? {
-        guard canSaveAs, let id = tabs.selectedID, let attempt = tabs.prepareFirstSave(for: id, replacingBinding: true)
-        else { return nil }
+        guard canSaveAs, let tab = tabs.selectedTab else { return nil }
+        guard tab.originalSaveBaseline != nil else { return requestFirstSave() }
+        guard let attempt = tabs.prepareFirstSave(for: tab.id, replacingBinding: true) else { return nil }
         return beginNewFileSave(attempt, closeAfterSave: false)
     }
 

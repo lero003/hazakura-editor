@@ -642,7 +642,7 @@ struct WorkspaceFirstSaveTests {
         #expect(session.firstSaveRequest == nil && session.isBusy == false)
     }
 
-    @Test func saveAsRequiresAnExistingEditableTabAndConfirmedNativeInput() async throws {
+    @Test func saveAsRequiresAnEditableTabAndConfirmedNativeInput() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let session = fixture.session
@@ -651,8 +651,6 @@ struct WorkspaceFirstSaveTests {
         let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = editor
         session.window = window
-        #expect(session.canSaveAs == false)
-        #expect(session.requestSaveAs() == nil)
         let source = "元の本文\n"
         let opened = try await openOriginal(Data(source.utf8), in: fixture)
         let original = try #require(opened.originalSaveBaseline)

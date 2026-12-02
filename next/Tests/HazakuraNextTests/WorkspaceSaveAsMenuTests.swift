@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct WorkspaceSaveAsMenuTests {
     @Test(arguments: WorkspaceMenuLanguage.allCases)
-    func saveAsIsSeparateFromTheCopyShortcut(_ language: WorkspaceMenuLanguage) throws {
+    func shiftCommandSMeansSaveAsAndNeverCopy(_ language: WorkspaceMenuLanguage) throws {
         let domain = "WorkspaceSaveAsMenuTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -22,11 +22,17 @@ struct WorkspaceSaveAsMenuTests {
 
         #expect(saveAs.target === delegate)
         #expect(action != copy.action)
-        #expect(saveAs.keyEquivalent.isEmpty)
-        let shiftedS = (copy.keyEquivalent == "s" && copy.keyEquivalentModifierMask == [.command, .shift]) ||
-            (copy.keyEquivalent == "S" && copy.keyEquivalentModifierMask == .command)
+        let shiftedS = (saveAs.keyEquivalent == "s" && saveAs.keyEquivalentModifierMask == [.command, .shift]) ||
+            (saveAs.keyEquivalent == "S" && saveAs.keyEquivalentModifierMask == .command)
         #expect(shiftedS)
+        #expect(copy.keyEquivalent.isEmpty)
         #expect(delegate.validateMenuItem(saveAs) == false)
+
+        let readOnlyDelegate = ScratchApplicationDelegate(source: "権限検証用の合成原稿", appearanceStore: store)
+        let readOnlyFile = try #require(readOnlyDelegate.makeMainMenu().item(withTitle: language.fileMenu)?.submenu)
+        #expect(readOnlyFile.item(withTitle: saveAs.title) == nil)
+        let readOnlyCopy = try #require(readOnlyFile.item(withTitle: copy.title))
+        #expect(readOnlyCopy.keyEquivalent.isEmpty)
     }
 
     @Test(arguments: WorkspaceMenuLanguage.allCases)
@@ -79,7 +85,13 @@ struct WorkspaceSaveAsMenuTests {
         let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
         let saveAs = try #require(file.item(withTitle: "別名で保存…"))
         let action = try #require(saveAs.action)
-        #expect(delegate.validateMenuItem(saveAs) == false)
+        let untitledID = try #require(session.tabs.selectedID)
+        try #require(delegate.validateMenuItem(saveAs))
+        _ = delegate.perform(action, with: saveAs)
+        let firstSave = try #require(session.firstSaveRequest)
+        #expect(firstSave.attempt.documentID == untitledID && firstSave.attempt.priorOriginal == nil)
+        #expect(session.saveCopyRequest == nil)
+        session.cancelFirstSave(firstSave.id)
 
         session.requestOpenForEditing()
         let open = try #require(session.openRequest)
