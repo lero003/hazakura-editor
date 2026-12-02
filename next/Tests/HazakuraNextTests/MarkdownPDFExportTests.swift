@@ -197,6 +197,23 @@ struct MarkdownPDFExportTests {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
+    @Test func exportsLongProofWithEveryParagraphInPageOrder() async throws {
+        let markers = (1...400).map { "Proof\($0)End" }
+        let source = "# 校正用の合成原稿\n\n" + markers.map { "\($0) 春の庭の短い段落。" }.joined(separator: "\n\n")
+            + "\n\n## ManuscriptEnd 末尾の目印\n"
+        let data = try await MarkdownPDFExport.render(source: source)
+        let document = try #require(PDFDocument(data: data))
+        try #require((17...24).contains(document.pageCount))
+        let pages = try (0..<document.pageCount).map { index in
+            let page = try #require(document.page(at: index))
+            #expect(page.bounds(for: .mediaBox) == MarkdownPDFPaper.paper)
+            return try #require(page.string)
+        }
+        let extracted = pages.joined(separator: "\n").matches(of: /Proof[0-9]+End/).map { String($0.output) }
+        #expect(extracted == markers)
+        #expect(pages.last?.contains("ManuscriptEnd") == true)
+    }
+
     @Test func paperRejectsExcessPagesAndOverflowingElements() async {
         let oversizedCell = String(repeating: "表の長い本文。", count: 300)
         let tallRow = "| Header | Other |\n| --- | --- |\n| \(oversizedCell) | label |"
@@ -222,7 +239,8 @@ struct MarkdownPDFExportTests {
         await session.writeRequestedExport(request, to: URL(fileURLWithPath: "/synthetic/too-many-pages.pdf"), using: .init(
             writePDF: { _, _ in Issue.record("An oversized PDF must not reach the writer.") }
         ))
-        #expect(session.fileNotice?.contains("原稿の描画範囲が書き出しの上限を超えています") == true)
+        #expect(session.fileNotice == "PDFを書き出せませんでした。PDFのページ数が書き出しの上限（24ページ）を超えています。")
+        #expect(session.completedExport == nil)
         #expect(session.canExport && session.tabs.recoveryDrafts.isEmpty)
         #expect(session.tabs.selectedTab?.document.source == source)
     }

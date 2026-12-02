@@ -2752,7 +2752,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "UTF-8入力128 KiB超は保存パネル前に案内。単一原稿をA4相当の固定用紙で最大16ページに生成。生成期限は8秒。成功通知のファイル名と明示操作でのFinder表示を追加。複数原稿のPDFは未実装。改ページ・生成期限・Finderでの選択（R2）の実機確認は未測定。",
+        "missingParts": "単一原稿は入力128 KiB・A4相当で最大24ページ・生成期限8秒。ページ数超過と入力超過は別に案内。旧上限を超える合成PDFの順番・末尾、超過時の非書込みを自動検証。成功通知からFinderで表示可能。複数原稿のPDFは未実装。保存パネル、閲覧アプリでの校正・Finder・第一世代比較（R2）は未測定。",
         "evidence": [
           {
             "label": "MarkdownPDFExport.swift",

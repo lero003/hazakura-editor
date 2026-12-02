@@ -8,7 +8,7 @@ enum MarkdownPDFPaper {
     static let paper = CGRect(x: 0, y: 0, width: 595, height: 842)
     private static let margin: CGFloat = 48
     static let tile = CGRect(x: 0, y: 0, width: paper.width - margin * 2, height: paper.height - margin * 2)
-    static let pageLimit = 16
+    static let pageLimit = 24
     // DOM geometry measures layout, not ink. Leave room for ordinary glyph overhang
     // inside each capture, without narrowing or shifting the PDF capture itself.
     private static let inkInset = 8

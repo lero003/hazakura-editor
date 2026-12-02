@@ -77,8 +77,10 @@
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（長めのHTML書き出し）](next-native-acceptance.md#r2-long-html) | 未測定 | 未測定 | 末尾の未保存編集と記号の閲覧、上限超過時の非書込み、保存パネル・Finder・作業状態の維持。 |
 | [R2（長めの単一EPUB書き出し）](next-native-acceptance.md#r2-long-epub) | 未測定 | 未測定 | 書誌・保存パネル・閲覧アプリの目次、末尾の未保存編集、上限超過時の非書込み、原本と作業状態の維持。EPUBCheckは別記録。 |
-| [R2（書き出しの入力容量の事前案内）](next-native-acceptance.md#r2-export-admission) | 未測定 | 未測定 | 形式別に上限超過でパネルを開かず案内し、容量内なら通常手順に進める。選択範囲・フォーカスとVoiceOverを確認。 |
-| [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
+| [R2（長めの単一PDF：校正用の出力）](next-native-acceptance.md#r2-long-pdf) | 未測定 | 旧上限を超える17〜24ページの出力（24ページの境界を含む）。入力バイト数・段落数・実ページ数・出力バイト数、原本の前後SHA-256と作業状態。別アプリ名・版、A4相当の寸法、改ページ前後の読順、末尾、余白・欠けの実機確認は未測定。 |
+| [R2（長めの単一PDF：24ページ超過）](next-native-acceptance.md#r2-long-pdf) | 未測定 | UTF-8換算128 KiB以内でのページ数上限の案内を日本語・English・かなで記録。他の描画制限、入力容量超過、取消とは別に、宛先の非書込みと原本・既存ファイルの前後SHA-256を記録（未測定）。 |
+| [R2（書き出しの入力容量の事前案内）](next-native-acceptance.md#r2-export-admission) | 未測定 | 形式別に上限超過でパネルを開かず案内し、容量内なら通常手順に進める。PDFは容量内のページ数超過と分け、宛先の非書込みと原本の前後SHA-256も記録する。選択範囲・フォーカスとVoiceOverを確認。 |
+| [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先の非書込み、原本の前後SHA-256、原稿の不変、再試行。保存パネルのEscは別記録。 |
 | [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 設定のメニューとショートカット、取消と明示保存、再起動後の復元とシステム設定への追従、IME・VoiceOver・フォーカス、章順・退避の不変、権限検証版との分離。 |
 | [R3（表示設定の初期化）](next-native-acceptance.md#r3-presentation-reset) | 未測定 | フォームだけの変更とEsc取消、明示保存、現ウィンドウのペイン表示・幅、再起動後の三つの初期値、原稿・章順・復旧記録の不変。 |
 | [R3（左右ペインの既定値）](next-native-acceptance.md#r3-side-pane-defaults) | 未測定 | 左右別の保存と取消、現ウィンドウ・幅の不変、再起動後の表示、中間幅での左優先と右の単独表示、縮幅後の手動モードと旧プレビューの非復活、集中表示からの復帰、権限検証版との分離。 |

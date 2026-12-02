@@ -4492,12 +4492,20 @@ final class WorkspaceSession {
         case .unavailable(.parseFailed), nil: break
         }
         if format == .pdf {
-            let layoutLimit = language.title("原稿の描画範囲が書き出しの上限を超えています。",
-                                             "The draft layout exceeds the export limit.",
-                                             "げんこうをえがくはんいがかきだしのじょうげんをこえています。")
-            if error is MarkdownPDFPaper.LayoutRejection { return layoutLimit }
+            func pageLimitMessage() -> String {
+                let limit = MarkdownPDFPaper.pageLimit
+                return language.title("PDFのページ数が書き出しの上限（\(limit)ページ）を超えています。",
+                                      "The PDF exceeds the \(limit)-page export limit.",
+                                      "PDFのページすうがかきだしのじょうげん（\(limit)ページ）をこえています。")
+            }
+            if let rejection = error as? MarkdownPDFPaper.LayoutRejection {
+                if rejection == .pageLimit { return pageLimitMessage() }
+                return language.title("原稿の描画範囲が書き出しの上限を超えています。",
+                                      "The draft layout exceeds the export limit.",
+                                      "げんこうをえがくはんいがかきだしのじょうげんをこえています。")
+            }
             switch error as? MarkdownPDFExportError {
-            case .documentTooLarge: return layoutLimit
+            case .documentTooLarge: return pageLimitMessage()
             case .pdfTooLarge: return exportSizeLimit(format, language: language)
             case .timedOut:
                 return language.title("PDFへの変換に時間がかかりすぎました。", "PDF conversion took too long.",

@@ -46,7 +46,7 @@ struct MarkdownPDFPaperTests {
         await #expect(throws: MarkdownPDFExportError.renderingFailed) { try await MarkdownPDFPaper.assemble([multiple]) }
         let page = try tile(text: "Count limit")
         await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try await MarkdownPDFPaper.assemble(Array(repeating: page, count: 17))
+            try await MarkdownPDFPaper.assemble(Array(repeating: page, count: 25))
         }
     }
 
@@ -67,25 +67,26 @@ struct MarkdownPDFPaperTests {
         }
     }
 
-    @Test @MainActor func capturesOnePageAtATimeInOrderAndReturnsTheCompletePaper() async throws {
+    @Test(arguments: [2, 24]) @MainActor
+    func capturesOnePageAtATimeInOrderAndReturnsTheCompletePaper(_ pageCount: Int) async throws {
         let first = try tile(text: "FirstCapturedPage")
         let last = try tile(text: "LastCapturedPage")
         var completed: [Int] = []
-        let data = try await MarkdownPDFPaper.captureAndAssemble(pageCount: 2, capture: { index in
+        let data = try await MarkdownPDFPaper.captureAndAssemble(pageCount: pageCount, capture: { index in
             #expect(completed == Array(0..<index))
             await Task.yield()
             completed.append(index)
-            return index == 0 ? first : last
+            return index == pageCount - 1 ? last : first
         })
-        #expect(completed == [0, 1])
+        #expect(completed == Array(0..<pageCount))
         let document = try #require(PDFDocument(data: data))
-        #expect(document.pageCount == 2)
+        #expect(document.pageCount == pageCount)
         #expect(document.page(at: 0)?.string?.contains("FirstCapturedPage") == true)
-        #expect(document.page(at: 1)?.string?.contains("LastCapturedPage") == true)
+        #expect(document.page(at: pageCount - 1)?.string?.contains("LastCapturedPage") == true)
     }
 
     @Test @MainActor func refusesInvalidCountBeforeStartingCapture() async {
-        for (count, error) in [(0, MarkdownPDFExportError.renderingFailed), (17, .documentTooLarge)] {
+        for (count, error) in [(0, MarkdownPDFExportError.renderingFailed), (25, .documentTooLarge)] {
             await #expect(throws: error) {
                 try await MarkdownPDFPaper.captureAndAssemble(pageCount: count, capture: { _ in
                     Issue.record("An invalid count must not start a capture.")
