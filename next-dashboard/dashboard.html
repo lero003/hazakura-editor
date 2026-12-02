@@ -4493,7 +4493,7 @@ details[open] > summary::after { content: "−"; }
         "verification": 0.3,
         "deviceAcceptance": 0.4
       },
-      "formulaExplanation": "対象カタログ 36 項目のうち「保留・対象外」1 件を除く 35 項目を分母とします。このうち「保留（将来検討）」6 件は分母に含み、実装重み 0 として計上します（対象外とは区別）。(1) 機能・試作到達度 = 実装状態の重み平均（未着手=0 / 調査・設計中=0.15 / 部分実装=0.4 / 試作実装=0.65 / 実装済み=1）。(2) 製品品質到達度 = 実装 0.3 + 自動検証 0.3 + 実機受け入れ 0.4 の3軸加重平均（自動検証: 未実施=0 / 部分検証=0.5 / 自動検証済み=1、実機受け入れ: 未着手=0 / 補助計測のみ=0.25 / 実機受け入れ済み=1）。実機受け入れは 24 項目（合格 0 / 未測定 24 / 対象外 0）。安全性・実機ゲートが未通過の間は、数値に関わらず製品化不可の警告を表示します。"
+      "formulaExplanation": "対象カタログ 37 項目のうち「保留・対象外」1 件を除く 36 項目を分母とします。このうち「保留（将来検討）」6 件は分母に含み、実装重み 0 として計上します（対象外とは区別）。(1) 機能・試作到達度 = 実装状態の重み平均（未着手=0 / 調査・設計中=0.15 / 部分実装=0.4 / 試作実装=0.65 / 実装済み=1）。(2) 製品品質到達度 = 実装 0.3 + 自動検証 0.3 + 実機受け入れ 0.4 の3軸加重平均（自動検証: 未実施=0 / 部分検証=0.5 / 自動検証済み=1、実機受け入れ: 未着手=0 / 補助計測のみ=0.25 / 実機受け入れ済み=1）。実機受け入れは 24 項目（合格 0 / 未測定 24 / 対象外 0）。安全性・実機ゲートが未通過の間は、数値に関わらず製品化不可の警告を表示します。"
     },
     "executiveSummary": {
       "primaryDevelopmentPhase": "Phase 1（エディタ基盤）＋ Phase 2（Safe Editor）が主軸。Phase 3・4は独立試作として先行並走。",
@@ -5114,6 +5114,28 @@ details[open] > summary::after { content: "−"; }
         "factType": "verified_fact"
       },
       {
+        "id": "feat-local-image-viewer",
+        "category": "Markdownプレビュー",
+        "name": "選択したローカル画像を閲覧",
+        "disposition": "再設計",
+        "g1Status": "実装済み（画像タブとズーム）",
+        "implementationStatus": "実装済み",
+        "verificationStatus": "自動検証済み",
+        "deviceAcceptanceStatus": "未着手",
+        "missingParts": "通常開発版のファイルメニューから、単一のローカル静止PNG/JPEGを別タブなしで表示。4 MiB・各辺4,096 px・総1,200万画素、長辺1,600 px以下で透過維持。原稿・復旧の保全、取消・遅延結果、形式と上限の拒否は自動確認。実ピッカー、画像表示、IME・VoiceOverは未測定。",
+        "evidence": [
+          {
+            "label": "画像閲覧の実機確認 W5",
+            "path": "docs/next-native-acceptance.md#w5-local-image-preview"
+          },
+          {
+            "label": "WorkspaceImagePreviewTests.swift",
+            "path": "next/Tests/HazakuraNextTests/WorkspaceImagePreviewTests.swift"
+          }
+        ],
+        "factType": "verified_fact"
+      },
+      {
         "id": "feat-preview-images",
         "category": "Markdownプレビュー",
         "name": "ローカル/HTTPS画像の許可境界表示",
@@ -5122,7 +5144,7 @@ details[open] > summary::after { content: "−"; }
         "implementationStatus": "未着手",
         "verificationStatus": "未実施",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "明示選択画像の閲覧用コアを実装（静止PNG/JPEG・4 MiB・各辺4,096 px・総1,200万画素、長辺1,600 px以下で透過維持）。型・終端・上限・リンクと元画像不変を自動確認。通常アプリの画像閲覧入口は未接続。本文への挿入、プレビュー・Reader・書き出しでの画像参照は未実装。",
+        "missingParts": "独立した読み取り専用の画像閲覧は別項目。本文への挿入、プレビュー・Reader・書き出しでの画像参照、リモート画像取得は未実装。",
         "evidence": [
           {
             "label": "MarkdownPreviewView.swift",

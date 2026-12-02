@@ -325,6 +325,24 @@ final class WorkspaceSession {
         var focusesEditor = false
     }
 
+    struct ImagePreviewRequest: Identifiable {
+        let id = UUID()
+        let language: WorkspaceMenuLanguage
+    }
+
+    struct ImagePreviewReport: Identifiable {
+        let id: UUID
+        let language: WorkspaceMenuLanguage
+        let name: String
+        let image: CGImage
+    }
+
+    private(set) var imagePreviewRequest: ImagePreviewRequest?
+    private(set) var imagePreviewReport: ImagePreviewReport?
+    private(set) var imagePreviewReadingID: UUID?
+    private(set) var imagePreviewNotice: String?
+    private var activeImagePreviewID: UUID?
+
     @ObservationIgnored private var firstSaveWindowGeneration = UUID()
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
@@ -339,6 +357,9 @@ final class WorkspaceSession {
                 lastSourceQueryByTab.removeAll()
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = headingJumpRequest?.id { dismissHeadingJump(id) }
+                imagePreviewRequest = nil
+                imagePreviewReport = nil
+                imagePreviewNotice = nil
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 firstSaveWindowGeneration = UUID()
@@ -899,6 +920,7 @@ final class WorkspaceSession {
     private func hasOperationBesidesComparisonReport(ignoringSystemDocumentOpen: Bool = false) -> Bool {
         openRequest != nil || activeOpen != nil || (!ignoringSystemDocumentOpen && systemDocumentLanguage != nil) ||
             hasFolderCatalogOperation || hasQuickOpenOperation || isSavingOriginal ||
+            imagePreviewRequest != nil || activeImagePreviewID != nil || imagePreviewReport != nil ||
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
@@ -4867,6 +4889,69 @@ final class WorkspaceSession {
             return false
         }
         return true
+    }
+
+    var canOpenImagePreview: Bool { window != nil && canChangeTab }
+
+    func requestImagePreview() {
+        guard canOpenImagePreview else { return }
+        imagePreviewNotice = nil
+        imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage)
+    }
+
+    func dismissImagePreview(_ id: UUID) {
+        if imagePreviewRequest?.id == id { imagePreviewRequest = nil }
+        if imagePreviewReport?.id == id { imagePreviewReport = nil }
+    }
+
+    func openImagePreview(
+        _ id: UUID, select: () async throws -> SelectedOpenAccess?,
+        read: (URL) async throws -> LocalImagePreview = { try await LocalImagePreview.read(from: $0) }
+    ) async {
+        guard let owner = window, let request = imagePreviewRequest, request.id == id,
+              activeImagePreviewID == nil else { return }
+        activeImagePreviewID = id
+        defer {
+            activeImagePreviewID = nil
+            imagePreviewReadingID = nil
+            if imagePreviewRequest?.id == id { imagePreviewRequest = nil }
+        }
+        func canContinue() -> Bool {
+            imagePreviewRequest?.id == id && window === owner && owner.attachedSheet == nil &&
+                !tabs.isComposing && !hasNativeMarkedText && !Task.isCancelled
+        }
+        do {
+            guard canContinue(), let access = try await select(), canContinue() else { return }
+            imagePreviewReadingID = id
+            // Borrow the panel grant only for the read; the sheet gets just an in-memory raster and a name.
+            defer { withExtendedLifetime(access) {} }
+            let preview = try await read(access.url)
+            guard canContinue() else { return }
+            imagePreviewReport = ImagePreviewReport(id: id, language: request.language,
+                                                    name: access.url.lastPathComponent, image: preview.image)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard canContinue() else { return }
+            let language = request.language
+            let message: String
+            switch error {
+            case LocalImagePreview.PreparationError.inputTooLarge, SelectedTextFile.ReadError.tooLarge:
+                message = language.title("4 MiB以下の画像を選んでください。", "Choose an image up to 4 MiB.", "4 MiBいかのがぞうをえらんでください。")
+            case LocalImagePreview.PreparationError.dimensionsTooLarge:
+                message = language.title("各辺4,096ピクセル以下・合計1,200万画素以下の画像を選んでください。",
+                                         "Choose an image of at most 4,096 pixels per side and 12 million pixels in total.",
+                                         "かくへん4,096ぴくせるいか、ぜんぶで1,200まんがそいかのがぞうをえらんでください。")
+            case LocalImagePreview.PreparationError.invalidImage, LocalImagePreview.PreparationError.unsupportedImage:
+                message = language.title("正常な静止PNGまたはJPEGを選んでください。", "Choose a valid still PNG or JPEG.",
+                                         "せいじょうなPNGかJPEGのせいしがをえらんでください。")
+            default:
+                message = language.title("この画像を読み取れませんでした。Macに保存されたPNGまたはJPEGを選び直してください。",
+                                         "This image could not be read. Choose a PNG or JPEG stored on this Mac.",
+                                         "このがぞうをよみとれませんでした。MacにほぞんされたPNGかJPEGをえらびなおしてください。")
+            }
+            imagePreviewNotice = message
+        }
     }
 
     func requestOpen(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {

@@ -307,6 +307,24 @@ struct ScratchWorkspaceView: View {
         }
     }
 
+    private func attachingImagePreview<Content: View>(to content: Content) -> some View {
+        let requestID = session.imagePreviewRequest?.id
+        let reportID = session.imagePreviewReport?.id
+        return content
+            .task(id: requestID) {
+                if let requestID { await presentImagePreview(requestID) }
+            }
+            .sheet(item: Binding(get: { session.imagePreviewReport }, set: { report in
+                if report == nil, let reportID { session.dismissImagePreview(reportID) }
+            })) { report in
+                LocalImagePreviewSheet(report: report) { session.dismissImagePreview(report.id) }
+                    .hazakuraSheet()
+            }
+            .onDisappear {
+                if let id = requestID ?? reportID { session.dismissImagePreview(id) }
+            }
+    }
+
     // Keep the modal modifier chain out of the editor expression's type-checking scope.
     private func attachingSheets<Content: View>(to content: Content) -> some View {
         let reportID = session.comparisonReport?.id
@@ -322,7 +340,7 @@ struct ScratchWorkspaceView: View {
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
         let withWorkspaceSheets = attachingQuickOpenSheet(to: attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)))
-        return attachingTabComparisonSheet(to: withWorkspaceSheets)
+        return attachingImagePreview(to: attachingTabComparisonSheet(to: withWorkspaceSheets))
             .sheet(item: Binding(get: { session.comparisonReport }, set: { report in
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in
@@ -449,6 +467,10 @@ struct ScratchWorkspaceView: View {
                                                "Comparison canceled. Waiting for the operation to finish…",
                                                "ひかくをちゅうししました。しょりがおわるのをまっています…")
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
+        }
+        if let request = session.imagePreviewRequest, session.imagePreviewReadingID == request.id {
+            let readingNotice = request.language.title("画像を読み込んでいます…", "Reading image…", "がぞうをよみこんでいます…")
+            return isComposing ? "\(readingNotice)\n\(session.fileCompositionNotice ?? compositionNotice)" : readingNotice
         }
         if isComposing { return session.fileCompositionNotice ?? compositionNotice }
         if let language = session.systemDocumentLanguage {
@@ -673,6 +695,53 @@ struct ScratchWorkspaceView: View {
                 return try await readThroughOpenPanel(for: purpose, beforeRead: {
                     session.beginOpenRead(id)
                 }) { session.openRequest == id }
+            }
+        }
+    }
+
+    private func presentImagePreview(_ id: UUID) async {
+        guard let request = session.imagePreviewRequest, request.id == id else { return }
+        await session.openImagePreview(id, select: {
+            try await chooseImagePreviewAccess(id, language: request.language)
+        })
+    }
+
+    private func chooseImagePreviewAccess(_ id: UUID, language: WorkspaceMenuLanguage) async throws -> SelectedOpenAccess? {
+        guard let window = session.window, window.isVisible else { return nil }
+        let isCurrent = { session.imagePreviewRequest?.id == id && session.window === window && window.isVisible }
+        let panel = NSOpenPanel()
+        panel.title = language.title("見る画像を選ぶ", "Choose an Image to Preview", "みるがぞうをえらぶ")
+        panel.message = language.title("PNGまたはJPEGを1枚選んでください。画像や原稿は変更しません。",
+                                       "Select one PNG or JPEG. The image and your drafts won’t be modified.",
+                                       "PNG または JPEG を1まいえらんでください。がぞうやげんこうはかえません。")
+        panel.prompt = language.title("画像を見る", "Preview Image", "がぞうをみる")
+        panel.allowedContentTypes = [.png, .jpeg]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.canDownloadUbiquitousContents = false
+        panel.canResolveUbiquitousConflicts = false
+
+        return try await withTaskCancellationHandler {
+            guard let access = try await chooseOpenAccess(panel, isCurrent: isCurrent) else { return nil }
+            // OK may arrive while AppKit is still detaching the picker. Hold its
+            // grant, but don't start reading or hand off to SwiftUI until detached.
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(2))
+            while window.attachedSheet === panel || panel.sheetParent != nil {
+                try Task.checkCancellation()
+                guard isCurrent(), clock.now < deadline else { return nil }
+                try await clock.sleep(for: .milliseconds(20))
+            }
+            try Task.checkCancellation()
+            guard isCurrent(), window.attachedSheet == nil else { return nil }
+            return access
+        } onCancel: {
+            Task { @MainActor in
+                // A late task cancellation must not close a different open panel.
+                if openPanel === panel { panel.cancel(nil) }
             }
         }
     }
@@ -1437,7 +1506,9 @@ struct ScratchWorkspaceView: View {
     @ViewBuilder
     private var transientNoticeBar: some View {
         let message = banner
-        let hasDetails = session.selectedOriginalSaveWarning != nil
+        let imagePreviewNotice = session.imagePreviewNotice
+        let hasDetails = imagePreviewNotice != nil
+            || session.selectedOriginalSaveWarning != nil
             || session.selectedOriginalSaveConflict != nil
             || session.assistSystemNotice != nil
             || session.hasUnconfirmedAssistEdit
@@ -1458,6 +1529,9 @@ struct ScratchWorkspaceView: View {
                         Spacer(minLength: 8)
                         bannerActions
                     }
+                }
+                if let imagePreviewNotice {
+                    noticeRow(imagePreviewNotice, symbol: "exclamationmark.triangle", tint: theme.warning)
                 }
                 if let warning = session.selectedOriginalSaveWarning {
                     noticeRow(warning, symbol: "exclamationmark.triangle", tint: theme.warning)
@@ -1514,7 +1588,13 @@ struct ScratchWorkspaceView: View {
 
     @ViewBuilder
     private var bannerActions: some View {
-        if let saveAttemptID = session.cancellableOriginalSaveID {
+        if let request = session.imagePreviewRequest, session.imagePreviewReadingID == request.id {
+            HazakuraInlineAction(title: request.language.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
+                guard session.imagePreviewReadingID == request.id, let window = session.window,
+                      window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
+                session.dismissImagePreview(request.id)
+            }
+        } else if let saveAttemptID = session.cancellableOriginalSaveID {
             let language = session.savedMenuLanguage
             HazakuraInlineAction(title: language.title("保存準備を中止", "Cancel Save Preparation", "ほぞんのじゅんびをちゅうし")) {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,

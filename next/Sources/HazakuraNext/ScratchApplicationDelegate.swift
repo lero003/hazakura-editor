@@ -362,6 +362,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             addCommand(language.title("開く…", "Open…", "ひらく…"), #selector(openForEditing(_:)), "o", to: file)
         }
         addCommand(language.openFile, #selector(openFile(_:)), supportsEditableOriginals ? "" : "o", to: file)
+        addCommand(language.title("画像を開く…", "Open Image…", "がぞうをひらく…"), #selector(openImagePreview(_:)), "", to: file)
         let openEncodings = addMenu(language.openWithEncoding, to: file)
         if supportsEditableOriginals {
             addCommand(language.title("Shift-JISで編集用に開く…", "Open as Shift-JIS for Editing…", "Shift-JISでへんしゅうようにひらく…"), #selector(editShiftJIS(_:)), "", to: openEncodings)
@@ -537,6 +538,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func editShiftJIS(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .shiftJIS) }
     @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
+    @objc private func openImagePreview(_ sender: Any?) { menuSession?.requestImagePreview() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
     @objc private func reopenUnicode(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: nil) }
@@ -639,6 +641,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         return switch item.action {
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
+        case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
         case #selector(openForEditing(_:)), #selector(editShiftJIS(_:)), #selector(editEUCJP(_:)):

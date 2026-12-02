@@ -169,12 +169,12 @@ test("カタログ数・対象内・対象外・将来検討・状態内訳を�
   const inScope = items.filter((item) => item.implementationStatus !== "保留・対象外");
 
   assert.equal(progress.totalCatalogItems, items.length);
-  assert.equal(progress.totalCatalogItems, 36);
+  assert.equal(progress.totalCatalogItems, 37);
   assert.equal(progress.inScopeItems, inScope.length);
-  assert.equal(progress.inScopeItems, 35);
+  assert.equal(progress.inScopeItems, 36);
   assert.equal(progress.outOfScopeItems, 1);
   assert.equal(progress.futureConsiderationItems, 6);
-  assert.equal(progress.statusBreakdown["実装済み"], 8);
+  assert.equal(progress.statusBreakdown["実装済み"], 9);
   assert.equal(progress.statusBreakdown["試作実装"], 14);
   assert.equal(progress.statusBreakdown["部分実装"], 4);
   assert.equal(progress.statusBreakdown["未着手"], 9);
@@ -184,12 +184,12 @@ test("カタログ数・対象内・対象外・将来検討・状態内訳を�
   assert.equal(progress.acceptance.unmeasured, 24);
 });
 
-test("計算式の説明が実データの36/35/1/6/24と一致し、旧い34/21を含まない", () => {
+test("計算式の説明が実データの37/36/1/6/24と一致し、旧い34/21を含まない", () => {
   const data = readData();
   const progress = core.computeProgress(data.evaluation);
   const formula = core.buildFormulaExplanation(data.evaluation, progress);
-  assert.match(formula, /36 項目/);
-  assert.match(formula, /35 項目を分母/);
+  assert.match(formula, /対象カタログ 37 項目/);
+  assert.match(formula, /36 項目を分母/);
   assert.match(formula, /「保留・対象外」1 件/);
   assert.match(formula, /「保留（将来検討）」6 件/);
   assert.match(formula, /24 項目/);
@@ -376,8 +376,9 @@ test("機能追加を進捗と差分に反映する", () => {
     evidence: [],
   });
   const progress = core.computeProgress(current.evaluation);
-  assert.equal(progress.totalCatalogItems, 37);
-  assert.equal(progress.inScopeItems, 36);
+  const baseline = core.computeProgress(previous.evaluation);
+  assert.equal(progress.totalCatalogItems, baseline.totalCatalogItems + 1);
+  assert.equal(progress.inScopeItems, baseline.inScopeItems + 1);
   const diff = core.diffSnapshots(previous, current);
   assert.equal(diff.features.added.length, 1);
   assert.equal(diff.features.added[0].name, "回帰テスト用の新機能");
