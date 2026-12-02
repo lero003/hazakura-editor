@@ -4572,7 +4572,8 @@ final class WorkspaceSession {
     }
 
     func canAcceptDroppedFile(from documentID: UUID?) -> Bool {
-        window != nil && tabs.selectedID == documentID && canAddTab
+        // Like the Open menu, a drop can return to an existing original without allocating a tab.
+        window != nil && tabs.selectedID == documentID && (canAddTab || canOpenForEditing)
     }
 
     /// Reserve the ordinary open slot before returning to AppKit. This is an explicit

@@ -34,6 +34,61 @@ struct WorkspaceFileDropTests {
         withExtendedLifetime(window) {}
     }
 
+    @Test func aFullWorkspaceCanReturnToAnOpenOriginalButCannotAddAnotherTab() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let store = DraftRecoveryStore(directory: fixture.recovery)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let bytes = Data("原本\r\n".utf8)
+        try bytes.write(to: fixture.file, options: .withoutOverwriting)
+        let other = fixture.folder.appending(path: "別の原稿.md")
+        let otherBytes = Data("別の原稿\n".utf8)
+        try otherBytes.write(to: other, options: .withoutOverwriting)
+        let session = WorkspaceSession(source: "元のタブ", recovery: queue)
+        let window = makeWindow()
+        defer { withExtendedLifetime(window) {} }
+        session.window = window
+        let initial = try #require(session.tabs.selectedID)
+        try #require(session.requestDroppedFile(fixture.file, from: initial))
+        await session.readDroppedFile(try #require(session.openRequest))
+        let original = try #require(session.tabs.selectedTab)
+        let baseline = try #require(original.originalSaveBaseline)
+        let draft = "手元の未保存原稿\r\n"
+        session.applyCommittedSource(draft, to: original.id)
+        await queue.waitForCurrentWorker()
+        let checkpoint = try #require(session.tabs.recoveryDraft(for: original.id))
+        for _ in session.tabs.tabs.count..<ScratchTabs.limit { session.newTab() }
+        session.selectTab(initial)
+        let ids = session.tabs.tabs.map(\.id)
+        #expect(ids.count == ScratchTabs.limit)
+
+        let acceptedOther = session.requestDroppedFile(other, from: initial)
+        try #require(acceptedOther, "A full workspace can inspect the drop, then explain why a new tab cannot open.")
+        await session.readDroppedFile(try #require(session.openRequest))
+        #expect(session.fileNotice?.contains("別のタブを閉じて") == true)
+        #expect(session.tabs.selectedID == initial)
+        #expect(session.tabs.tabs.map(\.id) == ids)
+
+        let addition = Data("外部から追記\n".utf8)
+        let handle = try FileHandle(forWritingTo: fixture.file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: addition)
+        try handle.close()
+        try #require(session.requestDroppedFile(fixture.file, from: initial))
+        await session.readDroppedFile(try #require(session.openRequest))
+        #expect(session.tabs.selectedID == original.id)
+        #expect(session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.selectedTab?.document.source == draft)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.reopenedDiskChange != nil)
+        #expect(session.comparisonRequestID == nil)
+        #expect(session.tabs.recoveryDraft(for: original.id) == checkpoint)
+        #expect(try await store.drafts() == [checkpoint])
+        #expect(try Data(contentsOf: fixture.file) == bytes + addition)
+        #expect(try Data(contentsOf: other) == otherBytes)
+        #expect(!session.isBusy)
+    }
+
     @Test func leavesTheExistingTabAndDiskUnchangedWhenTheDroppedLineExceedsTheEditorLimit() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
