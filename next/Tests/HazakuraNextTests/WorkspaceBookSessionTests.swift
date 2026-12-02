@@ -79,6 +79,46 @@ struct WorkspaceBookSessionTests {
         }
     }
 
+    @Test(arguments: [200 * 1_024, 10 * 1_024 * 1_024])
+    func readsALongSavedChapterAndReturnsToTheNeighborWithoutOpeningTabs(_ byteCount: Int) async throws {
+        let prefix = "# 長い保存版\r\n\r\n"
+        let block = String(repeating: "庭の桜が風に揺れています。", count: 10) + "\r\n\r\n"
+        let end = "\r\n\r\n## 長い章の末尾\r\n"
+        let (count, remainder) = (byteCount - prefix.utf8.count - end.utf8.count).quotientAndRemainder(dividingBy: block.utf8.count)
+        let source = prefix + String(repeating: block, count: count) + String(repeating: "x", count: remainder) + end
+        let bytes = Data(source.utf8)
+        try await withVisibleChapterFolder(chapterCount: 2, firstChapterBytes: bytes) { fixture in
+            let session = fixture.session
+            let first = fixture.chapters[0]
+            let last = fixture.chapters[1]
+            let selected = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("保持する下書き", to: selected)
+            await fixture.recovery.waitForCurrentWorker()
+            let drafts = session.tabs.recoveryDrafts
+            let stored = try await fixture.store.drafts()
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: [first.folderID, last.folderID]))
+            let result = try await session.loadWorkspaceBookChapter(request.id, chapterID: first.folderID)
+            if byteCount <= 256 * 1_024 {
+                guard case let .rendered(blocks) = result else { Issue.record("Expected a formatted chapter"); return }
+                #expect(blocks.last?.runs.map(\.text).joined() == "長い章の末尾")
+            } else {
+                guard case let .plainSource(plain) = result else { Issue.record("Expected the complete plain chapter"); return }
+                #expect(plain.utf8.elementsEqual(source.utf8))
+                #expect(plain.hasSuffix(end))
+            }
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: last.folderID), matches: last)
+            #expect(session.tabs.tabs.map(\.id) == [selected])
+            #expect(session.tabs.selectedID == selected)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            #expect(try await fixture.store.drafts() == stored)
+            #expect(try Data(contentsOf: first.url) == bytes)
+            #expect(try Data(contentsOf: last.url) == last.bytes)
+        }
+    }
+
     @Test func acceptsOneHundredChaptersWithoutOpeningTheUnvisitedOnes() async throws {
         try await withVisibleChapterFolder(chapterCount: 101) { fixture in
             let session = fixture.session
@@ -258,7 +298,8 @@ struct WorkspaceBookSessionTests {
                 _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: excluded.id)
             }
             let rootContent = try await session.loadWorkspaceBookChapter(request.id, chapterID: rootChoice.id)
-            #expect(rootContent == (try await MarkdownPreview.render("# 章フォルダの外")))
+            guard case let .rendered(rootBlocks) = rootContent else { Issue.record("Expected a formatted root chapter"); return }
+            #expect(rootBlocks.map { $0.runs.map(\.text).joined() } == ["章フォルダの外"])
             expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: childChoice.id), matches: child)
             session.dismissWorkspaceBook(request.id)
             #expect(session.workspaceBookWideChoices == nil)
@@ -314,7 +355,7 @@ struct WorkspaceBookSessionTests {
     }
 
     private func withVisibleChapterFolder(
-        chapterCount: Int, _ run: (Fixture) async throws -> Void
+        chapterCount: Int, firstChapterBytes: Data? = nil, _ run: (Fixture) async throws -> Void
     ) async throws {
         _ = NSApplication.shared
         let canonical = try #require(FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
@@ -329,7 +370,10 @@ struct WorkspaceBookSessionTests {
         let folder = root.appending(path: "章", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let chapters = (1...chapterCount).map { Chapter(number: $0, url: folder.appending(path: "\($0).md")) }
-        for chapter in chapters { try chapter.bytes.write(to: chapter.url) }
+        for chapter in chapters {
+            let bytes = chapter.number == 1 ? firstChapterBytes ?? chapter.bytes : chapter.bytes
+            try bytes.write(to: chapter.url)
+        }
         // A same-named entry in the selected root is not the current folder's chapter.
         try Data("# 章フォルダの外".utf8).write(to: root.appending(path: "1.md"))
 
@@ -358,7 +402,7 @@ struct WorkspaceBookSessionTests {
     }
 
     private func expectSavedChapter(
-        _ result: MarkdownPreview.Result, matches chapter: Chapter, sourceLocation: SourceLocation = #_sourceLocation
+        _ result: WorkspaceBookChapter, matches chapter: Chapter, sourceLocation: SourceLocation = #_sourceLocation
     ) {
         guard case let .rendered(blocks) = result else {
             Issue.record("Chapter \(chapter.number) did not render: \(result)", sourceLocation: sourceLocation)

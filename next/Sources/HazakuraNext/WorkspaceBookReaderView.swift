@@ -1,5 +1,6 @@
 import Foundation
 import HazakuraNextCore
+import HazakuraNextEditor
 import SwiftUI
 
 /// Reads explicitly selected disk chapters without changing the workspace's visible folder.
@@ -28,19 +29,15 @@ struct WorkspaceBookReaderView: View {
 
         enum Content {
             case loading
-            case ready([MarkdownPreview.Block])
-            case failed(Failure)
+            case loaded(WorkspaceBookChapter)
+            case fileTooLarge
+            case readFailed
         }
 
         var isLoading: Bool {
             if case .loading = content { return true }
             return false
         }
-    }
-
-    private enum Failure {
-        case read
-        case limit(MarkdownPreview.Limit)
     }
 
     private var language: WorkspaceMenuLanguage { request.language }
@@ -370,11 +367,11 @@ struct WorkspaceBookReaderView: View {
             ProgressView(language.title("章を読み込んでいます…", "Loading Chapter…", "しょうをよみこんでいます…"))
                 .controlSize(.small)
                 .padding(16)
-        case .ready(let blocks) where blocks.isEmpty:
+        case .loaded(.rendered(let blocks)) where blocks.isEmpty:
             Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
                 .foregroundStyle(theme.mutedText)
                 .padding(16)
-        case .ready(let blocks):
+        case .loaded(.rendered(let blocks)):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     // Blocks are immutable for this chapter viewport.
@@ -386,15 +383,41 @@ struct WorkspaceBookReaderView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityLabel(language.title("章の本文", "Chapter Text", "しょうのほんぶん"))
-        case .failed(let failure):
-            VStack(alignment: .leading, spacing: 6) {
-                Label(failureDescription(failure), systemImage: "info.circle")
-                Text(language.title("別の章を選べます。", "You can choose another chapter.", "べつのしょうをえらべます。"))
-                    .foregroundStyle(theme.mutedText)
+        case .loaded(.plainSource(let source)):
+            VStack(alignment: .leading, spacing: 0) {
+                Text(language.title(
+                    "整形表示の上限を超えたため、装飾なしの原文を表示しています。",
+                    "This chapter exceeds a formatting limit. Showing the original text without formatting.",
+                    "せいけいひょうじのじょうげんをこえたため、かざりなしのげんぶんをひょうじしています。"
+                ))
+                .font(.callout)
+                .foregroundStyle(theme.mutedText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                TextKitEditor(initialText: source, isReadOnly: true, canEdit: { false }, onChange: { _ in })
+                    .accessibilityLabel(language.title("原文（読み取り専用）", "Source (Read Only)", "げんぶん（よみとりせんよう）"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .font(.callout)
-            .padding(16)
+        case .loaded(.unavailable(.parseFailed)):
+            chapterUnavailableNotice(language.title("この章のMarkdownを表示できませんでした。", "Could not display the Markdown for this chapter.", "このしょうのMarkdownをひょうじできませんでした。"))
+        case .loaded(.unavailable):
+            chapterUnavailableNotice(language.title("この章は読書画面で表示できる原文の上限を超えています。", "This chapter exceeds the reader’s plain text limits.", "このしょうはどくしょがめんでひょうじできるげんぶんのじょうげんをこえています。"))
+        case .fileTooLarge:
+            chapterUnavailableNotice(language.title("この章は読み込めるファイルサイズの上限（10 MiB）を超えています。", "This chapter exceeds the 10 MiB file size limit.", "このしょうはよみこめるふぁいるのおおきさ（10 MiB）をこえています。"))
+        case .readFailed:
+            chapterUnavailableNotice(language.title("この章の保存版を読み込めませんでした。", "Could not read the saved version of this chapter.", "このしょうのほぞんしたばんをよみこめませんでした。"))
         }
+    }
+
+    private func chapterUnavailableNotice(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(message, systemImage: "info.circle")
+            Text(language.title("別の章を選べます。", "You can choose another chapter.", "べつのしょうをえらべます。"))
+                .foregroundStyle(theme.mutedText)
+        }
+        .font(.callout)
+        .padding(16)
     }
 
     private func smallButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -419,19 +442,6 @@ struct WorkspaceBookReaderView: View {
 
     private func orderLabel(_ index: Int) -> String {
         language.title("第\(index + 1)章", "Chapter \(index + 1)", "だい\(index + 1)しょう")
-    }
-
-    private func failureDescription(_ failure: Failure) -> String {
-        switch failure {
-        case .read:
-            language.title("この章の保存版を読み込めませんでした。", "Could not read the saved version of this chapter.", "このしょうのほぞんしたばんをよみこめませんでした。")
-        case .limit(.inputTooLarge):
-            language.title("この章は読書表示のサイズ上限を超えています。", "This chapter exceeds the reader’s size limit.", "このしょうはどくしょひょうじのおおきさのじょうげんをこえています。")
-        case .limit(.tooManyBlocks), .limit(.tooComplex):
-            language.title("この章の構造が表示の上限を超えています。", "This chapter’s structure exceeds the display limit.", "このしょうのこうぞうがひょうじのじょうげんをこえています。")
-        case .limit(.parseFailed):
-            language.title("この章のMarkdownを表示できませんでした。", "Could not display the Markdown for this chapter.", "このしょうのMarkdownをひょうじできませんでした。")
-        }
     }
 
     private nonisolated static func unselectedEntries(in candidates: [SelectedFolderCatalog.Entry],
@@ -540,14 +550,11 @@ struct WorkspaceBookReaderView: View {
         guard !Task.isCancelled, isCurrent, chapter?.id == viewportID, chapter?.isLoading == true else { return }
         let content: Chapter.Content
         do {
-            switch try await session.loadWorkspaceBookChapter(request.id, chapterID: chapterID) {
-            case .rendered(let blocks): content = .ready(blocks)
-            case .unavailable(let limit): content = .failed(.limit(limit))
-            }
+            content = .loaded(try await session.loadWorkspaceBookChapter(request.id, chapterID: chapterID))
         } catch SelectedTextFile.ReadError.tooLarge {
-            content = .failed(.limit(.inputTooLarge))
+            content = .fileTooLarge
         } catch {
-            content = .failed(.read)
+            content = .readFailed
         }
         // Cancellation is cooperative. A late success or failure cannot populate a closed or replaced viewport.
         guard !Task.isCancelled, isCurrent, var current = chapter, current.id == viewportID, current.isLoading else { return }

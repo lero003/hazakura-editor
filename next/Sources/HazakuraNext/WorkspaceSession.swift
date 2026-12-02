@@ -1465,7 +1465,7 @@ final class WorkspaceSession {
         return true
     }
 
-    func loadWorkspaceBookChapter(_ requestID: UUID, chapterID: WorkspaceBookChoice.ID) async throws -> MarkdownPreview.Result {
+    func loadWorkspaceBookChapter(_ requestID: UUID, chapterID: WorkspaceBookChoice.ID) async throws -> WorkspaceBookChapter {
         try Task.checkCancellation()
         guard !isLoadingWorkspaceBook, let request = workspaceBookRequest, request.id == requestID,
               let selection = workspaceBookSelection, let owner = window,
@@ -1473,7 +1473,7 @@ final class WorkspaceSession {
         isLoadingWorkspaceBook = true
         defer { isLoadingWorkspaceBook = false; withExtendedLifetime(access) {} }
         do {
-            let result: MarkdownPreview.Result
+            let result: WorkspaceBookChapter
             switch (selection, chapterID) {
             case (.folder(let folder), .folder(let entryID)) where folder.orderedEntryIDs.contains(entryID):
                 result = try await folder.renderChapter(entryID, fromRoot: access.url)

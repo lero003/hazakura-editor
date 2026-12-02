@@ -84,8 +84,8 @@ package enum MarkdownPreview {
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
     // projections serial even when a dismissed sheet is still finishing its scan.
     private actor ReaderProjection {
-        func render(_ source: String) throws -> Result {
-            try MarkdownPreview.project(source, includesReadingAnchors: true, includesQuoteMarkers: false)
+        func render(_ source: String, includesReadingAnchors: Bool) throws -> Result {
+            try MarkdownPreview.project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: false)
         }
     }
     private static let blockLimit = 2_000
@@ -97,12 +97,12 @@ package enum MarkdownPreview {
     private static let projectionWorkLimit = 8_192
 
     @concurrent
-    package static func renderForReader(_ source: String) async throws -> Result {
+    package static func renderForReader(_ source: String, includesReadingAnchors: Bool = true) async throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(readerByteLimit + 1).count <= readerByteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
-        return try await readerProjection.render(source)
+        return try await readerProjection.render(source, includesReadingAnchors: includesReadingAnchors)
     }
 
     @concurrent

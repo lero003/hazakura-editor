@@ -67,39 +67,74 @@ struct WorkspaceBookSelectionTests {
             try Data([0xFF, 0x41]).write(to: malformed)
             let catalogs = try await catalogTrail(from: root)
             let book = try #require(WorkspaceBookSelection(catalogs: catalogs, orderedEntryIDs: [ids[0], id("invalid.md")]))
-            let expected = try await MarkdownPreview.render("# 章 1\n")
-            #expect(try await book.renderChapter(ids[0], fromRoot: root) == expected)
+            try await expectRenderedChapter(book.renderChapter(ids[0], fromRoot: root), source: "# 章 1\n")
             await #expect(throws: SelectedTextFile.ReadError.invalidUTF8) {
                 try await book.renderChapter(id("invalid.md"), fromRoot: root)
             }
         }
     }
 
-    @Test func enforcesBothOnDiskAndDecodedProjectionLimits() async throws {
-        try await withFixture { root in
-            let limit = 128 * 1_024
-            let onDisk = Data(repeating: 0x61, count: limit)
-            try onDisk.write(to: root.appending(path: "at-limit.md"))
-            try (onDisk + Data([0x61])).write(to: root.appending(path: "above-limit.md"))
-            let largerAfterDecoding = String(repeating: "桜", count: (limit - 2) / 2)
-            let utf16 = try #require(largerAfterDecoding.data(using: .utf16LittleEndian))
-            let encoded = Data([0xFF, 0xFE]) + utf16
-            try #require(encoded.count == limit)
-            try encoded.write(to: root.appending(path: "decoded-limit.md"))
-            let catalogs = try await catalogTrail(from: root)
-            let ids = [id("at-limit.md"), id("above-limit.md"), id("decoded-limit.md")]
-            let book = try #require(WorkspaceBookSelection(catalogs: catalogs, orderedEntryIDs: ids))
+    @Test(arguments: ChapterScope.allCases)
+    func readsAWholeUTF8ChapterAtTheDiskLimitButRejectsOneExtraByte(_ scope: ChapterScope) async throws {
+        let diskLimit = 10 * 1_024 * 1_024
+        #expect(SelectedTextFile.byteLimit == diskLimit)
+        let source = chapterSource(utf8ByteCount: diskLimit)
+        let onDisk = Data(source.utf8)
+        try #require(onDisk.count == diskLimit)
+        try await withChapterFiles(scope, [("at-limit.md", onDisk), ("over-limit.md", onDisk + Data([0x61]))]) { read in
+            expectWholePlainChapter(try await read("at-limit.md"), source: source)
+            await #expect(throws: SelectedTextFile.ReadError.tooLarge) {
+                try await read("over-limit.md")
+            }
+        }
+    }
 
-            let result = try await book.renderChapter(ids[0], fromRoot: root)
-            guard case .rendered(let blocks) = result else {
-                Issue.record("Expected Markdown at the inclusive on-disk limit to render")
+    @Test(arguments: ChapterScope.allCases)
+    func usesDecodedUTF8SizeForTheInclusiveFormattingLimit(_ scope: ChapterScope) async throws {
+        let formattingLimit = 256 * 1_024
+        let atLimit = chapterSource(utf8ByteCount: formattingLimit)
+        let overLimit = chapterSource(utf8ByteCount: formattingLimit + 1)
+        try #require(atLimit.utf8.count == formattingLimit)
+        try #require(overLimit.utf8.count == formattingLimit + 1)
+        let bom = Data([0xFF, 0xFE])
+        let encodedAtLimit = try bom + #require(atLimit.data(using: .utf16LittleEndian))
+        let encodedOverLimit = try bom + #require(overLimit.data(using: .utf16LittleEndian))
+        try #require(encodedAtLimit.count < formattingLimit && encodedOverLimit.count < formattingLimit)
+        try await withChapterFiles(scope, [("rendered.md", encodedAtLimit), ("plain.md", encodedOverLimit)]) { read in
+            guard case .rendered(let blocks) = try await read("rendered.md") else {
+                Issue.record("Expected UTF-16LE Markdown to render at 256 KiB decoded as UTF-8")
                 return
             }
-            #expect(blocks.first?.runs.first?.text.utf8.count == limit)
-            await #expect(throws: SelectedTextFile.ReadError.tooLarge) {
-                try await book.renderChapter(ids[1], fromRoot: root)
+            #expect(blocks.last?.kind == .heading(level: 1))
+            #expect(blocks.last?.runs.map(\.text).joined() == Self.finalHeading)
+            expectWholePlainChapter(try await read("plain.md"), source: overLimit)
+        }
+    }
+
+    @Test(arguments: ChapterScope.allCases)
+    func appliesParagraphAdmissionOnlyToThePlainChapter(_ scope: ChapterScope) async throws {
+        let renderedParagraph = Data(repeating: 0x61, count: 64 * 1_024 + 1)
+        let plainParagraph = Data(repeating: 0x61, count: 256 * 1_024 + 1)
+        try await withChapterFiles(scope, [("rendered.md", renderedParagraph), ("overlong.md", plainParagraph)]) { read in
+            guard case .rendered(let blocks) = try await read("rendered.md") else {
+                Issue.record("Expected a formatted chapter even when its paragraph cannot use the plain reader")
+                return
             }
-            #expect(try await book.renderChapter(ids[2], fromRoot: root) == .unavailable(.inputTooLarge))
+            #expect(blocks.first?.runs.first?.text.utf8.count == renderedParagraph.count)
+            #expect(try await read("overlong.md") == .unavailable(.inputTooLarge))
+        }
+    }
+
+    @Test func rejectsDecodedSourceAboveThePlainChapterBudget() async throws {
+        // The 10 MiB disk limit prevents this boundary from being reached via UTF-8 or UTF-16 files.
+        let plainLimit = 16 * 1_024 * 1_024
+        let atLimit = chapterSource(utf8ByteCount: plainLimit)
+        try #require(atLimit.utf8.count == plainLimit)
+        expectWholePlainChapter(try await WorkspaceBookChapter.project(atLimit), source: atLimit)
+        let overLimit = try await WorkspaceBookChapter.project(atLimit + "a")
+        guard case .unavailable(.inputTooLarge) = overLimit else {
+            Issue.record("Expected the 16 MiB plain chapter limit to reject one extra decoded byte")
+            return
         }
     }
 
@@ -161,7 +196,7 @@ struct WorkspaceBookSelectionTests {
             let ids = try writeChapters(in: root)
             let catalogs = try await catalogTrail(from: root)
             let book = try #require(WorkspaceBookSelection(catalogs: catalogs, orderedEntryIDs: ids))
-            await withThrowingTaskGroup(of: MarkdownPreview.Result.self) { group in
+            await withThrowingTaskGroup(of: WorkspaceBookChapter.self) { group in
                 if afterRead == false { group.cancelAll() }
                 group.addTask {
                     if afterRead {
@@ -191,8 +226,7 @@ struct WorkspaceBookSelectionTests {
 
             for (path, source) in fixtures {
                 let hit = try #require(snapshot.bookHits.first { $0.parentPath == path })
-                let expected = try await MarkdownPreview.render(source)
-                #expect(try await snapshot.renderBookChapter(hit.id, fromRoot: root) == expected)
+                try await expectRenderedChapter(snapshot.renderBookChapter(hit.id, fromRoot: root), source: source)
             }
         }
     }
@@ -219,8 +253,7 @@ struct WorkspaceBookSelectionTests {
             #expect(snapshot.bookHits.prefix(64).map(\.id) == quickOpen.hits.map(\.id))
 
             let lastRootHit = try #require(snapshot.bookHits.first { $0.name == "64.md" })
-            let expected = try await MarkdownPreview.render("# 64.md\n")
-            #expect(try await snapshot.renderBookChapter(lastRootHit.id, fromRoot: root) == expected)
+            try await expectRenderedChapter(snapshot.renderBookChapter(lastRootHit.id, fromRoot: root), source: "# 64.md\n")
         }
     }
 
@@ -250,8 +283,7 @@ struct WorkspaceBookSelectionTests {
             let snapshot = try await scanBookCandidates(in: root)
             let valid = try #require(snapshot.bookHits.first { $0.name == "original.md" })
             let invalid = try #require(snapshot.bookHits.first { $0.name == "invalid.md" })
-            let expected = try await MarkdownPreview.render("# 原文\n")
-            #expect(try await snapshot.renderBookChapter(valid.id, fromRoot: root) == expected)
+            try await expectRenderedChapter(snapshot.renderBookChapter(valid.id, fromRoot: root), source: "# 原文\n")
             await #expect(throws: SelectedTextFile.ReadError.invalidUTF8) {
                 try await snapshot.renderBookChapter(invalid.id, fromRoot: root)
             }
@@ -263,45 +295,78 @@ struct WorkspaceBookSelectionTests {
         }
     }
 
-    @Test func crossFolderChaptersShareTheDirectBookByteLimits() async throws {
-        try await withFixture { root in
-            let folder = root.appending(path: "章", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            let limit = WorkspaceBookSelection.chapterByteLimit
-            #expect(limit == 128 * 1_024)
-            let onDisk = Data(repeating: 0x61, count: limit)
-            try onDisk.write(to: folder.appending(path: "at-limit.md"))
-            try (onDisk + Data([0x61])).write(to: folder.appending(path: "above-limit.md"))
-            let largerAfterDecoding = String(repeating: "桜", count: (limit - 2) / 2)
-            let utf16 = try #require(largerAfterDecoding.data(using: .utf16LittleEndian))
-            try (Data([0xFF, 0xFE]) + utf16).write(to: folder.appending(path: "decoded-limit.md"))
-            let snapshot = try await scanBookCandidates(in: root)
-            let atLimit = try #require(snapshot.bookHits.first { $0.name == "at-limit.md" })
-            let aboveLimit = try #require(snapshot.bookHits.first { $0.name == "above-limit.md" })
-            let decodedLimit = try #require(snapshot.bookHits.first { $0.name == "decoded-limit.md" })
-
-            let result = try await snapshot.renderBookChapter(atLimit.id, fromRoot: root)
-            guard case .rendered(let blocks) = result else {
-                Issue.record("Expected Markdown at the inclusive on-disk limit to render")
-                return
-            }
-            #expect(blocks.first?.runs.first?.text.utf8.count == limit)
-            await #expect(throws: SelectedTextFile.ReadError.tooLarge) {
-                try await snapshot.renderBookChapter(aboveLimit.id, fromRoot: root)
-            }
-            #expect(try await snapshot.renderBookChapter(decodedLimit.id, fromRoot: root) == .unavailable(.inputTooLarge))
-        }
-    }
-
     @Test func cancelledWorkspaceChapterReadDoesNotReturnAProjection() async throws {
         try await withFixture { root in
             _ = try writeChapters(in: root)
             let snapshot = try await scanBookCandidates(in: root)
             let hit = try #require(snapshot.bookHits.first)
-            await withThrowingTaskGroup(of: MarkdownPreview.Result.self) { group in
+            await withThrowingTaskGroup(of: WorkspaceBookChapter.self) { group in
                 group.cancelAll()
                 group.addTask { try await snapshot.renderBookChapter(hit.id, fromRoot: root) }
                 await #expect(throws: CancellationError.self) { try await group.next() }
+            }
+        }
+    }
+
+    enum ChapterScope: CaseIterable, Sendable {
+        case currentFolder, workspace
+    }
+
+    private static let finalHeading = "最終章 e\u{0301}"
+
+    private func chapterSource(utf8ByteCount: Int) -> String {
+        // These paragraphs are short enough for plain reading but large enough to fit 16 MiB within 100,000 lines.
+        let paragraph = String(repeating: "庭の桜を見上げた。", count: 16) + "\r\n\r\n"
+        let tail = "\r\n\r\n# \(Self.finalHeading)\r\n"
+        let (paragraphCount, padding) = (utf8ByteCount - tail.utf8.count)
+            .quotientAndRemainder(dividingBy: paragraph.utf8.count)
+        return String(repeating: paragraph, count: paragraphCount) + String(repeating: "a", count: padding) + tail
+    }
+
+    private func expectWholePlainChapter(
+        _ chapter: WorkspaceBookChapter, source: String, sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        guard case .plainSource(let plain) = chapter else {
+            Issue.record("Expected an unformatted chapter", sourceLocation: sourceLocation)
+            return
+        }
+        #expect(plain.hasSuffix("# \(Self.finalHeading)\r\n"), sourceLocation: sourceLocation)
+        // Compare UTF-8 to catch changed line endings or Unicode normalization without logging the whole fixture.
+        let preservesEveryByte = plain.utf8.elementsEqual(source.utf8)
+        #expect(preservesEveryByte, sourceLocation: sourceLocation)
+    }
+
+    private func expectRenderedChapter(
+        _ chapter: WorkspaceBookChapter, source: String, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        guard case .rendered(let blocks) = chapter else {
+            Issue.record("Expected a formatted chapter", sourceLocation: sourceLocation)
+            return
+        }
+        #expect(try await MarkdownPreview.render(source) == .rendered(blocks), sourceLocation: sourceLocation)
+    }
+
+    private func withChapterFiles(
+        _ scope: ChapterScope, _ files: [(name: String, data: Data)],
+        _ body: ((String) async throws -> WorkspaceBookChapter) async throws -> Void
+    ) async throws {
+        try await withFixture { root in
+            let folder = root.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            for (name, data) in files {
+                try data.write(to: folder.appending(path: name))
+            }
+            switch scope {
+            case .currentFolder:
+                let catalogs = try await catalogTrail(from: root, descending: ["章"])
+                let book = try #require(WorkspaceBookSelection(catalogs: catalogs, orderedEntryIDs: files.map { id($0.name) }))
+                try await body { name in try await book.renderChapter(id(name), fromRoot: root) }
+            case .workspace:
+                let snapshot = try await scanBookCandidates(in: root)
+                try await body { name in
+                    let hit = try #require(snapshot.bookHits.first { $0.name == name && $0.parentPath == "章" })
+                    return try await snapshot.renderBookChapter(hit.id, fromRoot: root)
+                }
             }
         }
     }

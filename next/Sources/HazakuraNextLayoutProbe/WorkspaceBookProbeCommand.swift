@@ -83,7 +83,7 @@ enum WorkspaceBookProbeCommand {
     private static func measureChapter(_ id: Data, expected: Chapter, in selection: WorkspaceBookSelection,
                                        fromRoot root: URL) async throws -> Report.ChapterSample {
         let start = ContinuousClock.now
-        let projection: MarkdownPreview.Result
+        let projection: WorkspaceBookChapter
         do { projection = try await selection.renderChapter(id, fromRoot: root) }
         catch { throw Failure.chapter }
         let renderMilliseconds = milliseconds(since: start)

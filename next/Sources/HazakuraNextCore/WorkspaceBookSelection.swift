@@ -4,7 +4,6 @@ import Foundation
 /// source text, absolute paths, or filesystem access.
 package struct WorkspaceBookSelection: Sendable {
     package static let chapterCount = 2...100
-    package static let chapterByteLimit = 128 * 1_024
 
     package let orderedEntryIDs: [Data]
     private let root: SelectedFolderCatalog
@@ -23,20 +22,18 @@ package struct WorkspaceBookSelection: Sendable {
 
     /// The caller must hold the original workspace root grant for this read.
     @concurrent
-    package func renderChapter(_ id: Data, fromRoot url: URL) async throws -> MarkdownPreview.Result {
+    package func renderChapter(_ id: Data, fromRoot url: URL) async throws -> WorkspaceBookChapter {
         try await renderChapter(id, fromRoot: url, beforePathRevalidation: {})
     }
 
     // Per-read test seam at the catalog's pinned, post-read revalidation boundary.
     @concurrent
     func renderChapter(_ id: Data, fromRoot url: URL, beforePathRevalidation: @Sendable () throws -> Void)
-        async throws -> MarkdownPreview.Result {
+        async throws -> WorkspaceBookChapter {
         try Task.checkCancellation()
         guard orderedEntryIDs.contains(id) else { throw SelectedFolderCatalog.ScanError.entryNotListed }
-        let source = try root.readWorkspaceEntry(id, in: trail[...], from: url, byteLimit: Self.chapterByteLimit,
+        let source = try root.readWorkspaceEntry(id, in: trail[...], from: url, byteLimit: SelectedTextFile.byteLimit,
                                                  beforePathRevalidation: beforePathRevalidation).file.source
-        let projection = try await MarkdownPreview.render(source)
-        try Task.checkCancellation()
-        return projection
+        return try await WorkspaceBookChapter.project(source)
     }
 }

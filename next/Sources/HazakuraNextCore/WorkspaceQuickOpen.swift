@@ -138,12 +138,9 @@ package struct WorkspaceQuickOpen: Sendable {
 
     /// The caller must hold the original workspace root grant for this read.
     @concurrent
-    package func renderBookChapter(_ id: UUID, fromRoot rootURL: URL) async throws -> MarkdownPreview.Result {
-        let source = try read(id, from: rootURL, byteLimit: WorkspaceBookSelection.chapterByteLimit,
-                              beforePathRevalidation: {}).file.source
-        let projection = try await MarkdownPreview.render(source)
-        try Task.checkCancellation()
-        return projection
+    package func renderBookChapter(_ id: UUID, fromRoot rootURL: URL) async throws -> WorkspaceBookChapter {
+        let source = try read(id, from: rootURL, beforePathRevalidation: {}).file.source
+        return try await WorkspaceBookChapter.project(source)
     }
 
     // Test seam at the same post-read, descriptor-pinned boundary as the catalog.

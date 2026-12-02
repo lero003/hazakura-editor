@@ -74,6 +74,7 @@
 | [R1・R2（複数原稿の章順）](next-native-acceptance.md#r2-book-order) | 未測定 | キーボード・VoiceOverでの並べ替え、読書・検索・EPUBの順序の一致、元のタブ順と原稿の不変。 |
 | [R1（フォルダの100章Reader）](next-native-acceptance.md#r1-workspace-book) | 未測定 | 未測定 | 8タブ保持、100章の一括選択・順序・復帰・101件の扱い、外部変更の章だけ失敗、原稿・下書き・復旧の不変。キー操作、VoiceOverと両世代比較は別に記録。 |
 | [R1（ワークスペース内の複数フォルダReader）](next-native-acceptance.md#r1-workspace-book) | 未測定 | 未測定 | 直下を初期表示とし、明示切替・相対フォルダで同名識別・絞り込み時の選択維持・部分一覧・取消を確認。通常版とSandbox版を区別する。 |
+| [R1（フォルダReaderの長い章）](next-native-acceptance.md#r1-long-workspace-chapter) | 未測定 | 整形・原文の切替と末尾、10 MiB超の案内、次の章、Tab・VoiceOver・Esc、ファイルハッシュ・タブ・下書き・復旧の不変。 |
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（長めのHTML書き出し）](next-native-acceptance.md#r2-long-html) | 未測定 | 未測定 | 末尾の未保存編集と記号の閲覧、上限超過時の非書込み、保存パネル・Finder・作業状態の維持。 |
 | [R2（長めの単一EPUB書き出し）](next-native-acceptance.md#r2-long-epub) | 未測定 | 未測定 | 書誌・保存パネル・閲覧アプリの目次、末尾の未保存編集、上限超過時の非書込み、原本と作業状態の維持。EPUBCheckは別記録。 |
