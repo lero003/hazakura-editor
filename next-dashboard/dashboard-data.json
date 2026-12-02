@@ -2530,11 +2530,15 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "版を跨いだり再起動を跨いだりする永続的なソースアンカー未実装（現在は同一タブ・同一版メモリ保持のみ）。",
+        "missingParts": "位置を確認できる見出しから、単一原稿・複数原稿の同じタブ／別タブとも本文のフォーカスを要求する。シート入力の変換中の拒否と原文・復旧の維持を合成確認。単一原稿の読書位置は同じタブに保持し、編集後は一意に照合できる見出しのみ復帰する。再起動後の保持は未実装。実際のシート操作・フォーカス・IMEは未測定。",
         "evidence": [
           {
             "label": "WorkspaceReadingPositionTests.swift",
             "path": "next/Tests/HazakuraNextTests/WorkspaceReadingPositionTests.swift"
+          },
+          {
+            "label": "SourceNavigationNativeBoundaryTests.swift",
+            "path": "next/Tests/HazakuraNextTests/SourceNavigationNativeBoundaryTests.swift"
           }
         ],
         "factType": "verified_fact"

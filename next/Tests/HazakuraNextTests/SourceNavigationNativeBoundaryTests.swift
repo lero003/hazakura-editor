@@ -86,6 +86,72 @@ struct SourceNavigationNativeBoundaryTests {
         #expect(session.canRequestLineJump && session.readySourceRevealID == nil)
     }
 
+    enum Reader: CaseIterable, Sendable { case single, bookCurrentTab, bookOtherTab }
+
+    @Test(arguments: Reader.allCases)
+    func readerReturnWaitsForSheetInputAndRequestsEditorFocus(_ reader: Reader) throws {
+        let prefix = "前書き 🌸\r\n\r\n"
+        let source = prefix + "## 桜のしおり"
+        let session = WorkspaceSession(source: "# 合成原稿")
+        let target = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: target)
+        if reader != .single { session.newTab() }
+        if reader == .bookCurrentTab { session.selectTab(target) }
+        let selectedBeforeReturn = session.tabs.selectedID
+        let drafts = session.tabs.recoveryDrafts
+        try #require(!drafts.isEmpty)
+        let range = NSRange(location: prefix.utf16.count, length: 0)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let host = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { host.simulatedSheet = nil; sheet.close(); host.close() }
+        session.window = host
+
+        let requestID: UUID
+        let reveal: @MainActor () -> Bool
+        if reader == .single {
+            session.requestMarkdownPreview()
+            let id = try #require(session.markdownPreview?.id)
+            requestID = id
+            reveal = { session.requestMarkdownReveal(id, offset: range.location) }
+        } else {
+            session.requestBookPreview()
+            let id = try #require(session.bookPreviewRequest?.id)
+            try #require(session.confirmBookPreview(id, orderedTabIDs: session.tabs.tabs.map(\.id)) != nil)
+            requestID = id
+            reveal = { session.requestBookReveal(id, chapterID: target, offset: range.location) }
+        }
+
+        let fieldEditor = NSTextView(frame: frame)
+        sheet.contentView = fieldEditor
+        try #require(sheet.makeFirstResponder(fieldEditor))
+        host.simulatedSheet = sheet
+        fieldEditor.setMarkedText("変換中", selectedRange: NSRange(location: 3, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(fieldEditor.hasMarkedText())
+        let marked = fieldEditor.markedRange()
+        try #require(!reveal())
+        #expect((session.markdownPreview?.id ?? session.bookPreviewRequest?.id) == requestID)
+        #expect(session.tabs.selectedID == selectedBeforeReturn)
+        #expect(sheet.firstResponder === fieldEditor && fieldEditor.markedRange() == marked)
+        #expect(session.readySourceRevealID == nil && session.tabs.recoveryDrafts == drafts)
+
+        fieldEditor.unmarkText()
+        try #require(reveal())
+        if reader == .single {
+            #expect(session.readySourceRevealID == nil)
+            session.dismissMarkdownPreview(requestID)
+        }
+        host.simulatedSheet = nil
+        #expect(session.tabs.selectedID == target)
+        #expect(session.sourceRevealNeedsFocus(requestID, documentID: target))
+        #expect(session.takeSourceReveal(requestID, documentID: target, editorSource: source) == range)
+        #expect(session.readySourceRevealID == nil)
+        #expect(session.tabs.selectedTab?.document.source == source && session.tabs.recoveryDrafts == drafts)
+    }
+
     enum Navigation: CaseIterable, Sendable { case lineJump, headingJump, sourceSearch }
 
     @Test(arguments: Navigation.allCases)

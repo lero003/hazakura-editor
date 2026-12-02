@@ -1502,7 +1502,6 @@ final class WorkspaceSession {
     }
 
     func requestBookReveal(_ id: UUID, chapterID: UUID, offset: Int) -> Bool {
-        let changesTab = tabs.selectedID != chapterID
         guard bookPreviewRequest?.id == id, sourceReveal == nil, !tabs.isComposing, !hasNativeMarkedText,
               (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
               let input = confirmedBookInput, let revision = input.revisions[chapterID],
@@ -1512,18 +1511,20 @@ final class WorkspaceSession {
               tabs.select(chapterID) else { return false }
         sourceReveal = SourceReveal(id: id, documentID: chapterID, revision: revision, source: source,
                                     range: NSRange(location: offset, length: 0),
-                                    changedNotice: "原稿が変わったため、見出しに移動していません。", focusesEditor: changesTab)
+                                    changedNotice: "原稿が変わったため、見出しに移動していません。", focusesEditor: true)
         dismissBookPreview(id)
         return true
     }
 
     func requestMarkdownReveal(_ previewID: UUID, offset: Int) -> Bool {
         guard let preview = markdownPreview, preview.id == previewID, sourceReveal == nil,
-              !tabs.isComposing, !hasNativeMarkedText, let selected = tabs.selectedTab, selected.id == preview.documentID,
+              !tabs.isComposing, !hasNativeMarkedText,
+              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              let selected = tabs.selectedTab, selected.id == preview.documentID,
               selected.document.revision == preview.revision, Self.isValidHeadingOffset(offset, in: preview.source) else { return false }
         sourceReveal = SourceReveal(id: previewID, documentID: preview.documentID, revision: preview.revision,
                                     source: preview.source, range: NSRange(location: offset, length: 0),
-                                    changedNotice: "原稿が変わったため、見出しに移動していません。")
+                                    changedNotice: "原稿が変わったため、見出しに移動していません。", focusesEditor: true)
         return true
     }
 
