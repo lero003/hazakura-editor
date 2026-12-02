@@ -20,7 +20,7 @@
 
 | ID | 第一世代 | 第二世代 | 観測結果・再現手順（世代別） |
 |---|---|---|---|
-| E1 | 未測定 | 未測定 | 第二世代では直接読込・文字コード指定・読み直しの案内と失敗を、日本語・English・かなで確認する。[同名タブ](next-native-acceptance.md#e1-same-name-tabs)は親フォルダと番号の表示、集中表示・狭幅・VoiceOverでの判別を別に記録する。[未保存タブの読み上げ](next-native-acceptance.md#e1-tab-accessibility)は未選択時、コピー保存後、通常保存後を区別する。 |
+| E1 | 未測定 | 未測定 | 第二世代では直接読込・文字コード指定・読み直しの案内と失敗を、日本語・English・かなで確認する。[同名タブ](next-native-acceptance.md#e1-same-name-tabs)は上のタブ列と左ペインの親フォルダ名・番号の表示を照合し、集中表示・狭幅・VoiceOverでの判別を別に記録する。[未保存タブの読み上げ](next-native-acceptance.md#e1-tab-accessibility)は未選択時、コピー保存後、通常保存後を区別する。 |
 | E2 | 未測定 | 未測定 | 第二世代の[状態バー](next-native-acceptance.md#e2-status-line-count)はLF・CRLF・CR、混在と末尾改行、狭幅での折り返しを分け、行移動の最終行と照合する。[見出し移動](next-native-acceptance.md#e2-source-heading-jump)は一覧の階層と行番号、キー操作・クリック、移動後のフォーカス、IME・VoiceOver・大きい原稿の案内を別に記録する。 |
 | E3 | 未測定 | 未測定 | [前後の一致に移動](next-native-acceptance.md#e3-repeat-find)は、キーとメニュー、64件目と65件目の境界、実際の先頭・末尾での折り返し、IME・編集・行移動・タブ切替の影響を分けて記録する。同じタブの `⌘F` 再表示では、入力欄だけの復元と新しい版の再検索を別に記録する。検索後のReturnによる最初の一致への移動、0件・置換表示中・検索欄と置換欄の変換中のReturn／Esc、本文へのフォーカス復帰も分ける。 |
 | E3a（1件置換・一括置換） | 未測定 | 未測定 | 1件・全件・空欄での削除・65件と1,024件の全置換・1,025件での拒否、取消・読み取り専用・未確定入力、フォーカス、Undo/Redoと復旧を分けて記録する。第二世代では[置換・貼り付け・通常入力・IMEの上限](next-native-acceptance.md#e3a-replacement-limits)を分け、貼り付けは段落・行数・IME中の拒否を、通常入力は境界での入力・改行追加・削除を確認する。IMEは候補の開始・更新・確定のどの段階で拒否されたか、直前の候補の維持・再確定／取消、退避とUndo/Redoを分けて記録する。 |

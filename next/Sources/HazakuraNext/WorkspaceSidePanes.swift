@@ -422,7 +422,7 @@ struct WorkspaceOpenDocumentsPane: View {
 
     private func documentButton(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage) -> some View {
         let selected = session.tabs.selectedID == tab.id
-        let title = WorkspaceSession.title(for: tab, language: language)
+        let title = session.tabDisplayTitle(for: tab, in: language)
         return Button {
             session.selectTab(tab.id)
         } label: {
@@ -458,7 +458,7 @@ struct WorkspaceOpenDocumentsPane: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityValue(Text(tab.isReadOnly ? language.title("読み取り専用", "Read-only", "よみとりせんよう") : ""))
+        .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
     }
 }
 
