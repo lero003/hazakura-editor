@@ -212,6 +212,14 @@ final class WorkspaceSession {
         fileprivate let documentID: UUID
         fileprivate let revision: UInt64
         let title: String
+        let initialQuery: String
+
+        fileprivate init(documentID: UUID, revision: UInt64, title: String, initialQuery: String = "") {
+            self.documentID = documentID
+            self.revision = revision
+            self.title = title
+            self.initialQuery = initialQuery
+        }
     }
 
     struct SourceSearchReport: Identifiable {
@@ -258,6 +266,7 @@ final class WorkspaceSession {
                 appliedAssistReview = nil
                 pendingSourceReplacement = nil
                 recentSourceMatches = nil
+                lastSourceQueryByTab.removeAll()
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
@@ -369,6 +378,9 @@ final class WorkspaceSession {
                 if !tabs.tabs.contains(where: { $0.id == id }) {
                     markdownReadingPositions[id] = nil
                 }
+            }
+            for id in lastSourceQueryByTab.keys where !tabs.tabs.contains(where: { $0.id == id }) {
+                lastSourceQueryByTab[id] = nil
             }
             for id in copyWrittenRevisions.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 copyWrittenRevisions[id] = nil
@@ -633,6 +645,8 @@ final class WorkspaceSession {
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
+    // Recall only the last completed query per live tab. Never carry match offsets across versions.
+    @ObservationIgnored private var lastSourceQueryByTab: [UUID: String] = [:]
     @ObservationIgnored private var recentSourceMatches: RecentSourceMatches? {
         didSet { if recentSourceMatches == nil { cancelRepeatedSourceLookup() } }
     }
@@ -1462,7 +1476,7 @@ final class WorkspaceSession {
         recentSourceMatches = nil
         sourceReveal = nil
         sourceSearchRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
-                                                     title: Self.title(for: tab))
+                                                     title: Self.title(for: tab), initialQuery: lastSourceQueryByTab[tab.id] ?? "")
     }
 
     private func matchesSourceNavigation(_ request: SourceNavigationRequest) -> Bool {
@@ -1491,10 +1505,12 @@ final class WorkspaceSession {
         let runID = UUID()
         sourceSearchRunID = runID
         sourceSearchReport = nil
+        guard SourceSearch.canSearch(query) else { return nil }
         let results = await scan(source, query)
         guard !Task.isCancelled, sourceSearchRunID == runID,
               sourceSearchRequest?.id == id, matchesSourceNavigation(request), let results else { return nil }
         let report = SourceSearchReport(id: runID, results: results, query: query)
+        lastSourceQueryByTab[request.documentID] = query
         sourceSearchReport = report
         return report
     }

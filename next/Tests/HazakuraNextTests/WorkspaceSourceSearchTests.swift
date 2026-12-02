@@ -139,6 +139,51 @@ struct WorkspaceSourceSearchTests {
         #expect(session.readySourceRevealID == nil)
     }
 
+    @Test func reopensFindWithTheLastSubmittedQueryButNotTheOldResults() async throws {
+        let source = "初稿の窓"
+        let session = WorkspaceSession(source: source)
+        let original = try #require(session.tabs.selectedID)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        #expect(request.initialQuery.isEmpty)
+        let result = try #require(await session.searchSource(request.id, query: "窓"))
+        let match = try #require(result.results.matches.first)
+        try #require(session.selectSourceSearchMatch(request.id, reportID: result.id, matchID: match.id))
+        _ = session.takeSourceReveal(request.id, documentID: original, editorSource: source)
+
+        let edited = "追記：" + source
+        session.applyCommittedSource(edited, to: original)
+        let drafts = session.tabs.recoveryDrafts
+        #expect(!session.canRepeatSourceSearch(.next))
+        session.requestSourceSearch()
+        let reopened = try #require(session.sourceSearchRequest)
+        #expect(reopened.initialQuery == "窓")
+        #expect(session.readySourceRevealID == nil)
+        #expect(!session.selectSourceSearchMatch(reopened.id, reportID: result.id, matchID: match.id))
+        let updated = try #require(await session.searchSource(reopened.id, query: reopened.initialQuery))
+        let updatedMatch = try #require(updated.results.matches.first)
+        #expect(updatedMatch.range == NSRange(location: 6, length: 1))
+        #expect(await session.searchSource(reopened.id, query: "窓\n") == nil)
+        #expect(!session.selectSourceSearchMatch(reopened.id, reportID: updated.id, matchID: updatedMatch.id))
+        session.dismissSourceSearch(reopened.id)
+
+        session.newTab()
+        session.requestSourceSearch()
+        let other = try #require(session.sourceSearchRequest)
+        #expect(other.initialQuery.isEmpty)
+        let noMatches = try #require(await session.searchSource(other.id, query: "戸"))
+        #expect(noMatches.results.matches.isEmpty)
+        session.dismissSourceSearch(other.id)
+        session.requestSourceSearch()
+        let otherAgain = try #require(session.sourceSearchRequest)
+        #expect(otherAgain.initialQuery == "戸")
+        session.dismissSourceSearch(otherAgain.id)
+        session.selectTab(original)
+        session.requestSourceSearch()
+        #expect(session.sourceSearchRequest?.initialQuery == "窓")
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func resettingAnInFlightSearchPreventsItsLateReport() async throws {
         let session = WorkspaceSession(source: "窓と戸")
         session.requestSourceSearch()
@@ -166,6 +211,10 @@ struct WorkspaceSourceSearchTests {
         #expect(await obsolete.value == nil)
         let match = try #require(current.results.matches.first)
         #expect(session.selectSourceSearchMatch(request.id, reportID: current.id, matchID: match.id))
+        let documentID = try #require(session.tabs.selectedID)
+        _ = session.takeSourceReveal(request.id, documentID: documentID, editorSource: "窓と戸")
+        session.requestSourceSearch()
+        #expect(session.sourceSearchRequest?.initialQuery == "戸")
     }
 
     @Test(arguments: [false, true])

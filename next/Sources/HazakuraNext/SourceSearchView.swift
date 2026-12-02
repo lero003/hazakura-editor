@@ -4,7 +4,8 @@ import SwiftUI
 struct SourceSearchView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.SourceNavigationRequest
-    @State private var input = ""
+    @State private var editedInput: String?
+    private var input: String { editedInput ?? request.initialQuery }
     @State private var submission: Submission?
     @State private var report: WorkspaceSession.SourceSearchReport?
     @State private var failed = false
@@ -139,7 +140,7 @@ struct SourceSearchView: View {
     private func updateQuery(_ text: String) {
         guard !input.utf8.elementsEqual(text.utf8) else { return }
         resetResults()
-        input = text
+        editedInput = text
     }
 
     private func resetResults() {
