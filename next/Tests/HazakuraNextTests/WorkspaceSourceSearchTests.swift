@@ -80,27 +80,25 @@ struct WorkspaceSourceSearchTests {
         let first = try #require(result.results.matches.first)
         try #require(session.selectSourceSearchMatch(request.id, reportID: result.id, matchID: end.id))
         #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: source) == end.range)
-        #expect(session.canRepeatSourceSearch(.next))
-        let lookup = session.repeatSourceSearch(.next)
-        await lookup?.value
-        let next = try #require(session.readySourceRevealID)
-        #expect(next != request.id && session.sourceSearchRequest == nil)
         let lastInDocument = NSRange(location: 64 * 3, length: 1)
-        #expect(session.takeSourceReveal(next, documentID: id, editorSource: source) == (truncated ? lastInDocument : first.range))
-        if truncated {
-            let wrap = try #require(session.repeatSourceSearch(.next))
-            await wrap.value
-            let wrapped = try #require(session.readySourceRevealID)
-            #expect(session.takeSourceReveal(wrapped, documentID: id, editorSource: source) == first.range)
-            let back = try #require(session.repeatSourceSearch(.previous))
-            await back.value
-            let wrappedBack = try #require(session.readySourceRevealID)
-            #expect(session.takeSourceReveal(wrappedBack, documentID: id, editorSource: source) == lastInDocument)
+        let steps: [(SourceSearch.Direction, NSRange)] = truncated
+            ? [(.next, lastInDocument), (.next, first.range), (.previous, lastInDocument), (.previous, end.range)]
+            : [(.next, first.range), (.previous, end.range)]
+        try #require(result.results.allMatches?.count == (truncated ? 65 : 3))
+        #expect(result.results.matches.count == (truncated ? 64 : 3))
+        #expect(result.results.hasMore == truncated)
+        for (direction, expectedRange) in steps {
+            try #require(session.canRepeatSourceSearch(direction))
+            let lookup = session.repeatSourceSearch(direction) { _, _, _, _ in
+                Issue.record("Repeat Find must not rescan a complete search report.")
+                return nil
+            }
+            await lookup?.value
+            try #require(lookup == nil)
+            let reveal = try #require(session.readySourceRevealID)
+            #expect(reveal != request.id && session.sourceSearchRequest == nil)
+            #expect(session.takeSourceReveal(reveal, documentID: id, editorSource: source) == expectedRange)
         }
-        let back = session.repeatSourceSearch(.previous)
-        await back?.value
-        let previous = try #require(session.readySourceRevealID)
-        #expect(session.takeSourceReveal(previous, documentID: id, editorSource: source) == end.range)
         #expect(session.tabs.recoveryDrafts == drafts)
 
         session.requestLineJump()
@@ -113,17 +111,72 @@ struct WorkspaceSourceSearchTests {
         #expect(session.readySourceRevealID == nil)
     }
 
+    @Test func repeatsFromBothEndsOfAFullyCollectedTenMiBManuscript() async throws {
+        // Keep the original admissible while placing the final match far past the listed prefix.
+        let byteCount = 10 * 1_024 * 1_024
+        let matchingLine = "窓\r\n"
+        let fillerLine = String(repeating: "桜", count: 64) + "\r\n"
+        let firstMatches = String(repeating: matchingLine, count: 1_023)
+        let remainingBytes = byteCount - firstMatches.utf8.count - "窓".utf8.count
+        let prefix = firstMatches + String(repeating: fillerLine, count: remainingBytes / fillerLine.utf8.count)
+            + String(repeating: "x", count: remainingBytes % fillerLine.utf8.count)
+        let source = prefix + "窓"
+        try #require(source.utf8.count == byteCount)
+        try #require(EditorSourceAdmission.rejection(for: source) == nil)
+
+        let first = NSRange(location: 0, length: 1)
+        let penultimate = NSRange(location: 1_022 * matchingLine.utf16.count, length: 1)
+        let last = NSRange(location: prefix.utf16.count, length: 1)
+        let session = WorkspaceSession(source: source)
+        let id = try #require(session.tabs.selectedID)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "窓"))
+        #expect(report.results.matches.count == 64)
+        #expect(report.results.hasMore)
+        try #require(report.results.allMatches?.count == 1_024)
+        #expect(report.results.matches.contains(where: { $0.range == last }) == false)
+        #expect(report.results.allMatches?.last?.range == last)
+        let firstListed = try #require(report.results.matches.first)
+        try #require(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: firstListed.id))
+        let initialRange = session.takeSourceReveal(request.id, documentID: id, editorSource: source)
+        #expect(initialRange == first)
+
+        let steps: [(SourceSearch.Direction, NSRange)] = [(.previous, last), (.previous, penultimate), (.next, last), (.next, first)]
+        for (direction, expectedRange) in steps {
+            try #require(session.canRepeatSourceSearch(direction))
+            let lookup = session.repeatSourceSearch(direction) { _, _, _, _ in
+                Issue.record("Repeat Find must not rescan a complete search report.")
+                return nil
+            }
+            await lookup?.value
+            try #require(lookup == nil)
+            let reveal = try #require(session.readySourceRevealID)
+            #expect(reveal != request.id && session.sourceSearchRequest == nil)
+            #expect(session.sourceRevealNeedsFocus(reveal, documentID: id) == false)
+            let range = session.takeSourceReveal(reveal, documentID: id, editorSource: source)
+            #expect(range == expectedRange)
+        }
+        #expect(session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func pendingOverflowLookupCannotOverrideAnEditOrLineJump(editsSource: Bool) async throws {
-        let source = String(repeating: "窓\n", count: 66)
+        let source = String(repeating: "窓\n", count: 1_025)
         let session = WorkspaceSession(source: source)
         let id = try #require(session.tabs.selectedID)
         session.requestSourceSearch()
         let request = try #require(session.sourceSearchRequest)
         let report = try #require(await session.searchSource(request.id, query: "窓"))
+        try #require(report.results.allMatches == nil)
+        #expect(report.results.matches.count == 64)
+        #expect(report.results.hasMore)
         let lastListed = try #require(report.results.matches.last)
         try #require(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: lastListed.id))
-        _ = session.takeSourceReveal(request.id, documentID: id, editorSource: source)
+        #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: source) == lastListed.range)
 
         let started = AsyncStream<Void>.makeStream()
         let resume = AsyncStream<Void>.makeStream()
@@ -133,6 +186,7 @@ struct WorkspaceSourceSearchTests {
         }
         let lookup = try #require(session.repeatSourceSearch(.next) { source, query, location, direction in
             let result = SourceSearch.adjacentMatch(query, in: source, from: location, direction: direction)
+            #expect(result?.range == NSRange(location: 64 * 2, length: 1))
             started.continuation.yield(())
             started.continuation.finish()
             for await _ in resume.stream { break }

@@ -1864,14 +1864,16 @@ final class WorkspaceSession {
         scan: @escaping @MainActor (String, String, Int, SourceMatchDirection) async -> SourceSearch.Match? = WorkspaceSession.scanAdjacentSource
     ) -> Task<Void, Never>? {
         guard let recent = currentRepeatedSearch, let tab = tabs.selectedTab else { return nil }
-        let matches = recent.results.matches
+        // The sheet shows only a prefix, even when the initial scan collected every match.
+        let completeMatches = recent.results.allMatches
+        let matches = completeMatches ?? recent.results.matches
         if let index = matches.firstIndex(where: { $0.id == recent.location }) {
             let offset = index + direction.rawValue
             if matches.indices.contains(offset) {
                 revealRepeatedSourceMatch(matches[offset], in: tab)
                 return nil
             }
-            if !recent.results.hasMore {
+            if completeMatches != nil || !recent.results.hasMore {
                 revealRepeatedSourceMatch(matches[offset < 0 ? matches.count - 1 : 0], in: tab)
                 return nil
             }
