@@ -434,6 +434,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("原文の見出しへ移動…", "Go to Source Heading…", "げんぶんのみだしへいどう…"), #selector(jumpToSourceHeading(_:)), "", to: view)
         addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
         addCommand(language.title("開いている原稿を続けて読む…", "Read Open Manuscripts Together…", "ひらいているげんこうをつづけてよむ…"), #selector(previewBook(_:)), "", to: view)
+        addCommand(language.title("表示中のフォルダの原稿を続けて読む…", "Read Manuscripts in Current Folder…",
+                                  "ひょうじちゅうのふぉるだのげんこうをつづけてよむ…"), #selector(previewWorkspaceBook(_:)), "", to: view)
         addCommand(language.title("えるモード", "L Mode", "えるもーど"), #selector(toggleLMode(_:)), "", to: view)
         addCommand(language.title("集中表示", "Focus View", "しゅうちゅうひょうじ"), #selector(toggleZenMode(_:)), "j", to: view, modifiers: [.command, .shift])
         for pane in WorkspaceSession.SidePane.allCases {
@@ -524,6 +526,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func jumpToSourceHeading(_ sender: Any?) { menuSession?.requestHeadingJump() }
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
     @objc private func previewBook(_ sender: Any?) { menuSession?.requestBookPreview() }
+    @objc private func previewWorkspaceBook(_ sender: Any?) { menuSession?.requestWorkspaceBook() }
     @objc private func toggleLMode(_ sender: Any?) { menuSession?.toggleLMode() }
     @objc private func toggleZenMode(_ sender: Any?) { menuSession?.toggleZenMode() }
     @objc private func toggleSidePane(_ sender: NSMenuItem) {
@@ -617,6 +620,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(jumpToSourceHeading(_:)): menuSession?.canRequestHeadingJump == true
         case #selector(previewMarkdown(_:)): menuSession?.canPreviewMarkdown == true
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true
+        case #selector(previewWorkspaceBook(_:)): menuSession?.canPreviewWorkspaceBook == true
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
         case #selector(requestSystemAssist(_:)): menuSession != nil && workspaceAssist?.canRequest == true
         case #selector(requestCoreAIAssist(_:)):

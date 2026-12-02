@@ -1,0 +1,252 @@
+import AppKit
+import Darwin
+import Foundation
+@testable import HazakuraNext
+import HazakuraNextCore
+import Testing
+
+@MainActor
+struct WorkspaceBookSessionTests {
+    @Test func viewMenuSeparatesFolderReadingFromOpenManuscripts() throws {
+        _ = NSApplication.shared
+        let delegate = ScratchApplicationDelegate(source: "合成原稿")
+        let menu = try #require(delegate.makeMainMenu().item(withTitle: "表示")?.submenu)
+        let openTabs = try #require(menu.item(withTitle: "開いている原稿を続けて読む…"))
+        let folder = try #require(menu.item(withTitle: "表示中のフォルダの原稿を続けて読む…"))
+        #expect(folder.target === delegate)
+        #expect(folder.action != nil && folder.action != openTabs.action)
+        #expect(folder.keyEquivalent.isEmpty)
+        #expect(delegate.validateMenuItem(folder) == false)
+    }
+
+    @Test func readsNineSavedChaptersWithoutChangingEightEditorTabs() async throws {
+        try await withVisibleChapterFolder(chapterCount: 9) { fixture in
+            let session = fixture.session
+            let scratchID = try #require(session.tabs.selectedID)
+            let firstChapter = try #require(fixture.chapters.first)
+            session.requestOpenForEditing()
+            let openID = try #require(session.openRequest)
+            await session.openSelectedFileForEditing(openID) { _ in SelectedOpenAccess(droppedURL: firstChapter.url) }
+            let chapterTab = try #require(session.tabs.selectedTab)
+            try #require(chapterTab.id != scratchID)
+            let baseline = try #require(chapterTab.originalSaveBaseline)
+
+            session.applyCommittedSource("名前のない下書き か\u{3099}\r\n", to: scratchID)
+            session.applyCommittedSource("# 保存していない章\r\n\r\n下書きだけの本文", to: chapterTab.id)
+            await fixture.recovery.waitForCurrentWorker()
+            for _ in 2..<8 { session.newTab() }
+            session.selectTab(chapterTab.id)
+            let tabs = session.tabs.tabs
+            try #require(tabs.count == 8)
+            try #require(session.tabs.canCreateTab == false)
+            try #require(session.tabs.selectedID == chapterTab.id)
+            let drafts = session.tabs.recoveryDrafts
+            let storedDrafts = try await fixture.store.drafts()
+            try #require(drafts.count == 2 && storedDrafts.count == 2)
+            try #require(drafts.allSatisfy { storedDrafts.contains($0) })
+
+            #expect(session.canPreviewWorkspaceBook)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            #expect(request.folderName == "章")
+            #expect(Set(request.entries.map(\.id)) == Set(fixture.chapters.map(\.entryID)))
+            // Follow the reader's explicit order, not the order in the folder listing.
+            let last = try #require(fixture.chapters.last)
+            let orderedChapters = Array(fixture.chapters.dropLast().reversed()) + [last]
+            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: orderedChapters.map(\.entryID)))
+            for chapter in orderedChapters {
+                let result = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+                expectSavedChapter(result, matches: chapter)
+                #expect(session.tabs.selectedID == chapterTab.id)
+            }
+            session.dismissWorkspaceBook(request.id)
+            #expect(session.workspaceBookRequest == nil)
+            #expect(session.isBusy == false)
+
+            #expect(session.tabs.selectedID == chapterTab.id)
+            #expect(session.tabs.tabs.map(\.id) == tabs.map(\.id))
+            #expect(session.tabs.tabs.map(\.isDirty) == tabs.map(\.isDirty))
+            #expect(session.tabs.tabs.map(\.document.revision) == tabs.map(\.document.revision))
+            #expect(session.tabs.tabs.map { Data($0.document.source.utf8) } == tabs.map { Data($0.document.source.utf8) })
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            await fixture.recovery.waitForCurrentWorker()
+            #expect(try await fixture.store.drafts() == storedDrafts)
+            for chapter in fixture.chapters {
+                #expect(try Data(contentsOf: chapter.url) == chapter.bytes, "Chapter \(chapter.number) on disk changed.")
+            }
+        }
+    }
+
+    @Test func onlyConfirmedChaptersOfTheCurrentRequestCanLoad() async throws {
+        try await withVisibleChapterFolder(chapterCount: 3) { fixture in
+            let session = fixture.session
+            let chosen = Array(fixture.chapters.prefix(2))
+            let first = try #require(chosen.first)
+            let excluded = try #require(fixture.chapters.last)
+            let selectedIDs = chosen.map(\.entryID)
+
+            session.requestWorkspaceBook()
+            let old = try #require(session.workspaceBookRequest)
+            try #require(old.entries.contains { $0.id == excluded.entryID })
+            await #expect(throws: (any Error).self, "Reading before confirmation must fail.") {
+                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: first.entryID)
+            }
+            try #require(session.confirmWorkspaceBook(old.id, orderedEntryIDs: selectedIDs))
+            await #expect(throws: (any Error).self, "A listed but unselected chapter must not load.") {
+                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: excluded.entryID)
+            }
+            session.dismissWorkspaceBook(old.id)
+
+            session.requestWorkspaceBook()
+            let current = try #require(session.workspaceBookRequest)
+            try #require(current.id != old.id)
+            #expect(session.confirmWorkspaceBook(old.id, orderedEntryIDs: selectedIDs) == false)
+            try #require(session.confirmWorkspaceBook(current.id, orderedEntryIDs: selectedIDs))
+            session.dismissWorkspaceBook(old.id)
+            #expect(session.workspaceBookRequest?.id == current.id)
+            await #expect(throws: (any Error).self, "A stale request cannot borrow the current chapter selection.") {
+                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: first.entryID)
+            }
+            let result = try await session.loadWorkspaceBookChapter(current.id, entryID: first.entryID)
+            expectSavedChapter(result, matches: first)
+            session.dismissWorkspaceBook(current.id)
+            await #expect(throws: (any Error).self, "A dismissed request must not read again.") {
+                _ = try await session.loadWorkspaceBookChapter(current.id, entryID: first.entryID)
+            }
+        }
+    }
+
+    @Test func losingTheDocumentsPaneRetiresTheBookRequest() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            let chapter = try #require(fixture.chapters.first)
+            let selectedIDs = fixture.chapters.map(\.entryID)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: selectedIDs))
+            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+            expectSavedChapter(result, matches: chapter)
+
+            session.workspaceDocumentsLayoutChanged(width: nil)
+            #expect(session.workspaceBookRequest == nil)
+            #expect(session.canPreviewWorkspaceBook == false)
+            session.requestWorkspaceBook()
+            #expect(session.workspaceBookRequest == nil)
+            await #expect(throws: (any Error).self) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+            }
+
+            session.workspaceDocumentsLayoutChanged(width: 950)
+            session.requestWorkspaceBook()
+            let fresh = try #require(session.workspaceBookRequest)
+            try #require(fresh.id != request.id)
+            defer { session.dismissWorkspaceBook(fresh.id) }
+            try #require(session.confirmWorkspaceBook(fresh.id, orderedEntryIDs: selectedIDs))
+            let reopened = try await session.loadWorkspaceBookChapter(fresh.id, entryID: chapter.entryID)
+            expectSavedChapter(reopened, matches: chapter)
+        }
+    }
+
+    @Test func aChangedChapterDoesNotStopAnotherConfirmedChapter() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            let changed = try #require(fixture.chapters.first)
+            let unchanged = try #require(fixture.chapters.last)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: fixture.chapters.map(\.entryID)))
+
+            // Modify only this file's version; replacing its directory entry would also change the parent.
+            let appended = Data("\r\n外部編集で追記".utf8)
+            do {
+                let writer = try FileHandle(forWritingTo: changed.url)
+                defer { try? writer.close() }
+                _ = try writer.seekToEnd()
+                try writer.write(contentsOf: appended)
+            }
+            await #expect(throws: (any Error).self, "A chapter changed after confirmation must fail to load.") {
+                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: changed.entryID)
+            }
+            #expect(session.workspaceBookRequest?.id == request.id)
+            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: unchanged.entryID)
+            expectSavedChapter(result, matches: unchanged)
+            #expect(try Data(contentsOf: changed.url) == changed.bytes + appended)
+            #expect(try Data(contentsOf: unchanged.url) == unchanged.bytes)
+        }
+    }
+
+    private struct Chapter {
+        let number: Int
+        let url: URL
+        var entryID: Data { Data(url.lastPathComponent.utf8) }
+        var heading: String { "第\(number)章" }
+        var body: String { "保存版の本文 \(number)" }
+        var bytes: Data { Data("# \(heading)\r\n\r\n\(body)\r\n".utf8) }
+    }
+
+    private struct Fixture {
+        let session: WorkspaceSession
+        let chapters: [Chapter]
+        let recovery: RecoveryCheckpointQueue
+        let store: DraftRecoveryStore
+    }
+
+    private func withVisibleChapterFolder(
+        chapterCount: Int, _ run: (Fixture) async throws -> Void
+    ) async throws {
+        _ = NSApplication.shared
+        let canonical = try #require(FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        })
+        defer { free(canonical) }
+        let temporary = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+            .appending(path: "hazakura-workspace-book-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let root = temporary.appending(path: "workspace", directoryHint: .isDirectory)
+        let folder = root.appending(path: "章", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let chapters = (1...chapterCount).map { Chapter(number: $0, url: folder.appending(path: "\($0).md")) }
+        for chapter in chapters { try chapter.bytes.write(to: chapter.url) }
+        // A same-named entry in the selected root is not the current folder's chapter.
+        try Data("# 章フォルダの外".utf8).write(to: root.appending(path: "1.md"))
+
+        let store = DraftRecoveryStore(directory: temporary.appending(path: "recovery", directoryHint: .isDirectory))
+        let recovery = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "新しい原稿", recovery: recovery)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        defer { withExtendedLifetime(window) {} }
+        session.window = window
+        session.workspaceDocumentsLayoutChanged(width: 950)
+        #expect(session.canPreviewWorkspaceBook == false)
+        session.requestFolderCatalog(in: .sidebar)
+        let folderRequest = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(folderRequest, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) { nil }
+        let rootReport = try #require(session.sidebarFolderCatalog)
+        let child = try #require(rootReport.catalog.subfolders.first { $0.name == "章" })
+        try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: child.id))
+        let childRequest = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(childRequest) {
+            Issue.record("Listing the child folder must reuse the granted workspace root.")
+            return nil
+        }
+        try #require(session.sidebarFolderCatalog?.catalog.folderName == "章")
+        try await run(Fixture(session: session, chapters: chapters, recovery: recovery, store: store))
+    }
+
+    private func expectSavedChapter(
+        _ result: MarkdownPreview.Result, matches chapter: Chapter, sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        guard case let .rendered(blocks) = result else {
+            Issue.record("Chapter \(chapter.number) did not render: \(result)", sourceLocation: sourceLocation)
+            return
+        }
+        #expect(blocks.map { $0.runs.map(\.text).joined() } == [chapter.heading, chapter.body],
+                "Chapter \(chapter.number) must show the complete saved text, not the editor buffer or another file.",
+                sourceLocation: sourceLocation)
+    }
+}

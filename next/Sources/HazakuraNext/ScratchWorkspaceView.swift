@@ -316,6 +316,7 @@ struct ScratchWorkspaceView: View {
         let previewID = session.markdownPreview?.id
         let appearanceSettingsID = session.appearanceSettingsRequest?.id
         let bookID = session.bookPreviewRequest?.id
+        let workspaceBookID = session.workspaceBookRequest?.id
         let epubMetadataID = session.epubMetadataRequestID
         let assistSampleID = session.assistReviewSample?.id
         let appliedAssistReviewID = session.appliedAssistReview?.id
@@ -363,6 +364,12 @@ struct ScratchWorkspaceView: View {
             if book == nil, let bookID { session.dismissBookPreview(bookID) }
         })) { request in
             BookPreviewView(session: session, request: request, initialTextSize: session.readerTextSizeDefault)
+                .hazakuraSheet()
+        }
+        .sheet(item: Binding(get: { session.workspaceBookRequest }, set: { request in
+            if request == nil, let workspaceBookID { session.dismissWorkspaceBook(workspaceBookID) }
+        })) { request in
+            WorkspaceBookReaderView(session: session, request: request, initialTextSize: session.readerTextSizeDefault)
                 .hazakuraSheet()
         }
         .sheet(item: Binding(get: {

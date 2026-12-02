@@ -1055,3 +1055,20 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 }
+
+extension SelectedFolderCatalog {
+    /// Assemble only the already-listed route from the selected root to the current folder.
+    /// This checks catalog metadata, not the live filesystem or the caller's grant.
+    static func workspaceTrail(from catalogs: [Self]) -> (root: Self, steps: [WorkspaceFolderStep])? {
+        // The sidebar allows eight levels below the selected root.
+        guard (1...9).contains(catalogs.count), let root = catalogs.first,
+              root.listedLeafID == nil, root.rootVolume != nil else { return nil }
+        var steps: [WorkspaceFolderStep] = []
+        for (parent, child) in zip(catalogs, catalogs.dropFirst()) {
+            guard let index = parent.subfolderIndex(identifying: child),
+                  parent.subfolders[index].version == child.rootVersion else { return nil }
+            steps.append(WorkspaceFolderStep(row: parent.subfolders[index], catalog: child))
+        }
+        return (root, steps)
+    }
+}

@@ -205,6 +205,15 @@ final class WorkspaceSession {
         let language: WorkspaceMenuLanguage
     }
 
+    struct WorkspaceBookRequest: Identifiable {
+        let id = UUID()
+        let folderName: String
+        let language: WorkspaceMenuLanguage
+        let entries: [SelectedFolderCatalog.Entry]
+        fileprivate let reportID: UUID
+        fileprivate let presentationID: UUID
+    }
+
     struct MarkdownPreviewRevision: Hashable {
         let presentationID: UUID
         let documentID: UUID
@@ -663,6 +672,10 @@ final class WorkspaceSession {
     var tabComparisonRequestID: UUID? { tabComparisonRequest?.id }
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
+    private(set) var workspaceBookRequest: WorkspaceBookRequest?
+    private var workspaceBookSelection: WorkspaceBookSelection?
+    // A closed sheet cannot free the read slot while a descriptor or parser is still in use.
+    private var isLoadingWorkspaceBook = false
     private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
     private(set) var coreAIManagementRequest: CoreAIManagementRequest?
     private var confirmedBookInput: BookExportInput?
@@ -830,6 +843,7 @@ final class WorkspaceSession {
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
+            workspaceBookRequest != nil || isLoadingWorkspaceBook ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
@@ -1027,6 +1041,7 @@ final class WorkspaceSession {
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && !hasQuickOpenOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
+            workspaceBookRequest == nil && !isLoadingWorkspaceBook &&
             assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && headingJumpRequest == nil &&
              sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
             coreAIManagementRequest == nil
@@ -1123,6 +1138,7 @@ final class WorkspaceSession {
         guard let width, workspacePaneLayout(width: width).sidebarWidth != nil else {
             workspaceDocumentsPresentationID = nil
             invalidateQuickOpen()
+            if let id = workspaceBookRequest?.id { dismissWorkspaceBook(id) }
             return invalidateSidebarEntryOpening()
         }
         if workspaceDocumentsPresentationID == nil { workspaceDocumentsPresentationID = UUID() }
@@ -1337,6 +1353,63 @@ final class WorkspaceSession {
             BookPreviewRequest.Choice(id: tab.id, number: tab.number, title: Self.title(for: tab, language: language))
         }
         bookPreviewRequest = BookPreviewRequest(choices: choices, language: language)
+    }
+
+    var canPreviewWorkspaceBook: Bool {
+        canStartPresentationAction && window != nil && sidebarRootAccess != nil && !hasUnconfirmedAssistEdit &&
+            workspaceDocumentsPresentationID.map(isCurrentDocumentsPresentation) == true &&
+            sidebarFolderCatalog.map { $0.catalog.entries.count >= 2 && !sidebarMutationNeedsRefresh.contains($0.id) } == true
+    }
+
+    func requestWorkspaceBook() {
+        guard canPreviewWorkspaceBook, let presentationID = workspaceDocumentsPresentationID,
+              let report = sidebarFolderCatalog else { return }
+        sourceReveal = nil
+        let language = savedMenuLanguage
+        workspaceBookRequest = WorkspaceBookRequest(folderName: language.folderLabel(for: report.catalog.folderName),
+                                                     language: language, entries: report.catalog.entries,
+                                                     reportID: report.id, presentationID: presentationID)
+    }
+
+    private func workspaceBookAccess(for request: WorkspaceBookRequest) -> SelectedOpenAccess? {
+        guard workspaceBookRequest?.id == request.id, window != nil, folderInputIsCommitted,
+              sidebarFolderCatalog?.id == request.reportID, !sidebarMutationNeedsRefresh.contains(request.reportID),
+              isCurrentDocumentsPresentation(request.presentationID) else { return nil }
+        return sidebarRootAccess
+    }
+
+    func confirmWorkspaceBook(_ id: UUID, orderedEntryIDs: [Data]) -> Bool {
+        guard let request = workspaceBookRequest, request.id == id, workspaceBookSelection == nil,
+              workspaceBookAccess(for: request) != nil,
+              let selection = WorkspaceBookSelection(catalogs: sidebarFolderTrail.map(\.catalog),
+                                                     orderedEntryIDs: orderedEntryIDs) else { return false }
+        workspaceBookSelection = selection
+        return true
+    }
+
+    func loadWorkspaceBookChapter(_ requestID: UUID, entryID: Data) async throws -> MarkdownPreview.Result {
+        try Task.checkCancellation()
+        guard !isLoadingWorkspaceBook, let request = workspaceBookRequest, request.id == requestID,
+              let selection = workspaceBookSelection, selection.orderedEntryIDs.contains(entryID),
+              let owner = window, let access = workspaceBookAccess(for: request) else { throw CancellationError() }
+        isLoadingWorkspaceBook = true
+        defer { isLoadingWorkspaceBook = false; withExtendedLifetime(access) {} }
+        do {
+            let result = try await selection.renderChapter(entryID, fromRoot: access.url)
+            try Task.checkCancellation()
+            guard window === owner, workspaceBookAccess(for: request) === access else { throw CancellationError() }
+            return result
+        } catch {
+            try Task.checkCancellation()
+            guard window === owner, workspaceBookAccess(for: request) === access else { throw CancellationError() }
+            throw error
+        }
+    }
+
+    func dismissWorkspaceBook(_ id: UUID) {
+        guard workspaceBookRequest?.id == id else { return }
+        workspaceBookRequest = nil
+        workspaceBookSelection = nil
     }
 
     enum BookCompositionActionError: Error, Equatable {
@@ -3034,6 +3107,7 @@ final class WorkspaceSession {
 
     func clearFolderCatalog() {
         invalidateQuickOpen()
+        if let id = workspaceBookRequest?.id { dismissWorkspaceBook(id) }
         pendingFolderCatalog = nil
         folderCatalogReport = nil
         sidebarRootAccess = nil
