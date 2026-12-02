@@ -149,6 +149,76 @@ struct ScratchExitTests {
         #expect(probe.replies == (quits ? [false, outcome == .saved] : []))
     }
 
+    @Test(arguments: [false, true], [SaveOutcome.saved, .laterEdit, .cancelled])
+    func savesConfirmedDraftsInOrderAndKeepsPartialProgress(quits: Bool, outcome: SaveOutcome) async throws {
+        let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let resolved = try #require(canonical)
+        defer { free(resolved) }
+        let directory = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+            .appending(path: "hazakura-batch-save-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        let store = DraftRecoveryStore(directory: directory.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate(recovery: queue)
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let first = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("最初の原稿\r\n", to: first)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("次の原稿\n", to: second)
+
+        if quits {
+            #expect(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+        } else {
+            #expect(!delegate.windowShouldClose(window))
+        }
+        let prompt = try #require(probe.prompts.last)
+        #expect(prompt.ticket.count == 2)
+        let save = try #require(prompt.save)
+        save()
+        let firstRequest = try #require(session.firstSaveRequest)
+        #expect(firstRequest.attempt.documentID == first)
+        if outcome == .laterEdit { session.applyCommittedSource("確認後に修正\n", to: second) }
+        let firstURL = directory.appending(path: "first.md")
+        await session.writeRequestedFirstSave(firstRequest.id, to: SelectedOpenAccess(url: firstURL, needsStop: false))
+        #expect(try Data(contentsOf: firstURL) == Data("最初の原稿\r\n".utf8))
+        #expect(session.tabs.recoveryDraft(for: first) == nil)
+        let secondURL = directory.appending(path: "second.md")
+        if outcome == .laterEdit {
+            #expect(session.firstSaveRequest == nil)
+        } else {
+            let secondRequest = try #require(session.firstSaveRequest)
+            #expect(secondRequest.attempt.documentID == second && probe.replies.isEmpty)
+            session.cancelFirstSave(firstRequest.id) // The old task's deferred cancellation cannot cancel the next panel.
+            if outcome == .cancelled {
+                session.cancelFirstSave(secondRequest.id)
+            } else {
+                await session.writeRequestedFirstSave(secondRequest.id, to: SelectedOpenAccess(url: secondURL, needsStop: false))
+                #expect(try Data(contentsOf: secondURL) == Data("次の原稿\n".utf8))
+            }
+        }
+        save()
+        prompt.finish(true)
+        #expect(probe.replies == (quits ? [outcome == .saved] : []))
+        #expect(!session.isBusy && delegate.session === session)
+        #expect(window.hideCount == (!quits && outcome == .saved ? 1 : 0))
+        #expect(session.tabs.tabs.map(\.id) == [first, second])
+        #expect(FileManager.default.fileExists(atPath: secondURL.path) == (outcome == .saved))
+        await queue.waitForCurrentWorker()
+        #expect(try await store.drafts() == session.tabs.recoveryDrafts)
+        #expect(session.tabs.recoveryDraft(for: second)?.source == (outcome == .saved ? nil : outcome == .cancelled ? "次の原稿\n" : "確認後に修正\n"))
+    }
+
     @Test func windowCloseKeepsEditedSessionUntilExplicitDiscard() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()

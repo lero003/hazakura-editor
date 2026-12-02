@@ -60,8 +60,12 @@ struct DraftDiscardAlert {
             case .application(count: 1):
                 let save = alert.addButton(withTitle: language.title("保存して終了", "Save and Quit", "ほぞんしておわる"))
                 save.keyEquivalent = ""
-            case .window, .application:
-                break
+            case .window:
+                let save = alert.addButton(withTitle: language.title("すべて保存して閉じる", "Save All and Close", "すべてほぞんしてとじる"))
+                save.keyEquivalent = ""
+            case .application:
+                let save = alert.addButton(withTitle: language.title("すべて保存して終了", "Save All and Quit", "すべてほぞんしておわる"))
+                save.keyEquivalent = ""
             }
         }
         return alert

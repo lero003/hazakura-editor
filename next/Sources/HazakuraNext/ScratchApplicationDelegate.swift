@@ -219,7 +219,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private func confirm(_ ticket: WindowExitGate.Ticket, in window: NSWindow, finish: @escaping (Bool) -> Void) {
         presentedExit = ticket
         let save: SaveBeforeClose?
-        if let target = session?.singleExitSaveTarget {
+        if let targets = session?.exitSaveTargets, targets.count == ticket.count, !targets.isEmpty {
             save = { [weak self, weak window] in
                 guard let self, self.presentedExit == ticket, self.exitCleanupTask == nil, !self.isSavingBeforeExit else { return }
                 guard let window, window === self.window, let session = self.session else {
@@ -228,7 +228,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                     finish(false)
                     return
                 }
-                let stillSaveable = session.singleExitSaveTarget == target && window.attachedSheet == nil
+                let stillSaveable = session.exitSaveTargets == targets && window.attachedSheet == nil
                 guard self.exitGate.approveSaveBeforeExit(ticket, tabs: session.tabs, busy: !stillSaveable) else {
                     self.presentedExit = nil
                     let language = session.savedMenuLanguage
@@ -240,7 +240,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                 }
                 // Keep the deferred quit reserved while the writer or save panel owns the request.
                 self.isSavingBeforeExit = true
-                session.saveSingleDraftBeforeExit(target) { [weak self, weak window, weak session] ready in
+                session.saveDraftsBeforeExit(targets) { [weak self, weak window, weak session] ready in
                     guard let self, self.presentedExit == ticket, self.isSavingBeforeExit else { return }
                     self.isSavingBeforeExit = false
                     self.presentedExit = nil

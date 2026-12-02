@@ -813,31 +813,75 @@ final class WorkspaceSession {
         return requestOriginalSave(followUp: .closeTab, write: writeOriginal)
     }
 
-    var singleExitSaveTarget: UUID? {
+    struct ExitSaveTarget: Equatable {
+        let id: UUID
+        let revision: UInt64
+    }
+
+    // A batch must cover every dirty tab. Do not silently skip a draft whose
+    // original binding is unavailable or whose last replacement is unverified.
+    var exitSaveTargets: [ExitSaveTarget]? {
         guard supportsEditableOriginals, !isBusy, !hasUnconfirmedAssistEdit,
               !tabs.isComposing, !hasNativeMarkedText else { return nil }
         let dirtyTabs = tabs.tabs.filter(\.isDirty)
-        guard dirtyTabs.count == 1, let tab = dirtyTabs.first, !tab.isReadOnly,
-              assistCommit?.documentID != tab.id,
-              tab.originalSaveBaseline == nil ||
-                (selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil) else { return nil }
-        return tab.id
+        guard dirtyTabs.allSatisfy({ tab in
+            !tab.isReadOnly && assistCommit?.documentID != tab.id &&
+                (tab.originalSaveBaseline == nil ||
+                 (selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil))
+        }) else { return nil }
+        return dirtyTabs.map { ExitSaveTarget(id: $0.id, revision: $0.document.revision) }
     }
 
     @discardableResult
-    func saveSingleDraftBeforeExit(_ id: UUID, reply: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never>? {
-        guard window?.attachedSheet == nil, singleExitSaveTarget == id, tabs.select(id) else {
+    func saveDraftsBeforeExit(_ targets: [ExitSaveTarget], reply: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never>? {
+        guard !targets.isEmpty else { reply(false); return nil }
+        let generation = firstSaveWindowGeneration
+        let language = savedMenuLanguage
+        // Each writer releases its request before calling back. Revalidate all
+        // remaining IDs and revisions before opening a new panel or writing again.
+        func stop(after completed: Int, in workspace: WorkspaceSession?, includeSaveError: Bool = false) {
+            if let workspace, workspace.firstSaveWindowGeneration == generation, completed > 0 {
+                let partial = language.title("途中まで保存しました。ウィンドウを閉じず、原稿を開いたままにしました。",
+                    "Some drafts were saved. The window remains open.",
+                    "とちゅうまでほぞんしました。うぃんどうをとじず、げんこうをひらいたままにしました。")
+                // The exit notice takes precedence over the file notice in the UI.
+                // Preserve actionable errors from the writer, but not prior success messages.
+                if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
+                    workspace.exitNotice = partial + "\n" + details
+                } else {
+                    workspace.exitNotice = partial
+                }
+            }
             reply(false)
-            return nil
         }
-        let followUp = SaveFollowUp.finishExit(reply)
-        if tabs.selectedTab?.originalSaveBaseline == nil {
-            if requestFirstSave(followUp: followUp) == nil { reply(false) }
-            return nil
+        func advance(_ completed: Int, in candidate: WorkspaceSession?) -> Task<Void, Never>? {
+            guard let workspace = candidate, workspace.firstSaveWindowGeneration == generation,
+                  workspace.window?.attachedSheet == nil, !Task.isCancelled,
+                  let current = workspace.exitSaveTargets, current.elementsEqual(targets.dropFirst(completed)) else {
+                stop(after: completed, in: candidate)
+                return nil
+            }
+            if completed == targets.count { reply(true); return nil }
+            guard let target = current.first, workspace.tabs.select(target.id) else {
+                stop(after: completed, in: workspace)
+                return nil
+            }
+            let followUp = SaveFollowUp.finishExit { [weak workspace] verified in
+                if verified {
+                    _ = advance(completed + 1, in: workspace)
+                } else {
+                    stop(after: completed, in: workspace, includeSaveError: true)
+                }
+            }
+            if workspace.tabs.selectedTab?.originalSaveBaseline == nil {
+                if workspace.requestFirstSave(followUp: followUp) == nil { stop(after: completed, in: workspace) }
+                return nil
+            }
+            let task = workspace.requestOriginalSave(followUp: followUp)
+            if task == nil { stop(after: completed, in: workspace) }
+            return task
         }
-        let task = requestOriginalSave(followUp: followUp)
-        if task == nil { reply(false) }
-        return task
+        return advance(0, in: self)
     }
 
     func selectTab(_ id: UUID) {
@@ -3266,7 +3310,8 @@ final class WorkspaceSession {
             }
             notice = message + language.title(" タブは開いたままです。", " The tab is still open.", " たぶはひらいたままです。")
         case .finishExit:
-            if mayClose, !tabs.tabs.contains(where: \.isDirty) {
+            // This is a receipt for this draft only. The batch checks the other tabs.
+            if mayClose {
                 currentFileNotice = .originalSaved(documentID: tab.id, revision: tab.document.revision, message: message)
                 return true
             }

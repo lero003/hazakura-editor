@@ -852,7 +852,8 @@ struct WorkspaceOriginalSaveTests {
         let draft = try #require(session.tabs.recoveryDraft(for: id))
         if conflict { try external.write(to: fixture.file) }
         var replies: [Bool] = []
-        let task = try #require(session.saveSingleDraftBeforeExit(id) { replies.append($0) })
+        let targets = try #require(session.exitSaveTargets)
+        let task = try #require(session.saveDraftsBeforeExit(targets) { replies.append($0) })
         #expect(replies.isEmpty)
         await task.value
         #expect(replies == [!conflict])
@@ -862,6 +863,46 @@ struct WorkspaceOriginalSaveTests {
         let expectedBytes = conflict ? external : fixture.bom + Data(edited.utf8)
         #expect(try Data(contentsOf: fixture.file) == expectedBytes)
         #expect(try await store.drafts() == (conflict ? [draft] : []))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func batchExitStopsAtAnOriginalConflictWithoutUndoingAnEarlierSave() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "", recovery: queue)
+        let first = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("先に保存\r\n", to: first)
+        let original = try await openForEditing(fixture.file, in: session)
+        session.applyCommittedSource("手元\n", to: original)
+        session.newTab()
+        let last = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("まだ保存しない\n", to: last)
+        let external = Data("外部の変更\n".utf8)
+        try external.write(to: fixture.file)
+
+        let targets = try #require(session.exitSaveTargets)
+        let reply = AsyncStream<Bool>.makeStream()
+        session.saveDraftsBeforeExit(targets) {
+            reply.continuation.yield($0)
+            reply.continuation.finish()
+        }
+        let request = try #require(session.firstSaveRequest)
+        #expect(request.attempt.documentID == first)
+        let newFile = fixture.directory.appending(path: "first.md")
+        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: newFile, needsStop: false))
+        var iterator = reply.stream.makeAsyncIterator()
+        #expect(await iterator.next() == false)
+        #expect(session.tabs.selectedID == original && session.selectedOriginalSaveConflict != nil)
+        #expect(session.firstSaveRequest == nil && session.exitNotice != nil && !session.isBusy)
+        #expect(try Data(contentsOf: fixture.file) == external)
+        #expect(try Data(contentsOf: newFile) == Data("先に保存\r\n".utf8))
+        #expect(session.tabs.recoveryDrafts.map(\.source) == ["手元\n", "まだ保存しない\n"])
+        await queue.waitForCurrentWorker()
+        let persisted = try await store.drafts()
+        #expect(persisted.count == 2 && session.tabs.recoveryDrafts.allSatisfy { persisted.contains($0) })
     }
 
     @Test(arguments: [false, true])

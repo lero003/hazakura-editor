@@ -45,7 +45,7 @@ public struct WindowExitGate {
     }
 
     package mutating func approveSaveBeforeExit(_ ticket: Ticket, tabs: ScratchTabs, busy: Bool) -> Bool {
-        finish(ticket, approved: ticket.count == 1, tabs: tabs, busy: busy)
+        finish(ticket, approved: true, tabs: tabs, busy: busy)
     }
 
     private mutating func finish(_ ticket: Ticket, approved: Bool, tabs: ScratchTabs, busy: Bool) -> Bool {

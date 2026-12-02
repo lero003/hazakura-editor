@@ -31,7 +31,7 @@ struct DraftDiscardAlertTests {
     }
 
     @Test(arguments: WorkspaceMenuLanguage.allCases)
-    func saveAndCloseIsExplicitAndOnlyOfferedForOneDraft(_ language: WorkspaceMenuLanguage) throws {
+    func saveAndExitIsExplicitAndDistinguishesOneDraftFromAll(_ language: WorkspaceMenuLanguage) throws {
         let label = language.title("保存して閉じる", "Save and Close", "ほぞんしてとじる")
         let tab = DraftDiscardAlert.make(scope: .tab, language: language, includesRecovery: true, offersSaveAndClose: true)
         try #require(tab.buttons.count == 3)
@@ -52,10 +52,15 @@ struct DraftDiscardAlertTests {
         #expect(quit.buttons[0].keyEquivalent == "\u{1B}")
         #expect(quit.buttons[2].title == language.title("保存して終了", "Save and Quit", "ほぞんしておわる"))
         #expect(quit.buttons[2].keyEquivalent.isEmpty && !quit.buttons[2].hasDestructiveAction)
-        for scope in [DraftDiscardAlert.Scope.window(count: 2), .application(count: 2)] {
+        for (scope, title): (DraftDiscardAlert.Scope, String) in [
+            (.window(count: 2), language.title("すべて保存して閉じる", "Save All and Close", "すべてほぞんしてとじる")),
+            (.application(count: 2), language.title("すべて保存して終了", "Save All and Quit", "すべてほぞんしておわる")),
+        ] {
             let alert = DraftDiscardAlert.make(scope: scope, language: language, includesRecovery: true, offersSaveAndClose: true)
-            #expect(alert.buttons.count == 2)
-            #expect(!alert.buttons.contains { $0.title == label })
+            try #require(alert.buttons.count == 3)
+            #expect(alert.buttons[0].keyEquivalent == "\u{1B}")
+            #expect(alert.buttons[2].title == title && alert.buttons[2].keyEquivalent.isEmpty)
+            #expect(!alert.buttons[2].hasDestructiveAction)
         }
     }
 
