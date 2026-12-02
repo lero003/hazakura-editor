@@ -4,7 +4,8 @@ import Foundation
 
 /// A bounded, read-only snapshot. It holds no path or security scope for future I/O.
 public struct SelectedTextFile: Sendable {
-    public static let byteLimit = 2 * 1024 * 1024
+    /// Maximum on-disk bytes, including any byte order mark.
+    public static let byteLimit = 10 * 1024 * 1024
 
     public enum ReadError: Error, Equatable {
         case invalidLocation, accessDenied, notRegularFile, notDownloaded, tooLarge

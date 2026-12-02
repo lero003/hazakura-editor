@@ -4,7 +4,8 @@ import Foundation
 
 /// An unsaved snapshot, with no original file path or access grant.
 public struct RecoveryDraft: Equatable, Sendable {
-    static let sourceByteLimit = 2 * 1024 * 1024
+    // Count recovered text in UTF-8, independently of the original file's encoding and size.
+    static let sourceByteLimit = 16 * 1024 * 1024
 
     public let id: UUID
     public let revision: UInt64
@@ -350,7 +351,7 @@ private extension DraftRecoveryStore {
 private enum Manifest {
     private static let magic = Data("HZDRAFT\n".utf8)
     private static let version: UInt32 = 1
-    private static let totalLimit = 16 * 1024 * 1024
+    private static let totalLimit = 32 * 1024 * 1024
     private static let entryLimit = 32
     static let minimumSize = magic.count + 8 + SHA256.Digest.byteCount
     static let maximumSize = minimumSize + entryLimit * (16 + 8 + 4) + totalLimit

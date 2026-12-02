@@ -93,7 +93,7 @@ struct WorkspaceLineJumpTests {
     }
 
     @Test func rejectsOverBudgetDraftWithoutReservingARequest() {
-        let session = WorkspaceSession(source: String(repeating: "a", count: 2 * 1024 * 1024 + 1))
+        let session = WorkspaceSession(source: String(repeating: "a", count: 16 * 1024 * 1024 + 1))
         #expect(!session.canRequestLineJump)
         session.requestLineJump()
         #expect(session.lineJumpRequest == nil)

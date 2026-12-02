@@ -84,7 +84,7 @@ struct ScratchRecoveryTests {
         let invalid = RecoveryDraft(id: candidate.id, revision: 0, source: candidate.source)
         let refusedInvalidRecord = tabs.restoreDraft(invalid)
         #expect(refusedInvalidRecord == nil)
-        let oversized = RecoveryDraft(id: UUID(), revision: 1, source: String(repeating: "予", count: 700_000))
+        let oversized = RecoveryDraft(id: UUID(), revision: 1, source: String(repeating: "a", count: 16 * 1024 * 1024 + 1))
         let refusedOversizedRecord = tabs.restoreDraft(oversized)
         #expect(refusedOversizedRecord == nil)
         tabs.setComposing(true, in: prior)

@@ -135,7 +135,7 @@ struct WorkspaceSourceSearchTests {
     @Test func chargesPotentialBytesEvenWhenADecoderRejectsTheFile() async throws {
         try await withFixture { root in
             // Budget fills after 16 reads including each one's one-byte growth probe.
-            let payloadBytes = SelectedTextFile.byteLimit - 1
+            let payloadBytes = 2 * 1024 * 1024 - 1
             let binary = Data(count: payloadBytes)
             for index in 0..<15 {
                 try binary.write(to: root.appending(path: numberedFile(index)))

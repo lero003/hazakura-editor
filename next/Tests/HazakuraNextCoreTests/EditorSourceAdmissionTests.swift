@@ -32,7 +32,8 @@ struct EditorSourceAdmissionTests {
     }
 
     @Test func admitsMeasuredShortLineShapeAtTheFileByteLimit() {
-        let source = String(repeating: String(repeating: "a", count: 63) + "\n", count: 32_768)
+        let source = String(repeating: String(repeating: "a", count: 127) + "\n", count: 81_920)
+        #expect(source.utf8.count == 10 * 1024 * 1024)
         #expect(source.utf8.count == SelectedTextFile.byteLimit)
         #expect(EditorSourceAdmission.rejection(for: source) == nil)
     }

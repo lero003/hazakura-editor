@@ -1546,7 +1546,7 @@ final class WorkspaceSession {
 
     private var canOpenSourceNavigation: Bool {
         guard canStartPresentationAction, let tab = tabs.selectedTab else { return false }
-        return tab.document.source.utf8.count <= 2 * 1024 * 1024
+        return tab.document.source.utf8.count <= SourceSearch.sourceByteLimit
     }
 
     var canRequestLineJump: Bool { canOpenSourceNavigation }
@@ -3414,7 +3414,7 @@ final class WorkspaceSession {
     static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese) -> String {
         switch error as? SelectedTextFile.ReadError {
         case .tooLarge:
-            language.title("2 MiB以下のテキストを選んでください。", "Choose a text file of 2 MiB or less.", "2 MiBまでのてきすとをえらんでください。")
+            language.title("10 MiB以下のテキストを選んでください。", "Choose a text file of 10 MiB or less.", "10 MiBまでのてきすとをえらんでください。")
         case .invalidUTF8, .invalidUTF16:
             language.title("文字コードが不正です。UTF-8またはBOM付きUTF-16のテキストを選んでください。",
                            "The file has an invalid encoding. Choose UTF-8 text or UTF-16 text with a BOM.",
@@ -4030,9 +4030,9 @@ final class WorkspaceSession {
                            "An item with that name already exists. Choose a different name.",
                            "おなじなまえのものがすでにあります。べつのなまえをえらんでください。")
         case .tooLarge:
-            language.title("保存時の文字コードで、BOMを含めて2 MiB以下の原稿だけ保存できます。",
-                           "The draft must be 2 MiB or less in the selected encoding, including the BOM.",
-                           "ほぞんするもじこーどで、BOMもふくめて2 MiBまでのげんこうをほぞんできます。")
+            language.title("保存時の文字コードで、BOMを含めて10 MiB以下の原稿だけ保存できます。",
+                           "The draft must be 10 MiB or less in the selected encoding, including the BOM.",
+                           "ほぞんするもじこーどで、BOMもふくめて10 MiBまでのげんこうをほぞんできます。")
         case .invalidText:
             language.title("テキストとして扱えない文字が含まれています。",
                            "The draft contains characters that are not supported as text.",

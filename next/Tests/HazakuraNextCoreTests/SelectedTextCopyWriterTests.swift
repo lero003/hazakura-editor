@@ -286,12 +286,32 @@ struct SelectedTextCopyWriterTests {
         }
     }
 
+    @Test func htmlWriterKeepsItsOwnTwoMiBByteLimit() async throws {
+        try await withFixture { folder in
+            let fits = folder.appendingPathComponent("fits.html")
+            let over = folder.appendingPathComponent("over.html")
+            let limit = 2 * 1024 * 1024
+            let start = "<!doctype html><p>"
+            let end = "</p>"
+            let bodyBytes = limit - start.utf8.count - end.utf8.count
+            let html = start + String(repeating: "é", count: bodyBytes / 2) + end
+            try #require(html.utf8.count == limit)
+
+            try await SelectedTextCopyWriter.writeHTML(html, to: fits)
+            #expect(try Data(contentsOf: fits) == Data(html.utf8))
+            await #expect(throws: WriteError.tooLarge) {
+                try await SelectedTextCopyWriter.writeHTML(html + "!", to: over)
+            }
+            #expect(try entries(in: folder) == ["fits.html"])
+        }
+    }
+
     @Test(arguments: [false, true])
     func limitsOnDiskBytesIncludingBOM(_ preservingBOM: Bool) async throws {
         try await withFixture { folder in
             let fits = folder.appendingPathComponent("fits.txt")
             let over = folder.appendingPathComponent("over.txt")
-            let limit = 2 * 1024 * 1024
+            let limit = 10 * 1024 * 1024
             let prefix = preservingBOM ? Self.bom : Data()
             let bodyCount = limit - prefix.count
             let body = String(repeating: "界", count: bodyCount / 3) + String(repeating: "a", count: bodyCount % 3)
@@ -302,6 +322,33 @@ struct SelectedTextCopyWriterTests {
                 try await SelectedTextCopyWriter.write(source: body + "x", encoding: preservingBOM ? .utf8BOM : .utf8, to: over)
             }
             #expect(try entries(in: folder) == ["fits.txt"])
+        }
+    }
+
+    @Test func firstSaveVerifiesThePublishedTenMiBManuscript() async throws {
+        try await withFixture { folder in
+            let destination = folder.appendingPathComponent("原稿.md")
+            let limit = 10 * 1024 * 1024
+            let paragraph = String(repeating: "長い原稿です。", count: 12) + "\r\n"
+            let paragraphBytes = paragraph.utf8.count
+            let source = String(repeating: paragraph, count: limit / paragraphBytes)
+                + String(repeating: "a", count: limit % paragraphBytes)
+            try #require(source.utf8.count == limit)
+            var tabs = ScratchTabs(source: "")
+            let newID = tabs.newTab()
+            let id = try #require(newID)
+            tabs.applyCommittedSource(source, to: id)
+            let attempt = try #require(tabs.prepareFirstSave(for: id))
+
+            let receipt = try await SelectedTextCopyWriter.writeFirstSave(attempt, to: destination)
+            guard case let .saved(saved) = receipt.outcome else {
+                Issue.record("Expected a verified first save at 10 MiB")
+                return
+            }
+            #expect(saved.originalBytes == Data(source.utf8))
+            #expect(saved.format.lineEndings == .crlf)
+            #expect(try Data(contentsOf: destination) == saved.originalBytes)
+            #expect(try entries(in: folder) == [destination.lastPathComponent])
         }
     }
 

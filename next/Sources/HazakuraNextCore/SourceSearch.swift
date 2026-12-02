@@ -16,6 +16,8 @@ package enum SourceSearch {
 
     private static let matchLimit = 64
     package static let replacementLimit = 1_024
+    // Accept decoded originals (including Japanese encodings) within the recovery budget.
+    package static let sourceByteLimit = RecoveryDraft.sourceByteLimit
     private static let cancellationInterval = 4_096
 
     package static func canSearch(_ query: String) -> Bool {
@@ -70,7 +72,7 @@ package enum SourceSearch {
 
     /// Returns true at end of input, false when the visitor stops, and nil on rejection or cancellation.
     private static func visitMatches(_ query: String, in source: String, visit: (Match) -> Bool) -> Bool? {
-        guard !Task.isCancelled, canSearch(query), source.utf8.count <= 2 * 1_024 * 1_024 else { return nil }
+        guard !Task.isCancelled, canSearch(query), source.utf8.count <= sourceByteLimit else { return nil }
 
         let pattern = Array(query.utf8)
         let fallback = prefixTable(for: pattern)

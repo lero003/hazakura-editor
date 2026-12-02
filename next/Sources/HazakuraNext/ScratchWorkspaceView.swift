@@ -14,6 +14,7 @@ struct ScratchWorkspaceView: View {
     @State private var rescueClosePrompt: RescueClosePrompt?
     @State private var rescueCloseAlert: NSAlert?
     @State private var sidebarTrashPrompt: SidebarTrashPrompt?
+    @State private var statusCountResult: (id: StatusCountID, summary: StatusSourceSummary)?
 
     @MainActor
     private final class SidebarTrashPrompt {
@@ -1612,8 +1613,34 @@ struct ScratchWorkspaceView: View {
 
     // MARK: - Status bar
 
+    private struct StatusCountID: Equatable {
+        let tabID: UUID
+        let revision: UInt64
+
+        init(_ tab: ScratchTabs.Tab) {
+            tabID = tab.id
+            revision = tab.document.revision
+        }
+    }
+
+    private struct StatusSourceSummary: Sendable {
+        let bytes: Int
+        let characters: Int
+        let lines: Int
+        let lineEndings: SelectedTextFile.LineEndings
+    }
+
+    private static let asynchronousStatusThreshold = 256 * 1024
+
     private var statusBar: some View {
-        HStack(spacing: 10) {
+        let tab = selectedTab
+        let immediateBytes = tab.flatMap { Self.immediateStatusByteCount($0.document.source) }
+        let countID = tab.flatMap { tab -> StatusCountID? in
+            if let immediateBytes, immediateBytes < Self.asynchronousStatusThreshold { return nil }
+            return StatusCountID(tab)
+        }
+        let summary = statusCountResult.flatMap { $0.id == countID ? $0.summary : nil }
+        return HStack(spacing: 10) {
             Circle()
                 .fill(statusStateColor)
                 .frame(width: 6, height: 6)
@@ -1643,31 +1670,33 @@ struct ScratchWorkspaceView: View {
                     .help("コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。")
             }
             Spacer(minLength: 8)
-            if let tab = selectedTab {
+            if let tab {
+                let source = tab.document.source
                 Text("Markdown")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.statusText)
-                statusSeparator
-                Text(shortByteCount(tab.document.source.utf8.count))
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.statusText)
-                statusSeparator
-                Text("\(tab.document.source.count.formatted()) 文字")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.statusText)
-                statusSeparator
-                Text("\(SourceLineLookup.lineCount(in: tab.document.source)) 行")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.statusText)
-                if let format = selectedFormatDescription(for: tab) {
+                if let bytes = immediateBytes ?? summary?.bytes {
                     statusSeparator
-                    Text(format)
-                        .font(.system(size: 10.5))
+                    Text(shortByteCount(bytes))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundStyle(theme.statusText)
                 }
+                statusSeparator
+                if let summary {
+                    statusCountLabels(characters: summary.characters, lines: summary.lines)
+                } else if countID == nil {
+                    statusCountLabels(characters: source.count, lines: SourceLineLookup.lineCount(in: source))
+                } else {
+                    Text(session.savedMenuLanguage.title("文字・行を集計中", "Counting text…", "もじとぎょうをかぞえています"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.statusText)
+                }
+                statusSeparator
+                Text(selectedFormatDescription(for: tab, detectedEndings: countID == nil
+                    ? detectedLineEndings(source) : summary?.lineEndings))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.statusText)
             } else {
                 Text("タブがありません")
                     .font(.system(size: 11))
@@ -1681,6 +1710,65 @@ struct ScratchWorkspaceView: View {
             Rectangle().fill(theme.border).frame(height: 1)
         }
         .help(statusStateText)
+        .task(id: countID, priority: .utility) {
+            if let countID { await updateStatusCounts(for: countID) }
+        }
+    }
+
+    @ViewBuilder
+    private func statusCountLabels(characters: Int, lines: Int) -> some View {
+        Text("\(characters.formatted()) 文字")
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundStyle(theme.statusText)
+        statusSeparator
+        Text("\(lines) 行")
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundStyle(theme.statusText)
+    }
+
+    private static func immediateStatusByteCount(_ source: String) -> Int? {
+        // Native UTF-8 has a byte count; AppKit-backed UTF-16 may need a full traversal to get it.
+        guard source.isContiguousUTF8 || source.utf16.count < asynchronousStatusThreshold else { return nil }
+        return source.utf8.count
+    }
+
+    private func updateStatusCounts(for id: StatusCountID) async {
+        guard statusCountResult?.id != id else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+            guard !session.isZenMode, let tab = selectedTab, StatusCountID(tab) == id else { return }
+            let summary = try await Self.collectStatusCounts(tab.document.source)
+            guard !Task.isCancelled, !session.isZenMode, selectedTab.map(StatusCountID.init) == id else { return }
+            statusCountResult = (id, summary)
+        } catch {
+            // Sleep and collection only throw on cancellation.
+        }
+    }
+
+    @concurrent private nonisolated static func collectStatusCounts(_ source: String) async throws -> StatusSourceSummary {
+        try Task.checkCancellation()
+        var characters = 0
+        var crlf = 0
+        var lf = 0
+        var cr = 0
+        for character in source {
+            characters += 1
+            // Like SourceLineLookup: CRLF (one Character), bare CR and bare LF are the only breaks.
+            switch character {
+            case "\r\n": crlf += 1
+            case "\n": lf += 1
+            case "\r": cr += 1
+            default: break
+            }
+            if characters.isMultiple(of: 4_096) { try Task.checkCancellation() }
+        }
+        try Task.checkCancellation()
+        let bytes = source.utf8.count
+        try Task.checkCancellation()
+        return StatusSourceSummary(bytes: bytes, characters: characters, lines: 1 + crlf + lf + cr,
+                                   lineEndings: classifiedLineEndings(crlf: crlf, lf: lf, cr: cr))
     }
 
     private var statusSeparator: some View {
@@ -1727,11 +1815,13 @@ struct ScratchWorkspaceView: View {
         return String(format: "%.1f MB", kib / 1_024)
     }
 
-    private func selectedFormatDescription(for tab: ScratchTabs.Tab) -> String? {
+    private func selectedFormatDescription(
+        for tab: ScratchTabs.Tab, detectedEndings: @autoclosure () -> SelectedTextFile.LineEndings?
+    ) -> String {
         let file = tab.selectedFile ?? tab.originalSaveBaseline
         let encoding = file?.format.encoding ?? tab.copyOrigin?.format.encoding
-        let lineEndings = file?.format.lineEndings ?? detectedLineEndings(tab.document.source)
         let encodingName = encoding.map(shortEncodingName) ?? "UTF-8"
+        guard let lineEndings = file?.format.lineEndings ?? detectedEndings() else { return encodingName }
         let endingName: String = switch lineEndings {
         case .lf: "LF"
         case .crlf: "CRLF"
@@ -1770,6 +1860,10 @@ struct ScratchWorkspaceView: View {
                 previousWasCR = false
             }
         }
+        return Self.classifiedLineEndings(crlf: crlf, lf: lf, cr: cr)
+    }
+
+    private nonisolated static func classifiedLineEndings(crlf: Int, lf: Int, cr: Int) -> SelectedTextFile.LineEndings {
         switch (crlf > 0, lf > 0, cr > 0) {
         case (true, false, false): return .crlf
         case (false, true, false): return .lf

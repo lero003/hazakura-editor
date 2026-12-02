@@ -84,7 +84,7 @@ public enum SelectedTextCopyWriter {
         try Task.checkCancellation()
         let destination = try Destination(url)
         try destination.requireExtension("html")
-        try writeNewFile(encode(html, encoding: .utf8), to: destination)
+        try writeNewFile(encode(html, encoding: .utf8, byteLimit: MarkdownHTMLExport.outputByteLimit), to: destination)
     }
 
     /// Writes renderer-validated PDF bytes to an explicitly selected new file.
@@ -247,8 +247,12 @@ public enum SelectedTextCopyWriter {
 
     // Shared by copy publication and original-file byte checks.
     static func encode(_ source: String, encoding: SelectedTextFile.Encoding) throws -> Data {
+        try encode(source, encoding: encoding, byteLimit: SelectedTextFile.byteLimit)
+    }
+
+    private static func encode(_ source: String, encoding: SelectedTextFile.Encoding, byteLimit: Int) throws -> Data {
         let mark = encoding.byteOrderMark
-        let limit = SelectedTextFile.byteLimit - mark.count
+        let limit = byteLimit - mark.count
         let bodyEncoding: String.Encoding
         switch encoding {
         case .utf8, .utf8BOM:

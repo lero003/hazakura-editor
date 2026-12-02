@@ -191,7 +191,7 @@ struct MarkdownHTMLExportTests {
         var output = MarkdownHTMLExport.Output()
         try output.appendText(String(repeating: "&", count: 2 * 1024 * 1024 / 5) + "é")
         let html = try output.finish()
-        #expect(html.utf8.count == SelectedTextFile.byteLimit)
+        #expect(html.utf8.count == 2 * 1024 * 1024)
         #expect(html.hasSuffix("&amp;é"))
         #expect(throws: MarkdownHTMLExport.ExportError.tooLarge) { try output.appendMarkup("!") }
         #expect(throws: MarkdownHTMLExport.ExportError.tooLarge) { try output.appendText("&") }

@@ -7,6 +7,7 @@ Last reviewed: 2026-11-25（開発レーン切替）
 
 担当交代時は[作業キュー](current-work.md#active-queue)と[実装・公開状況](current-status.md)を優先する。
 
+- **長編を1原稿で扱う** — テキストはBOM込み10 MiB、復旧はUTF-8換算16 MiB/件・合計32 MiB。64 KiB/段落・10万行・8タブは別。単一ReaderはMarkdown上限時に装飾なしの全文、右ペイン・複数原稿・書き出しは従来の整形上限。[長編実機手順](next-native-acceptance.md#s1-long-manuscript)で末尾・IME・保存と複数長編の待ち時間を確認し、Bookの章数は編集タブ数と分けて設計する。
 - **2タブの差分** — 比較元は選択タブ、比較先はメニューで選んだ別タブ。未保存の確定本文も表示し、ディスクや復旧を変更しない。同名原稿はタブと同じ親フォルダ名または番号を添える。実画面では[E1](next-native-acceptance.md#e1-same-name-tabs)と[S2](next-native-acceptance.md#s2-tab-comparison)を確認する。保存版の履歴と差分の採用は別。
 - **別名で保存** — ファイルメニューと[競合通知](next-native-acceptance.md#s1-original-save)から同じ操作を使う。新しいファイルを確認した場合だけ、同じタブの `⌘S` の保存先を切り替える。`⇧⌘S` は別名保存（未命名なら初回保存）。コピー保存は独立のメニュー操作。実画面では[S1](next-native-acceptance.md#s1-save-as)の保存先と選択・スクロール・Undoを確認する。[旧保存先の重複](next-native-acceptance.md#s1-held-save-destination)は、ディスク上に同名の項目がある場合と分け、表示理由と別名での再試行を記録する。
 - **選び直した原本の外部変更** — `⌘O` で同じ実体・文字コードの原本に戻り、バイトが変わっていたら選択時の版との比較を案内する。比較は明示操作で、ピッカーの再表示・再読込み・書込みなし。保存基準と復旧は維持し、以下の保存競合とは別扱い。OS通知でも同じ原本が先頭の成功タブなら同じ案内を使う（部分失敗は件数を優先）。別IDのSandbox Save Previewでは [W4](next-native-acceptance.md#w4-system-document-open) の案内表示と原本バイトの保全のみ実画面で確認。[S1](next-native-acceptance.md#s1-return-to-open-original)のピッカー・比較画面・実IMEは未測定。

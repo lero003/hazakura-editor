@@ -1,4 +1,5 @@
 import HazakuraNextCore
+import HazakuraNextEditor
 import SwiftUI
 
 struct MarkdownPreviewView: View {
@@ -20,6 +21,7 @@ struct MarkdownPreviewView: View {
         case loading
         case rendered(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
                       resume: MarkdownReadingResume.Resolution)
+        case plainSource
         case unavailable(MarkdownPreview.Limit)
         case cancelled
     }
@@ -77,8 +79,16 @@ struct MarkdownPreviewView: View {
                 .font(.callout.weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(introduction)
-            Text(safetyNote)
+            if case .plainSource = phase {
+                Text(language.title(
+                    "Markdownプレビューの上限を超えたため、開いた時点の確定済み原稿を装飾なしの原文で表示します（読み取り専用）。",
+                    "The manuscript exceeds a Markdown preview limit. Showing the original snapshot without formatting (read-only).",
+                    "Markdownぷれびゅーのじょうげんをこえたため、ひらいたときのかくていしたげんこうを、かざりなしのげんぶんでひょうじします（よみとりせんよう）。"
+                ))
+            } else {
+                Text(introduction)
+                Text(safetyNote)
+            }
         }
         .font(.callout)
     }
@@ -110,6 +120,9 @@ struct MarkdownPreviewView: View {
             notice(language.title("プレビューの作成を中止しました。", "Preview creation was canceled.", "ぷれびゅーをつくるのをちゅうししました。"))
         case .unavailable(let limit):
             notice(unavailableMessage(for: limit))
+        case .plainSource:
+            TextKitEditor(initialText: source, isReadOnly: true, canEdit: { false }, onChange: { _ in })
+                .accessibilityLabel(language.title("原文（読み取り専用）", "Source (Read Only)", "げんぶん（よみとりせんよう）"))
         case .rendered(let blocks, let outline, let chapters, let resume):
             renderedContent(blocks: blocks, outline: outline, chapters: chapters, resume: resume)
         }
@@ -197,15 +210,21 @@ struct MarkdownPreviewView: View {
         guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         let outcome: Phase
         do {
-            switch try await MarkdownPreview.render(source, includesReadingAnchors: true) {
+            let projection = try await MarkdownPreview.render(source, includesReadingAnchors: true)
+            guard !Task.isCancelled, !isClosing, isCurrent() else { return }
+            switch projection {
             case .rendered(let blocks):
-                guard !Task.isCancelled, !isClosing, isCurrent() else { return }
                 let outline = MarkdownPreviewOutline(blocks: blocks)
                 outcome = .rendered(blocks: blocks, outline: outline,
                                     chapters: MarkdownReaderChapters(blocks: blocks, outline: outline),
                                     resume: readingResume.resolve(in: blocks))
             case .unavailable(let limit):
-                outcome = .unavailable(limit)
+                switch limit {
+                case .inputTooLarge, .tooManyBlocks, .tooComplex:
+                    outcome = await Self.admitsPlainSource(source) ? .plainSource : .unavailable(limit)
+                case .parseFailed:
+                    outcome = .unavailable(limit)
+                }
             }
         } catch is CancellationError {
             outcome = .cancelled
@@ -215,6 +234,13 @@ struct MarkdownPreviewView: View {
         // Dismissing the sheet cancels the task; also suppress publication during dismissal.
         guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         phase = outcome
+    }
+
+    @concurrent
+    private nonisolated static func admitsPlainSource(_ source: String) async -> Bool {
+        let byteLimit = 16 * 1024 * 1024
+        guard !Task.isCancelled, source.utf8.prefix(byteLimit + 1).count <= byteLimit else { return false }
+        return EditorSourceAdmission.rejection(for: source) == nil
     }
 }
 

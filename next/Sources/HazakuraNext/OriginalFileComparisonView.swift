@@ -114,9 +114,9 @@ struct OriginalComparisonSummary: View {
                 ))
             case .tooLarge:
                 Text(language.title(
-                    "編集版は、基準版の文字コードとBOMで保存すると上限（2 MiB）を超えるため、バイト比較できません。",
-                    "Saving the draft with the original file’s encoding and BOM would exceed the 2 MiB limit for byte comparison.",
-                    "きじゅんばんのもじこーどとBOMでほぞんすると、へんしゅうばんが2 MiBをこえるため、ばいとをくらべられません。"
+                    "編集版は、基準版の文字コードとBOMで保存すると上限（10 MiB）を超えるため、バイト比較できません。",
+                    "Saving the draft with the original file’s encoding and BOM would exceed the 10 MiB limit for byte comparison.",
+                    "きじゅんばんのもじこーどとBOMでほぞんすると、へんしゅうばんが10 MiBをこえるため、ばいとをくらべられません。"
                 ))
             case .unavailable:
                 Text(language.title(

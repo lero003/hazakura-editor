@@ -566,7 +566,7 @@ struct WorkspaceCopySaveTests {
             throw SelectedTextFile.ReadError.notRegularFile
         }
         #expect(session.openRequest == nil)
-        #expect(session.fileNotice == "開けませんでした。2 MiB以下のテキストを選んでください。")
+        #expect(session.fileNotice == "開けませんでした。10 MiB以下のテキストを選んでください。")
 
         session.requestOpen()
         let cancelled = try #require(session.openRequest)

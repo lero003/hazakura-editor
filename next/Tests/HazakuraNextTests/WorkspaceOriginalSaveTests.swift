@@ -32,6 +32,46 @@ struct WorkspaceOriginalSaveTests {
         #expect(!session.canSaveOriginal)
     }
 
+    @Test func tenMiBManuscriptCanBeOpenedSearchedCheckpointedAndSaved() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let limit = 10 * 1024 * 1024
+        let line = String(repeating: "桜", count: 64) + "\r\n"
+        let marker = "合成原稿の終点"
+        let lineCount = (limit - marker.utf8.count - 1) / line.utf8.count
+        let padding = limit - marker.utf8.count - lineCount * line.utf8.count
+        let prefix = String(repeating: line, count: lineCount) + String(repeating: "x", count: padding)
+        let source = prefix + marker
+        try (Data(source.utf8)).write(to: fixture.file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        try #require(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+
+        session.requestLineJump()
+        let jump = try #require(session.lineJumpRequest)
+        try #require(session.confirmLineJump(jump.id, line: lineCount + 1))
+        #expect(session.takeSourceReveal(jump.id, documentID: id, editorSource: source)
+                == NSRange(location: line.utf16.count * lineCount, length: 0))
+        session.requestSourceSearch()
+        let search = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(search.id, query: marker))
+        #expect(report.results.matches.map(\.range) == [NSRange(location: prefix.utf16.count, length: marker.utf16.count)])
+        session.dismissSourceSearch(search.id)
+
+        let edited = prefix + "合成原稿の改稿"
+        session.applyCommittedSource(edited, to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        await queue.waitForCurrentWorker()
+        try #require(queue.hasCheckpointed(draft))
+        let write = try #require(session.requestOriginalSave())
+        await write.value
+        #expect(try Data(contentsOf: fixture.file) == Data(edited.utf8))
+        #expect(session.tabs.selectedTab?.isDirty == false)
+        #expect(try await store.drafts().isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func selectingAnAlreadyOpenOriginalReturnsToItsDraft(_ full: Bool) async throws {
         let fixture = try Fixture()
@@ -282,33 +322,35 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
-    @Test func utf16CanFitOnDiskWhileTheNextEditExceedsTheRecoveryBudget() async throws {
+    @Test func shiftJISCanFitOnDiskWhileTheNextEditExceedsTheRecoveryBudget() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let file = fixture.directory.appending(path: "synthetic.txt")
-        let line = String(repeating: "日", count: 128) + "\n"
-        let base = String(repeating: line, count: 5_447) + String(repeating: "日", count: 18) + "AB"
-        let bom = Data([0xFF, 0xFE])
-        let original = bom + Data(base.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8)] })
-        try #require(original.count == 1_405_368)
+        // A halfwidth katakana is one byte in Shift-JIS but three in recovery's UTF-8.
+        let limit = 16 * 1024 * 1024
+        let line = String(repeating: "ｶ", count: 128) + "\n"
+        let lines = (limit - 1) / line.utf8.count
+        let remainder = limit - 1 - lines * line.utf8.count
+        let base = String(repeating: line, count: lines) + String(repeating: "ｶ", count: remainder / 3)
+            + String(repeating: "A", count: remainder % 3)
+        let original = try #require(base.data(using: .shiftJIS))
         try original.write(to: file, options: .withoutOverwriting)
         let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
         let queue = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "合成原稿", recovery: queue)
-        let id = try await openForEditing(file, in: session)
-        let loaded = session.tabs.selectedTab?.document.source.utf8.elementsEqual(base.utf8)
-        #expect(loaded == true)
+        let id = try await openForEditing(file, in: session, legacyEncoding: .shiftJIS)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(base.utf8) == true)
 
         let atLimit = base + "C"
-        try #require(atLimit.utf8.count == 2_097_152)
+        try #require(atLimit.utf8.count == limit)
         session.applyCommittedSource(atLimit, to: id)
         let checkpoint = try #require(session.tabs.recoveryDraft(for: id))
         await queue.waitForCurrentWorker()
         try #require(queue.hasCheckpointed(checkpoint))
 
         let overLimit = atLimit + "D"
-        try #require(overLimit.utf8.count == 2_097_153)
-        try #require(overLimit.utf16.count * 2 + bom.count < 2_097_152)
+        try #require(overLimit.utf8.count == limit + 1)
+        try #require(original.count + 2 < SelectedTextFile.byteLimit)
         session.applyCommittedSource(overLimit, to: id)
         let newer = try #require(session.tabs.recoveryDraft(for: id))
         await queue.waitForCurrentWorker()
@@ -1326,12 +1368,13 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
-    private func openForEditing(_ url: URL, in session: WorkspaceSession) async throws -> UUID {
+    private func openForEditing(_ url: URL, in session: WorkspaceSession,
+                                legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) async throws -> UUID {
         let previous = session.tabs.selectedID
-        session.requestOpenForEditing()
+        session.requestOpenForEditing(legacyEncoding: legacyEncoding)
         let request = try #require(session.openRequest)
         await session.openSelectedFileForEditing(request, choose: { encoding in
-            #expect(encoding == nil)
+            #expect(encoding == legacyEncoding)
             return SelectedOpenAccess(url: url)
         })
         let tab = try #require(session.tabs.selectedTab)

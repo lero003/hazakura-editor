@@ -521,7 +521,7 @@ struct WorkspaceTabNavigationTests {
 
         #expect(session.openRequest == nil)
         #expect(!session.isBusy)
-        #expect(session.fileNotice == "開けませんでした。2 MiB以下のテキストを選んでください。")
+        #expect(session.fileNotice == "開けませんでした。10 MiB以下のテキストを選んでください。")
         #expect(session.tabs.tabs.map(\.id) == [selected])
     }
 

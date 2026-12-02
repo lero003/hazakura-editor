@@ -1,5 +1,8 @@
 /// Serializes only the safe preview projection, without access to URLs, parser attributes, or files.
 package enum MarkdownHTMLExport {
+    // The generated UTF-8 budget is independent of the selected text file size.
+    static let outputByteLimit = 2 * 1024 * 1024
+
     package enum ExportError: Error, Equatable {
         case unavailable(MarkdownPreview.Limit), tooLarge
     }
@@ -244,7 +247,7 @@ package enum MarkdownHTMLExport {
         }
 
         private func requireSpace(for count: Int) throws {
-            guard count <= SelectedTextFile.byteLimit - bytes.count else {
+            guard count <= MarkdownHTMLExport.outputByteLimit - bytes.count else {
                 try Task.checkCancellation()
                 throw ExportError.tooLarge
             }

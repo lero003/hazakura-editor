@@ -129,11 +129,13 @@ struct SourceSearchTests {
         }
     }
 
-    @Test func sourceLimitUsesUTF8BytesAndIncludesExactly2MiB() throws {
-        let source = String(repeating: "あ", count: 699_050) + "\nx"
+    @Test func sourceLimitUsesUTF8BytesAndIncludesExactly16MiB() throws {
+        let count = 5_592_405
+        let source = String(repeating: "あ", count: count) + "x"
+        try #require(source.utf8.count == 16 * 1024 * 1024)
         let result = try #require(SourceSearch.search("x", in: source))
-        #expect(result.matches.map(\.range) == [NSRange(location: 699_051, length: 1)])
-        #expect(result.matches.map(\.line) == [2])
+        #expect(result.matches.map(\.range) == [NSRange(location: count, length: 1)])
+        #expect(result.matches.map(\.line) == [1])
         #expect(SourceSearch.search("x", in: source + "x") == nil)
     }
 }

@@ -260,29 +260,75 @@ struct DraftRecoveryStoreTests {
         }
     }
 
-    @Test func byteBudgetAndEntryBudgetNeverEvictPreviouslyCommittedDrafts() async throws {
+    @Test func largeUTF16DraftReopensAndExportsAlongsideExistingVersionOneDraft() async throws {
+        try await withFixture { directory in
+            let manifest = directory.appending(path: "drafts.manifest")
+            // A fixed version-1 manifest (including its checksum), not written by the store under test.
+            let fixture = try #require(Data(base64Encoded:
+                "SFpEUkFGVAoAAAABAAAAARAgMEBQYHCAkKCwwNDg8AAAAAAAAAAAFwAAABnvu78jIOOBi+OCmQ0K8J+MuAoN5pyr5bC+o8AML8XKAzDUu7Pw4r6AsWK1acRmzjAF2gt2kFpQgfI="))
+            try fixture.write(to: manifest)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifest.path)
+            let legacy = RecoveryDraft(id: try #require(UUID(uuidString: "10203040-5060-7080-90A0-B0C0D0E0F000")),
+                                       revision: 23, source: "\u{FEFF}# か\u{3099}\r\n🌸\n\r末尾")
+            let store = DraftRecoveryStore(directory: directory)
+            #expect(try await store.drafts() == [legacy])
+
+            // This source occupies exactly 10 MiB as BOM-marked UTF-16, but almost 15 MiB as UTF-8.
+            let line = String(repeating: "日", count: 254) + "\r\n"
+            let source = String(repeating: line, count: 20_479) + String(repeating: "末", count: 254) + "!"
+            try #require(source.utf16.count * 2 + 2 == 10 * 1024 * 1024)
+            try #require(source.utf8.count > 10 * 1024 * 1024)
+            let draft = RecoveryDraft(id: UUID(), revision: 1, source: source)
+            try await store.checkpoint(draft)
+
+            let reopened = DraftRecoveryStore(directory: directory)
+            let recovered = try await reopened.drafts()
+            #expect(recovered.count == 2)
+            #expect(recovered.contains(legacy))
+            let snapshot = try #require(recovered.first { $0.id == draft.id })
+            let exactMatch = snapshot == draft
+            #expect(exactMatch, "The reopened revision must retain all UTF-8 bytes.")
+
+            let copy = directory.appending(path: "rescued.txt")
+            try await SelectedTextCopyWriter.writeRecoveryCopy(snapshot, to: copy)
+            let copyMatches = try Data(contentsOf: copy) == Data(source.utf8)
+            #expect(copyMatches, "Recovery copy must not apply the ordinary encoded save limit.")
+        }
+    }
+
+    @Test func byteBudgetsNeverEvictPreviouslyCommittedDrafts() async throws {
         try await withFixture { directory in
             let store = DraftRecoveryStore(directory: directory)
-            let limit = 2 * 1024 * 1024
+            let limit = 16 * 1024 * 1024
             let source = String(repeating: "é", count: limit / 2)
-            let drafts = (0..<8).map { _ in RecoveryDraft(id: UUID(), revision: 1, source: source) }
-            for draft in drafts { try await store.checkpoint(draft) }
-            let first = try #require(drafts.first)
+            try #require(source.utf8.count == limit)
+            let first = RecoveryDraft(id: UUID(), revision: 1, source: source)
+            let second = RecoveryDraft(id: UUID(), revision: 1, source: source)
+            try await store.checkpoint(first)
+            try await store.checkpoint(second) // 32 MiB of source in total, excluding manifest framing.
+
+            let manifest = directory.appending(path: "drafts.manifest")
+            let digest = try SHA256.hash(data: Data(contentsOf: manifest))
             let tooLarge = RecoveryDraft(id: first.id, revision: 2, source: source + "x")
             let overTotal = RecoveryDraft(id: UUID(), revision: 1, source: "x")
             await #expect(throws: StoreError.capacityExceeded) { try await store.checkpoint(tooLarge) }
             await #expect(throws: StoreError.capacityExceeded) { try await store.checkpoint(overTotal) }
-            let afterRejections = try await store.drafts()
-            #expect(afterRejections.count == drafts.count)
-            #expect(drafts.allSatisfy { afterRejections.contains($0) })
+            #expect(try SHA256.hash(data: Data(contentsOf: manifest)) == digest)
+            let afterRejections = try await DraftRecoveryStore(directory: directory).drafts()
+            let draftsIntact = afterRejections == [first, second]
+            #expect(draftsIntact, "Capacity rejections must leave both committed drafts intact.")
+        }
+    }
 
-            for draft in drafts { try await store.discard(draft) }
-            for _ in 0..<32 { try await store.checkpoint(RecoveryDraft(id: UUID(), revision: 1, source: "")) }
-            let full = try await store.drafts()
+    @Test func entryBudgetNeverEvictsPreviouslyCommittedDrafts() async throws {
+        try await withFixture { directory in
+            let store = DraftRecoveryStore(directory: directory)
+            let drafts = (0..<32).map { _ in RecoveryDraft(id: UUID(), revision: 1, source: "") }
+            for draft in drafts { try await store.checkpoint(draft) }
             await #expect(throws: StoreError.capacityExceeded) {
                 try await store.checkpoint(RecoveryDraft(id: UUID(), revision: 1, source: ""))
             }
-            #expect(try await store.drafts() == full)
+            #expect(try await store.drafts() == drafts)
         }
     }
 

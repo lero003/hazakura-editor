@@ -304,10 +304,10 @@ struct SelectedTextFileTests {
         }
     }
 
-    @Test func boundsExactByteLimitBeforeBuildingAnEditorBuffer() async throws {
+    @Test func acceptsTenMiBButRejectsOneByteMore() async throws {
         try await withFixture { folder in
             let url = folder.appending(path: "sized.txt")
-            let body = Data(repeating: 0x61, count: SelectedTextFile.byteLimit)
+            let body = Data(repeating: 0x61, count: 10 * 1024 * 1024)
             try body.write(to: url)
             let selected = try await SelectedTextFile.read(from: url)
             #expect(selected.originalBytes == body)

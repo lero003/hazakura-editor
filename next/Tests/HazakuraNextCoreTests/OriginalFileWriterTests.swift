@@ -27,6 +27,36 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func savesAtTenMiBAndReusesTheCheckedBaselineWithoutAllowingOversizedWrites() async throws {
+        try await withOriginal { url, baseline in
+            let mark = Data([0xEF, 0xBB, 0xBF])
+            let source = String(repeating: "a", count: 10 * 1024 * 1024 - mark.count)
+            let expected = mark + Data(source.utf8)
+
+            let outcome = try await OriginalFileWriter.save(source: source, baseline: baseline, at: url)
+            guard case let .saved(saved) = outcome else { Issue.record("Expected a verified save at 10 MiB"); return }
+            #expect(saved.originalBytes == expected)
+            #expect(saved.format.encoding == .utf8BOM)
+
+            await #expect(throws: SelectedTextCopyWriter.WriteError.tooLarge) {
+                try await OriginalFileWriter.save(source: source + "!", baseline: saved, at: url)
+            }
+            let reopened = try await SelectedTextFile.read(from: url)
+            #expect(reopened.originalBytes == expected)
+            #expect(reopened.version == saved.version)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+
+            let second = try await OriginalFileWriter.save(source: "次の版\r\n", baseline: saved, at: url)
+            guard case let .saved(next) = second else {
+                Issue.record("Expected to replace the 10 MiB baseline cleanly")
+                return
+            }
+            #expect(next.originalBytes == mark + Data("次の版\r\n".utf8))
+            #expect(try Data(contentsOf: url) == next.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
     @Test func rejectsDiskChangesBeforeCommitAndDoesNotLeaveStage() async throws {
         try await withOriginal { url, baseline in
             let external = Data("別の原稿\r\n".utf8)
