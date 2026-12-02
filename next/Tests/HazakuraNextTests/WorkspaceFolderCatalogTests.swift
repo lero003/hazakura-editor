@@ -177,8 +177,12 @@ struct WorkspaceFolderCatalogTests {
     @Test(arguments: [false, true])
     func resumedInactiveEditorsWaitForSelectionWithoutLosingTheirPendingPosition(hasExistingDraft: Bool) async throws {
         try await withFixture { folder, _ in
-            let first = folder.appending(path: "前の原稿.md")
-            let second = folder.appending(path: "後の原稿.md")
+            // Keep recovery outside the selected folder as in the app. A first
+            // checkpoint can create its directory while workspace tabs are being read.
+            let workspace = folder.appending(path: "workspace", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+            let first = workspace.appending(path: "前の原稿.md")
+            let second = workspace.appending(path: "後の原稿.md")
             let source = "# 👩‍💻\r\n本文と選択範囲\r\n"
             try Data(source.utf8).write(to: first)
             try Data("後の本文".utf8).write(to: second)
@@ -191,7 +195,7 @@ struct WorkspaceFolderCatalogTests {
             defer { window.contentView = nil }
             let session = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
             session.window = window
-            _ = try await selectSidebarRoot(folder, in: session)
+            _ = try await selectSidebarRoot(workspace, in: session)
             for url in [first, second] {
                 session.requestOpenForEditing()
                 let open = try #require(session.openRequest)
