@@ -112,10 +112,10 @@ package struct WorkspaceQuickOpen: Sendable {
         guard query.utf8.prefix(Self.queryByteLimit + 1).count <= Self.queryByteLimit else { return ([], false) }
         let needle = Self.key(query)
         guard !needle.isEmpty else { return ([], false) }
-        // A slash keeps the query in literal relative-path matching. Only leaf
-        // names participate in abbreviation matching.
+        // A slash keeps the query in literal relative-path matching. Without
+        // one, try the relative display path only after the existing name ranks.
         let abbreviation = needle.contains("/") ? nil : Array(needle)
-        var ranks = Array(repeating: [Hit](), count: 5)
+        var ranks = Array(repeating: [Hit](), count: 6)
         var count = 0
         for candidate in candidates {
             let rank: Int
@@ -124,6 +124,8 @@ package struct WorkspaceQuickOpen: Sendable {
             else if candidate.nameKey.range(of: needle, options: .literal) != nil { rank = 2 }
             else if candidate.pathKey.range(of: needle, options: .literal) != nil { rank = 3 }
             else if let abbreviation, Self.matchesAbbreviation(abbreviation, in: candidate.nameKey) { rank = 4 }
+            else if let abbreviation, !candidate.hit.parentPath.isEmpty,
+                    Self.matchesAbbreviation(abbreviation, in: candidate.pathKey) { rank = 5 }
             else { continue }
             count += 1
             if ranks[rank].count < Self.resultLimit { ranks[rank].append(candidate.hit) }
