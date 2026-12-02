@@ -368,14 +368,18 @@ struct SourceNavigationNativeBoundaryTests {
         #expect(session.tabs.recoveryDrafts == drafts)
     }
 
-    @Test func lineJumpWaitsForTheFieldEditorAndRequestsFocusAfterConfirmation() throws {
+    enum LineJumpAction: CaseIterable, Sendable { case confirm, cancel }
+
+    @Test(arguments: LineJumpAction.allCases)
+    func lineJumpWaitsForTheFieldEditorAndRequestsFocusOnlyOnConfirmation(_ action: LineJumpAction) throws {
         let prefix = "一行目 🌸\r\n"
         let source = prefix + "第二行"
         let session = WorkspaceSession(source: "初稿")
         let documentID = try #require(session.tabs.selectedID)
         session.applyCommittedSource(source, to: documentID)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
         let drafts = session.tabs.recoveryDrafts
-        try #require(!drafts.isEmpty)
+        try #require(drafts.isEmpty == false)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
         let host = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
         let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
@@ -388,27 +392,44 @@ struct SourceNavigationNativeBoundaryTests {
 
         let fieldEditor = NSTextView(frame: frame)
         sheet.contentView = fieldEditor
-        try #require(sheet.makeFirstResponder(fieldEditor))
+        try #require(sheet.makeFirstResponder(fieldEditor) && sheet.firstResponder === fieldEditor)
         host.simulatedSheet = sheet
         fieldEditor.setMarkedText("２", selectedRange: NSRange(location: 1, length: 0),
                                   replacementRange: NSRange(location: NSNotFound, length: 0))
-        try #require(fieldEditor.hasMarkedText() && !session.hasNativeMarkedText && !session.tabs.isComposing)
+        try #require(fieldEditor.hasMarkedText() && session.hasNativeMarkedText == false && session.tabs.isComposing == false)
         let marked = fieldEditor.markedRange()
-        try #require(!session.confirmLineJump(request.id, line: 2))
-        #expect(session.lineJumpRequest?.id == request.id && session.readySourceRevealID == nil)
-        #expect(sheet.firstResponder === fieldEditor && fieldEditor.markedRange() == marked)
+        let selection = fieldEditor.selectedRange()
+        switch action {
+        case .confirm:
+            try #require(session.confirmLineJump(request.id, line: 2) == false)
+        case .cancel:
+            session.cancelLineJump(request.id)
+        }
+        try #require(session.lineJumpRequest?.id == request.id)
+        #expect(session.readySourceRevealID == nil)
+        #expect(sheet.firstResponder === fieldEditor && fieldEditor.hasMarkedText())
+        #expect(fieldEditor.markedRange() == marked && fieldEditor.selectedRange() == selection)
         #expect(session.tabs.recoveryDrafts == drafts)
 
         fieldEditor.unmarkText()
-        #expect(!session.confirmLineJump(request.id, line: 3))
-        try #require(session.confirmLineJump(request.id, line: 2))
-        host.simulatedSheet = nil
-        #expect(session.lineJumpRequest == nil)
-        #expect(session.sourceRevealNeedsFocus(request.id, documentID: documentID))
-        #expect(session.takeSourceReveal(request.id, documentID: documentID, editorSource: source) ==
-                NSRange(location: prefix.utf16.count, length: 0))
-        #expect(session.readySourceRevealID == nil)
-        #expect(session.tabs.selectedTab?.document.source == source && session.tabs.recoveryDrafts == drafts)
+        try #require(fieldEditor.hasMarkedText() == false)
+        switch action {
+        case .confirm:
+            #expect(session.confirmLineJump(request.id, line: 3) == false)
+            try #require(session.confirmLineJump(request.id, line: 2))
+            host.simulatedSheet = nil
+            #expect(session.sourceRevealNeedsFocus(request.id, documentID: documentID))
+            #expect(session.takeSourceReveal(request.id, documentID: documentID, editorSource: source) ==
+                    NSRange(location: prefix.utf16.count, length: 0))
+        case .cancel:
+            session.cancelLineJump(request.id)
+            host.simulatedSheet = nil
+            #expect(session.sourceRevealNeedsFocus(request.id, documentID: documentID) == false)
+        }
+        #expect(session.lineJumpRequest == nil && session.readySourceRevealID == nil)
+        #expect(session.tabs.selectedID == documentID && session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
     }
 
     enum Navigation: CaseIterable, Sendable { case lineJump, headingJump, sourceSearch }

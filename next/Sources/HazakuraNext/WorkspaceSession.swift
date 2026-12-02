@@ -1773,11 +1773,20 @@ final class WorkspaceSession {
     }
 
     var canRequestLineJump: Bool { canOpenSourceNavigation }
+    var lineJumpHasMarkedText: Bool {
+        (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
 
     func requestLineJump() {
         guard canRequestLineJump, let tab = tabs.selectedTab else { return }
         sourceReveal = nil
         lineJumpRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision, title: Self.title(for: tab))
+    }
+
+    func cancelLineJump(_ id: UUID) {
+        // Let the field editor finish handling its IME candidate before closing the sheet.
+        guard !lineJumpHasMarkedText else { return }
+        dismissLineJump(id)
     }
 
     func dismissLineJump(_ id: UUID) {
@@ -1787,7 +1796,7 @@ final class WorkspaceSession {
 
     func confirmLineJump(_ id: UUID, line: Int) -> Bool {
         guard let request = lineJumpRequest, request.id == id, matchesSourceNavigation(request),
-              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              !lineJumpHasMarkedText,
               let tab = tabs.selectedTab,
               let offset = SourceLineLookup.utf16Offset(of: line, in: tab.document.source) else { return false }
         sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: request.revision,

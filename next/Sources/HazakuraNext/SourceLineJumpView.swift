@@ -3,6 +3,7 @@ import SwiftUI
 struct SourceLineJumpView: View {
     let title: String
     let language: WorkspaceMenuLanguage
+    let hasMarkedText: () -> Bool
     let move: (Int) -> Bool
     let cancel: () -> Void
     @State private var input = ""
@@ -17,6 +18,7 @@ struct SourceLineJumpView: View {
             TextField(language.title("行番号", "Line Number", "ぎょうばんごう"),
                       text: $input, prompt: Text(language.title("例：25", "e.g. 25", "れい：25")))
                 .focused($isLineFieldFocused)
+                .onSubmit(performMove)
                 .onChange(of: input) { rejected = false }
             Text(language.title("行番号は1以上の数字で入力してください（半角・全角）。",
                                 "Enter a line number of 1 or greater. Both 25 and ２５ work.",
@@ -33,21 +35,23 @@ struct SourceLineJumpView: View {
             HStack {
                 Spacer()
                 Button(language.title("キャンセル", "Cancel", "きゃんせる"), action: cancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(language.title("移動", "Go", "いどう")) {
-                    guard let line else { return }
-                    rejected = !move(line)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(line == nil)
+                Button(language.title("移動", "Go", "いどう"), action: performMove)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(line == nil)
             }
         }
         .defaultFocus($isLineFieldFocused, true)
+        .onExitCommand(perform: cancel)
         .padding(20)
         .frame(width: 380)
     }
 
     private var line: Int? { Self.lineNumber(from: input) }
+
+    private func performMove() {
+        guard !hasMarkedText(), let line else { return }
+        rejected = !move(line)
+    }
 
     nonisolated static func lineNumber(from input: String) -> Int? {
         var number = 0
