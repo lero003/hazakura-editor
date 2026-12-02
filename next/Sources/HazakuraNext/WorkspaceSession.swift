@@ -1534,6 +1534,12 @@ final class WorkspaceSession {
         return true
     }
 
+    /// Don't discard the in-progress chapter selection when Escape is for the filter's IME.
+    func cancelWorkspaceBook(_ id: UUID) {
+        guard (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
+        dismissWorkspaceBook(id)
+    }
+
     func dismissWorkspaceBook(_ id: UUID) {
         guard workspaceBookRequest?.id == id else { return }
         workspaceBookRequest = nil

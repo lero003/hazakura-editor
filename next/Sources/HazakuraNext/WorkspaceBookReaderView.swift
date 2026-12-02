@@ -67,6 +67,7 @@ struct WorkspaceBookReaderView: View {
             Divider()
             footer
         }
+        .onExitCommand(perform: close)
         .padding(20)
         .frame(width: 620, height: 520)
         .task(id: scanID, priority: .userInitiated) {
@@ -313,13 +314,16 @@ struct WorkspaceBookReaderView: View {
                 }
                 .disabled(chapter.isLoading)
             }
-            Button(language.title("閉じる", "Close", "とじる")) { session.dismissWorkspaceBook(request.id) }
-                .keyboardShortcut(.cancelAction)
+            Button(language.title("閉じる", "Close", "とじる"), action: close)
             if chapter == nil {
                 Button(language.title("選んだ原稿を読む", "Read Selected Manuscripts", "えらんだげんこうをよむ"), action: confirmSelection)
                     .disabled(!canChoose || !Self.chapterCount.contains(orderedChoices.count))
             }
         }
+    }
+
+    private func close() {
+        session.cancelWorkspaceBook(request.id)
     }
 
     private func reader(_ displayed: Chapter) -> some View {

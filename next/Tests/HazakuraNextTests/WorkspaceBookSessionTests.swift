@@ -417,6 +417,56 @@ struct WorkspaceBookSessionTests {
         }
     }
 
+    @Test func cancelKeepsTheCurrentWorkspaceBookWhileItsSheetHasMarkedText() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            session.requestWorkspaceBook()
+            let stale = try #require(session.workspaceBookRequest)
+            session.dismissWorkspaceBook(stale.id)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            try #require(request.id != stale.id)
+            defer { session.dismissWorkspaceBook(request.id) }
+            try await session.scanWorkspaceBookCandidates(request.id)
+            let candidateIDs = try #require(session.workspaceBookWideChoices).map(\.id)
+            try #require(candidateIDs.count == 3)
+
+            // Exercise the session boundary, not OS IME or key delivery.
+            let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+            let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+            sheet.isReleasedWhenClosed = false
+            let input = NSTextView(frame: frame)
+            input.isFieldEditor = true
+            sheet.contentView = input
+            defer {
+                fixture.window.simulatedSheet = nil
+                sheet.close()
+            }
+            try #require(sheet.makeFirstResponder(input))
+            fixture.window.simulatedSheet = sheet
+            input.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                                replacementRange: NSRange(location: NSNotFound, length: 0))
+            try #require(sheet.firstResponder === input && input.hasMarkedText())
+            let markedRange = input.markedRange()
+
+            session.cancelWorkspaceBook(request.id)
+            #expect(session.workspaceBookRequest?.id == request.id)
+            #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
+            #expect(sheet.firstResponder === input && input.hasMarkedText() && input.markedRange() == markedRange)
+
+            input.unmarkText()
+            try #require(input.hasMarkedText() == false)
+            session.cancelWorkspaceBook(stale.id)
+            #expect(session.workspaceBookRequest?.id == request.id)
+            #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
+
+            session.cancelWorkspaceBook(request.id)
+            #expect(session.workspaceBookRequest == nil)
+            #expect(session.workspaceBookWideChoices == nil)
+            #expect(session.isBusy == false)
+        }
+    }
+
     @Test func returningToWorkspaceChapterSelectionKeepsTheScannedCandidates() async throws {
         try await withVisibleChapterFolder(chapterCount: 2) { fixture in
             let session = fixture.session
@@ -486,8 +536,14 @@ struct WorkspaceBookSessionTests {
         var bytes: Data { Data("# \(heading)\r\n\r\n\(body)\r\n".utf8) }
     }
 
+    private final class SheetStateWindow: NSWindow {
+        var simulatedSheet: NSWindow?
+        override var attachedSheet: NSWindow? { simulatedSheet ?? super.attachedSheet }
+    }
+
     private struct Fixture {
         let session: WorkspaceSession
+        let window: SheetStateWindow
         let chapters: [Chapter]
         let recovery: RecoveryCheckpointQueue
         let store: DraftRecoveryStore
@@ -519,8 +575,8 @@ struct WorkspaceBookSessionTests {
         let store = DraftRecoveryStore(directory: temporary.appending(path: "recovery", directoryHint: .isDirectory))
         let recovery = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "新しい原稿", recovery: recovery)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
-                              backing: .buffered, defer: true)
+        let window = SheetStateWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
+                                      backing: .buffered, defer: true)
         defer { withExtendedLifetime(window) {} }
         session.window = window
         session.workspaceDocumentsLayoutChanged(width: 950)
@@ -537,7 +593,7 @@ struct WorkspaceBookSessionTests {
             return nil
         }
         try #require(session.sidebarFolderCatalog?.catalog.folderName == "章")
-        try await run(Fixture(session: session, chapters: chapters, recovery: recovery, store: store))
+        try await run(Fixture(session: session, window: window, chapters: chapters, recovery: recovery, store: store))
     }
 
     private func expectSavedChapter(
