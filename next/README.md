@@ -63,14 +63,28 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 ### CIと同じ順序でSwiftテストを実行する
 
-CIでは、WebKitを使うPDF書き出しと、メインアクターで動く合成モデルプローブの期限・取消試験を、それぞれ他の試験と別プロセスで実行します。AppKitの試験群と同時に実行しないためで、製品やプローブの期限・判定は変えません。CIは2つのスイートが見つかることを確認してから実行し、どの試験群の失敗でも失敗とします。ローカルでも次の順序で実行し、各コマンドの終了コードに加え、隔離した2つのスイートで試験が実際に実行されたことを確認してください。0件は合格ではありません。
+CIでは、WebKitを使うPDF書き出しと、合成モデルプローブの全試験（期限・取消、コマンド・比較など）を、残りのAppKit試験群から分離し、それぞれ別プロセスで実行します。試験の実行順と組み合わせだけを変え、製品やプローブの期限・判定は変えません。PDF書き出し、モデルプローブの期限、モデルプローブのコマンドの3スイートを個別に検出し、1つでも見つからなければ失敗とします。リポジトリのルートから、CIと同じ検出・テストコマンドを実行できます。
 
 ```bash
-pdf_suite='^HazakuraNextTests\.MarkdownPDFExportTests/'
-probe_suite='^HazakuraNextModelProbeTests\.AssistModelProbeDeadlineTests/'
-swift test --package-path next --filter "$pdf_suite"
-swift test --package-path next --filter "$probe_suite"
-swift test --package-path next --skip "$pdf_suite|$probe_suite"
+(
+  set -e -o pipefail
+  export PDF_TEST_SUITE='^HazakuraNextTests\.MarkdownPDFExportTests/'
+  export PROBE_TEST_FILTER='^HazakuraNextModelProbeTests\.'
+  swift test --package-path next list | awk '
+    $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
+    $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
+    $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
+    END {
+      if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
+      if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
+      if (!command) print "No model probe command tests discovered." > "/dev/stderr"
+      if (!pdf || !deadline || !command) exit 1
+    }
+  '
+  swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
+  swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
+  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER"
+)
 ```
 
 ### 開発用バンドルの検証

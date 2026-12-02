@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     env:
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
-      PROBE_DEADLINE_TEST_SUITE: '^HazakuraNextModelProbeTests\.AssistModelProbeDeadlineTests/'
+      PROBE_TEST_FILTER: '^HazakuraNextModelProbeTests\.'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -42,23 +42,25 @@ jobs:
         run: |
           swift test --package-path next list | awk '
             $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
-            $0 ~ ENVIRON["PROBE_DEADLINE_TEST_SUITE"] { probe = 1 }
+            $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
+            $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
             END {
               if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
-              if (!probe) print "No model probe deadline tests discovered." > "/dev/stderr"
-              if (!pdf || !probe) exit 1
+              if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
+              if (!command) print "No model probe command tests discovered." > "/dev/stderr"
+              if (!pdf || !deadline || !command) exit 1
             }
           '
-      # Isolate WebKit and the MainActor deadline probe from the full AppKit test load.
+      # Isolate WebKit and all model probe tests from the full AppKit test load.
       - name: Run PDF export tests in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
-      - name: Run model probe deadline tests in isolation
+      - name: Run all model probe tests in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --filter "$PROBE_DEADLINE_TEST_SUITE"
+        run: swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_DEADLINE_TEST_SUITE"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
