@@ -28,8 +28,42 @@ package enum SourceSearch {
             && !text.unicodeScalars.contains(where: CharacterSet.newlines.contains)
     }
 
+    package enum Direction: Int, Sendable { case previous = -1, next = 1 }
+
     /// Searches a read-only snapshot. Returns nil for invalid input or cancellation.
     package static func search(_ query: String, in source: String) -> Results? {
+        var matches: [Match] = []
+        guard let exhausted = visitMatches(query, in: source, visit: { match in
+            if matches.count == matchLimit { return false }
+            matches.append(match)
+            return true
+        }) else { return nil }
+        return Results(matches: matches, hasMore: !exhausted)
+    }
+
+    /// Find a different match on the same snapshot, wrapping only at the actual end.
+    /// Retain at most two matches regardless of how many the document contains.
+    package static func adjacentMatch(_ query: String, in source: String, from location: Int,
+                                      direction: Direction) -> Match? {
+        var candidate: Match?
+        var wrapped: Match?
+        guard visitMatches(query, in: source, visit: { match in
+            switch direction {
+            case .next:
+                if wrapped == nil { wrapped = match }
+                if match.id > location { candidate = match; return false }
+            case .previous:
+                if match.id < location { candidate = match }
+                else if candidate != nil { return false }
+                wrapped = match
+            }
+            return true
+        }) != nil, let match = candidate ?? wrapped, match.id != location else { return nil }
+        return match
+    }
+
+    /// Returns true at end of input, false when the visitor stops, and nil on rejection or cancellation.
+    private static func visitMatches(_ query: String, in source: String, visit: (Match) -> Bool) -> Bool? {
         guard !Task.isCancelled, canSearch(query), source.utf8.count <= 2 * 1_024 * 1_024 else { return nil }
 
         let pattern = Array(query.utf8)
@@ -39,7 +73,6 @@ package enum SourceSearch {
         storage.makeContiguousUTF8()
         let text = storage
         return storage.withUTF8 { bytes in
-            var matches: [Match] = []
             var start = BoundaryCursor(index: text.startIndex)
             var end = start
             var prefixLength = 0
@@ -62,17 +95,16 @@ package enum SourceSearch {
 
                 let endOffset = offset + 1
                 if start.contains(endOffset - pattern.count, in: text), end.contains(endOffset, in: text) {
-                    if matches.count == matchLimit { return Results(matches: matches, hasMore: true) }
                     // No query contains CR or LF, so its start and end share the current line.
                     let range = NSRange(location: utf16Offset - matchLength, length: matchLength)
-                    matches.append(Match(range: range, line: line))
+                    guard visit(Match(range: range, line: line)) else { return Task.isCancelled ? nil : false }
                     prefixLength = 0
                 } else {
                     // Invalid candidates must not hide an overlapping valid match.
                     prefixLength = fallback[prefixLength - 1]
                 }
             }
-            return Task.isCancelled ? nil : Results(matches: matches, hasMore: false)
+            return Task.isCancelled ? nil : true
         }
     }
 

@@ -217,14 +217,16 @@ final class WorkspaceSession {
     struct SourceSearchReport: Identifiable {
         let id: UUID
         let results: SourceSearch.Results
+        fileprivate let query: String
     }
 
-    enum SourceMatchDirection: Int { case previous = -1, next = 1 }
+    typealias SourceMatchDirection = SourceSearch.Direction
 
     private struct RecentSourceMatches {
         let request: SourceNavigationRequest
         let results: SourceSearch.Results
-        var index: Int
+        let query: String
+        var location: Int
     }
 
     private struct SourceReplacement {
@@ -622,14 +624,19 @@ final class WorkspaceSession {
     private(set) var workspacePreviewPresentationID: UUID?
     // Scrolling updates only this live-tab state, not the editor or the open sheet.
     @ObservationIgnored private var markdownReadingPositions: [UUID: (revision: UInt64, blockIndex: Int, anchor: MarkdownReadingAnchor?)] = [:]
-    private var sourceReveal: SourceReveal?
+    private var sourceReveal: SourceReveal? {
+        didSet { cancelRepeatedSourceLookup() }
+    }
     private var pendingSourceReplacement: SourceReplacement?
     var readySourceReplacementID: UUID? { pendingSourceReplacement?.request.id }
     private(set) var lineJumpRequest: SourceNavigationRequest?
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
-    @ObservationIgnored private var recentSourceMatches: RecentSourceMatches?
+    @ObservationIgnored private var recentSourceMatches: RecentSourceMatches? {
+        didSet { if recentSourceMatches == nil { cancelRepeatedSourceLookup() } }
+    }
+    @ObservationIgnored private var repeatedSourceLookup: (id: UUID, task: Task<Void, Never>)?
     private enum FileNotice {
         case ordinary(String)
         case blockedByComposition(String)
@@ -1487,7 +1494,7 @@ final class WorkspaceSession {
         let results = await scan(source, query)
         guard !Task.isCancelled, sourceSearchRunID == runID,
               sourceSearchRequest?.id == id, matchesSourceNavigation(request), let results else { return nil }
-        let report = SourceSearchReport(id: runID, results: results)
+        let report = SourceSearchReport(id: runID, results: results, query: query)
         sourceSearchReport = report
         return report
     }
@@ -1500,29 +1507,72 @@ final class WorkspaceSession {
         guard let request = sourceSearchRequest, request.id == id, matchesSourceNavigation(request),
               let tab = tabs.selectedTab, let report = sourceSearchReport, report.id == reportID,
               let index = report.results.matches.firstIndex(where: { $0.id == matchID }) else { return false }
-        recentSourceMatches = RecentSourceMatches(request: request, results: report.results, index: index)
-        revealSourceSearchRange(report.results.matches[index].range, id: id, in: tab)
+        let match = report.results.matches[index]
+        recentSourceMatches = RecentSourceMatches(request: request, results: report.results, query: report.query, location: match.id)
+        revealSourceSearchRange(match.range, id: id, in: tab)
         dismissSourceSearch(id)
         return true
     }
 
-    private func repeatSourceMatchIndex(_ direction: SourceMatchDirection) -> Int? {
-        guard sourceReveal == nil, canStartPresentationAction,
+    private var currentRepeatedSearch: RecentSourceMatches? {
+        guard repeatedSourceLookup == nil, sourceReveal == nil, canStartPresentationAction,
               let recent = recentSourceMatches, matchesSourceNavigation(recent.request),
               recent.results.matches.count > 1 else { return nil }
-        let target = recent.index + direction.rawValue
-        if recent.results.matches.indices.contains(target) { return target }
-        guard !recent.results.hasMore else { return nil }
-        return target < 0 ? recent.results.matches.count - 1 : 0
+        return recent
     }
 
-    func canRepeatSourceSearch(_ direction: SourceMatchDirection) -> Bool { repeatSourceMatchIndex(direction) != nil }
+    func canRepeatSourceSearch(_: SourceMatchDirection) -> Bool { currentRepeatedSearch != nil }
 
-    func repeatSourceSearch(_ direction: SourceMatchDirection) {
-        guard let index = repeatSourceMatchIndex(direction), let recent = recentSourceMatches,
-              let tab = tabs.selectedTab else { return }
-        recentSourceMatches?.index = index
-        revealSourceSearchRange(recent.results.matches[index].range, id: UUID(), in: tab)
+    @discardableResult
+    func repeatSourceSearch(
+        _ direction: SourceMatchDirection,
+        scan: @escaping @MainActor (String, String, Int, SourceMatchDirection) async -> SourceSearch.Match? = WorkspaceSession.scanAdjacentSource
+    ) -> Task<Void, Never>? {
+        guard let recent = currentRepeatedSearch, let tab = tabs.selectedTab else { return nil }
+        let matches = recent.results.matches
+        if let index = matches.firstIndex(where: { $0.id == recent.location }) {
+            let offset = index + direction.rawValue
+            if matches.indices.contains(offset) {
+                revealRepeatedSourceMatch(matches[offset], in: tab)
+                return nil
+            }
+            if !recent.results.hasMore {
+                revealRepeatedSourceMatch(matches[offset < 0 ? matches.count - 1 : 0], in: tab)
+                return nil
+            }
+        }
+
+        // Leave the list and replacement limits alone. A navigation command needs
+        // just one match, and the bounded source scan must not block the editor.
+        let source = tab.document.source
+        let lookupID = UUID()
+        let task = Task { [weak self] in
+            let match = await scan(source, recent.query, recent.location, direction)
+            guard let self, self.repeatedSourceLookup?.id == lookupID else { return }
+            self.repeatedSourceLookup = nil
+            guard !Task.isCancelled, let match, let current = self.currentRepeatedSearch,
+                  current.request.id == recent.request.id, current.location == recent.location,
+                  let selected = self.tabs.selectedTab else { return }
+            self.revealRepeatedSourceMatch(match, in: selected)
+        }
+        repeatedSourceLookup = (lookupID, task)
+        return task
+    }
+
+    @concurrent private nonisolated static func scanAdjacentSource(
+        _ source: String, _ query: String, _ location: Int, _ direction: SourceMatchDirection
+    ) async -> SourceSearch.Match? {
+        SourceSearch.adjacentMatch(query, in: source, from: location, direction: direction)
+    }
+
+    private func cancelRepeatedSourceLookup() {
+        repeatedSourceLookup?.task.cancel()
+        repeatedSourceLookup = nil
+    }
+
+    private func revealRepeatedSourceMatch(_ match: SourceSearch.Match, in tab: ScratchTabs.Tab) {
+        recentSourceMatches?.location = match.id
+        revealSourceSearchRange(match.range, id: UUID(), in: tab)
     }
 
     private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab) {

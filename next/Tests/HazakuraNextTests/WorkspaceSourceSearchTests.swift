@@ -47,17 +47,27 @@ struct WorkspaceSourceSearchTests {
         let first = try #require(result.results.matches.first)
         try #require(session.selectSourceSearchMatch(request.id, reportID: result.id, matchID: end.id))
         #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: source) == end.range)
-        #expect(session.canRepeatSourceSearch(.next) == !truncated)
-        if !truncated {
-            session.repeatSourceSearch(.next)
-            let next = try #require(session.readySourceRevealID)
-            #expect(next != request.id && session.sourceSearchRequest == nil)
-            #expect(session.takeSourceReveal(next, documentID: id, editorSource: source) == first.range)
+        #expect(session.canRepeatSourceSearch(.next))
+        let lookup = session.repeatSourceSearch(.next)
+        await lookup?.value
+        let next = try #require(session.readySourceRevealID)
+        #expect(next != request.id && session.sourceSearchRequest == nil)
+        let lastInDocument = NSRange(location: 64 * 3, length: 1)
+        #expect(session.takeSourceReveal(next, documentID: id, editorSource: source) == (truncated ? lastInDocument : first.range))
+        if truncated {
+            let wrap = try #require(session.repeatSourceSearch(.next))
+            await wrap.value
+            let wrapped = try #require(session.readySourceRevealID)
+            #expect(session.takeSourceReveal(wrapped, documentID: id, editorSource: source) == first.range)
+            let back = try #require(session.repeatSourceSearch(.previous))
+            await back.value
+            let wrappedBack = try #require(session.readySourceRevealID)
+            #expect(session.takeSourceReveal(wrappedBack, documentID: id, editorSource: source) == lastInDocument)
         }
-        session.repeatSourceSearch(.previous)
+        let back = session.repeatSourceSearch(.previous)
+        await back?.value
         let previous = try #require(session.readySourceRevealID)
-        let expected = truncated ? result.results.matches.dropLast().last?.range : end.range
-        #expect(session.takeSourceReveal(previous, documentID: id, editorSource: source) == expected)
+        #expect(session.takeSourceReveal(previous, documentID: id, editorSource: source) == end.range)
         #expect(session.tabs.recoveryDrafts == drafts)
 
         session.requestLineJump()
@@ -68,6 +78,47 @@ struct WorkspaceSourceSearchTests {
         #expect(!session.canRepeatSourceSearch(.previous))
         session.repeatSourceSearch(.previous)
         #expect(session.readySourceRevealID == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func pendingOverflowLookupCannotOverrideAnEditOrLineJump(editsSource: Bool) async throws {
+        let source = String(repeating: "窓\n", count: 66)
+        let session = WorkspaceSession(source: source)
+        let id = try #require(session.tabs.selectedID)
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "窓"))
+        let lastListed = try #require(report.results.matches.last)
+        try #require(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: lastListed.id))
+        _ = session.takeSourceReveal(request.id, documentID: id, editorSource: source)
+
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        defer {
+            started.continuation.finish()
+            resume.continuation.finish()
+        }
+        let lookup = try #require(session.repeatSourceSearch(.next) { source, query, location, direction in
+            let result = SourceSearch.adjacentMatch(query, in: source, from: location, direction: direction)
+            started.continuation.yield(())
+            started.continuation.finish()
+            for await _ in resume.stream { break }
+            return result
+        })
+        for await _ in started.stream { break }
+        #expect(!session.canRepeatSourceSearch(.next))
+        if editsSource {
+            session.applyCommittedSource(source + "追記", to: id)
+        } else {
+            session.requestLineJump()
+            let line = try #require(session.lineJumpRequest)
+            #expect(session.confirmLineJump(line.id, line: 2))
+            #expect(session.takeSourceReveal(line.id, documentID: id, editorSource: source) == NSRange(location: 2, length: 0))
+        }
+        resume.continuation.finish()
+        await lookup.value
+        #expect(session.readySourceRevealID == nil)
+        #expect(session.canRepeatSourceSearch(.next) == !editsSource)
     }
 
     @Test func rejectsSupersededReportsAndDropsPendingResultsOnComposition() async throws {

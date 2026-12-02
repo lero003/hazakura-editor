@@ -82,6 +82,22 @@ struct SourceSearchTests {
         #expect(overflow.hasMore)
     }
 
+    @Test func adjacentNavigationSharesTheLiteralGraphemeAndNonOverlapRules() throws {
+        let prefix = String(repeating: "👩‍💻 aa\r\n", count: 64)
+        // The prepend makes the first candidate invalid, without hiding the last valid pair.
+        let source = prefix + "\u{0600}aaa"
+        let result = try #require(SourceSearch.search("aa", in: source))
+        let lastListed = try #require(result.matches.last)
+        let first = try #require(result.matches.first)
+        let last = try #require(SourceSearch.adjacentMatch("aa", in: source, from: lastListed.id, direction: .next))
+        #expect(result.matches.count == 64 && result.hasMore)
+        #expect(last.range == NSRange(location: prefix.utf16.count + 2, length: 2))
+        #expect(last.line == 65)
+        #expect(SourceSearch.adjacentMatch("aa", in: source, from: last.id, direction: .next) == first)
+        #expect(SourceSearch.adjacentMatch("aa", in: source, from: first.id, direction: .previous) == last)
+        #expect(SourceSearch.adjacentMatch("aa", in: "aaa", from: 0, direction: .next) == nil)
+    }
+
     @Test func manyInvalidCandidatesDoNotDistortTheFinalMatch() throws {
         let repetitions = 16_384
         let source = String(repeating: "e\u{0301}\r\n", count: repetitions) + "e"
