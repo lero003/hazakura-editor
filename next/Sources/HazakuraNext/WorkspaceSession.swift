@@ -708,6 +708,7 @@ final class WorkspaceSession {
         fileprivate let documentID: UUID
         fileprivate let baselineVersion: SelectedTextFile.Version
         fileprivate let disk: SelectedTextFile
+        fileprivate let skippedSearchJump: Bool
     }
 
     private enum FileNotice {
@@ -726,6 +727,12 @@ final class WorkspaceSession {
             case .ordinary(let message), .blockedByComposition(let message): return message
             case .reopenedDiskChange(let change):
                 guard matchesReopenedDiskChange(change) else { return nil }
+                if change.skippedSearchJump {
+                    return change.language.title(
+                        "ディスク上の原稿が変更されています。手元の本文を変えず、検索結果の位置には移動しませんでした。",
+                        "The manuscript on disk changed. Your open text is unchanged, and the match was not selected.",
+                        "でぃすくのげんこうがかわっています。てもとのほんぶんをかえず、けんさくしたいちにいどうしませんでした。")
+                }
                 return change.language.title("ディスク上の原稿が変更されています。手元の本文はそのままです。",
                     "The draft on disk has changed. Your open text is unchanged.",
                     "でぃすくのげんこうがかわっています。てもとのほんぶんはそのままです。")
@@ -746,11 +753,12 @@ final class WorkspaceSession {
     }
 
     private func reopenedDiskChange(for tab: ScratchTabs.Tab, disk: SelectedTextFile,
-                                    language: WorkspaceMenuLanguage) -> ReopenedDiskChange? {
+                                    language: WorkspaceMenuLanguage, skippedSearchJump: Bool = false) -> ReopenedDiskChange? {
         // Callers have already verified the selected path and file identity.
         guard let baseline = tab.originalSaveBaseline, baseline.format.encoding == disk.format.encoding,
               baseline.originalBytes != disk.originalBytes else { return nil }
-        return ReopenedDiskChange(language: language, documentID: tab.id, baselineVersion: baseline.version, disk: disk)
+        return ReopenedDiskChange(language: language, documentID: tab.id, baselineVersion: baseline.version,
+                                  disk: disk, skippedSearchJump: skippedSearchJump)
     }
 
     private func matchesReopenedDiskChange(_ change: ReopenedDiskChange) -> Bool {
@@ -2369,7 +2377,7 @@ final class WorkspaceSession {
             }) {
                 guard tabs.select(existing.id) else { return }
                 if let match = selection.sourceMatch {
-                    revealWorkspaceSourceMatch(match.range, in: existing.id, against: result.file.source, language: language)
+                    revealWorkspaceSourceMatch(match.range, in: existing.id, against: result.file, at: result.url, language: language)
                 } else if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, result.url.path),
                           let change = reopenedDiskChange(for: existing, disk: result.file, language: language) {
                     currentFileNotice = .reopenedDiskChange(change)
@@ -2398,7 +2406,7 @@ final class WorkspaceSession {
                 }
             }
             if let opened, let match = selection.sourceMatch {
-                revealWorkspaceSourceMatch(match.range, in: opened, against: result.file.source, language: language)
+                revealWorkspaceSourceMatch(match.range, in: opened, against: result.file, at: result.url, language: language)
             }
         } catch is CancellationError {
             return
@@ -2415,9 +2423,17 @@ final class WorkspaceSession {
     }
 
     private func revealWorkspaceSourceMatch(_ range: NSRange, in documentID: UUID,
-                                            against diskSource: String, language: WorkspaceMenuLanguage) {
+                                            against disk: SelectedTextFile, at url: URL, language: WorkspaceMenuLanguage) {
         guard let tab = tabs.selectedTab, tab.id == documentID else { return }
-        guard SourceEquality.matches(tab.document.source, diskSource) else {
+        guard SourceEquality.matches(tab.document.source, disk.source) else {
+            // The search hit was reread and verified before selection. Offer that
+            // snapshot, not its offsets, when the open editor still has another version.
+            if let held = selectedOriginalAccess[documentID], SourceEquality.matches(held.url.path, url.path),
+               tab.originalSaveBaseline?.workspaceTabFingerprint == disk.workspaceTabFingerprint,
+               let change = reopenedDiskChange(for: tab, disk: disk, language: language, skippedSearchJump: true) {
+                currentFileNotice = .reopenedDiskChange(change)
+                return
+            }
             fileNotice = language.title("開いている本文が保存版と異なるため、検索結果の位置には移動しませんでした。",
                                         "The open text differs from the saved version. The match was not selected.",
                                         "ひらいているほんぶんがほぞんしたはんとちがうため、けんさくしたいちにいどうしませんでした。")

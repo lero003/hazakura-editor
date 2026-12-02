@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct WorkspaceFolderSourceSearchTests {
     enum Scenario: CaseIterable {
-        case openDefaultMatch, openLaterMatch, changedEditorSource, draft, changedOnDisk, invalidatedReport, cancel
+        case openDefaultMatch, openLaterMatch, changedEditorSource, draft, externallyChangedOriginal, changedOnDisk, invalidatedReport, cancel
     }
 
     @Test func nativeMenuSeparatesDocumentAndWorkspaceSearchShortcuts() throws {
@@ -43,9 +43,10 @@ struct WorkspaceFolderSourceSearchTests {
         // Changing the heading leaves every match at the same UTF-16 range.
         let changedSource = "😀終章\r\n\(body)"
         try Data(source.utf8).write(to: target)
-        let savedVersion = try await SelectedTextFile.read(from: target).version
+        let saved = try await SelectedTextFile.read(from: target)
         try Data("検索対象外".utf8).write(to: root.appending(path: "同名.md"))
-        let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: root.appending(path: ".recovery")))
+        let store = DraftRecoveryStore(directory: root.appending(path: ".recovery"))
+        let recovery = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "未保存の原稿", recovery: recovery)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
                               backing: .buffered, defer: true)
@@ -57,16 +58,25 @@ struct WorkspaceFolderSourceSearchTests {
         let folderID = try #require(session.folderCatalogRequest)
         await session.readFolderCatalog(folderID, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) { nil }
         try #require(session.sidebarFolderCatalog != nil)
-        var draft: UUID?
-        if scenario == .draft {
+        var draft: RecoveryDraft?
+        var draftTabID: UUID?
+        let draftSource = "編集中の別の本文"
+        if scenario == .draft || scenario == .externallyChangedOriginal {
             session.requestOpenForEditing()
             let request = try #require(session.openRequest)
             await session.openSelectedFileForEditing(request) { _ in SelectedOpenAccess(droppedURL: target) }
             let document = try #require(session.tabs.selectedID)
-            draft = document
-            session.applyCommittedSource("編集中の別の本文", to: document)
+            try #require(document != original)
+            draftTabID = document
+            session.applyCommittedSource(draftSource, to: document)
             await recovery.waitForCurrentWorker()
+            draft = session.tabs.recoveryDraft(for: document)
             session.selectTab(original)
+        }
+        if scenario == .externallyChangedOriginal {
+            try Data(changedSource.utf8).write(to: target)
+            let changedFile = try await SelectedTextFile.read(from: target)
+            try #require(changedFile.identity == saved.identity)
         }
 
         session.requestWorkspaceSourceSearch()
@@ -118,23 +128,47 @@ struct WorkspaceFolderSourceSearchTests {
                 #expect(range == NSRange(location: scenario == .openDefaultMatch ? 10 : 16, length: 5))
             }
             #expect(session.takeSourceReveal(reveal, documentID: opened.id, editorSource: source) == nil)
-        case .draft:
-            #expect(session.tabs.selectedID == draft)
-            #expect(session.tabs.selectedTab?.document.source == "編集中の別の本文")
+        case .draft, .externallyChangedOriginal:
+            let checkpoint = try #require(draft)
+            let tabID = try #require(draftTabID)
+            #expect(session.tabs.selectedID == tabID)
+            #expect(session.tabs.selectedTab?.document.source == draftSource)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == saved.version)
+            #expect(session.tabs.tabs.count == 2)
             #expect(session.readySourceRevealID == nil)
-            #expect(session.fileNotice != nil)
+            #expect(session.fileNotice?.contains("移動しませんでした") == true)
+            #expect(session.comparisonRequestID == nil)
+            if scenario == .externallyChangedOriginal {
+                let notice = try #require(session.reopenedDiskChange)
+                session.requestReopenedDiskComparison(notice.id)
+                await session.readOriginalComparison(try #require(session.comparisonRequestID)) { _ in
+                    Issue.record("The search result already verified and read this disk version.")
+                    return nil
+                }
+                let comparison = try #require(session.comparisonReport)
+                #expect(comparison.comparison.diskStatus == .modified)
+                #expect(comparison.comparison.disk.originalBytes == Data(changedSource.utf8))
+                #expect(comparison.comparison.draftSource == draftSource)
+                session.dismissOriginalComparison(comparison.id)
+            } else {
+                #expect(session.reopenedDiskChange == nil)
+            }
+            #expect(session.tabs.recoveryDraft(for: tabID) == checkpoint)
+            #expect(try await store.drafts() == [checkpoint])
         case .changedOnDisk, .invalidatedReport, .cancel:
             session.quickOpenSheetDidClose()
             #expect(session.readyQuickOpenSelectionID == nil)
             #expect(session.tabs.selectedID == original)
             #expect(session.tabs.tabs.count == 1)
             #expect(session.readySourceRevealID == nil)
+            #expect(session.reopenedDiskChange == nil)
             if scenario == .changedOnDisk { #expect(session.fileNotice != nil) }
         }
         #expect(session.tabs.tabs.first(where: { $0.id == original })?.document.source == "未保存の原稿")
         let disk = try await SelectedTextFile.read(from: target)
-        #expect(disk.originalBytes == Data((scenario == .changedOnDisk ? changedSource : source).utf8))
-        if scenario != .changedOnDisk { #expect(disk.version == savedVersion) }
+        let diskChanged = scenario == .changedOnDisk || scenario == .externallyChangedOriginal
+        #expect(disk.originalBytes == Data((diskChanged ? changedSource : source).utf8))
+        if !diskChanged { #expect(disk.version == saved.version) }
         #expect(!session.isBusy)
         await recovery.waitForCurrentWorker()
     }
