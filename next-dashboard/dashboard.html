@@ -4042,7 +4042,7 @@ details[open] > summary::after { content: "−"; }
     "evaluatedShortSha": "577f1b9b",
     "isStaleRelativeToHead": true,
     "latestObservedHeadSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-    "worktreeContext": "next-native-editor worktreeは577f1b9bでクリーン。main worktreeにはv3.4.1江戸彼岸（庭・写真調追補7〜8）および旧設計調査の未コミット作業が存在し、PR #71には含まれない。",
+    "worktreeContext": "ワークスペースの再開はローカルの実装 0f22c505 を追補。ほかの機能の評価とCIはそれぞれ保存済みの対象SHAの記録。",
     "scoringRules": {
       "states": [
         {
@@ -4314,7 +4314,7 @@ details[open] > summary::after { content: "−"; }
           "編集用コピーの新規ファイル保存（O_EXCLステージング＋renameatx_np RENAME_EXCL、U+FEFF先頭誤認拒否）",
           "3版比較（開いた時点 / ディスク版 / 編集版）と Non-Git 行差分（4 MiB / 12,000行予算）",
           "バイナリマニフェスト（HZDRAFT + SHA-256 + flock + fsync + renameat）による未保存退避・復元・安全削除",
-          "フォルダ直下候補一覧（512件上限・パス非保持・再選択照合による安全オープン）",
+          "選択フォルダと子フォルダの一覧に加え、通常開発版で前回の1件を再開（配布版の権限・受け入れは未確認）",
           "OriginalSavePreflight（原本上書き前検証の読み取り専用コア）および Sandbox Preview バンドル生成"
         ],
         "remaining": [
@@ -4489,17 +4489,20 @@ details[open] > summary::after { content: "−"; }
       {
         "id": "feat-folder-catalog",
         "category": "タブ・ワークスペース",
-        "name": "フォルダ内原稿一覧と再選択オープン",
+        "name": "ワークスペースの一覧・子フォルダ・前回の再開",
         "disposition": "再設計",
-        "g1Status": "実装済み（3ペイン左ツリー、作成/改名/ゴミ箱、検索）",
+        "g1Status": "実装済み（左ツリー、最近のフォルダから再開、作成・改名・ゴミ箱、検索）",
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
-        "deviceAcceptanceStatus": "未着手",
-        "missingParts": "常駐ワークスペースツリーUI、サブフォルダ階層展開、新規ファイル作成/リネーム/ゴミ箱移動、S3実機確認。",
+        "deviceAcceptanceStatus": "補助計測のみ",
+        "missingParts": "通常開発版で前回選んだフォルダ1件の再開を実装。合成テストで記録の再利用、同名の差し替え、権限拒否、取消を検証。別IDの権限付きアドホック版では再起動、子フォルダから原稿を開く操作、移動後の再選択・取消と本文の保全を画面確認。現行配布構成での再開と正式実機受け入れは未測定。保存済みタブ・編集位置の復元は未実装。",
         "evidence": [
           {
             "label": "SelectedFolderCatalog.swift",
             "path": "next/Sources/HazakuraNextCore/SelectedFolderCatalog.swift"
+          },
+          {
+            "label": "追補 0f22c505（Swift Testing 1,245件・別IDのGUI確認）"
           }
         ],
         "factType": "verified_fact"
@@ -5405,7 +5408,7 @@ details[open] > summary::after { content: "−"; }
           "id": "S3",
           "group": "安全・保存 (S)",
           "scope": "両世代比較",
-          "title": "フォルダの原稿一覧・再選択照合による安全オープン・取消",
+          "title": "フォルダの一覧・選択範囲の原稿オープン・前回の再開（S3／W1）",
           "g1Result": "未測定",
           "g2Result": "未測定",
           "autoRef": "WorkspaceFolderCatalogTests"
@@ -6049,9 +6052,9 @@ details[open] > summary::after { content: "−"; }
       "futureConsiderationItems": 6,
       "inScopeFutureConsiderationItems": 6,
       "prototypeNumerator": 18.7,
-      "productNumerator": 12.96,
+      "productNumerator": 13.06,
       "prototypeCompletionPct": 53.4,
-      "productReadinessPct": 37,
+      "productReadinessPct": 37.3,
       "statusBreakdown": {
         "実装済み": 8,
         "部分実装": 4,
@@ -6088,7 +6091,8 @@ details[open] > summary::after { content: "−"; }
         "対象外": 1
       },
       "acceptanceBreakdown": {
-        "未着手": 35,
+        "未着手": 34,
+        "補助計測のみ": 1,
         "保留・対象外": 1
       },
       "dispositionBreakdown": {

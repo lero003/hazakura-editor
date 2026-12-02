@@ -311,8 +311,8 @@ test("GitHub取得失敗・skipはunavailableとして、成功に丸めない",
  * ------------------------------------------------------------------ */
 
 test("Git・GitHub・ソース・評価の対象SHAを比較し、評価のHEAD移動を区別する", () => {
-  const data = readData();
-  const provenance = core.buildProvenance(data.mechanical, data.evaluation, data.meta);
+  const evaluation = { ...evaluationFixture(), evaluatedCommitSha: OLD, evaluationImpact: "dashboard_only" };
+  const provenance = core.buildProvenance(mechanicalFixture(), evaluation, DATA_SNAPSHOT.meta);
   assert.equal(provenance.targetSha, TARGET);
   assert.equal(provenance.matches.githubVsGit, true);
   assert.equal(provenance.matches.sourceVsTarget, true);
@@ -400,6 +400,9 @@ test("実機合格への変化を差分に反映する", () => {
 
 test("CI失敗・HEAD変更を差分に反映する", () => {
   const previous = readData();
+  previous.mechanical = mechanicalFixture({
+    checks: [check("swift", "Next Native"), check("frontend", "Quality"), check("native", "Quality")],
+  });
   const current = clone(previous);
   current.mechanical.github.pr.statusCheckRollup = [
     check("swift", "Next Native", "FAILURE"),
