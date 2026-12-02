@@ -418,6 +418,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("コピー", "Copy", "こぴー"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: language.title("ペースト", "Paste", "はりつける"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        addCommand(language.title("画像参照を挿入…", "Insert Image Reference…", "がぞうさんしょうをいれる…"),
+                   #selector(insertImageReference(_:)), "", to: edit)
         edit.addItem(.separator())
         addCommand(language.title("原文を検索…", "Find in Source…", "げんぶんをさがす…"), #selector(searchSource(_:)), "f", to: edit)
         addCommand(language.title("次の一致へ", "Find Next", "つぎのいっちへ"), #selector(findNextSourceMatch(_:)), "g", to: edit)
@@ -539,6 +541,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openImagePreview(_ sender: Any?) { menuSession?.requestImagePreview() }
+    @objc private func insertImageReference(_ sender: Any?) { menuSession?.requestImageInsertion() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
     @objc private func reopenUnicode(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: nil) }
@@ -642,6 +645,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
+        case #selector(insertImageReference(_:)): menuSession?.canRequestImageInsertion == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true
         case #selector(openForEditing(_:)), #selector(editShiftJIS(_:)), #selector(editEUCJP(_:)):

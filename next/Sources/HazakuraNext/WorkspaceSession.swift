@@ -325,9 +325,18 @@ final class WorkspaceSession {
         var focusesEditor = false
     }
 
+    fileprivate struct ImageInsertionTarget {
+        let documentID: UUID
+        let revision: UInt64
+        let edit: ExplicitEditTarget
+        weak var association: SelectedOpenAccess?
+    }
+
     struct ImagePreviewRequest: Identifiable {
         let id = UUID()
         let language: WorkspaceMenuLanguage
+        fileprivate var insertion: ImageInsertionTarget? = nil
+        var isInsertion: Bool { insertion != nil }
     }
 
     struct ImagePreviewReport: Identifiable {
@@ -4899,6 +4908,41 @@ final class WorkspaceSession {
         imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage)
     }
 
+    var canRequestImageInsertion: Bool {
+        guard supportsEditableOriginals, canOpenImagePreview, canEditSource,
+              let window, window.isVisible, window.isKeyWindow,
+              let editor = window.firstResponder as? NSTextView, editor.isEditable, !editor.isFieldEditor,
+              editor.selectedRanges.count == 1, !hasUnconfirmedAssistEdit,
+              let tab = tabs.selectedTab, !tab.isReadOnly, tab.originalSaveBaseline != nil,
+              unverifiedOriginalSaves[tab.id] == nil, let association = selectedOriginalAccess[tab.id] else { return false }
+        return ["md", "markdown"].contains(association.url.pathExtension.lowercased())
+    }
+
+    func requestImageInsertion() {
+        guard canRequestImageInsertion, let window, let tab = tabs.selectedTab,
+              let association = selectedOriginalAccess[tab.id],
+              let edit = TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id),
+              canRequestImageInsertion, self.window === window else { return }
+        let insertion = ImageInsertionTarget(documentID: tab.id, revision: tab.document.revision, edit: edit,
+                                             association: association)
+        guard matchesImageInsertion(insertion, in: window) else { return }
+        imagePreviewNotice = nil
+        imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage, insertion: insertion)
+    }
+
+    private func matchesImageInsertion(_ target: ImageInsertionTarget, in owner: NSWindow) -> Bool {
+        guard window === owner, target.edit.editor.window === owner, target.edit.editor.isEditable,
+              !tabs.isComposing, target.edit.editor.selectedRanges.count == 1,
+              target.edit.editor.selectedRange() == target.edit.range, !target.edit.editor.hasMarkedText(),
+              canEditSource, !hasUnconfirmedAssistEdit,
+              let tab = tabs.selectedTab, tab.id == target.documentID,
+              tab.document.revision == target.revision, !tab.isReadOnly, tab.originalSaveBaseline != nil,
+              unverifiedOriginalSaves[tab.id] == nil, let association = target.association,
+              selectedOriginalAccess[tab.id] === association else { return false }
+        return SourceEquality.matches(tab.document.source, target.edit.source) &&
+            SourceEquality.matches(target.edit.editor.string, target.edit.source)
+    }
+
     func dismissImagePreview(_ id: UUID) {
         if imagePreviewRequest?.id == id { imagePreviewRequest = nil }
         if imagePreviewReport?.id == id { imagePreviewReport = nil }
@@ -4923,12 +4967,43 @@ final class WorkspaceSession {
         do {
             guard canContinue(), let access = try await select(), canContinue() else { return }
             imagePreviewReadingID = id
-            // Borrow the panel grant only for the read; the sheet gets just an in-memory raster and a name.
+            // Borrow only the selected image's grant. Do not retain it in a preview or an edit.
             defer { withExtendedLifetime(access) {} }
+            let reference: String?
+            if let insertion = request.insertion {
+                guard matchesImageInsertion(insertion, in: owner), let association = insertion.association else {
+                    noticeImageInsertionChanged(request.language)
+                    return
+                }
+                // Refuse an out-of-scope URL before even reading its image bytes.
+                reference = try LocalMarkdownImageReference.make(image: access.url, manuscript: association.url)
+            } else {
+                reference = nil
+            }
             let preview = try await read(access.url)
             guard canContinue() else { return }
-            imagePreviewReport = ImagePreviewReport(id: id, language: request.language,
-                                                    name: access.url.lastPathComponent, image: preview.image)
+            if let insertion = request.insertion, let reference {
+                func targetIsCurrent() -> Bool {
+                    canContinue() && owner.isVisible && owner.isKeyWindow && matchesImageInsertion(insertion, in: owner)
+                }
+                let editor = insertion.edit.editor
+                guard targetIsCurrent(), owner.firstResponder === editor || owner.makeFirstResponder(editor),
+                      targetIsCurrent() else {
+                    if canContinue() { noticeImageInsertionChanged(request.language) }
+                    return
+                }
+                var exceededLimit = false
+                if !TextKitEditor.applyExplicitEdit(insertion.edit, in: owner, documentID: insertion.documentID,
+                                                    replacement: reference, onLimitExceeded: { rejection in
+                    exceededLimit = true
+                    reportNativeEditLimit(rejection, for: insertion.documentID)
+                }, stillCurrent: { targetIsCurrent() }), !exceededLimit, canContinue() {
+                    noticeImageInsertionChanged(request.language)
+                }
+            } else {
+                imagePreviewReport = ImagePreviewReport(id: id, language: request.language,
+                                                        name: access.url.lastPathComponent, image: preview.image)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -4936,13 +5011,23 @@ final class WorkspaceSession {
             let language = request.language
             let message: String
             switch error {
+            case LocalMarkdownImageReference.ReferenceError.notSameDirectory:
+                message = language.title("原稿と同じフォルダにある画像を選んでください。",
+                                         "Choose an image in the same folder as the manuscript.",
+                                         "げんこうとおなじふぉるだにあるがぞうをえらんでください。")
+            case LocalMarkdownImageReference.ReferenceError.invalidSelection,
+                 LocalMarkdownImageReference.ReferenceError.unsupportedManuscript:
+                message = language.title("画像参照を作れませんでした。原稿と同じフォルダの画像を選び直してください。",
+                                         "Could not create a reference. Choose an image in the manuscript’s folder.",
+                                         "がぞうのさんしょうをつくれませんでした。げんこうとおなじふぉるだのがぞうをえらびなおしてください。")
             case LocalImagePreview.PreparationError.inputTooLarge, SelectedTextFile.ReadError.tooLarge:
                 message = language.title("4 MiB以下の画像を選んでください。", "Choose an image up to 4 MiB.", "4 MiBいかのがぞうをえらんでください。")
             case LocalImagePreview.PreparationError.dimensionsTooLarge:
                 message = language.title("各辺4,096ピクセル以下・合計1,200万画素以下の画像を選んでください。",
                                          "Choose an image of at most 4,096 pixels per side and 12 million pixels in total.",
                                          "かくへん4,096ぴくせるいか、ぜんぶで1,200まんがそいかのがぞうをえらんでください。")
-            case LocalImagePreview.PreparationError.invalidImage, LocalImagePreview.PreparationError.unsupportedImage:
+            case LocalImagePreview.PreparationError.invalidImage, LocalImagePreview.PreparationError.unsupportedImage,
+                 LocalMarkdownImageReference.ReferenceError.unsupportedImage:
                 message = language.title("正常な静止PNGまたはJPEGを選んでください。", "Choose a valid still PNG or JPEG.",
                                          "せいじょうなPNGかJPEGのせいしがをえらんでください。")
             default:
@@ -4952,6 +5037,12 @@ final class WorkspaceSession {
             }
             imagePreviewNotice = message
         }
+    }
+
+    private func noticeImageInsertionChanged(_ language: WorkspaceMenuLanguage) {
+        imagePreviewNotice = language.title("原稿や選択範囲が変わったため、画像参照を挿入していません。",
+                                            "The manuscript or selection changed. No image reference was inserted.",
+                                            "げんこうやせんたくはんいがかわったため、がぞうのさんしょうをいれていません。")
     }
 
     func requestOpen(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {

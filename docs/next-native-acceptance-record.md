@@ -60,6 +60,7 @@
 
 | ID・通常版の追加確認 | 第二世代 | 観測結果・再現手順 |
 |---|---|---|
+| [W6（Markdownへの画像参照挿入）](next-native-acceptance.md#w6-local-image-insertion) | 未測定 | 同じ親の画像・選択置換・空の保存済み原稿、挿入直後のUndo/Redo、明示保存前後のハッシュ、復旧、別フォルダ・取消・未確定入力の拒否。画像描画とは別。 |
 | [W5（画像を読み取り専用で開く）](next-native-acceptance.md#w5-local-image-preview) | 未測定 | PNG透過とJPEG、閉じる／Esc、ピッカー取消、変換中、偽装拒否、読取り中止、元の原稿・選択・Undoと復旧の維持、原稿ファイルと画像のハッシュ。実ピッカーのSandbox Previewは別記。 |
 | [E1（選択後の読込み中止）](next-native-acceptance.md#e1-open-cancel) | 未測定 | 新しいタブとエラーの有無、終了待ち表示、その間の再選択の可否、終了後の再試行。 |
 | [S1（初回保存から再オープンまで）](next-native-acceptance.md#s1-first-save) | 未測定 | 初回パネルの確定・取消・既存名拒否、IME・選択・Undoの維持、同じタブでの追記→再選択なしの保存→閉じる→再オープンとバイト一致。コピー保存と実際のサンドボックス内での保存可否は分けて記録。 |

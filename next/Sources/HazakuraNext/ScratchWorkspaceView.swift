@@ -702,19 +702,31 @@ struct ScratchWorkspaceView: View {
     private func presentImagePreview(_ id: UUID) async {
         guard let request = session.imagePreviewRequest, request.id == id else { return }
         await session.openImagePreview(id, select: {
-            try await chooseImagePreviewAccess(id, language: request.language)
+            try await chooseImagePreviewAccess(id, language: request.language, isInsertion: request.isInsertion)
         })
     }
 
-    private func chooseImagePreviewAccess(_ id: UUID, language: WorkspaceMenuLanguage) async throws -> SelectedOpenAccess? {
+    private func chooseImagePreviewAccess(
+        _ id: UUID, language: WorkspaceMenuLanguage, isInsertion: Bool
+    ) async throws -> SelectedOpenAccess? {
         guard let window = session.window, window.isVisible else { return nil }
         let isCurrent = { session.imagePreviewRequest?.id == id && session.window === window && window.isVisible }
         let panel = NSOpenPanel()
-        panel.title = language.title("見る画像を選ぶ", "Choose an Image to Preview", "みるがぞうをえらぶ")
-        panel.message = language.title("PNGまたはJPEGを1枚選んでください。画像や原稿は変更しません。",
-                                       "Select one PNG or JPEG. The image and your drafts won’t be modified.",
-                                       "PNG または JPEG を1まいえらんでください。がぞうやげんこうはかえません。")
-        panel.prompt = language.title("画像を見る", "Preview Image", "がぞうをみる")
+        if isInsertion {
+            panel.title = language.title("参照する画像を選ぶ", "Choose an Image to Reference", "さんしょうするがぞうをえらぶ")
+            panel.message = language.title(
+                "原稿と同じフォルダにあるPNGまたはJPEGを1枚選んでください。本文に画像参照を挿入し、選択範囲があれば置き換えます。原稿ファイルや画像は変更しません。",
+                "Select one PNG or JPEG in the same folder as the manuscript. The reference will be inserted, replacing any selected text. The manuscript and image files won’t be changed.",
+                "げんこうとおなじふぉるだにある PNG または JPEG を1まいえらんでください。ほんぶんにがぞうさんしょうをいれ、えらんだぶんがあればおきかえます。げんこうのふぁいるやがぞうはかえません。"
+            )
+            panel.prompt = language.title("参照を挿入", "Insert Reference", "さんしょうをいれる")
+        } else {
+            panel.title = language.title("見る画像を選ぶ", "Choose an Image to Preview", "みるがぞうをえらぶ")
+            panel.message = language.title("PNGまたはJPEGを1枚選んでください。画像や原稿は変更しません。",
+                                           "Select one PNG or JPEG. The image and your drafts won’t be modified.",
+                                           "PNG または JPEG を1まいえらんでください。がぞうやげんこうはかえません。")
+            panel.prompt = language.title("画像を見る", "Preview Image", "がぞうをみる")
+        }
         panel.allowedContentTypes = [.png, .jpeg]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
