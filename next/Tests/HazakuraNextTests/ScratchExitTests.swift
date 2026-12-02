@@ -5,6 +5,41 @@ import Testing
 
 @MainActor
 struct ScratchExitTests {
+    @Test func closeTabMenuKeepsNativeCompositionAndOtherDrafts() throws {
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate()
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
+        let tabItem = try #require(file.item(withTitle: "選択中のタブを閉じる"))
+        let tabAction = try #require(tabItem.action)
+
+        let other = try #require(session.tabs.selectedID)
+        session.tabs.applyCommittedSource("別タブの未保存原稿", to: other)
+        let drafts = session.tabs.recoveryDrafts
+        session.newTab()
+        let selected = try #require(session.tabs.selectedID)
+        try #require(selected != other)
+        window.reportsActive = true
+        let editor = try installTextView(in: window)
+        editor.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(editor.hasMarkedText())
+        #expect(!delegate.validateMenuItem(tabItem))
+        _ = delegate.perform(tabAction, with: tabItem)
+        #expect(session.tabs.selectedID == selected && editor.hasMarkedText())
+
+        editor.unmarkText()
+        try #require(delegate.validateMenuItem(tabItem))
+        _ = delegate.perform(tabAction, with: tabItem)
+        #expect(session.tabs.tabs.map(\.id) == [other])
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(session.pendingDiscard == nil && probe.prompts.isEmpty)
+        #expect(window.hideCount == 0 && delegate.window === window)
+    }
+
     @Test func cleanWindowCloseAndReopenPreserveTheWorkspaceButDoNotChangeQuit() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()
@@ -322,6 +357,9 @@ struct ScratchExitTests {
 private final class WindowPresentationProbe: NSWindow {
     private(set) var hideCount = 0
     private(set) var showCount = 0
+    var reportsActive = false
+    override var isKeyWindow: Bool { reportsActive || super.isKeyWindow }
+    override var isVisible: Bool { reportsActive || super.isVisible }
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),

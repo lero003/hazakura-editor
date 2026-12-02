@@ -326,9 +326,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("PDFを書き出す…", "Export PDF…", "PDFにかきだす…"), #selector(exportPDF(_:)), "", to: file)
         addCommand(language.title("EPUBを書き出す…", "Export EPUB…", "EPUBにかきだす…"), #selector(exportEPUB(_:)), "", to: file)
         file.addItem(.separator())
-        addCommand(language.title("選択中のタブを閉じる", "Close Current Tab", "えらんだたぶをとじる"), #selector(closeTab(_:)), "", to: file)
-        file.addItem(withTitle: language.title("ウィンドウを閉じる", "Close Window", "うぃんどうをとじる"),
-                     action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        addCommand(language.title("選択中のタブを閉じる", "Close Current Tab", "えらんだたぶをとじる"), #selector(closeTab(_:)), "w", to: file)
+        let closeWindow = file.addItem(withTitle: language.title("ウィンドウを閉じる", "Close Window", "うぃんどうをとじる"),
+                                       action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeWindow.keyEquivalentModifierMask = [.command, .shift]
 
         let edit = addMenu(language.title("編集", "Edit", "へんしゅう"), to: bar)
         addCommand(language.title("取り消す", "Undo", "とりけす"), #selector(undo(_:)), "z", to: edit)

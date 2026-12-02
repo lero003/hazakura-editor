@@ -813,8 +813,10 @@ struct WorkspaceTabNavigationTests {
         let closeWindow = try #require(file.item(withTitle: "ウィンドウを閉じる"))
         #expect(closeWindow.action == #selector(NSWindow.performClose(_:)))
         #expect(closeWindow.keyEquivalent == "w")
-        #expect(closeWindow.keyEquivalentModifierMask == .command)
-        #expect(closeTab.keyEquivalent.isEmpty)
+        #expect(closeWindow.keyEquivalentModifierMask == [.command, .shift])
+        #expect(closeWindow.target == nil) // Keep AppKit's window responder chain.
+        #expect(closeTab.keyEquivalent == "w")
+        #expect(closeTab.keyEquivalentModifierMask == .command)
         #expect(closeTab.target === delegate)
         #expect(!delegate.validateMenuItem(closeTab))
         let action = try #require(closeTab.action)
