@@ -2532,6 +2532,12 @@ final class WorkspaceSession {
         return true
     }
 
+    /// An explicit close is different from sheet teardown: leave Escape to the field editor during composition.
+    func cancelQuickOpen(_ id: UUID) {
+        guard !quickOpenHasMarkedText else { return }
+        dismissQuickOpen(id)
+    }
+
     func dismissQuickOpen(_ id: UUID) {
         guard quickOpenRequest?.id == id else { return }
         resetWorkspaceSourceSearch(id)

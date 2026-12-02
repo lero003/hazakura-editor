@@ -57,16 +57,15 @@ struct WorkspaceQuickOpenView: View {
             }
             HStack {
                 Spacer()
-                Button(language.title("閉じる", "Close", "とじる")) {
-                    if !session.quickOpenHasMarkedText { session.dismissQuickOpen(request.id) }
-                }
-                .keyboardShortcut(.cancelAction)
+                Button(language.title("閉じる", "Close", "とじる"), action: close)
                 Button(language.title("開く", "Open", "ひらく")) { if let selection { open(selection) } }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
                     .disabled(selection == nil)
             }
         }
         .defaultFocus($isQueryFocused, true)
+        // Let the field editor handle composition before Escape is sent as a responder command.
+        .onExitCommand(perform: close)
         .padding(20)
         .frame(width: 490)
         .task { await session.scanQuickOpen(request.id) }
@@ -113,5 +112,9 @@ struct WorkspaceQuickOpenView: View {
 
     private func open(_ hit: WorkspaceQuickOpen.Hit) {
         session.chooseQuickOpenHit(request.id, hitID: hit.id, query: query)
+    }
+
+    private func close() {
+        session.cancelQuickOpen(request.id)
     }
 }

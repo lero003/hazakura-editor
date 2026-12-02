@@ -7,7 +7,10 @@ import Testing
 
 @MainActor
 struct WorkspaceQuickOpenSessionTests {
-    enum Choice: CaseIterable { case open, existingDraft, externalEditBeforeSearch, changedFile, cancel, hidePane, compositionStarts }
+    enum Choice: CaseIterable {
+        case open, existingDraft, externalEditBeforeSearch, changedFile, cancel, hidePane, compositionStarts
+        case openAfterSheetComposition, cancelAfterSheetComposition
+    }
 
     @Test func quickOpenKeepsTheFirstGenerationShortcutWithoutACurrentWorkspace() throws {
         _ = NSApplication.shared
@@ -113,9 +116,16 @@ struct WorkspaceQuickOpenSessionTests {
         let store = DraftRecoveryStore(directory: root.appending(path: ".recovery"))
         let recovery = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "下書き", recovery: recovery)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
-                              backing: .buffered, defer: true)
-        defer { withExtendedLifetime(window) {} }
+        let frame = NSRect(x: 0, y: 0, width: 950, height: 560)
+        let window = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let usesSheetComposition = choice == .openAfterSheetComposition || choice == .cancelAfterSheetComposition
+        let sheet = usesSheetComposition
+            ? NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true) : nil
+        sheet?.isReleasedWhenClosed = false
+        defer {
+            window.simulatedSheet = nil
+            sheet?.close()
+        }
         session.window = window
         session.workspaceDocumentsLayoutChanged(width: 950)
         let draft = try #require(session.tabs.selectedID)
@@ -146,19 +156,63 @@ struct WorkspaceQuickOpenSessionTests {
             try handle.close()
             expectedDiskBytes += addition
         }
+        let staleID: UUID?
+        if usesSheetComposition {
+            session.requestQuickOpen()
+            let previousID = try #require(session.quickOpenRequest?.id)
+            session.cancelQuickOpen(previousID)
+            try #require(session.quickOpenRequest == nil)
+            staleID = previousID
+        } else {
+            staleID = nil
+        }
         session.requestQuickOpen()
         let request = try #require(session.quickOpenRequest)
         await session.scanQuickOpen(request.id)
-        let matches = try #require(session.quickOpenSnapshot?.matches("同名").hits)
+        let query = "同名"
+        let matches = try #require(session.quickOpenSnapshot?.matches(query).hits)
         #expect(matches.count == 2)
         #expect(session.tabs.selectedID == draft)
         let hit = try #require(matches.first { $0.parentPath == "章" })
         #expect(session.chooseQuickOpenHit(request.id, hitID: UUID()) == false)
-        if choice == .cancel {
-            session.dismissQuickOpen(request.id)
-            #expect(session.chooseQuickOpenHit(request.id, hitID: hit.id) == false)
+        if let sheet {
+            let previousID = try #require(staleID)
+            try #require(request.id != previousID)
+            // Exercise the session boundary with a synthetic sheet, not OS IME or key delivery.
+            let fieldEditor = NSTextView(frame: frame)
+            fieldEditor.isFieldEditor = true
+            sheet.contentView = fieldEditor
+            try #require(sheet.makeFirstResponder(fieldEditor))
+            window.simulatedSheet = sheet
+            fieldEditor.setMarkedText(query, selectedRange: NSRange(location: query.utf16.count, length: 0),
+                                      replacementRange: NSRange(location: NSNotFound, length: 0))
+            try #require(session.quickOpenHasMarkedText && session.tabs.isComposing == false)
+            let marked = fieldEditor.markedRange()
+            let selection = fieldEditor.selectedRange()
+
+            #expect(session.chooseQuickOpenHit(request.id, hitID: hit.id, query: query) == false)
+            #expect(session.quickOpenRequest?.id == request.id)
+            session.cancelQuickOpen(request.id)
+            try #require(session.quickOpenRequest?.id == request.id)
+            #expect(session.quickOpenSnapshot?.matches(query).hits.map(\.id) == matches.map(\.id))
+            #expect(session.readyQuickOpenSelectionID == nil)
+            #expect(session.tabs.tabs.count == 1 && session.tabs.selectedID == draft)
+            #expect(sheet.firstResponder === fieldEditor && fieldEditor.hasMarkedText())
+            #expect(fieldEditor.markedRange() == marked && fieldEditor.selectedRange() == selection)
+            #expect(fieldEditor.string == query)
+
+            fieldEditor.unmarkText()
+            try #require(session.quickOpenHasMarkedText == false)
+            #expect(session.chooseQuickOpenHit(previousID, hitID: hit.id, query: query) == false)
+            session.cancelQuickOpen(previousID)
+            try #require(session.quickOpenRequest?.id == request.id)
+        }
+        if choice == .cancel || choice == .cancelAfterSheetComposition {
+            session.cancelQuickOpen(request.id)
+            #expect(session.quickOpenRequest == nil)
+            #expect(session.chooseQuickOpenHit(request.id, hitID: hit.id, query: query) == false)
         } else {
-            try #require(session.chooseQuickOpenHit(request.id, hitID: hit.id))
+            try #require(session.chooseQuickOpenHit(request.id, hitID: hit.id, query: query))
             #expect(session.readyQuickOpenSelectionID == nil, "Read only after the sheet closes.")
             if choice == .changedFile {
                 expectedDiskBytes = Data("更新した本文".utf8)
@@ -167,10 +221,11 @@ struct WorkspaceQuickOpenSessionTests {
             if choice == .hidePane { session.workspaceDocumentsLayoutChanged(width: nil) }
             if choice == .compositionStarts { session.tabs.setComposing(true, in: draft) }
         }
+        window.simulatedSheet = nil
         session.quickOpenSheetDidClose()
         if let open = session.readyQuickOpenSelectionID { await session.openQuickOpenSelection(open) }
 
-        if choice == .open {
+        if choice == .open || choice == .openAfterSheetComposition {
             #expect(session.tabs.selectedTab?.document.source == "章の本文")
             #expect(session.tabs.selectedTab?.isReadOnly == false)
         } else if let existingID {
@@ -207,5 +262,10 @@ struct WorkspaceQuickOpenSessionTests {
         #expect(try Data(contentsOf: first) == Data("別の本文".utf8))
         #expect(try Data(contentsOf: target) == expectedDiskBytes)
         await recovery.waitForCurrentWorker()
+    }
+
+    private final class SheetStateWindow: NSWindow {
+        var simulatedSheet: NSWindow?
+        override var attachedSheet: NSWindow? { simulatedSheet }
     }
 }

@@ -205,8 +205,7 @@ struct WorkspaceSourceSearchView: View {
     }
 
     private func close() {
-        guard !session.quickOpenHasMarkedText else { return }
-        session.dismissQuickOpen(request.id)
+        session.cancelQuickOpen(request.id)
     }
 }
 
