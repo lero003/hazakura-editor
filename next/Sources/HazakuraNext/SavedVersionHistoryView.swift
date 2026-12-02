@@ -40,6 +40,7 @@ struct SavedVersionHistoryView: View {
     @State private var earlierVersions: [Version]?
     @State private var comparison: Comparison?
     @State private var confirmsEarlierFiles = false
+    @State private var restoreConfirmationEntryID: UUID?
     @State private var notice: String?
     @State private var operation: Operation? = Operation(command: .load(.exactFile))
 
@@ -207,9 +208,12 @@ struct SavedVersionHistoryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                if comparison != nil {
+                if let comparison {
                     Button(language.title("一覧に戻る", "Back to Records", "いちらんに もどる")) {
-                        comparison = nil
+                        self.comparison = nil
+                    }
+                    if comparison.scope == .exactFile {
+                        restoreButton(for: comparison.version.id)
                     }
                 } else if scope == .earlierFiles {
                     Button(language.title("このファイルの記録に戻る", "Back to This File’s Records", "この ふぁいるの きろくに もどる")) {
@@ -234,6 +238,45 @@ struct SavedVersionHistoryView: View {
                 .keyboardShortcut(.cancelAction)
                 .disabled(isRecording)
             }
+        }
+    }
+
+    private var showsRestoreConfirmation: Binding<Bool> {
+        Binding(get: { restoreConfirmationEntryID != nil }, set: { if !$0 { restoreConfirmationEntryID = nil } })
+    }
+
+    private func canRestore(_ entryID: UUID) -> Bool {
+        isCurrent && operation == nil && comparison?.scope == .exactFile && comparison?.version.id == entryID
+            && session.canRestoreSavedHistory(entryID, for: panel.id)
+    }
+
+    private func restoreButton(for entryID: UUID) -> some View {
+        Button(language.title("この版を本文に戻す…", "Restore This Version to the Editor…", "この はんを ほんぶんに もどす…")) {
+            guard canRestore(entryID) else { return }
+            restoreConfirmationEntryID = entryID
+        }
+        .disabled(!canRestore(entryID))
+        .alert(language.title("本文をこの版に置き換えますか？", "Replace the Manuscript with This Version?",
+                              "ほんぶんを この はんに おきかえますか？"),
+               isPresented: showsRestoreConfirmation, presenting: restoreConfirmationEntryID) { confirmedID in
+            Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel) { }
+                .keyboardShortcut(.defaultAction)
+            Button(language.title("本文を置き換える", "Replace Manuscript Text", "ほんぶんを おきかえる"), role: .destructive) {
+                guard isCurrent else { return }
+                if !canRestore(confirmedID) || !session.prepareSavedHistoryRestore(confirmedID, for: panel.id) {
+                    notice = language.title(
+                        "本文は変更していません。一覧からこの版を比較し直してください。",
+                        "The manuscript was not changed. Compare this version again from the list.",
+                        "ほんぶんは かえていません。いちらんから この はんを くらべなおしてください。"
+                    )
+                }
+            }
+        } message: { _ in
+            Text(language.title(
+                "現在の本文全体（未保存の編集を含む）を、この版で置き換えます。これは未保存の編集で、原本には保存しません。⌘Zで置き換え前の本文に戻せます。",
+                "This replaces all current text, including unsaved edits, with the recorded version as an unsaved edit. The original file won’t be saved. Press ⌘Z to undo the replacement.",
+                "いまの ほんぶん ぜんたい（みほぞんの へんしゅうも ふくめて）を この はんで おきかえます。もとの ふぁいるには ほぞんしません。⌘Z で おきかえるまえの ほんぶんに もどせます。"
+            ))
         }
     }
 

@@ -2383,22 +2383,37 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func sourceReplacementHandler(_ id: UUID?, documentID: UUID) -> (@MainActor (NSTextView) -> Void)? {
-        guard let id else { return nil }
-        return { editor in session.performSourceReplacement(id, documentID: documentID, in: editor) }
+    private enum ReadyNativeEdit {
+        case sourceReplacement(UUID)
+        case savedHistoryRestore(UUID)
+    }
+
+    private func nativeEditHandler(_ edit: ReadyNativeEdit?, documentID: UUID) -> (@MainActor (NSTextView) -> Void)? {
+        guard let edit else { return nil }
+        // TextKit invokes this only when the active editor is back in the key window without a sheet.
+        return { editor in
+            switch edit {
+            case .sourceReplacement(let id):
+                session.performSourceReplacement(id, documentID: documentID, in: editor)
+            case .savedHistoryRestore(let id):
+                session.performSavedHistoryRestore(id, documentID: documentID, in: editor)
+            }
+        }
     }
 
     private var editors: some View {
         // A resumed tab joins on first selection and then keeps the same ForEach identity.
         // Inactive mounted editors retain native selection, scroll geometry and undo.
         let replacementID = session.readySourceReplacementID
+        let restoreID = session.readySavedHistoryRestoreID
+        let nativeEdit = replacementID.map(ReadyNativeEdit.sourceReplacement) ?? restoreID.map(ReadyNativeEdit.savedHistoryRestore)
         let revealID = session.readySourceRevealID
         let isLMode = session.isLMode
         return ZStack {
             ForEach(session.editorTabs) { tab in
                 let id = tab.id
                 let isSelected = session.tabs.selectedID == id
-                let onEditorReady = sourceReplacementHandler(replacementID, documentID: id)
+                let onEditorReady = isSelected ? nativeEditHandler(nativeEdit, documentID: id) : nil
                 TextKitEditor(
                     initialText: tab.document.source,
                     documentID: id,

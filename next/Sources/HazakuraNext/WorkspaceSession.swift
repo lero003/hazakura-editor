@@ -375,7 +375,16 @@ final class WorkspaceSession {
         fileprivate weak var association: SelectedOpenAccess?
     }
 
+    private struct SavedHistoryRestore {
+        let panel: SavedHistoryPanel
+        let entry: SavedVersionHistory.Entry
+        let comparedSource: String
+    }
+
     private(set) var savedHistoryPanel: SavedHistoryPanel?
+    private var reviewedSavedHistoryRestore: SavedHistoryRestore?
+    private var pendingSavedHistoryRestore: SavedHistoryRestore?
+    var readySavedHistoryRestoreID: UUID? { pendingSavedHistoryRestore?.panel.id }
     // Keep the reservation after dismissing a sheet until its operation actually returns.
     private var activeSavedHistoryOperationID: UUID?
 
@@ -383,6 +392,8 @@ final class WorkspaceSession {
         didSet {
             if oldValue !== window {
                 savedHistoryPanel = nil
+                reviewedSavedHistoryRestore = nil
+                pendingSavedHistoryRestore = nil
                 activeAssistReview?.cancel()
                 tabComparisonRequest = nil
                 tabComparisonReport = nil
@@ -561,7 +572,10 @@ final class WorkspaceSession {
             }
             if let request = tabComparisonRequest, !matchesTabComparison(request.pair) { tabComparisonRequest = nil }
             if let report = tabComparisonReport, !matchesTabComparison(report.pair) { tabComparisonReport = nil }
-            if let panel = savedHistoryPanel, !matchesSavedHistoryPanel(panel) { savedHistoryPanel = nil }
+            if let panel = savedHistoryPanel, !matchesSavedHistoryPanel(panel) { dismissSavedHistory(panel.id) }
+            if let restore = pendingSavedHistoryRestore, !matchesSavedHistoryPanel(restore.panel) {
+                pendingSavedHistoryRestore = nil
+            }
             if let pendingSourceReplacement, !matchesSourceNavigation(pendingSourceReplacement.request) {
                 self.pendingSourceReplacement = nil
             }
@@ -969,6 +983,7 @@ final class WorkspaceSession {
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || savedHistoryPanel != nil || activeSavedHistoryOperationID != nil ||
+            pendingSavedHistoryRestore != nil ||
             markdownPreview != nil || bookPreviewRequest != nil ||
             workspaceBookRequest != nil || isLoadingWorkspaceBook ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
@@ -2429,6 +2444,7 @@ final class WorkspaceSession {
     func dismissSavedHistory(_ id: UUID) {
         guard savedHistoryPanel?.id == id else { return }
         savedHistoryPanel = nil
+        reviewedSavedHistoryRestore = nil
     }
 
     private func matchesSavedHistoryPanel(_ panel: SavedHistoryPanel) -> Bool {
@@ -2471,13 +2487,71 @@ final class WorkspaceSession {
     }
 
     func compareSavedHistory(_ entryID: UUID, earlierFiles: Bool, for panelID: UUID) async throws -> LineDiff.Result? {
-        try await performSavedHistoryOperation(panelID) { store, panel, tab in
+        guard savedHistoryPanel?.id == panelID, activeSavedHistoryOperationID == nil else { return nil }
+        reviewedSavedHistoryRestore = nil
+        let result: (LineDiff.Result, SavedHistoryRestore?)? = try await performSavedHistoryOperation(panelID) { store, panel, tab in
             let entries = if earlierFiles { try await store.earlierFiles(at: panel.key) }
                           else { try await store.versions(for: panel.key) }
             guard savedHistoryPanel?.id == panelID, matchesSavedHistoryPanel(panel),
                   let entry = entries.first(where: { $0.id == entryID }) else { return nil }
-            return try await LineDiff.compare(before: entry.source, after: tab.document.source)
+            let source = tab.document.source
+            let diff = try await LineDiff.compare(before: entry.source, after: source)
+            let restore: SavedHistoryRestore?
+            if !earlierFiles, case .rows = diff, EditorSourceAdmission.rejection(for: entry.source) == nil {
+                restore = SavedHistoryRestore(panel: panel, entry: entry, comparedSource: source)
+            } else {
+                restore = nil
+            }
+            return (diff, restore)
         }
+        reviewedSavedHistoryRestore = result?.1
+        return result?.0
+    }
+
+    func canRestoreSavedHistory(_ entryID: UUID, for panelID: UUID) -> Bool {
+        guard let review = reviewedSavedHistoryRestore, review.panel.id == panelID, review.entry.id == entryID,
+              savedHistoryPanel?.id == panelID, activeSavedHistoryOperationID == nil, pendingSavedHistoryRestore == nil,
+              window?.isVisible == true, canEditSource, !hasUnconfirmedAssistEdit,
+              matchesSavedHistoryPanel(review.panel) else { return false }
+        return true
+    }
+
+    /// Called by the separate confirmation only. The exact bytes that were compared are retained
+    /// until the sheet detaches; no second lookup can substitute another entry after consent.
+    func prepareSavedHistoryRestore(_ entryID: UUID, for panelID: UUID) -> Bool {
+        guard canRestoreSavedHistory(entryID, for: panelID), let review = reviewedSavedHistoryRestore else { return false }
+        fileNotice = nil
+        pendingSavedHistoryRestore = review
+        dismissSavedHistory(panelID)
+        return true
+    }
+
+    func performSavedHistoryRestore(_ id: UUID, documentID: UUID, in editor: NSTextView) {
+        guard let restore = pendingSavedHistoryRestore, restore.panel.id == id, restore.panel.documentID == documentID,
+              let window, editor.window === window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
+        func targetIsCurrent() -> Bool {
+            self.window === window && editor.window === window && window.isVisible && window.isKeyWindow
+                && window.attachedSheet == nil && savedHistoryPanel == nil && canEditSource && !hasUnconfirmedAssistEdit
+                && matchesSavedHistoryPanel(restore.panel) && !editor.hasMarkedText()
+        }
+        // Preserve the reservation while focus moves; a re-entrant observer may retire it.
+        let ready = targetIsCurrent() && SourceEquality.matches(editor.string, restore.comparedSource)
+            && (window.firstResponder === editor || window.makeFirstResponder(editor)) && window.firstResponder === editor
+        guard pendingSavedHistoryRestore?.panel.id == id else { return }
+        pendingSavedHistoryRestore = nil
+        let language = restore.panel.language
+        guard ready, targetIsCurrent(), !isBusy,
+              TextKitEditor.applyWholeDocumentEdit(in: window, documentID: documentID, expectedSource: restore.comparedSource,
+                                                  replacement: restore.entry.source,
+                                                  stillCurrent: { targetIsCurrent() && !self.isBusy }) else {
+            fileNotice = language.title("現在の編集面を確認できなかったため、本文を変更していません。",
+                                        "The editor could not be verified. The manuscript was not changed.",
+                                        "いまのへんしゅうめんをかくにんできず、ほんぶんをかえていません。")
+            return
+        }
+        fileNotice = language.title("保存版を未保存の本文に戻しました。元に戻す操作で取り消せます。",
+                                    "Restored the saved version as an unsaved edit. Use Undo to reverse it.",
+                                    "ほぞんばんをみほぞんのほんぶんにもどしました。もとにもどすそうさでとりけせます。")
     }
 
     func dismissOriginalComparison(_ id: UUID) {

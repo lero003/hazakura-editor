@@ -844,6 +844,29 @@ public struct TextKitEditor: NSViewRepresentable {
                                                stillCurrent: stillCurrent)
     }
 
+    /// Replace the exact committed source as one native edit, independently of the selection's location.
+    /// The caller gates window visibility and key status and supplies the live session check. The native
+    /// edit reports committed source via `onChange`; this API does not save or set the model directly.
+    package static func applyWholeDocumentEdit(
+        in window: NSWindow, documentID: UUID, expectedSource: String, replacement: String,
+        onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
+        stillCurrent: @escaping @MainActor () -> Bool
+    ) -> Bool {
+        guard let view = window.firstResponder as? MarkdownTextView, stillCurrent(),
+              let undo = view.reviewedEditUndoManager(in: window, for: documentID) else { return false }
+        let source = view.string
+        guard SourceEquality.matches(source, expectedSource),
+              !SourceEquality.matches(source, replacement) else { return false }
+        if let rejection = EditorSourceAdmission.rejection(for: replacement) {
+            onLimitExceeded(rejection)
+            return false
+        }
+        // 0..<UTF-16 length covers whole characters even for an empty document.
+        return view.performReviewedReplacement(NSRange(location: 0, length: source.utf16.count),
+                                               with: replacement, in: window, undo: undo,
+                                               source: source, stillCurrent: stillCurrent)
+    }
+
     /// Apply a previously reviewed target without touching the model or replacing the native buffer.
     @MainActor
     package static func applyReviewedEdit(
