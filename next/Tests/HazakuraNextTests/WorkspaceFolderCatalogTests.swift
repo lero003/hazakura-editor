@@ -498,6 +498,166 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func resumedSameNameManuscriptsKeepTheirOriginalsThroughQuickOpenAndSaveConflict() async throws {
+        try await withFixture { parent, _ in
+            let workspace = parent.appending(path: "作業", directoryHint: .isDirectory)
+            let child = workspace.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let rootFile = workspace.appending(path: "原稿.md")
+            let childFile = child.appending(path: "原稿.md")
+            let rootBytes = Data("# ルートの原稿\r\n".utf8)
+            let childSource = "# 子フォルダの原稿 cafe\u{301}\r\n"
+            let bom = Data([0xEF, 0xBB, 0xBF])
+            let childBytes = bom + Data(childSource.utf8)
+            try rootBytes.write(to: rootFile, options: .withoutOverwriting)
+            try childBytes.write(to: childFile, options: .withoutOverwriting)
+            let suite = "hazakura-next-tests.same-name-lifecycle.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let recoveryDirectory = parent.appending(path: ".recovery", directoryHint: .isDirectory)
+            let previousDraft: RecoveryDraft
+            do {
+                let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+                let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: recoveryDirectory))
+                let window = makeWindow()
+                defer { withExtendedLifetime(window) {} }
+                let previous = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+                previous.window = window
+                _ = try await selectSidebarRoot(workspace, in: previous)
+                for file in [rootFile, childFile] {
+                    previous.requestOpenForEditing()
+                    await previous.openSelectedFileForEditing(try #require(previous.openRequest)) { _ in
+                        SelectedOpenAccess(droppedURL: file)
+                    }
+                }
+                let rootTab = try #require(previous.tabs.tabs.first { $0.originalSaveBaseline?.originalBytes == rootBytes })
+                let childTab = try #require(previous.tabs.selectedTab)
+                try #require(childTab.originalSaveBaseline?.originalBytes == childBytes)
+                previous.applyCommittedSource(childSource + "前回の未保存稿\r\n", to: childTab.id)
+                previousDraft = try #require(previous.tabs.recoveryDraft(for: childTab.id))
+                await queue.waitForCurrentWorker()
+                try #require(try await queue.candidates() == [previousDraft])
+                previous.selectTab(rootTab.id)
+                previous.rememberWorkspaceTabsOnExit()
+            }
+
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let record = try #require(history.load())
+            let saved = try #require(history.loadTabs(for: record))
+            #expect(saved.tabs.map(\.components) == [[Data("原稿.md".utf8)], [Data("章".utf8), Data("原稿.md".utf8)]])
+            #expect(saved.selectedIndex == 0)
+            let store = DraftRecoveryStore(directory: recoveryDirectory)
+            let queue = RecoveryCheckpointQueue(store: store)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            reopened.window = window
+            reopened.workspaceDocumentsLayoutChanged(width: 900)
+            #expect(reopened.sidebarFolderCatalog == nil)
+            #expect(reopened.tabs.tabs.map(\.document.source) == [""])
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest), reselectRecentRoot: { _ in
+                Issue.record("The remembered workspace must resume without a new selection.")
+                return nil
+            }) {
+                Issue.record("Resuming must not ask for another folder.")
+                return nil
+            }
+            let resumed = reopened.tabs.tabs
+            try #require(resumed.map { $0.originalSaveBaseline?.originalBytes } == [rootBytes, childBytes])
+            #expect(resumed.map { Data($0.document.source.utf8) } == [rootBytes, Data(childSource.utf8)])
+            #expect(resumed.allSatisfy { !$0.isDirty && !$0.isReadOnly })
+            let tabIDs = resumed.map(\.id)
+            let childTab = resumed[1]
+            try #require(reopened.tabs.selectedID == resumed[0].id)
+            #expect(try await store.drafts() == [previousDraft])
+
+            reopened.requestQuickOpen()
+            let search = try #require(reopened.quickOpenRequest)
+            await reopened.scanQuickOpen(search.id)
+            let snapshot = try #require(reopened.quickOpenSnapshot)
+            let sameName = snapshot.matches("原稿.md").hits
+            #expect(sameName.count == 2)
+            #expect(Set(sameName.map(\.parentPath)) == Set(["", "章"]))
+            let query = "章/原稿.md"
+            let hits = snapshot.matches(query).hits
+            try #require(hits.count == 1)
+            let hit = hits[0]
+            #expect(hit.name == "原稿.md" && hit.parentPath == "章")
+            try #require(reopened.chooseQuickOpenHit(search.id, hitID: hit.id, query: query))
+            reopened.quickOpenSheetDidClose()
+            await reopened.openQuickOpenSelection(try #require(reopened.readyQuickOpenSelectionID))
+            try #require(reopened.tabs.selectedID == childTab.id)
+            #expect(reopened.tabs.tabs.map(\.id) == tabIDs)
+            #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.version == childTab.originalSaveBaseline?.version)
+
+            let savedSource = childSource + "明示保存した続き\r\n"
+            let savedBytes = bom + Data(savedSource.utf8)
+            reopened.applyCommittedSource(savedSource, to: childTab.id)
+            #expect(try Data(contentsOf: childFile) == childBytes)
+            await (try #require(reopened.requestOriginalSave())).value
+            let savedBaseline = try #require(reopened.tabs.selectedTab?.originalSaveBaseline)
+            try #require(savedBaseline.originalBytes == savedBytes)
+            #expect(try Data(contentsOf: childFile) == savedBytes)
+            #expect(try Data(contentsOf: rootFile) == rootBytes)
+            #expect(reopened.tabs.selectedID == childTab.id)
+            #expect(reopened.tabs.selectedTab?.isDirty == false)
+            #expect(reopened.selectedOriginalSaveConflict == nil)
+            #expect(try await store.drafts() == [previousDraft])
+
+            let localSource = savedSource + "手元だけの推敲\r\n"
+            reopened.applyCommittedSource(localSource, to: childTab.id)
+            let localDraft = try #require(reopened.tabs.recoveryDraft(for: childTab.id))
+            #expect(Data(localDraft.source.utf8) == Data(localSource.utf8))
+
+            // Append to the saved file itself, not an atomic replacement with a different identity.
+            let externalAppend = Data("外部で追記した本文\n".utf8)
+            do {
+                let handle = try FileHandle(forWritingTo: childFile)
+                defer { try? handle.close() }
+                _ = try handle.seekToEnd()
+                try handle.write(contentsOf: externalAppend)
+            }
+            let externalBytes = savedBytes + externalAppend
+            let external = try await SelectedTextFile.read(from: childFile)
+            try #require(external.identity == savedBaseline.identity)
+            try #require(external.version != savedBaseline.version && external.originalBytes == externalBytes)
+            await (try #require(reopened.requestOriginalSave())).value
+            let conflict = try #require(reopened.selectedOriginalSaveConflict)
+            #expect(reopened.comparisonRequestID == nil)
+            #expect(try Data(contentsOf: childFile) == externalBytes)
+            #expect(try await store.drafts() == [previousDraft, localDraft])
+
+            reopened.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+            let comparisonID = try #require(reopened.comparisonRequestID)
+            await reopened.readOriginalComparison(comparisonID) { _ in
+                Issue.record("The held original must be compared without another selection.")
+                return nil
+            }
+            let comparison = try #require(reopened.comparisonReport?.comparison)
+            #expect(comparison.diskStatus == .modified)
+            #expect(comparison.baseline.version == savedBaseline.version)
+            #expect(comparison.baseline.originalBytes == savedBytes)
+            #expect(comparison.disk.version == external.version)
+            #expect(comparison.disk.originalBytes == externalBytes)
+            #expect(Data(comparison.draftSource.utf8) == Data(localSource.utf8))
+            #expect(comparison.draftByteStatus == .compared(matchesBaseline: false, matchesDisk: false))
+            #expect(reopened.tabs.selectedID == childTab.id)
+            reopened.dismissOriginalComparison(comparisonID)
+
+            #expect(reopened.tabs.tabs.map(\.id) == tabIDs)
+            #expect(reopened.tabs.selectedID == childTab.id)
+            #expect(reopened.tabs.tabs.map { Data($0.document.source.utf8) } == [rootBytes, Data(localSource.utf8)])
+            #expect(reopened.tabs.selectedTab?.isDirty == true)
+            #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.version == savedBaseline.version)
+            #expect(reopened.selectedOriginalSaveConflict?.id == conflict.id)
+            #expect(reopened.tabs.recoveryDraft(for: childTab.id) == localDraft)
+            #expect(try await store.drafts() == [previousDraft, localDraft])
+            #expect(try Data(contentsOf: rootFile) == rootBytes)
+            #expect(try Data(contentsOf: childFile) == externalBytes)
+        }
+    }
+
     enum LegacyResumeChange: CaseIterable { case none, diskBytes, diskVersionOnly }
 
     @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP], LegacyResumeChange.allCases)
