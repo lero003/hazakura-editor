@@ -49,10 +49,10 @@ struct SourceSearchTests {
         let query = "👩"
         // The ZWJ sequence, prepend, and combining mark each make one candidate invalid.
         let source = "👩‍💻\r\n👩\r\u{0600}👩 👩\n👩 👩\u{0301}"
-        let result = try #require(SourceSearch.search(query, in: source))
+        let result = try #require(SourceSearch.search(query, in: source, collectingDisplayRanges: true))
         #expect(result.matches.map(\.range) == [7, 14, 17].map { NSRange(location: $0, length: 2) })
         #expect(result.matches.map(\.line) == [2, 3, 4])
-        #expect(result.firstUTF8Range == 13..<17)
+        #expect(result.displayUTF8Ranges == [13..<17, 25..<29, 30..<34])
         #expect(result.hasMore == false)
 
         let first = try #require(result.matches.first)

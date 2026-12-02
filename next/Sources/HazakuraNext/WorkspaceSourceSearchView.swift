@@ -269,9 +269,15 @@ private struct WorkspaceSourceSearchRow: View {
         Menu {
             ForEach(Array(hit.matches.enumerated()), id: \.element.id) { offset, match in
                 let ordinal = offset + 1
-                Button(language.title("\(match.line)行目（\(ordinal)件目）",
-                                      "Line \(match.line), match \(ordinal)",
-                                      "\(match.line)ぎょうめ（\(ordinal)けんめ）")) { open(match.id) }
+                let location = language.title("\(match.line)行目（\(ordinal)件目）",
+                                              "Line \(match.line), match \(ordinal)",
+                                              "\(match.line)ぎょうめ（\(ordinal)けんめ）")
+                let excerpt = hit.excerpt(forMatchID: match.id).map {
+                    $0.count > 48 ? String($0.prefix(47)) + "…" : $0
+                }
+                Button { open(match.id) } label: {
+                    Text(verbatim: location + (excerpt.map { " — \($0)" } ?? ""))
+                }
             }
         } label: {
             Text(countLabel).font(.callout).foregroundStyle(.secondary).monospacedDigit()

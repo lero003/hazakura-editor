@@ -10,8 +10,13 @@ package enum WorkspaceSourceSearch {
         /// Nonempty, bounded by SourceSearch. Ranges are UTF-16 and valid only for the verified source version.
         package let matches: [SourceSearch.Match]
         package let hasMoreMatches: Bool
-        /// One bounded, plain-text excerpt from the same saved version as the first match.
-        package let firstExcerpt: String?
+        /// Bounded, plain-text context aligned with the displayed matches of this saved version.
+        fileprivate let excerpts: [String?]
+        package var firstExcerpt: String? { excerpts.first ?? nil }
+        package func excerpt(forMatchID id: Int) -> String? {
+            guard let index = matches.firstIndex(where: { $0.id == id }), excerpts.indices.contains(index) else { return nil }
+            return excerpts[index]
+        }
         package var matchCount: Int { matches.count }
         package var firstLine: Int { matches[0].line }
         package var firstRange: NSRange { matches[0].range }
@@ -38,7 +43,7 @@ package enum WorkspaceSourceSearch {
     private static let resultLimit = 64
 
     /// The caller owns the selected root access. The query is never used as a path.
-    /// Results carry only match positions and one bounded excerpt per displayed file;
+    /// Results carry only match positions and bounded excerpts for displayed matches;
     /// neither the results nor the name catalog retain the opened source snapshot or grants.
     @concurrent
     package static func search(_ query: String, using catalog: WorkspaceQuickOpen, at rootURL: URL) async throws -> Report {
@@ -72,7 +77,7 @@ package enum WorkspaceSourceSearch {
                 skipped += 1
                 continue
             }
-            guard let matches = SourceSearch.search(query, in: file.source) else {
+            guard let matches = SourceSearch.search(query, in: file.source, collectingDisplayRanges: hits.count < resultLimit) else {
                 try Task.checkCancellation()
                 // A decoded representation can exceed SourceSearch's UTF-8 bound.
                 skipped += 1
@@ -84,9 +89,12 @@ package enum WorkspaceSourceSearch {
                 continue
             }
             let row = candidate.hit
+            var source = file.source
+            let excerpts = source.withUTF8 { bytes in
+                matches.displayUTF8Ranges.map { excerpt(in: bytes, around: $0) }
+            }
             hits.append(Hit(id: row.id, name: row.name, parentPath: row.parentPath, matches: matches.matches,
-                            hasMoreMatches: matches.hasMore,
-                            firstExcerpt: matches.firstUTF8Range.flatMap { excerpt(in: file.source, around: $0) },
+                            hasMoreMatches: matches.hasMore, excerpts: excerpts,
                             fingerprint: file.workspacePositionFingerprint))
         }
 
@@ -96,42 +104,38 @@ package enum WorkspaceSourceSearch {
         return Report(hits: hits, isPartial: catalog.isPartial || skipped > 0 || omittedHit, skippedFileCount: skipped)
     }
 
-    private static func excerpt(in source: String, around match: Range<Int>) -> String? {
-        var source = source
-        return source.withUTF8 { bytes in
-            // Favor showing the match within a single result row. Only decode the
-            // bounded context, and move either cut inward to a UTF-8 scalar boundary.
-            var lower = max(0, match.lowerBound - 32)
-            var upper = min(bytes.count, match.upperBound + 96)
-            while lower < match.lowerBound && bytes[lower] & 0xC0 == 0x80 { lower += 1 }
-            while upper < bytes.count && bytes[upper] & 0xC0 == 0x80 { upper -= 1 }
-            let before = String(decoding: bytes[lower..<match.lowerBound], as: UTF8.self)
-            let after = String(decoding: bytes[match.upperBound..<upper], as: UTF8.self)
-            let breakBefore = before.lastIndex(where: \.isNewline)
-            let breakAfter = after.firstIndex(where: \.isNewline)
-            let prefix = breakBefore.map { before[before.index(after: $0)...] } ?? before[...]
-            let suffix = breakAfter.map { after[..<$0] } ?? after[...]
-            let matched = String(decoding: bytes[match], as: UTF8.self)
-            let text = "\(prefix)\(matched)\(suffix)"
-            var display = String.UnicodeScalarView()
-            for scalar in text.unicodeScalars {
-                switch scalar.value {
-                case 0x061C, 0x200E...0x200F, 0x202A...0x202E, 0x2066...0x2069:
-                    continue // Directional controls must not reorder the surrounding label.
-                default:
-                    if CharacterSet.newlines.contains(scalar) || scalar.properties.generalCategory == .control {
-                        display.append(" ")
-                    } else {
-                        display.append(scalar)
-                    }
+    private static func excerpt(in bytes: UnsafeBufferPointer<UInt8>, around match: Range<Int>) -> String? {
+        // Decode only the bounded context, moving either cut inward to a UTF-8 scalar boundary.
+        var lower = max(0, match.lowerBound - 32)
+        var upper = min(bytes.count, match.upperBound + 96)
+        while lower < match.lowerBound && bytes[lower] & 0xC0 == 0x80 { lower += 1 }
+        while upper < bytes.count && bytes[upper] & 0xC0 == 0x80 { upper -= 1 }
+        let before = String(decoding: bytes[lower..<match.lowerBound], as: UTF8.self)
+        let after = String(decoding: bytes[match.upperBound..<upper], as: UTF8.self)
+        let breakBefore = before.lastIndex(where: \.isNewline)
+        let breakAfter = after.firstIndex(where: \.isNewline)
+        let prefix = breakBefore.map { before[before.index(after: $0)...] } ?? before[...]
+        let suffix = breakAfter.map { after[..<$0] } ?? after[...]
+        let matched = String(decoding: bytes[match], as: UTF8.self)
+        let text = "\(prefix)\(matched)\(suffix)"
+        var display = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x061C, 0x200E...0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                continue // Directional controls must not reorder the surrounding label.
+            default:
+                if CharacterSet.newlines.contains(scalar) || scalar.properties.generalCategory == .control {
+                    display.append(" ")
+                } else {
+                    display.append(scalar)
                 }
             }
-            let visible = String(display).trimmingCharacters(in: .whitespaces)
-            guard !visible.isEmpty else { return nil }
-            let leading = lower > 0 && breakBefore == nil ? "…" : ""
-            let trailing = upper < bytes.count && breakAfter == nil ? "…" : ""
-            return leading + visible + trailing
         }
+        let visible = String(display).trimmingCharacters(in: .whitespaces)
+        guard !visible.isEmpty else { return nil }
+        let leading = lower > 0 && breakBefore == nil ? "…" : ""
+        let trailing = upper < bytes.count && breakAfter == nil ? "…" : ""
+        return leading + visible + trailing
     }
 
     /// Reopen the same listed version, then independently check the searched bytes

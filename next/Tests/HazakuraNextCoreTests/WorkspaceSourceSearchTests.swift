@@ -41,6 +41,9 @@ struct WorkspaceSourceSearchTests {
             #expect(capped.firstExcerpt == "a.*")
             #expect(capped.matches.map(\.id) == (0..<64).map { $0 * 5 })
             #expect(capped.matches.last?.line == 64)
+            let cappedExcerpts = capped.matches.map { capped.excerpt(forMatchID: $0.id) }
+            #expect(cappedExcerpts == Array(repeating: Optional("a.*"), count: 64))
+            #expect(capped.excerpt(forMatchID: 64 * 5) == nil) // 65th match's UTF-16 offset, not listed.
             let opened = try await WorkspaceSourceSearch.reopen(hit, using: snapshot, at: root)
             #expect(opened.file.source == source)
             #expect(opened.file.originalBytes == Data(source.utf8))
@@ -73,6 +76,45 @@ struct WorkspaceSourceSearchTests {
             let hit = try #require(report.hits.first)
             #expect(hit.matchCount == 2)
             #expect(hit.firstExcerpt == "本文 needle 直後")
+        }
+    }
+
+    @Test func excerptsUseEachMatchingLineOfTheSearchedVersion() async throws {
+        try await withFixture { root in
+            let lines = ["冒頭😀 needle 朝", "中盤🏮 needle 夜", "末尾 needle 🦊"]
+            let file = root.appending(path: "excerpt.md")
+            try Data("手前\r\n\(lines[0])\r\n\(lines[1])\n\(lines[2])".utf8).write(to: file)
+
+            let snapshot = try await scan(root)
+            let report = try await WorkspaceSourceSearch.search("needle", using: snapshot, at: root)
+            let hit = try #require(report.hits.first)
+
+            // Looking up an excerpt must use the saved version returned by the search.
+            try Data("更新された needle".utf8).write(to: file)
+            #expect(hit.matches.map(\.line) == [2, 3, 4])
+            #expect(hit.matches.map { hit.excerpt(forMatchID: $0.id) } == lines.map(Optional.some))
+            #expect(hit.firstExcerpt == lines[0])
+            #expect(hit.excerpt(forMatchID: 0) == nil)
+        }
+    }
+
+    @Test func sameLineMatchesKeepSeparateBoundedContext() async throws {
+        try await withFixture { root in
+            let query = String(repeating: "検索", count: 20) + "🦊"
+            let firstSuffix = " 朝"
+            let secondPrefix = "夜 "
+            let padding = String(repeating: "x", count: 256)
+            let source = "序😀 \(query)\(firstSuffix)\(padding)\(secondPrefix)\(query) 終🏮"
+            try Data(source.utf8).write(to: root.appending(path: "excerpt.md"))
+
+            let snapshot = try await scan(root)
+            let report = try await WorkspaceSourceSearch.search(query, using: snapshot, at: root)
+            let hit = try #require(report.hits.first)
+            #expect(hit.matches.map(\.line) == [1, 1])
+            let expectedFirst = "序😀 \(query)\(firstSuffix)\(padding.prefix(96 - firstSuffix.utf8.count))…"
+            let expectedSecond = "…\(padding.suffix(32 - secondPrefix.utf8.count))\(secondPrefix)\(query) 終🏮"
+            #expect(hit.matches.map { hit.excerpt(forMatchID: $0.id) } == [expectedFirst, expectedSecond])
+            #expect(hit.firstExcerpt == expectedFirst)
         }
     }
 

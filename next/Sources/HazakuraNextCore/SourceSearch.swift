@@ -10,8 +10,8 @@ package enum SourceSearch {
     package struct Results: Sendable, Equatable {
         package let matches: [Match]
         package let hasMore: Bool
-        // Only used to build bounded display context from the same source snapshot.
-        let firstUTF8Range: Range<Int>?
+        // Only collected on request for the displayed matches, never the extra replacement matches.
+        let displayUTF8Ranges: [Range<Int>]
         // Nil means the full set was not collected; a prefix is never valid for Replace All.
         package let allMatches: [Match]?
     }
@@ -38,19 +38,20 @@ package enum SourceSearch {
     package enum Direction: Int, Sendable { case previous = -1, next = 1 }
 
     /// Searches a read-only snapshot. Returns nil for invalid input or cancellation.
-    package static func search(_ query: String, in source: String, collectingForReplacement: Bool = false) -> Results? {
+    package static func search(_ query: String, in source: String, collectingForReplacement: Bool = false,
+                               collectingDisplayRanges: Bool = false) -> Results? {
         let limit = collectingForReplacement ? replacementLimit : matchLimit
         var matches: [Match] = []
-        var firstUTF8Range: Range<Int>?
+        var displayUTF8Ranges: [Range<Int>] = []
         guard let exhausted = visitMatches(query, in: source, visit: { match, utf8Range in
             if matches.count == limit { return false }
-            if matches.isEmpty { firstUTF8Range = utf8Range }
+            if collectingDisplayRanges, matches.count < matchLimit { displayUTF8Ranges.append(utf8Range) }
             matches.append(match)
             return true
         }) else { return nil }
         let listed = matches.count > matchLimit ? Array(matches.prefix(matchLimit)) : matches
         return Results(matches: listed, hasMore: !exhausted || matches.count > matchLimit,
-                       firstUTF8Range: firstUTF8Range, allMatches: exhausted ? matches : nil)
+                       displayUTF8Ranges: displayUTF8Ranges, allMatches: exhausted ? matches : nil)
     }
 
     /// Find a different match on the same snapshot, wrapping only at the actual end.
