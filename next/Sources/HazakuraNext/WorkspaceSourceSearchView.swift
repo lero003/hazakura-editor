@@ -34,6 +34,17 @@ struct WorkspaceSourceSearchView: View {
         return hits.first(where: { $0.id == selectedID }) ?? hits.first
     }
 
+    private var queryBinding: Binding<String> {
+        // A bound actor-isolated method as the setter crashes Swift 6.3.3 in IRGen.
+        Binding(get: { query }, set: { text in
+            guard !text.utf8.elementsEqual(query.utf8) else { return }
+            session.resetWorkspaceSourceSearch(request.id)
+            query = text
+            phase = .idle
+            selectedID = nil
+        })
+    }
+
     var body: some View {
         let submitted = submission
         VStack(alignment: .leading, spacing: 12) {
@@ -49,7 +60,7 @@ struct WorkspaceSourceSearchView: View {
             }
             HStack {
                 TextField(language.title("検索する文字列", "Text to find", "さがすもじ"),
-                          text: Binding(get: { query }, set: updateQuery))
+                          text: queryBinding)
                     .textFieldStyle(.roundedBorder)
                     .focused($isQueryFocused)
                     .onSubmit(onReturn)
@@ -159,14 +170,6 @@ struct WorkspaceSourceSearchView: View {
             .onChange(of: selectedHitID) { if let selectedHitID { proxy.scrollTo(selectedHitID) } }
         }
         .frame(height: 210)
-    }
-
-    private func updateQuery(_ text: String) {
-        guard !text.utf8.elementsEqual(query.utf8) else { return }
-        session.resetWorkspaceSourceSearch(request.id)
-        query = text
-        phase = .idle
-        selectedID = nil
     }
 
     private func startSearch() {
