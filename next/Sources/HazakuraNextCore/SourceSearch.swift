@@ -90,11 +90,20 @@ package enum SourceSearch {
             var prefixLength = 0
             var utf16Offset = 0
             var line = 1
+            var lineStart = 0
             var previous: UInt8 = 0
 
             for (offset, byte) in bytes.enumerated() {
                 if offset.isMultiple(of: cancellationInterval), Task.isCancelled { return nil }
-                if byte == 0x0D || (byte == 0x0A && previous != 0x0D) { line += 1 }
+                switch byte {
+                case 0x0D:
+                    line += 1
+                    lineStart = offset + 1
+                case 0x0A:
+                    if previous != 0x0D { line += 1 }
+                    lineStart = offset + 1
+                default: break
+                }
                 previous = byte
                 // Count UTF-16 units at each UTF-8 scalar's leading byte.
                 if byte & 0xC0 != 0x80 { utf16Offset += byte >= 0xF0 ? 2 : 1 }
@@ -106,6 +115,10 @@ package enum SourceSearch {
                 guard prefixLength == pattern.count else { continue }
 
                 let endOffset = offset + 1
+                // Queries cannot contain CR or LF. At a match, the last break has
+                // ended (including both bytes of CRLF) and is a known Character boundary.
+                start.advanceToLineStart(lineStart, in: text)
+                end.advanceToLineStart(lineStart, in: text)
                 if start.contains(endOffset - pattern.count, in: text), end.contains(endOffset, in: text) {
                     // No query contains CR or LF, so its start and end share the current line.
                     let range = NSRange(location: utf16Offset - matchLength, length: matchLength)
@@ -143,6 +156,14 @@ package enum SourceSearch {
         private var offset = 0
 
         init(index: String.Index) { self.index = index }
+
+        mutating func advanceToLineStart(_ target: Int, in source: String) {
+            guard target > offset else { return }
+            // The scanner uses the same contiguous UTF-8 storage. Jump by code units,
+            // not Characters, to avoid traversing the completed lines again.
+            index = source.utf8.index(index, offsetBy: target - offset)
+            offset = target
+        }
 
         mutating func contains(_ target: Int, in source: String) -> Bool {
             var nextCheck = offset + SourceSearch.cancellationInterval

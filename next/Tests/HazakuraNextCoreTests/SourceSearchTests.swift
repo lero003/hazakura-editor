@@ -1,5 +1,5 @@
 import Foundation
-import HazakuraNextCore
+@testable import HazakuraNextCore
 import Testing
 
 struct SourceSearchTests {
@@ -43,6 +43,22 @@ struct SourceSearchTests {
         #expect(result.matches.map(\.range) == offsets.map { NSRange(location: $0, length: 1) })
         #expect(result.matches.map(\.id) == offsets)
         #expect(result.matches.map(\.line) == [1, 2, 3, 3, 4, 6])
+    }
+
+    @Test func preservesOriginalOffsetsAndGraphemeBoundariesAcrossMixedLineEndings() throws {
+        let query = "👩"
+        // The ZWJ sequence, prepend, and combining mark each make one candidate invalid.
+        let source = "👩‍💻\r\n👩\r\u{0600}👩 👩\n👩 👩\u{0301}"
+        let result = try #require(SourceSearch.search(query, in: source))
+        #expect(result.matches.map(\.range) == [7, 14, 17].map { NSRange(location: $0, length: 2) })
+        #expect(result.matches.map(\.line) == [2, 3, 4])
+        #expect(result.firstUTF8Range == 13..<17)
+        #expect(result.hasMore == false)
+
+        let first = try #require(result.matches.first)
+        let last = try #require(result.matches.last)
+        #expect(SourceSearch.adjacentMatch(query, in: source, from: last.id, direction: .next) == first)
+        #expect(SourceSearch.adjacentMatch(query, in: source, from: first.id, direction: .previous) == last)
     }
 
     @Test func validMatchesDoNotOverlap() throws {
