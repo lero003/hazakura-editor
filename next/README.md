@@ -65,27 +65,42 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 ### CIと同じ順序でSwiftテストを実行する
 
-CIでは、WebKitを使うPDF書き出しと、合成モデルプローブの全試験（期限・取消、コマンド・比較など）を、残りのAppKit試験群から分離し、それぞれ別プロセスで実行します。試験の実行順と組み合わせだけを変え、製品やプローブの期限・判定は変えません。PDF書き出し、モデルプローブの期限、モデルプローブのコマンドの3スイートを個別に検出し、1つでも見つからなければ失敗とします。リポジトリのルートから、CIと同じ検出・テストコマンドを実行できます。
+CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。XPCの6スイートだけは並列実行も無効にします。署名済みサービスや実モデルは使いません。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイートを個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。
 
 ```bash
 (
   set -e -o pipefail
   export PDF_TEST_SUITE='^HazakuraNextTests\.MarkdownPDFExportTests/'
   export PROBE_TEST_FILTER='^HazakuraNextModelProbeTests\.'
+  export XPC_TEST_SUITES='AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
   swift test --package-path next list | awk '
+    BEGIN { xpcCount = split(ENVIRON["XPC_TEST_SUITES"], xpcSuites, " ") }
     $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
     $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
     $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
+    {
+      for (i = 1; i <= xpcCount; i++) {
+        if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
+      }
+    }
     END {
       if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
       if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
       if (!command) print "No model probe command tests discovered." > "/dev/stderr"
-      if (!pdf || !deadline || !command) exit 1
+      for (i = 1; i <= xpcCount; i++) {
+        if (!xpcFound[i]) {
+          print "No tests discovered for " xpcSuites[i] "." > "/dev/stderr"
+          missingXPC = 1
+        }
+      }
+      if (!pdf || !deadline || !command || !xpcCount || missingXPC) exit 1
     }
   '
+  XPC_TEST_FILTER="^HazakuraNextCoreTests\.(${XPC_TEST_SUITES// /|})/"
   swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
   swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
-  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER"
+  swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
+  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER"
 )
 ```
 

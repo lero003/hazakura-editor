@@ -17,6 +17,8 @@ jobs:
     env:
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
       PROBE_TEST_FILTER: '^HazakuraNextModelProbeTests\.'
+      # These suites use real anonymous XPC endpoints in-process (no models or signed services).
+      XPC_TEST_SUITES: 'AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -41,26 +43,42 @@ jobs:
         shell: bash
         run: |
           swift test --package-path next list | awk '
+            BEGIN { xpcCount = split(ENVIRON["XPC_TEST_SUITES"], xpcSuites, " ") }
             $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
+            {
+              for (i = 1; i <= xpcCount; i++) {
+                if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
+              }
+            }
             END {
               if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
               if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
               if (!command) print "No model probe command tests discovered." > "/dev/stderr"
-              if (!pdf || !deadline || !command) exit 1
+              for (i = 1; i <= xpcCount; i++) {
+                if (!xpcFound[i]) {
+                  print "No tests discovered for " xpcSuites[i] "." > "/dev/stderr"
+                  missingXPC = 1
+                }
+              }
+              if (!pdf || !deadline || !command || !xpcCount || missingXPC) exit 1
             }
           '
-      # Isolate WebKit and all model probe tests from the full AppKit test load.
+          printf 'XPC_TEST_FILTER=^HazakuraNextCoreTests\\.(%s)/\n' "${XPC_TEST_SUITES// /|}" >> "$GITHUB_ENV"
+      # Isolate WebKit, model probes, and anonymous XPC peers from the full AppKit test load.
       - name: Run PDF export tests in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
       - name: Run all model probe tests in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
+      - name: Run anonymous XPC peer tests sequentially in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
