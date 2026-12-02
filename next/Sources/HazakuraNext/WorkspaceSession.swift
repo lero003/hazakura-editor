@@ -219,6 +219,14 @@ final class WorkspaceSession {
         let results: SourceSearch.Results
     }
 
+    enum SourceMatchDirection: Int { case previous = -1, next = 1 }
+
+    private struct RecentSourceMatches {
+        let request: SourceNavigationRequest
+        let results: SourceSearch.Results
+        var index: Int
+    }
+
     private struct SourceReplacement {
         let request: SourceNavigationRequest
         let source: String
@@ -247,6 +255,7 @@ final class WorkspaceSession {
                 latestAppliedAssist = nil
                 appliedAssistReview = nil
                 pendingSourceReplacement = nil
+                recentSourceMatches = nil
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
@@ -376,6 +385,9 @@ final class WorkspaceSession {
             }
             if let request = sourceSearchRequest, !matchesSourceNavigation(request) {
                 dismissSourceSearch(request.id)
+            }
+            if let recentSourceMatches, !matchesSourceNavigation(recentSourceMatches.request) {
+                self.recentSourceMatches = nil
             }
             if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
                 paneComparisonReport = nil
@@ -609,6 +621,7 @@ final class WorkspaceSession {
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
+    @ObservationIgnored private var recentSourceMatches: RecentSourceMatches?
     private enum FileNotice {
         case ordinary(String)
         case blockedByComposition(String)
@@ -1353,6 +1366,7 @@ final class WorkspaceSession {
 
     func requestSourceSearch() {
         guard canRequestSourceSearch, let tab = tabs.selectedTab else { return }
+        recentSourceMatches = nil
         sourceReveal = nil
         sourceSearchRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
                                                      title: Self.title(for: tab))
@@ -1399,12 +1413,36 @@ final class WorkspaceSession {
     func selectSourceSearchMatch(_ id: UUID, reportID: UUID, matchID: Int) -> Bool {
         guard let request = sourceSearchRequest, request.id == id, matchesSourceNavigation(request),
               let tab = tabs.selectedTab, let report = sourceSearchReport, report.id == reportID,
-              let match = report.results.matches.first(where: { $0.id == matchID }) else { return false }
-        sourceReveal = SourceReveal(id: id, documentID: request.documentID, revision: request.revision,
-                                    source: tab.document.source, range: match.range,
-                                    changedNotice: "原稿が変わったため、検索結果に移動していません。")
+              let index = report.results.matches.firstIndex(where: { $0.id == matchID }) else { return false }
+        recentSourceMatches = RecentSourceMatches(request: request, results: report.results, index: index)
+        revealSourceSearchRange(report.results.matches[index].range, id: id, in: tab)
         dismissSourceSearch(id)
         return true
+    }
+
+    private func repeatSourceMatchIndex(_ direction: SourceMatchDirection) -> Int? {
+        guard sourceReveal == nil, canStartPresentationAction,
+              let recent = recentSourceMatches, matchesSourceNavigation(recent.request),
+              recent.results.matches.count > 1 else { return nil }
+        let target = recent.index + direction.rawValue
+        if recent.results.matches.indices.contains(target) { return target }
+        guard !recent.results.hasMore else { return nil }
+        return target < 0 ? recent.results.matches.count - 1 : 0
+    }
+
+    func canRepeatSourceSearch(_ direction: SourceMatchDirection) -> Bool { repeatSourceMatchIndex(direction) != nil }
+
+    func repeatSourceSearch(_ direction: SourceMatchDirection) {
+        guard let index = repeatSourceMatchIndex(direction), let recent = recentSourceMatches,
+              let tab = tabs.selectedTab else { return }
+        recentSourceMatches?.index = index
+        revealSourceSearchRange(recent.results.matches[index].range, id: UUID(), in: tab)
+    }
+
+    private func revealSourceSearchRange(_ range: NSRange, id: UUID, in tab: ScratchTabs.Tab) {
+        sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: tab.document.revision,
+                                    source: tab.document.source, range: range,
+                                    changedNotice: "原稿が変わったため、検索結果に移動していません。")
     }
 
     var canReplaceSourceSearchMatch: Bool {
@@ -1521,6 +1559,7 @@ final class WorkspaceSession {
     }
 
     func cancelSourceNavigation() {
+        recentSourceMatches = nil
         pendingSourceReplacement = nil
         lineJumpRequest = nil
         if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
@@ -1536,6 +1575,7 @@ final class WorkspaceSession {
         guard !isBusy, !tabs.isComposing else { return nil }
         guard selected.document.revision == reveal.revision,
                SourceEquality.matches(editorSource, reveal.source) else {
+            recentSourceMatches = nil
             fileNotice = reveal.changedNotice
             return nil
         }

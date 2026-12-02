@@ -341,6 +341,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         addCommand(language.title("原文を検索…", "Find in Source…", "げんぶんをさがす…"), #selector(searchSource(_:)), "f", to: edit)
+        addCommand(language.title("次の一致へ", "Find Next", "つぎのいっちへ"), #selector(findNextSourceMatch(_:)), "g", to: edit)
+        addCommand(language.title("前の一致へ", "Find Previous", "まえのいっちへ"), #selector(findPreviousSourceMatch(_:)), "g", to: edit, modifiers: [.command, .shift])
         addCommand(language.workspaceSourceSearchTitle, #selector(searchWorkspaceSource(_:)), "f", to: edit, modifiers: [.command, .shift])
         if supportsSystemAssist {
             edit.addItem(.separator())
@@ -449,6 +451,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func exportPDF(_ sender: Any?) { menuSession?.requestExport(.pdf) }
     @objc private func exportEPUB(_ sender: Any?) { menuSession?.requestExport(.epub) }
     @objc private func searchSource(_ sender: Any?) { menuSession?.requestSourceSearch() }
+    @objc private func findNextSourceMatch(_ sender: Any?) { menuSession?.repeatSourceSearch(.next) }
+    @objc private func findPreviousSourceMatch(_ sender: Any?) { menuSession?.repeatSourceSearch(.previous) }
     @objc private func searchWorkspaceSource(_ sender: Any?) { menuSession?.requestWorkspaceSourceSearch() }
     @objc private func jumpToSourceLine(_ sender: Any?) { menuSession?.requestLineJump() }
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
@@ -540,6 +544,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true
         case #selector(exportHTML(_:)), #selector(exportPDF(_:)), #selector(exportEPUB(_:)): menuSession?.canExport == true
         case #selector(searchSource(_:)): menuSession?.canRequestSourceSearch == true
+        case #selector(findNextSourceMatch(_:)): menuSession?.canRepeatSourceSearch(.next) == true
+        case #selector(findPreviousSourceMatch(_:)): menuSession?.canRepeatSourceSearch(.previous) == true
         case #selector(jumpToSourceLine(_:)): menuSession?.canRequestLineJump == true
         case #selector(previewMarkdown(_:)): menuSession?.canPreviewMarkdown == true
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true

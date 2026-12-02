@@ -33,6 +33,43 @@ struct WorkspaceSourceSearchTests {
         #expect(session.tabs.recoveryDrafts == recovery)
     }
 
+    @Test(arguments: [false, true])
+    func repeatsSearchFromTheSelectedMatchWithoutOpeningAnotherSheet(truncated: Bool) async throws {
+        let source = String(repeating: "窓\r\n", count: truncated ? 65 : 3)
+        let session = WorkspaceSession(source: "")
+        let id = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: id)
+        let drafts = session.tabs.recoveryDrafts
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let result = try #require(await session.searchSource(request.id, query: "窓"))
+        let end = try #require(result.results.matches.last)
+        let first = try #require(result.results.matches.first)
+        try #require(session.selectSourceSearchMatch(request.id, reportID: result.id, matchID: end.id))
+        #expect(session.takeSourceReveal(request.id, documentID: id, editorSource: source) == end.range)
+        #expect(session.canRepeatSourceSearch(.next) == !truncated)
+        if !truncated {
+            session.repeatSourceSearch(.next)
+            let next = try #require(session.readySourceRevealID)
+            #expect(next != request.id && session.sourceSearchRequest == nil)
+            #expect(session.takeSourceReveal(next, documentID: id, editorSource: source) == first.range)
+        }
+        session.repeatSourceSearch(.previous)
+        let previous = try #require(session.readySourceRevealID)
+        let expected = truncated ? result.results.matches.dropLast().last?.range : end.range
+        #expect(session.takeSourceReveal(previous, documentID: id, editorSource: source) == expected)
+        #expect(session.tabs.recoveryDrafts == drafts)
+
+        session.requestLineJump()
+        let line = try #require(session.lineJumpRequest)
+        #expect(!session.canRepeatSourceSearch(.previous))
+        session.dismissLineJump(line.id)
+        session.applyCommittedSource(source + "編集", to: id)
+        #expect(!session.canRepeatSourceSearch(.previous))
+        session.repeatSourceSearch(.previous)
+        #expect(session.readySourceRevealID == nil)
+    }
+
     @Test func rejectsSupersededReportsAndDropsPendingResultsOnComposition() async throws {
         let session = WorkspaceSession(source: "あ い あ")
         let id = try #require(session.tabs.selectedID)
