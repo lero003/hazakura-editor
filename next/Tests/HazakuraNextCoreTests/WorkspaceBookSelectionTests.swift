@@ -16,7 +16,6 @@ struct WorkspaceBookSelectionTests {
             try Data("# 別の原稿".utf8).write(to: root.appending(path: "9.md"))
             let catalogs = try await catalogTrail(from: root, descending: ["章"])
             let book = try #require(WorkspaceBookSelection(catalogs: catalogs, orderedEntryIDs: ids))
-            #expect(WorkspaceBookSelection.chapterCount == 2...9)
             #expect(book.orderedEntryIDs == ids)
 
             let ninthID = try #require(book.orderedEntryIDs.last)
@@ -31,8 +30,8 @@ struct WorkspaceBookSelectionTests {
 
     @Test func rejectsInvalidCountsAndIDsAndDoesNotRenderUnselectedEntries() async throws {
         try await withFixture { root in
-            let ids = (1...10).map { id("\($0).md") }
-            for index in 1...10 {
+            let ids = (1...101).map { id("\($0).md") }
+            for index in 1...101 {
                 try Data().write(to: root.appending(path: "\(index).md"))
             }
             let catalogs = try await catalogTrail(from: root)

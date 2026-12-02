@@ -1358,7 +1358,10 @@ final class WorkspaceSession {
     var canPreviewWorkspaceBook: Bool {
         canStartPresentationAction && window != nil && sidebarRootAccess != nil && !hasUnconfirmedAssistEdit &&
             workspaceDocumentsPresentationID.map(isCurrentDocumentsPresentation) == true &&
-            sidebarFolderCatalog.map { $0.catalog.entries.count >= 2 && !sidebarMutationNeedsRefresh.contains($0.id) } == true
+            sidebarFolderCatalog.map {
+                $0.catalog.entries.count >= WorkspaceBookSelection.chapterCount.lowerBound &&
+                    !sidebarMutationNeedsRefresh.contains($0.id)
+            } == true
     }
 
     func requestWorkspaceBook() {

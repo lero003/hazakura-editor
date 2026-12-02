@@ -13,7 +13,7 @@ struct WorkspaceBookReaderView: View {
     @State private var selectionRejected = false
     @State private var chapter: Chapter?
 
-    private static let chapterCount = WorkspaceBookSelection.chapterCount
+    private nonisolated static let chapterCount = WorkspaceBookSelection.chapterCount
 
     private struct Chapter: Identifiable {
         let id = UUID()
@@ -86,16 +86,17 @@ struct WorkspaceBookReaderView: View {
 
     private var chapterSelection: some View {
         let range = Self.chapterCount
-        let displayedEntries = orderedEntries + request.entries.filter { orderIndex(of: $0.id) == nil }
+        let remainingEntries = Self.unselectedEntries(in: request.entries, excluding: orderedEntries)
         return VStack(alignment: .leading, spacing: 8) {
             Text(language.title(
-                "このフォルダの原稿を\(range.lowerBound)〜\(range.upperBound)件選んでください。選んだ順に並び、上下ボタンで順番を変えられます。未保存の編集は含みません。",
-                "Choose \(range.lowerBound)–\(range.upperBound) manuscripts from this folder. They appear in the order you select them; use the up and down buttons to reorder. Unsaved edits aren’t included.",
-                "このふぉるだのげんこうを\(range.lowerBound)〜\(range.upperBound)けんえらんでください。えらんだじゅんにならび、うえとしたのぼたんでじゅんばんをかえられます。ほぞんしていないへんしゅうはふくみません。"
+                "このフォルダの原稿を\(range.lowerBound)〜\(range.upperBound)件選んでください。選んだ原稿は一覧の先頭に並び、上下ボタンで読む順番を変えられます。未保存の編集は含みません。",
+                "Choose \(range.lowerBound)–\(range.upperBound) manuscripts from this folder. Selected manuscripts appear at the top in reading order; use the up and down buttons to reorder. Unsaved edits aren’t included.",
+                "このふぉるだのげんこうを\(range.lowerBound)〜\(range.upperBound)けんえらんでください。えらんだげんこうはいちらんのせんとうにならび、うえとしたのぼたんでよむじゅんばんをかえられます。ほぞんしていないへんしゅうはふくみません。"
             ))
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
-            List(displayedEntries) { entry in
+            bulkSelectionControl(hasRemainingEntries: !remainingEntries.isEmpty)
+            List(orderedEntries + remainingEntries) { entry in
                 selectionRow(entry)
             }
             .listStyle(.inset)
@@ -109,6 +110,28 @@ struct WorkspaceBookReaderView: View {
                 .font(.callout)
                 .foregroundStyle(theme.mutedText)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func bulkSelectionControl(hasRemainingEntries: Bool) -> some View {
+        let count = request.entries.count
+        let limit = Self.chapterCount.upperBound
+        if count > limit {
+            Text(language.title(
+                "候補が\(count)件あるため、一括選択はできません。\(limit)件まで個別に選んでください。",
+                "Bulk selection is unavailable for \(count) manuscripts. Select up to \(limit) individually.",
+                "こうほが\(count)けんあるため、まとめてえらべません。\(limit)けんまでひとつずつえらんでください。"
+            ))
+            .font(.callout)
+            .foregroundStyle(theme.mutedText)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Button(orderedEntries.isEmpty
+                   ? language.title("すべて選ぶ", "Select All", "すべてえらぶ")
+                   : language.title("残りをまとめて選ぶ", "Select Remaining", "のこりをまとめてえらぶ"),
+                   action: selectRemainingEntries)
+                .disabled(!canChoose || !hasRemainingEntries)
         }
     }
 
@@ -287,6 +310,27 @@ struct WorkspaceBookReaderView: View {
         case .limit(.parseFailed):
             language.title("この章のMarkdownを表示できませんでした。", "Could not display the Markdown for this chapter.", "このしょうのMarkdownをひょうじできませんでした。")
         }
+    }
+
+    private nonisolated static func unselectedEntries(in candidates: [SelectedFolderCatalog.Entry],
+                                                       excluding selection: [SelectedFolderCatalog.Entry]) -> [SelectedFolderCatalog.Entry] {
+        let selectedIDs = Set(selection.map(\.id))
+        return candidates.filter { !selectedIDs.contains($0.id) }
+    }
+
+    /// Keeps the order already chosen from these candidates; never partially selects an over-limit list.
+    nonisolated static func selectionIncludingAll(_ selection: [SelectedFolderCatalog.Entry],
+                                                  candidates: [SelectedFolderCatalog.Entry]) -> [SelectedFolderCatalog.Entry]? {
+        guard candidates.count <= chapterCount.upperBound else { return nil }
+        return selection + unselectedEntries(in: candidates, excluding: selection)
+    }
+
+    private func selectRemainingEntries() {
+        guard canChoose,
+              let selection = Self.selectionIncludingAll(orderedEntries, candidates: request.entries),
+              selection.count > orderedEntries.count else { return }
+        orderedEntries = selection
+        selectionRejected = false
     }
 
     private func orderIndex(of id: Data) -> Int? {

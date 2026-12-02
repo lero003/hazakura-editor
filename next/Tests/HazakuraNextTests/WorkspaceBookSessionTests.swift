@@ -79,6 +79,59 @@ struct WorkspaceBookSessionTests {
         }
     }
 
+    @Test func acceptsOneHundredChaptersWithoutOpeningTheUnvisitedOnes() async throws {
+        try await withVisibleChapterFolder(chapterCount: 101) { fixture in
+            let session = fixture.session
+            let selectedTab = try #require(session.tabs.selectedID)
+            let ordered = Array(fixture.chapters.prefix(100))
+            let unvisited = ordered[49]
+            let last = try #require(ordered.last)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            #expect(request.entries.count == 101)
+            #expect(!session.confirmWorkspaceBook(request.id, orderedEntryIDs: fixture.chapters.map(\.entryID)))
+
+            // Change the version of an unvisited chapter without invalidating the directory listing.
+            do {
+                let writer = try FileHandle(forWritingTo: unvisited.url)
+                defer { try? writer.close() }
+                _ = try writer.seekToEnd()
+                try writer.write(contentsOf: Data("外部の追記".utf8))
+            }
+            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: ordered.map(\.entryID)))
+            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: last.entryID)
+            expectSavedChapter(result, matches: last)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: unvisited.entryID)
+            }
+            let first = try #require(ordered.first)
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, entryID: first.entryID), matches: first)
+            #expect(session.tabs.tabs.map(\.id) == [selectedTab])
+            #expect(session.tabs.selectedID == selectedTab)
+        }
+    }
+
+    @Test func bulkSelectionPreservesTheChosenOrderAndNeverTruncatesAnOverfullList() async throws {
+        try await withVisibleChapterFolder(chapterCount: 101) { fixture in
+            let session = fixture.session
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            let candidates = Array(request.entries.prefix(100))
+            try #require(candidates.count == 100 && request.entries.count == 101)
+            let chosen = [candidates[99], candidates[2]]
+            #expect(WorkspaceBookReaderView.selectionIncludingAll(chosen, candidates: request.entries) == nil)
+            let all = try #require(WorkspaceBookReaderView.selectionIncludingAll([], candidates: candidates))
+            #expect(all.map(\.id) == candidates.map(\.id))
+            let extended = try #require(WorkspaceBookReaderView.selectionIncludingAll(chosen, candidates: candidates))
+            let expected = chosen.map(\.id) + candidates.enumerated().compactMap { index, entry in
+                index == 99 || index == 2 ? nil : entry.id
+            }
+            #expect(extended.map(\.id) == expected)
+        }
+    }
+
     @Test func onlyConfirmedChaptersOfTheCurrentRequestCanLoad() async throws {
         try await withVisibleChapterFolder(chapterCount: 3) { fixture in
             let session = fixture.session

@@ -13,6 +13,16 @@ struct HazakuraNextLayoutProbe {
             }
             return
         }
+        if let profile = WorkspaceBookProbeCommand.profile(for: arguments) {
+            do {
+                print(try await WorkspaceBookProbeCommand.measure(profile).jsonLine())
+            } catch {
+                let stage = (error as? WorkspaceBookProbeCommand.Failure)?.rawValue ?? "report"
+                FileHandle.standardError.write(Data("ワークスペースの章を計測できませんでした（\(stage)）。\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
         let tabs = TabProbeCommand.request(for: arguments)
         let resume = TabProbeCommand.resumeRequest(for: arguments)
         if tabs != nil || resume != nil {
@@ -43,7 +53,8 @@ struct HazakuraNextLayoutProbe {
             let usage = "Usage: HazakuraNextLayoutProbe --measure | --measure-editing PROFILE | "
                 + "--measure-tabs {128k-japanese|2m-japanese} TAB_COUNT (1...8; Release only) | "
                 + "--measure-tab-resume {128k-japanese|2m-japanese} {eager|deferred} (8 tabs; Release only) | "
-                + "--measure-reader {128k-plain|128k-dense|256k-plain|256k-dense}\n"
+                + "--measure-reader {128k-plain|128k-dense|256k-plain|256k-dense} | "
+                + "--measure-workspace-book {9|100}\n"
             FileHandle.standardError.write(Data(usage.utf8))
             exit(2)
         }

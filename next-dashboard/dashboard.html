@@ -5206,7 +5206,7 @@ details[open] > summary::after { content: "−"; }
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "開いている2〜8タブの読書・横断検索とは別に、表示中フォルダの保存版2〜9章を追加。編集タブを増やさず1章ずつ読込み・投影する。実ファイルの9章、8タブ・下書き・復旧の保全、変更章の拒否と他章の表示を合成確認。複数フォルダ・100章、フォルダReaderの構成保存・横断検索・出力は未実装。フォルダ選択・並べ替え・章移動・VoiceOverの実機確認は未実施。",
+        "missingParts": "開いている2〜8タブの読書・横断検索とは別に、表示中フォルダの保存版を2〜100章選び、表示する章だけを読み取る。候補100件以下なら一括選択で追加でき、101件以上を黙って切り捨てない。8タブと下書き・復旧の保全、100章の選択・末章の投影・101章の拒否・未訪問章の変更を合成検証。複数フォルダ、フォルダReaderの構成保存・横断検索・出力は未実装。一括選択・並べ替え・章移動・VoiceOverの実機確認は未実施。",
         "evidence": [
           {
             "label": "MarkdownBookPreview.swift",
@@ -5217,7 +5217,7 @@ details[open] > summary::after { content: "−"; }
             "path": "next/Sources/HazakuraNext/BookPreviewView.swift"
           },
           {
-            "label": "フォルダの9章Readerの実機手順",
+            "label": "フォルダの100章Readerの実機手順",
             "path": "docs/next-native-acceptance.md#r1-workspace-book"
           }
         ],

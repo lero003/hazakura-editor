@@ -3,7 +3,7 @@ import Foundation
 /// An ordered selection of entries in the current workspace folder. It holds no
 /// source text, absolute paths, or filesystem access.
 package struct WorkspaceBookSelection: Sendable {
-    package static let chapterCount = 2...9
+    package static let chapterCount = 2...100
     private static let chapterByteLimit = 128 * 1_024
 
     package let orderedEntryIDs: [Data]
@@ -11,11 +11,11 @@ package struct WorkspaceBookSelection: Sendable {
     private let trail: [SelectedFolderCatalog.WorkspaceFolderStep]
 
     package init?(catalogs: [SelectedFolderCatalog], orderedEntryIDs: [Data]) {
-        guard Self.chapterCount.contains(orderedEntryIDs.count),
-              Set(orderedEntryIDs).count == orderedEntryIDs.count,
-              let (root, trail) = SelectedFolderCatalog.workspaceTrail(from: catalogs),
-              let current = catalogs.last,
-              orderedEntryIDs.allSatisfy({ id in current.entries.contains { $0.id == id } }) else { return nil }
+        guard Self.chapterCount.contains(orderedEntryIDs.count), let current = catalogs.last else { return nil }
+        let chosenIDs = Set(orderedEntryIDs)
+        guard chosenIDs.count == orderedEntryIDs.count,
+              chosenIDs.isSubset(of: Set(current.entries.map(\.id))),
+              let (root, trail) = SelectedFolderCatalog.workspaceTrail(from: catalogs) else { return nil }
         self.orderedEntryIDs = orderedEntryIDs
         self.root = root
         self.trail = trail
