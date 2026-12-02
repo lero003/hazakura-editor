@@ -20,6 +20,8 @@ package struct WorkspaceQuickOpen: Sendable {
         fileprivate let trail: [SelectedFolderCatalog.WorkspaceFolderStep]
         fileprivate let nameKey: String
         fileprivate let pathKey: String
+        fileprivate let parentPrefixIndex: Int?
+        fileprivate let canResumeAbbreviationAtName: Bool
     }
 
     private struct Visit {
@@ -35,6 +37,7 @@ package struct WorkspaceQuickOpen: Sendable {
     private static let queryByteLimit = 8_192
     private let root: SelectedFolderCatalog
     private let candidates: [Candidate]
+    private let parentPrefixes: [String]
 
     // Source search also needs the observed byte counts for budgeting.
     var sourceCandidates: [Candidate] { candidates }
@@ -50,6 +53,7 @@ package struct WorkspaceQuickOpen: Sendable {
     package static func scan(root: SelectedFolderCatalog, at url: URL) async throws -> Self {
         let refreshed = try await root.refresh(from: url)
         var candidates: [Candidate] = []
+        var parentPrefixes: [String] = []
         var queue: [Visit] = []
         var remainingRows = rowLimit
         var partial = false
@@ -61,14 +65,22 @@ package struct WorkspaceQuickOpen: Sendable {
             partial = partial || rowCount > remainingRows
             remainingRows -= fileCount + childCount
 
-            let parentKey = key(parentPath)
+            let parentPrefix = parentPath.isEmpty ? "" : key(parentPath) + "/"
+            let parentPrefixIndex: Int? = if parentPrefix.isEmpty || fileCount == 0 { nil } else { parentPrefixes.count }
+            if parentPrefixIndex != nil { parentPrefixes.append(parentPrefix) }
+            let prefixBytes = parentPrefix.utf8.count
             for entry in folder.entries.prefix(fileCount) {
                 try Task.checkCancellation()
                 let hit = Hit(id: UUID(), name: entry.name, parentPath: parentPath)
                 let nameKey = key(entry.name)
+                let pathKey = parentPrefix.isEmpty ? nameKey : parentPrefix + nameKey
+                // A leading combining mark in a filename can belong to the separator's
+                // grapheme. Only resume on the bare name when the split is a Character boundary.
+                let split = pathKey.utf8.index(pathKey.utf8.startIndex, offsetBy: prefixBytes)
                 candidates.append(Candidate(hit: hit, observedByteCount: entry.observedByteCount,
-                                            leafID: entry.id, trail: trail, nameKey: nameKey,
-                                            pathKey: parentPath.isEmpty ? nameKey : parentKey + "/" + nameKey))
+                                            leafID: entry.id, trail: trail, nameKey: nameKey, pathKey: pathKey,
+                                            parentPrefixIndex: parentPrefixIndex,
+                                            canResumeAbbreviationAtName: parentPrefixIndex != nil && split.samePosition(in: pathKey) != nil))
             }
 
             let visitCount = trail.count < depthLimit && remainingRows > 0
@@ -100,7 +112,8 @@ package struct WorkspaceQuickOpen: Sendable {
         // A stale/unusable root invalidates the entire search, not just one branch.
         try refreshed.checkWorkspaceRoot(from: url)
         try Task.checkCancellation()
-        return Self(isPartial: partial || next < queue.count, root: refreshed, candidates: candidates)
+        return Self(isPartial: partial || next < queue.count, root: refreshed, candidates: candidates,
+                    parentPrefixes: parentPrefixes)
     }
 
     /// Querying a snapshot is a bounded, in-memory operation. A relative path is
@@ -115,6 +128,31 @@ package struct WorkspaceQuickOpen: Sendable {
         // A slash keeps the query in literal relative-path matching. Without
         // one, try the relative display path only after the existing name ranks.
         let abbreviation = needle.contains("/") ? nil : Array(needle)
+        let literalCanSplitAtSlash = !needle.utf8.contains(UInt8(ascii: "/"))
+        var parentMatches = [(literal: Bool, abbreviationProgress: Int)?](repeating: nil, count: parentPrefixes.count)
+        func matchParent(_ index: Int) -> (literal: Bool, abbreviationProgress: Int) {
+            if let cached = parentMatches[index] { return cached }
+            let prefix = parentPrefixes[index]
+            let result = (literalCanSplitAtSlash && prefix.range(of: needle, options: .literal) != nil,
+                          abbreviation.map { Self.abbreviationProgress($0, in: prefix) } ?? 0)
+            parentMatches[index] = result
+            return result
+        }
+        func matchesRelativePathLiterally(_ candidate: Candidate) -> Bool {
+            guard let parent = candidate.parentPrefixIndex else { return false }
+            // The name was already checked. Without a slash, a literal match cannot
+            // span the separator; compare the shared parent prefix only once per query.
+            return literalCanSplitAtSlash ? matchParent(parent).literal : candidate.pathKey.range(of: needle, options: .literal) != nil
+        }
+        func matchesRelativePathAbbreviation(_ abbreviation: [Character], in candidate: Candidate) -> Bool {
+            guard let parent = candidate.parentPrefixIndex else { return false }
+            if !candidate.canResumeAbbreviationAtName {
+                return Self.abbreviationProgress(abbreviation, in: candidate.pathKey) == abbreviation.count
+            }
+            let progress = matchParent(parent).abbreviationProgress
+            guard progress > 0 else { return false } // The name alone did not match.
+            return Self.abbreviationProgress(abbreviation, in: candidate.nameKey, startingAt: progress) == abbreviation.count
+        }
         var ranks = Array(repeating: [Hit](), count: 6)
         var count = 0
         for candidate in candidates {
@@ -122,10 +160,9 @@ package struct WorkspaceQuickOpen: Sendable {
             if candidate.nameKey == needle { rank = 0 }
             else if candidate.nameKey.hasPrefix(needle) { rank = 1 }
             else if candidate.nameKey.range(of: needle, options: .literal) != nil { rank = 2 }
-            else if candidate.pathKey.range(of: needle, options: .literal) != nil { rank = 3 }
-            else if let abbreviation, Self.matchesAbbreviation(abbreviation, in: candidate.nameKey) { rank = 4 }
-            else if let abbreviation, !candidate.hit.parentPath.isEmpty,
-                    Self.matchesAbbreviation(abbreviation, in: candidate.pathKey) { rank = 5 }
+            else if matchesRelativePathLiterally(candidate) { rank = 3 }
+            else if let abbreviation, Self.abbreviationProgress(abbreviation, in: candidate.nameKey) == abbreviation.count { rank = 4 }
+            else if let abbreviation, matchesRelativePathAbbreviation(abbreviation, in: candidate) { rank = 5 }
             else { continue }
             count += 1
             if ranks[rank].count < Self.resultLimit { ranks[rank].append(candidate.hit) }
@@ -156,13 +193,14 @@ package struct WorkspaceQuickOpen: Sendable {
                                            beforePathRevalidation: beforePathRevalidation)
     }
 
-    private static func matchesAbbreviation(_ needle: [Character], in name: String) -> Bool {
-        var next = 0
-        for character in name where character == needle[next] {
+    private static func abbreviationProgress(_ needle: [Character], in text: String, startingAt index: Int = 0) -> Int {
+        var next = index
+        guard next < needle.count else { return next }
+        for character in text where character == needle[next] {
             next += 1
-            if next == needle.count { return true }
+            if next == needle.count { break }
         }
-        return false
+        return next
     }
 
     private static func key(_ text: String) -> String {
