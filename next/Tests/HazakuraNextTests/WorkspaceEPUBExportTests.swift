@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 @testable import HazakuraNext
@@ -193,10 +194,80 @@ struct WorkspaceEPUBExportTests {
         #expect(session.exportPickerID == nil)
         session.startPickingEPUBExport(current)
         try #require(session.exportPickerID == current)
-        session.cancelEPUBMetadata(current)
+        session.dismissEPUBMetadata(current)
         #expect(session.exportPickerID == current)
         session.cancelExport(current)
         #expect(session.exportRequest == nil)
+    }
+
+    enum MetadataAction: CaseIterable, Sendable { case cancel, confirm }
+
+    @Test(arguments: MetadataAction.allCases)
+    func metadataActionWaitsForTheSheetFieldToFinishComposition(_ action: MetadataAction) throws {
+        _ = NSApplication.shared
+        let source = "# 編集中の原稿\r\n\r\n末尾 🌸"
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
+        let drafts = session.tabs.recoveryDrafts
+
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let host = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { host.simulatedSheet = nil; sheet.close(); host.close() }
+        session.window = host
+        session.requestExport(.epub)
+        let id = try #require(session.epubMetadataRequestID)
+        let metadata = try MarkdownEPUBExport.Metadata(title: "書名", author: "著者", language: .japanese)
+
+        // Exercise the session boundary with AppKit's marked-text state, not OS key delivery.
+        let fieldEditor = NSTextView(frame: frame)
+        fieldEditor.isFieldEditor = true
+        sheet.contentView = fieldEditor
+        try #require(sheet.makeFirstResponder(fieldEditor) && sheet.firstResponder === fieldEditor)
+        host.simulatedSheet = sheet
+        fieldEditor.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(fieldEditor.hasMarkedText() && session.hasNativeMarkedText == false && session.tabs.isComposing == false)
+        let marked = fieldEditor.markedRange()
+        let selection = fieldEditor.selectedRange()
+
+        switch action {
+        case .cancel:
+            session.cancelEPUBMetadata(id)
+        case .confirm:
+            try #require(session.confirmEPUBMetadata(id, metadata: metadata) == false)
+        }
+        try #require(session.epubMetadataRequestID == id)
+        #expect(session.exportRequest?.waitsForDestination == false)
+        #expect(session.exportPickerID == nil && session.completedExport == nil)
+        #expect(session.fileNotice == nil)
+        #expect(sheet.firstResponder === fieldEditor && fieldEditor.hasMarkedText())
+        #expect(fieldEditor.markedRange() == marked && fieldEditor.selectedRange() == selection)
+        #expect(fieldEditor.string == "候補")
+
+        fieldEditor.unmarkText()
+        try #require(fieldEditor.hasMarkedText() == false)
+        switch action {
+        case .cancel:
+            session.cancelEPUBMetadata(id)
+            #expect(session.exportRequest == nil)
+        case .confirm:
+            try #require(session.confirmEPUBMetadata(id, metadata: metadata))
+            #expect(session.exportRequest?.id == id && session.exportRequest?.waitsForDestination == true)
+        }
+        #expect(session.epubMetadataRequestID == nil && session.exportPickerID == nil)
+        #expect(session.tabs.selectedID == documentID && session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
+    private final class SheetStateWindow: NSWindow {
+        var simulatedSheet: NSWindow?
+        override var attachedSheet: NSWindow? { simulatedSheet ?? super.attachedSheet }
     }
 
     enum SourceChange: CaseIterable, Sendable { case revision, modelComposition }

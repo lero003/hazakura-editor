@@ -2770,7 +2770,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "単一原稿はUTF-8入力256 KiB、最大128章・出力16 MiB。256 KiBの章順・末尾と1バイト超で書誌・保存パネルを開かないことを合成検証。256 KiBの合成出力はEPUBCheck 5.4.0でエラー・警告なし。複数原稿の入力予算は据え置き。任意の表紙は可、本文内画像の同梱は未対応。書誌・保存パネル・閲覧アプリ・Finder実機と第一世代比較は未測定。",
+        "missingParts": "単一原稿はUTF-8入力256 KiB、最大128章・出力16 MiB。256 KiBの章順・末尾と1バイト超で書誌・保存パネルを開かないことを合成検証。256 KiBの合成出力はEPUBCheck 5.4.0でエラー・警告なし。複数原稿の入力予算は据え置き。任意の表紙は可、本文内画像の同梱は未対応。書誌の変換中は確定も取消もせず、変換後に同じ要求を扱えることを合成シートで確認。実IME・Esc、書誌と表紙の実画面・保存パネル・閲覧アプリ・Finderと第一世代比較は未測定。",
         "evidence": [
           {
             "label": "MarkdownEPUBExport.swift",

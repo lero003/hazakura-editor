@@ -376,7 +376,7 @@ struct ScratchWorkspaceView: View {
         .sheet(item: Binding(get: {
             session.epubMetadataRequestID == nil ? nil : session.exportRequest
         }, set: { request in
-            if request == nil, let epubMetadataID { session.cancelEPUBMetadata(epubMetadataID) }
+            if request == nil, let epubMetadataID { session.dismissEPUBMetadata(epubMetadataID) }
         })) { request in
             EPUBMetadataSheet(language: request.language,
                               accept: { session.confirmEPUBMetadata(request.id, metadata: $0, cover: $1) },

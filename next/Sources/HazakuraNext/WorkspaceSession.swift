@@ -4402,15 +4402,26 @@ final class WorkspaceSession {
         exportRequest?.phase = .waitingForMetadata
     }
 
+    private var epubMetadataHasMarkedText: Bool {
+        (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
     func confirmEPUBMetadata(_ id: UUID, metadata: MarkdownEPUBExport.Metadata, cover: EPUBCover? = nil) -> Bool {
-        guard let request = exportRequest, request.id == id, request.phase == .waitingForMetadata else { return false }
-        guard validateExportSource(request) else { cancelEPUBMetadata(id); return false }
+        guard let request = exportRequest, request.id == id, request.phase == .waitingForMetadata,
+              !epubMetadataHasMarkedText else { return false }
+        guard validateExportSource(request) else { dismissEPUBMetadata(id); return false }
         exportRequest?.epubDetails = .init(metadata: metadata, cover: cover)
         exportRequest?.phase = .waitingForDestination
         return true
     }
 
     func cancelEPUBMetadata(_ id: UUID) {
+        guard !epubMetadataHasMarkedText else { return }
+        dismissEPUBMetadata(id)
+    }
+
+    // Lifecycle cleanup must still clear the matching request if the sheet is removed.
+    func dismissEPUBMetadata(_ id: UUID) {
         guard epubMetadataRequestID == id else { return }
         cancelExport(id)
     }

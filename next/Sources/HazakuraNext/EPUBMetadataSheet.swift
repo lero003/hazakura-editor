@@ -82,14 +82,14 @@ struct EPUBMetadataSheet: View {
             }
             HStack {
                 Spacer()
-                Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel, action: cancelSheet)
-                    .keyboardShortcut(.cancelAction)
+                Button(language.title("キャンセル", "Cancel", "とりけす"), action: cancelSheet)
                 Button(language.title("続ける", "Continue", "つづける"), action: submit)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!current || accepted || coverPick != nil || (try? validation.get()) == nil)
             }
         }
         .defaultFocus($focusedField, .title)
+        .onExitCommand(perform: cancelSheet)
         .onChange(of: draft) { rejected = false }
         .task(id: pick?.id) {
             if let pick { await pickCover(pick) }
@@ -182,6 +182,9 @@ struct EPUBMetadataSheet: View {
     }
 
     private func cancelSheet() {
+        // Let the field editor handle Escape during composition; a dismissed sheet
+        // still invalidates its cover picker via onDisappear.
+        guard !accepted, isCurrent(), inputWindow != nil else { return }
         cancelCoverPick()
         cancel()
     }
