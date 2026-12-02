@@ -221,6 +221,14 @@ struct MarkdownPreviewTests {
         ])
     }
 
+    @Test func insertedLocalImageReferenceStaysInertInTheCurrentPreview() async throws {
+        let manuscript = URL(filePath: "/synthetic/原稿.md")
+        let image = URL(filePath: "/synthetic/挿絵 (%)#].png")
+        let reference = try LocalMarkdownImageReference.make(image: image, manuscript: manuscript)
+        let blocks = try await render("前 \(reference) 後")
+        #expect(blocks.map(text) == ["前 ［画像］ 後"])
+    }
+
     @Test func unicodeScalarsSurviveStyleBoundariesInsideACharacter() async throws {
         let blocks = try await render("**e**\u{301} と 👩‍💻")
         let block = try #require(blocks.first)

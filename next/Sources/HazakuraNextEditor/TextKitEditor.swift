@@ -108,10 +108,13 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     func performReviewedReplacement(
         _ selection: NSRange, with replacement: String, in window: NSWindow, undo: UndoManager,
-        source: String, stillCurrent: @escaping @MainActor () -> Bool
+        source: String, requiresMatchingSelection: Bool = false, stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
         let validate = {
+            // The caller and policy can synchronously change the native selection. Check
+            // it after both callbacks, including in AppKit's final edit preflight.
             stillCurrent() && self.policyAllowsEdits && self.canReview(in: window, undo: undo)
+                && (!requiresMatchingSelection || self.selectedRanges.first?.rangeValue == selection)
                 && self.string.utf8.elementsEqual(source.utf8)
         }
         var awaitingNativeValidation = false
@@ -588,6 +591,22 @@ private final class EditorUndoManager: UndoManager {
     }
 }
 
+/// An explicit command's snapshot of one native selection or insertion point.
+@MainActor
+package struct ExplicitEditTarget {
+    package let source: String
+    package let range: NSRange
+    package let editor: NSTextView
+    fileprivate weak var window: NSWindow?
+
+    fileprivate init(source: String, range: NSRange, editor: NSTextView, window: NSWindow) {
+        self.source = source
+        self.range = range
+        self.editor = editor
+        self.window = window
+    }
+}
+
 /// An in-memory Markdown source editor. AppKit owns the editing buffer and undo history.
 @MainActor
 public struct TextKitEditor: NSViewRepresentable {
@@ -789,6 +808,42 @@ public struct TextKitEditor: NSViewRepresentable {
         return (view, range)
     }
 
+    /// Snapshot the committed source and one native selection or caret in the focused editor.
+    /// Callers gate production window visibility and key status.
+    package static func captureExplicitEdit(in window: NSWindow, documentID: UUID) -> ExplicitEditTarget? {
+        guard let view = window.firstResponder as? MarkdownTextView,
+              view.reviewedEditUndoManager(in: window, for: documentID) != nil,
+              let range = view.selectedRanges.first?.rangeValue else { return nil }
+        let source = view.string
+        guard characterRange(range, in: source) != nil else { return nil }
+        return ExplicitEditTarget(source: source, range: range, editor: view, window: window)
+    }
+
+    /// Replace exactly the captured range, only while the same focused editor and selection are current.
+    /// The caller supplies the live session check; the native edit reports committed source via `onChange`.
+    package static func applyExplicitEdit(
+        _ target: ExplicitEditTarget, in window: NSWindow, documentID: UUID, replacement: String,
+        onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
+        stillCurrent: @escaping @MainActor () -> Bool
+    ) -> Bool {
+        guard target.window === window, let view = window.firstResponder as? MarkdownTextView,
+              view === target.editor, stillCurrent(),
+              let undo = view.reviewedEditUndoManager(in: window, for: documentID),
+              view.selectedRanges.first?.rangeValue == target.range,
+              SourceEquality.matches(view.string, target.source),
+              let range = characterRange(target.range, in: target.source),
+              !target.source[range].utf8.elementsEqual(replacement.utf8) else { return false }
+        let scalars = target.source.unicodeScalars
+        let parts = [scalars[..<range.lowerBound], replacement.unicodeScalars[...], scalars[range.upperBound...]]
+        if let rejection = EditorSourceAdmission.rejection(inParts: parts) {
+            onLimitExceeded(rejection)
+            return false
+        }
+        return view.performReviewedReplacement(target.range, with: replacement, in: window, undo: undo,
+                                               source: target.source, requiresMatchingSelection: true,
+                                               stillCurrent: stillCurrent)
+    }
+
     /// Apply a previously reviewed target without touching the model or replacing the native buffer.
     @MainActor
     package static func applyReviewedEdit(
@@ -824,12 +879,17 @@ public struct TextKitEditor: NSViewRepresentable {
     }
 
     private static func reviewedCharacterRange(_ selection: NSRange, in source: String) -> Range<String.Index>? {
+        guard selection.length > 0 else { return nil }
+        return characterRange(selection, in: source)
+    }
+
+    static func characterRange(_ selection: NSRange, in source: String) -> Range<String.Index>? {
         // Check the arithmetic before bridging a UTF-16 range, then require both ends
         // to be Character boundaries (not just valid UTF-16 code unit offsets).
         let utf16 = source.utf16
         let length = utf16.count
-        guard selection.location >= 0, selection.location < length, selection.length > 0,
-              selection.length <= length - selection.location else { return nil }
+        guard selection.location != NSNotFound, (0...length).contains(selection.location),
+              (0...(length - selection.location)).contains(selection.length) else { return nil }
         let start = utf16.index(utf16.startIndex, offsetBy: selection.location)
         let end = utf16.index(start, offsetBy: selection.length)
         guard let lower = String.Index(start, within: source),
