@@ -3562,7 +3562,7 @@
         "priority": "P0",
         "origin": "roadmap_official",
         "title": "第二世代 実機受け入れ（E1〜E4, S1〜S6, R1〜R4, A1）と性能比較",
-        "summary": "検証用macOSアカウントで合成原稿8件を生成し、通常版・採用デモ・Sandbox Preview・各種CLIの実機GUI・日本語IME・強制終了復旧・VoiceOver・同条件性能測定を実施する。",
+        "summary": "既定8件と長編セット12件は世代別の同一バイト・ハッシュを生成後に照合済み。検証用macOSアカウントで、通常版・採用デモ・Sandbox Previewの実機操作、日本語IME・強制終了復旧・VoiceOver・同条件性能を比較する。",
         "whyRemaining": "AI開発エージェントによる非表示ウィンドウ・自動テストのみが先行し、オーナー環境での実機GUI受け入れ記録が空欄のため。",
         "doneCriteria": "docs/next-native-acceptance-record.md に全項目の実測値と合否が記録され、データ消失・無断上書き・IME破損がゼロであること。",
         "dependencies": [],

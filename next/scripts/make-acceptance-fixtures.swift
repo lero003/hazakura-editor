@@ -97,6 +97,37 @@ private func makeFixtures() -> [(name: String, bytes: Data)] {
     ]
 }
 
+private func makeLongManuscriptFixtures() -> [(name: String, bytes: Data)] {
+    // Short paragraphs avoid hitting the editor's independent paragraph and line limits.
+    let paragraph = String(repeating: "川辺の石段を降りると、春の風に桜の枝が静かに揺れていた。", count: 5) + "\n\n"
+    func manuscript(bytes: Int, opening: String, closing: String) -> Data {
+        let (count, padding) = (bytes - opening.utf8.count - closing.utf8.count)
+            .quotientAndRemainder(dividingBy: paragraph.utf8.count)
+        let source = opening + String(repeating: paragraph, count: count) + String(repeating: "x", count: padding) + closing
+        return Data(source.utf8)
+    }
+
+    let formatted = manuscript(bytes: 256 * 1_024, opening: """
+        # 川の校正用原稿
+
+        | 項目 | 値 |
+        | --- | --- |
+        | 記号 | `&` |
+        """ + "\n\n", closing: "\n\n## 校正の最後の章\n\n整形原稿の終点。")
+    let first = manuscript(bytes: 10 * 1_024 * 1_024, opening: "# 第1原稿 — 川辺の長編\n\n",
+                           closing: "\n\n## 終章\n\n長文の終点A")
+    let second = manuscript(bytes: 10 * 1_024 * 1_024, opening: "# 第2原稿 — 川辺の長編\n\n",
+                            closing: "\n\n## 終章\n\n長文の終点B")
+    return [
+        ("01-short.md", Data("# 次の章\n\n短い章の終点。\n".utf8)),
+        ("02-format-256k.md", formatted),
+        ("03-format-over-256k.md", formatted + Data([0x21])),
+        ("04-manuscript-10m.md", first),
+        ("05-manuscript-pair-10m.md", second),
+        ("06-manuscript-over-10m.md", first + Data([0x21])),
+    ]
+}
+
 private func canonicalTemporaryDirectory() throws -> URL {
     try FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
         guard let path else { throw POSIXError(.EINVAL) }
@@ -109,10 +140,9 @@ private func canonicalTemporaryDirectory() throws -> URL {
     }
 }
 
-private func generate() throws -> URL {
+private func generate(_ fixtures: [(name: String, bytes: Data)]) throws -> URL {
     let temp = try canonicalTemporaryDirectory()
     let root = temp.appendingPathComponent("hazakura-acceptance-\(UUID().uuidString)", isDirectory: true)
-    let fixtures = makeFixtures()
 
     // This standalone process should create 0700 directories even with a stricter inherited umask.
     let oldMask = umask(0o077)
@@ -133,13 +163,19 @@ private func generate() throws -> URL {
     return root
 }
 
-guard CommandLine.arguments.count == 1 else {
-    FileHandle.standardError.write(Data("This script takes no arguments.\n".utf8))
+let fixtures: [(name: String, bytes: Data)]
+switch Array(CommandLine.arguments.dropFirst()) {
+case []:
+    fixtures = makeFixtures()
+case ["--long-manuscripts"]:
+    fixtures = makeLongManuscriptFixtures()
+default:
+    FileHandle.standardError.write(Data("Usage: swift next/scripts/make-acceptance-fixtures.swift [--long-manuscripts]\n".utf8))
     exit(2)
 }
 
 do {
-    print(try generate().path)
+    print(try generate(fixtures).path)
 } catch {
     FileHandle.standardError.write(Data("Could not create acceptance fixtures: \(error)\n".utf8))
     exit(1)
