@@ -281,6 +281,13 @@ struct WorkspaceBookReaderView: View {
                     .foregroundStyle(theme.mutedText)
             }
             Spacer()
+            if let chapter, isCurrent {
+                let viewportID = chapter.id
+                Button(language.title("章の選択に戻る", "Back to Chapter Selection", "しょうのせんたくにもどる")) {
+                    returnToSelection(from: viewportID)
+                }
+                .disabled(chapter.isLoading)
+            }
             Button(language.title("閉じる", "Close", "とじる")) { session.dismissWorkspaceBook(request.id) }
                 .keyboardShortcut(.cancelAction)
             if chapter == nil {
@@ -537,6 +544,12 @@ struct WorkspaceBookReaderView: View {
             return
         }
         chapter = Chapter(index: 0)
+    }
+
+    private func returnToSelection(from viewportID: UUID) {
+        guard isCurrent, let current = chapter, current.id == viewportID, !current.isLoading,
+              session.returnToWorkspaceBookSelection(request.id) else { return }
+        chapter = nil
     }
 
     private func showChapter(_ index: Int, from viewportID: UUID) {

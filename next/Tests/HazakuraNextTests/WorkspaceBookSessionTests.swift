@@ -211,6 +211,74 @@ struct WorkspaceBookSessionTests {
         }
     }
 
+    @Test func returningToFolderChapterSelectionRequiresReconfirmationWithoutChangingEditorState() async throws {
+        try await withVisibleChapterFolder(chapterCount: 3) { fixture in
+            let session = fixture.session
+            let removed = fixture.chapters[0]
+            let retained = fixture.chapters[1]
+            let added = fixture.chapters[2]
+            let scratchID = try #require(session.tabs.selectedID)
+            session.requestOpenForEditing()
+            let openID = try #require(session.openRequest)
+            await session.openSelectedFileForEditing(openID) { _ in SelectedOpenAccess(droppedURL: removed.url) }
+            let original = try #require(session.tabs.selectedTab)
+            let baseline = try #require(original.originalSaveBaseline)
+            session.applyCommittedSource("名前のない下書き か\u{3099}\r\n", to: scratchID)
+            session.applyCommittedSource("# 未保存の章\r\n\r\n下書きだけの本文", to: original.id)
+            await fixture.recovery.waitForCurrentWorker()
+            let tabs = session.tabs.tabs
+            let drafts = session.tabs.recoveryDrafts
+            let storedDrafts = try await fixture.store.drafts()
+            try #require(drafts.count == 2 && storedDrafts.count == 2)
+
+            session.requestWorkspaceBook()
+            let stale = try #require(session.workspaceBookRequest)
+            session.dismissWorkspaceBook(stale.id)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            try #require(request.id != stale.id)
+            defer { session.dismissWorkspaceBook(request.id) }
+
+            #expect(session.returnToWorkspaceBookSelection(request.id) == false, "There is no confirmation to drop yet.")
+            let initial = [removed.folderID, retained.folderID]
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: initial))
+            #expect(session.returnToWorkspaceBookSelection(stale.id) == false)
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: removed.folderID), matches: removed)
+
+            try #require(session.returnToWorkspaceBookSelection(request.id))
+            #expect(session.workspaceBookRequest?.id == request.id)
+            #expect(session.workspaceBookRequest?.entries.map(\.id) == request.entries.map(\.id))
+            #expect(session.returnToWorkspaceBookSelection(request.id) == false)
+            for chapterID in initial {
+                await #expect(throws: CancellationError.self, "No previously confirmed chapter may load until reconfirmation.") {
+                    _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: chapterID)
+                }
+            }
+
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: [added.folderID, retained.folderID]))
+            await #expect(throws: CancellationError.self, "The removed chapter is still listed but is no longer selected.") {
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: removed.folderID)
+            }
+            for chapter in [added, retained] {
+                expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: chapter.folderID), matches: chapter)
+            }
+
+            #expect(session.tabs.selectedID == original.id)
+            #expect(session.tabs.tabs.map(\.id) == tabs.map(\.id))
+            #expect(session.tabs.tabs.map(\.isDirty) == tabs.map(\.isDirty))
+            #expect(session.tabs.tabs.map(\.document.revision) == tabs.map(\.document.revision))
+            #expect(session.tabs.tabs.map { Data($0.document.source.utf8) } == tabs.map { Data($0.document.source.utf8) })
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            await fixture.recovery.waitForCurrentWorker()
+            #expect(try await fixture.store.drafts() == storedDrafts)
+            for chapter in fixture.chapters {
+                #expect(try Data(contentsOf: chapter.url) == chapter.bytes, "Chapter \(chapter.number) on disk changed.")
+            }
+        }
+    }
+
     @Test func losingTheDocumentsPaneRetiresTheBookRequest() async throws {
         try await withVisibleChapterFolder(chapterCount: 2) { fixture in
             let session = fixture.session
@@ -225,6 +293,7 @@ struct WorkspaceBookSessionTests {
             session.workspaceDocumentsLayoutChanged(width: nil)
             #expect(session.workspaceBookRequest == nil)
             #expect(session.canPreviewWorkspaceBook == false)
+            #expect(session.returnToWorkspaceBookSelection(request.id) == false)
             session.requestWorkspaceBook()
             #expect(session.workspaceBookRequest == nil)
             await #expect(throws: (any Error).self) {
@@ -307,6 +376,38 @@ struct WorkspaceBookSessionTests {
             #expect(session.tabs.selectedTab?.document.source == "保存しない本文")
             #expect(try await fixture.store.drafts() == savedDrafts)
             for chapter in fixture.chapters { #expect(try Data(contentsOf: chapter.url) == chapter.bytes) }
+        }
+    }
+
+    @Test func returningToWorkspaceChapterSelectionKeepsTheScannedCandidates() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            try await session.scanWorkspaceBookCandidates(request.id)
+            let choices = try #require(session.workspaceBookWideChoices)
+            let root = try #require(choices.first { $0.name == "1.md" && $0.parentPath.isEmpty })
+            let removed = try #require(choices.first { $0.name == "1.md" && $0.parentPath == "章" })
+            let added = try #require(choices.first { $0.name == "2.md" && $0.parentPath == "章" })
+            let addedChapter = try #require(fixture.chapters.last)
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: [root.id, removed.id]))
+
+            try #require(session.returnToWorkspaceBookSelection(request.id))
+            #expect(session.workspaceBookWideChoices?.map(\.id) == choices.map(\.id))
+            await #expect(throws: CancellationError.self) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: root.id)
+            }
+
+            // Reconfirm using the same scanned IDs, without another workspace scan.
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: [added.id, root.id]))
+            await #expect(throws: CancellationError.self) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: removed.id)
+            }
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: added.id), matches: addedChapter)
+            let content = try await session.loadWorkspaceBookChapter(request.id, chapterID: root.id)
+            guard case let .rendered(blocks) = content else { Issue.record("Expected a formatted root chapter"); return }
+            #expect(blocks.map { $0.runs.map(\.text).joined() } == ["章フォルダの外"])
         }
     }
 

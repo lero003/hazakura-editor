@@ -1501,6 +1501,16 @@ final class WorkspaceSession {
         }
     }
 
+    /// Drop only the confirmation. The sheet keeps its in-progress choices and can
+    /// reconfirm against the same bounded candidate set and current folder access.
+    func returnToWorkspaceBookSelection(_ id: UUID) -> Bool {
+        guard !isLoadingWorkspaceBook, workspaceBookSelection != nil,
+              let request = workspaceBookRequest, request.id == id,
+              workspaceBookAccess(for: request) != nil else { return false }
+        workspaceBookSelection = nil
+        return true
+    }
+
     func dismissWorkspaceBook(_ id: UUID) {
         guard workspaceBookRequest?.id == id else { return }
         workspaceBookRequest = nil
