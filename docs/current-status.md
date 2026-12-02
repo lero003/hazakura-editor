@@ -7,7 +7,9 @@ Last reviewed: 2026-11-29（第二世代の実機引き渡し）
 
 ## 第二世代 — macOSネイティブ再構築
 
-- **優先順位を統合開発ビルドに切り替え** — [完了条件](next-native-candidate-plan.md#integrated-development-build)と[作業順](current-work.md#active-queue)を更新。まず[ホストのNext Native CI](https://github.com/lero003/hazakura-editor/actions/runs/46971728223)でSwift 6.3.3のコンパイラが横断本文検索画面のIR生成中に停止していたことを確認した。検索語の変更時に古い結果を即時無効化する処理は保ち、Bindingに隔離メソッドを直接渡さない形に変更。ローカル（Swift 6.4.2）のスイート検出、Swift Testing 1,457件、開発バンドル4種と本文なしCore AI XPCの静的検証は通過。修正後のホストCI、全機能を含む統合ビルドは未確認。正式受け入れ・実モデル・配布とは区別する。
+- **ローカル画像閲覧の読取りコア** — 選択ファイルの検証付きI/Oを再利用し、静止PNG/JPEGを4 MiB・各辺4,096 px・総1,200万画素まで読み取り、透過を保った長辺1,600 px以下の表示用画像を作る。種類の偽装・破損・APNG・上限超過・リンクを拒否する代表例と、元画像のバイト・実体・更新日時の不変を自動確認。画像11テスト（13ケース）を含むSwift Testing全1,468件、開発バンドル4種と本文なしXPCの静的検証が通過。通常版のメニューと画像ピッカー、本文への挿入、プレビュー・Reader・書き出し中の画像は未実装で、画像閲覧の実機確認も未実施。
+
+- **優先順位を統合開発ビルドに切り替え** — [完了条件](next-native-candidate-plan.md#integrated-development-build)と[作業順](current-work.md#active-queue)を更新。まず[ホストのNext Native CI](https://github.com/lero003/hazakura-editor/actions/runs/46971728223)でSwift 6.3.3のコンパイラが横断本文検索画面のIR生成中に停止していたことを確認した。検索語の変更時に古い結果を即時無効化する処理は保ち、Bindingに隔離メソッドを直接渡さない形に変更。ローカル（Swift 6.4.2）のスイート検出、Swift Testing 1,457件、開発バンドル4種と本文なしCore AI XPCの静的検証は通過。修正後の `2b596d77` は[ホストNext Nativeのpushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46973979063)でも、スイートの検出から全テスト・静的バンドル検証まで成功。全機能を含む統合ビルド、正式受け入れ・実モデル・配布は別判定。
 
 - **10 MiBの読込みと1バイト超過の部分失敗を画面確認** — `2812a692` の読み取り専用Sandbox Previewへ、10 MiB長編単体と、同じ長編・1バイト超過・短い原稿の順で `open -a` から渡した。長編の冒頭と右ペインの「読書表示で開く」を確認。混在回では容量超過1件を案内し、長編の選択を保ったまま後続の短い原稿も開いた。両回とも正常終了し、合成セット12件のハッシュは不変。原稿を開く経路と初期画面だけの[補助確認](next-native-acceptance.md#w4-long-document-preview-smoke)で、通常開発版の編集・復旧、Readerの操作、第一世代との同条件比較は未測定。製品コードの変更なし。
 
