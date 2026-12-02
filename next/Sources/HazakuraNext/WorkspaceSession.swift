@@ -724,7 +724,7 @@ final class WorkspaceSession {
 
     private func reopenedDiskChange(for tab: ScratchTabs.Tab, disk: SelectedTextFile,
                                     language: WorkspaceMenuLanguage) -> ReopenedDiskChange? {
-        // Both callers have already verified the selected path and file identity.
+        // Callers have already verified the selected path and file identity.
         guard let baseline = tab.originalSaveBaseline, baseline.format.encoding == disk.format.encoding,
               baseline.originalBytes != disk.originalBytes else { return nil }
         return ReopenedDiskChange(language: language, documentID: tab.id, baselineVersion: baseline.version, disk: disk)
@@ -2325,8 +2325,12 @@ final class WorkspaceSession {
             if let existing = tabs.tabs.first(where: { tab in
                 tab.originalSaveBaseline?.workspaceTabFingerprint == result.file.workspaceTabFingerprint
             }) {
-                if tabs.select(existing.id), let match = selection.sourceMatch {
+                guard tabs.select(existing.id) else { return }
+                if let match = selection.sourceMatch {
                     revealWorkspaceSourceMatch(match.range, in: existing.id, against: result.file.source, language: language)
+                } else if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, result.url.path),
+                          let change = reopenedDiskChange(for: existing, disk: result.file, language: language) {
+                    currentFileNotice = .reopenedDiskChange(change)
                 }
                 return
             }

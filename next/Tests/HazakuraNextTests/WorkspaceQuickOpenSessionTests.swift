@@ -7,7 +7,7 @@ import Testing
 
 @MainActor
 struct WorkspaceQuickOpenSessionTests {
-    enum Choice: CaseIterable { case open, existingDraft, changedFile, cancel, hidePane, compositionStarts }
+    enum Choice: CaseIterable { case open, existingDraft, externalEditBeforeSearch, changedFile, cancel, hidePane, compositionStarts }
 
     @Test func quickOpenKeepsTheFirstGenerationShortcutWithoutACurrentWorkspace() throws {
         _ = NSApplication.shared
@@ -34,8 +34,10 @@ struct WorkspaceQuickOpenSessionTests {
         let first = root.appending(path: "同名.md")
         let target = child.appending(path: "同名.md")
         try Data("別の本文".utf8).write(to: first)
-        try Data("章の本文".utf8).write(to: target)
-        let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: root.appending(path: ".recovery")))
+        let originalBytes = Data("章の本文".utf8)
+        try originalBytes.write(to: target)
+        let store = DraftRecoveryStore(directory: root.appending(path: ".recovery"))
+        let recovery = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "下書き", recovery: recovery)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
                               backing: .buffered, defer: true)
@@ -49,15 +51,26 @@ struct WorkspaceQuickOpenSessionTests {
         await session.readFolderCatalog(folder, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) { nil }
 
         var existingID: UUID?
-        if choice == .existingDraft {
+        var baselineVersion: SelectedTextFile.Version?
+        var expectedDiskBytes = originalBytes
+        if choice == .existingDraft || choice == .externalEditBeforeSearch {
             session.requestOpenForEditing()
             let open = try #require(session.openRequest)
             await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(droppedURL: target) }
             let document = try #require(session.tabs.selectedID)
             existingID = document
+            baselineVersion = try #require(session.tabs.selectedTab?.originalSaveBaseline?.version)
             session.applyCommittedSource("編集中の章", to: document)
             await recovery.waitForCurrentWorker()
             session.selectTab(draft)
+        }
+        if choice == .externalEditBeforeSearch {
+            let addition = Data("\n外部で追記".utf8)
+            let handle = try FileHandle(forWritingTo: target)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: addition)
+            try handle.close()
+            expectedDiskBytes += addition
         }
         session.requestQuickOpen()
         let request = try #require(session.quickOpenRequest)
@@ -73,7 +86,10 @@ struct WorkspaceQuickOpenSessionTests {
         } else {
             try #require(session.chooseQuickOpenHit(request.id, hitID: hit.id))
             #expect(session.readyQuickOpenSelectionID == nil, "Read only after the sheet closes.")
-            if choice == .changedFile { try Data("更新した本文".utf8).write(to: target) }
+            if choice == .changedFile {
+                expectedDiskBytes = Data("更新した本文".utf8)
+                try expectedDiskBytes.write(to: target)
+            }
             if choice == .hidePane { session.workspaceDocumentsLayoutChanged(width: nil) }
             if choice == .compositionStarts { session.tabs.setComposing(true, in: draft) }
         }
@@ -83,10 +99,30 @@ struct WorkspaceQuickOpenSessionTests {
         if choice == .open {
             #expect(session.tabs.selectedTab?.document.source == "章の本文")
             #expect(session.tabs.selectedTab?.isReadOnly == false)
-        } else if choice == .existingDraft {
+        } else if let existingID {
             #expect(session.tabs.tabs.count == 2)
             #expect(session.tabs.selectedID == existingID)
             #expect(session.tabs.selectedTab?.document.source == "編集中の章")
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baselineVersion)
+            let checkpoint = try #require(session.tabs.recoveryDraft(for: existingID))
+            #expect(try await store.drafts() == [checkpoint])
+            #expect(session.comparisonRequestID == nil, "Comparison requires a separate action.")
+            if choice == .externalEditBeforeSearch {
+                let change = try #require(session.reopenedDiskChange)
+                session.requestReopenedDiskComparison(change.id)
+                await session.readOriginalComparison(try #require(session.comparisonRequestID)) { _ in
+                    Issue.record("Name search already read and verified the selected disk version.")
+                    return nil
+                }
+                let comparison = try #require(session.comparisonReport)
+                #expect(comparison.comparison.diskStatus == .modified)
+                #expect(comparison.comparison.disk.originalBytes == expectedDiskBytes)
+                #expect(comparison.comparison.draftSource == "編集中の章")
+                #expect(session.tabs.recoveryDraft(for: existingID) == checkpoint)
+                session.dismissOriginalComparison(comparison.id)
+            } else {
+                #expect(session.reopenedDiskChange == nil)
+            }
         } else {
             #expect(session.tabs.tabs.count == 1)
             #expect(session.tabs.selectedID == draft)
@@ -95,7 +131,7 @@ struct WorkspaceQuickOpenSessionTests {
         #expect(session.tabs.tabs.first(where: { $0.id == draft })?.document.source == "下書き")
         #expect(session.isBusy == false)
         #expect(try Data(contentsOf: first) == Data("別の本文".utf8))
-        #expect(try Data(contentsOf: target) == Data((choice == .changedFile ? "更新した本文" : "章の本文").utf8))
+        #expect(try Data(contentsOf: target) == expectedDiskBytes)
         await recovery.waitForCurrentWorker()
     }
 }
