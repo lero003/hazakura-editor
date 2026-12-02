@@ -577,6 +577,7 @@ struct WorkspaceFolderCatalogTests {
             if change != .none {
                 #expect(reopened.tabs.tabs.map(\.document.source) == [otherSource])
                 #expect(reopened.fileNotice?.contains("1件開けませんでした") == true)
+                #expect(reopened.fileNotice?.contains("文字コードを指定して開く") == true)
                 return
             }
 
@@ -600,6 +601,111 @@ struct WorkspaceFolderCatalogTests {
             #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
             #expect(reopened.tabs.selectedTab?.isDirty == false)
             #expect(try Data(contentsOf: other) == Data(otherSource.utf8))
+        }
+    }
+
+    @Test func recentWorkspaceAtCapacityGuidesRetryWithoutSuggestingAnEncodingChange() async throws {
+        try await withFixture { parent, _ in
+            let workspace = parent.appending(path: "作業", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+            let plain = workspace.appending(path: "続き.md")
+            let legacy = workspace.appending(path: "旧原稿.md")
+            let plainSource = "続きの保存版\n"
+            let legacySource = "ﾂｶ\r\n"
+            let plainBytes = Data(plainSource.utf8)
+            let legacyBytes = Data([0xC2, 0xB6, 0x0D, 0x0A]) // Valid UTF-8 too, but with different text.
+            try plainBytes.write(to: plain, options: .withoutOverwriting)
+            try legacyBytes.write(to: legacy, options: .withoutOverwriting)
+            let suite = "hazakura-next-tests.resume-at-capacity.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: parent.appending(path: ".recovery")))
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let previous = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            previous.window = window
+            _ = try await selectSidebarRoot(workspace, in: previous)
+            previous.requestOpenForEditing()
+            await previous.openSelectedFileForEditing(try #require(previous.openRequest)) { _ in
+                SelectedOpenAccess(droppedURL: plain)
+            }
+            previous.requestOpenForEditing(legacyEncoding: .shiftJIS)
+            await previous.openSelectedFileForEditing(try #require(previous.openRequest)) { _ in
+                SelectedOpenAccess(droppedURL: legacy)
+            }
+            previous.rememberWorkspaceTabsOnExit()
+            previous.window = nil
+            let rootRecord = try #require(history.load())
+            let saved = try #require(history.loadTabs(for: rootRecord))
+            try #require(saved.tabs.count == 2 && saved.selectedIndex == 1)
+            try #require(saved.tabs.last?.legacyVersion?.encoding == .shiftJIS)
+            let savedRecord = try #require(defaults.persistentDomain(forName: suite) as? [String: Data])
+
+            let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            reopened.window = window
+            let draftID = try #require(reopened.tabs.selectedID)
+            for _ in 1..<ScratchTabs.limit { reopened.newTab() }
+            reopened.selectTab(draftID)
+            let draftSource = "いま編集中の下書き\n"
+            reopened.applyCommittedSource(draftSource, to: draftID)
+            let draft = try #require(reopened.tabs.recoveryDraft(for: draftID))
+            let fullIDs = reopened.tabs.tabs.map(\.id)
+            try #require(fullIDs.count == 8 && reopened.tabs.selectedTab?.isDirty == true)
+            await queue.waitForCurrentWorker()
+            try #require(try await queue.candidates() == [draft])
+
+            @MainActor func resume() async throws -> UUID {
+                reopened.requestRecentWorkspace()
+                let request = try #require(reopened.folderCatalogRequest)
+                await reopened.readFolderCatalog(request, reselectRecentRoot: { _ in
+                    Issue.record("The remembered workspace must resume without a new selection.")
+                    return nil
+                }) { nil }
+                return request
+            }
+
+            let fullRequest = try await resume()
+            #expect(reopened.sidebarFolderCatalog?.id == fullRequest)
+            #expect(Set(reopened.sidebarFolderCatalog?.catalog.names ?? []) == Set([plain.lastPathComponent, legacy.lastPathComponent]))
+            #expect(reopened.fileNotice?.contains("タブに空きがないため") == true)
+            #expect(reopened.fileNotice?.contains("もう一度再開") == true)
+            #expect(reopened.fileNotice?.contains("文字コードを指定して開く") == false)
+            #expect(reopened.tabs.tabs.map(\.id) == fullIDs)
+            #expect(reopened.tabs.selectedID == draftID)
+            #expect(reopened.tabs.selectedTab?.document.source == draftSource)
+            #expect(reopened.tabs.selectedTab?.isDirty == true)
+            // A partial resume must not replace the saved tab list even at the exit hook.
+            reopened.rememberWorkspaceTabsOnExit()
+            #expect((defaults.persistentDomain(forName: suite) as? [String: Data]) == savedRecord)
+            #expect(try await queue.candidates() == [draft])
+            #expect(try Data(contentsOf: plain) == plainBytes)
+            #expect(try Data(contentsOf: legacy) == legacyBytes)
+
+            for id in fullIDs.suffix(saved.tabs.count) {
+                reopened.selectTab(id)
+                try #require(reopened.tabs.selectedID == id && reopened.tabs.selectedTab?.isDirty == false)
+                reopened.prepareTabClose()
+            }
+            let keptIDs = Array(fullIDs.dropLast(saved.tabs.count))
+            try #require(reopened.tabs.tabs.map(\.id) == keptIDs)
+            reopened.selectTab(draftID)
+            let retry = try await resume()
+            #expect(reopened.sidebarFolderCatalog?.id == retry)
+            #expect(reopened.fileNotice == nil)
+            #expect(Array(reopened.tabs.tabs.prefix(keptIDs.count).map(\.id)) == keptIDs)
+            let restored = reopened.tabs.tabs.dropFirst(keptIDs.count)
+            #expect(restored.map(\.document.source) == [plainSource, legacySource])
+            #expect(restored.map { $0.originalSaveBaseline?.originalBytes } == [plainBytes, legacyBytes])
+            #expect(restored.last?.originalSaveBaseline?.format.encoding == .legacyJapanese(.shiftJIS))
+            #expect(restored.allSatisfy { !$0.isDirty && !$0.isReadOnly })
+            #expect(reopened.tabs.selectedID == draftID)
+            #expect(reopened.tabs.selectedTab?.document.source == draftSource)
+            #expect(reopened.tabs.selectedTab?.isDirty == true)
+            #expect((defaults.persistentDomain(forName: suite) as? [String: Data]) == savedRecord)
+            #expect(try await queue.candidates() == [draft])
+            #expect(try Data(contentsOf: plain) == plainBytes)
+            #expect(try Data(contentsOf: legacy) == legacyBytes)
         }
     }
 

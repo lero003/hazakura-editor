@@ -2796,13 +2796,18 @@ final class WorkspaceSession {
         defer { withExtendedLifetime(root) {} }
         let openedFingerprints = Set(tabs.tabs.compactMap { $0.originalSaveBaseline?.workspaceTabFingerprint })
         let available = ScratchTabs.limit - tabs.tabs.count + (hasPristineStarterTab ? 1 : 0)
+        var skippedForCapacity = 0
+        var legacyReadFailed = false
         for (index, tab) in saved.tabs.enumerated() where !openedFingerprints.contains(tab.fingerprint) {
             try Task.checkCancellation()
             guard window === owner, folderInputIsCommitted, !hasUnconfirmedAssistEdit,
                   folderCatalogPresentation(for: requestID) != nil else {
                 throw CancellationError()
             }
-            guard opened.count < available else { break }
+            guard opened.count < available else {
+                skippedForCapacity += 1
+                continue
+            }
             do {
                 let candidate = try await RecentWorkspaceStore.readTab(tab, from: root.url, in: catalog)
                 // An already-open original may no longer name the same file. Do not
@@ -2814,8 +2819,8 @@ final class WorkspaceSession {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // Missing, replaced, unreadable and oversized entries are reported together.
-                continue
+                // Keep read failures separate from tabs not attempted due to capacity.
+                if tab.legacyVersion != nil { legacyReadFailed = true }
             }
         }
         try Task.checkCancellation()
@@ -2845,18 +2850,22 @@ final class WorkspaceSession {
         tabs = resumedTabs
         let skipped = saved.tabs.count - restored.count
         if skipped > 0 {
-            let skippedLegacy = saved.tabs.enumerated().contains { index, tab in
-                restored[index] == nil && tab.legacyVersion != nil
+            var notice = language.title("前回の原稿を\(skipped)件開けませんでした。",
+                                        "Could not reopen \(skipped) previous manuscripts.",
+                                        "ぜんかいのげんこうを\(skipped)けんひらけませんでした。")
+            if skippedForCapacity > 0 {
+                notice += language.title("タブに空きがないため、\(skippedForCapacity)件を確認していません。不要なタブを閉じて、もう一度再開してください。",
+                                         " \(skippedForCapacity) were not checked because there were no free tabs. Close tabs you no longer need and resume again.",
+                                         "たぶにあきがないため、\(skippedForCapacity)けんをかくにんしていません。つかわないたぶをとじて、もういちどさいかいしてください。")
             }
-            let count = language.title("前回の原稿を\(skipped)件開けませんでした。",
-                                       "Could not reopen \(skipped) previous manuscripts.",
-                                       "ぜんかいのげんこうを\(skipped)けんひらけませんでした。")
-            let hint = skippedLegacy
-                ? language.title(" 旧文字コードの原稿は「文字コードを指定して開く」から選び直してください。",
-                                 " For legacy-encoded manuscripts, open them again with an explicit encoding.",
-                                 " きゅうもじこーどのげんこうは「もじこーどをえらんでひらく」からえらびなおしてください。")
-                : language.title("一覧から確認できます。", " Check the folder list.", "いちらんからかくにんできます。")
-            fileNotice = count + hint
+            if legacyReadFailed {
+                notice += language.title("旧文字コードの原稿は「文字コードを指定して開く」から選び直してください。",
+                                         " For legacy-encoded manuscripts, open them again with an explicit encoding.",
+                                         "きゅうもじこーどのげんこうは「もじこーどをえらんでひらく」からえらびなおしてください。")
+            } else if skipped > skippedForCapacity {
+                notice += language.title("一覧から確認できます。", " Check the folder list.", "いちらんからかくにんできます。")
+            }
+            fileNotice = notice
         }
         return skipped == 0
     }
