@@ -64,6 +64,7 @@ public struct SelectedTextFile: Sendable {
         private let modificationTime: Timestamp
         private let changeTime: Timestamp
         private let size: off_t
+        var byteCount: Int { Int(size) }
 
         init(_ info: stat) {
             identity = Identity(device: info.st_dev, inode: info.st_ino)
@@ -85,7 +86,9 @@ public struct SelectedTextFile: Sendable {
             identityFingerprint(domain: "hazakura-next/book-chapter/1")
         }
 
-        func identityFingerprint(domain: String) -> Data {
+        var workspaceTabFingerprint: Data { identityFingerprint(domain: "hazakura-next/workspace-tab/1") }
+
+        func identityFingerprint(domain: String, includingObservedVersion: Bool = false) -> Data {
             var hash = SHA256()
             hash.update(data: Data(domain.utf8))
             func add<T: FixedWidthInteger>(_ value: T) {
@@ -96,6 +99,13 @@ public struct SelectedTextFile: Sendable {
             add(generation)
             add(Int64(birthTime.seconds))
             add(Int64(birthTime.nanoseconds))
+            if includingObservedVersion {
+                add(Int64(modificationTime.seconds))
+                add(Int64(modificationTime.nanoseconds))
+                add(Int64(changeTime.seconds))
+                add(Int64(changeTime.nanoseconds))
+                add(Int64(size))
+            }
             return Data(hash.finalize())
         }
 
@@ -119,6 +129,17 @@ public struct SelectedTextFile: Sendable {
     // Its contents and timestamps may change between saves.
     let selectedParentVersion: Version?
     public var identity: Identity { version.identity }
+
+    // Session metadata, never a grant or a save precondition.
+    package var workspaceTabFingerprint: Data { version.workspaceTabFingerprint }
+
+    package var workspacePositionFingerprint: Data {
+        var hash = SHA256()
+        hash.update(data: version.identityFingerprint(domain: "hazakura-next/workspace-position/1",
+                                                     includingObservedVersion: true))
+        hash.update(data: originalBytes)
+        return Data(hash.finalize())
+    }
 
     /// Accept only the URL delivered by the app's explicit open action. I/O is off the UI actor.
     @concurrent
@@ -146,9 +167,10 @@ public struct SelectedTextFile: Sendable {
     /// The caller owns the descriptor and revalidates its selection before delivery.
     static func readPinned(
         _ fd: Int32, name: String, before: stat, legacyEncoding: LegacyJapaneseEncoding? = nil,
-        selectedParentVersion: Version? = nil, revalidate: (Version) throws -> Void
+        selectedParentVersion: Version? = nil, byteLimit: Int = SelectedTextFile.byteLimit,
+        revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
-        let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: byteLimit)
+        let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: min(byteLimit, Self.byteLimit))
         guard !hasPDFHeader(bytes) else { throw ReadError.unsupportedFileFormat }
         let source: String
         let encoding: Encoding

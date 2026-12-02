@@ -2,30 +2,30 @@
   "meta": {
     "schemaVersion": "1.1.0",
     "generatorVersion": "1.1.0",
-    "generatedAt": "2026-11-28T10:03:18.716Z",
+    "generatedAt": "2026-11-29T03:33:41.345Z",
     "repoUrl": "https://github.com/lero003/hazakura-editor",
     "prNumber": 71,
     "baseBranch": "main",
     "targetBranch": "next-native-editor",
     "targetDir": "next/",
     "dataTarget": {
-      "sha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "shortSha": "6232c758",
+      "sha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "shortSha": "1fe68aa9",
       "source": "GitHub PR headRefOid",
-      "capturedAt": "2026-11-28T10:03:18.716Z"
+      "capturedAt": "2026-11-29T03:33:41.345Z"
     }
   },
   "mechanical": {
     "git": {
       "fetchStatus": "ok",
-      "capturedAt": "2026-11-28T10:03:18.717Z",
+      "capturedAt": "2026-11-29T03:33:41.345Z",
       "baseSha": "9681d27b5a4dc4e1e2be2e24e0f628fbc401768c",
       "baseShortSha": "9681d27b",
-      "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "headShortSha": "6232c758",
-      "localHeadSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
+      "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "headShortSha": "1fe68aa9",
+      "localHeadSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
       "localHeadMatchesRemote": true,
-      "commitCount": 120,
+      "commitCount": 167,
       "commits": [
         {
           "sha": "3c9c1f99b04da5d41364c9f0762c6cbcfda78662",
@@ -866,16 +866,345 @@
           "date": "2026-11-28 16:32:15 +0900",
           "category": "CI・自動テスト",
           "subject": "next-dashboard: PR #71 開発管制室を動的データ・CI/SHA精度・回帰テストで改善"
+        },
+        {
+          "sha": "3c9f70e8e36af25c1b5de245b438ada2b47049c0",
+          "shortSha": "3c9f70e8",
+          "date": "2026-11-28 19:06:21 +0900",
+          "category": "機能実装",
+          "subject": "next-dashboard: 概要特化とタブ分離でUIを刷新"
+        },
+        {
+          "sha": "011a8b9faf84d120a12d3d2fa752cb336f4ba5f9",
+          "shortSha": "011a8b9f",
+          "date": "2026-11-29 07:07:04 +0900",
+          "category": "機能実装",
+          "subject": "第二世代を実機確認へ引き渡す基準を記録する"
+        },
+        {
+          "sha": "07231e5b0e2181cd10cf81293f54533f15554831",
+          "shortSha": "07231e5b",
+          "date": "2026-11-29 07:29:52 +0900",
+          "category": "機能実装",
+          "subject": "第二世代の製品候補に向けて三ペインの骨格を作る"
+        },
+        {
+          "sha": "5844064aa76c65323e7f5123bc56f4c00e3855fa",
+          "shortSha": "5844064a",
+          "date": "2026-11-29 07:34:11 +0900",
+          "category": "機能実装",
+          "subject": "左右ペインを個別に開閉できるようにする"
+        },
+        {
+          "sha": "611444e36d9dc79491370ff8547fb24c516f8093",
+          "shortSha": "611444e3",
+          "date": "2026-11-29 07:42:10 +0900",
+          "category": "機能実装",
+          "subject": "編集面の最小幅を守って左右ペインを調整する"
+        },
+        {
+          "sha": "4241a91db342d45bd159496b2e6e53dd8c49dc4e",
+          "shortSha": "4241a91d",
+          "date": "2026-11-29 07:47:22 +0900",
+          "category": "機能実装",
+          "subject": "選んだフォルダの原稿候補を左ペインに表示する"
+        },
+        {
+          "sha": "fe05432acb2f849cb1f51006229806efa89affb0",
+          "shortSha": "fe05432a",
+          "date": "2026-11-29 07:56:37 +0900",
+          "category": "機能実装",
+          "subject": "再選択した親から子フォルダを安全に一覧化する"
+        },
+        {
+          "sha": "f131e29855c3813d665bf140eabfa7ea69afd4c6",
+          "shortSha": "f131e298",
+          "date": "2026-11-29 08:04:06 +0900",
+          "category": "機能実装",
+          "subject": "左ペインから子フォルダを辿れるようにする"
+        },
+        {
+          "sha": "24c9bfcd0e02eae287baab692b44c695fb0f823d",
+          "shortSha": "24c9bfcd",
+          "date": "2026-11-29 08:14:02 +0900",
+          "category": "安全性・境界強化",
+          "subject": "原本の版比較を右ペインに表示する"
+        },
+        {
+          "sha": "b0c750108e024c0063a1684a31327e8c4625c365",
+          "shortSha": "b0c75010",
+          "date": "2026-11-29 08:20:29 +0900",
+          "category": "機能実装",
+          "subject": "右プレビューを確定した編集に追随できるようにする"
+        },
+        {
+          "sha": "735ce6706dee09c7d822ebba64f63833e7b33592",
+          "shortSha": "735ce670",
+          "date": "2026-11-29 08:24:32 +0900",
+          "category": "機能実装",
+          "subject": "右プレビューから読書表示を開けるようにする"
+        },
+        {
+          "sha": "b677e42c966a3d9b1655fe2e0f6939db3e27cfc9",
+          "shortSha": "b677e42c",
+          "date": "2026-11-29 08:30:13 +0900",
+          "category": "機能実装",
+          "subject": "左ペインで同じルートフォルダの一覧を更新する"
+        },
+        {
+          "sha": "49a6d6a0df60399fb315a6c415e40d9bf7368149",
+          "shortSha": "49a6d6a0",
+          "date": "2026-11-29 08:40:29 +0900",
+          "category": "機能実装",
+          "subject": "左ペインで子フォルダの一覧を更新する"
+        },
+        {
+          "sha": "4535e3036f878a6aaa75791ae6e19b09477405d6",
+          "shortSha": "4535e303",
+          "date": "2026-11-29 08:45:08 +0900",
+          "category": "機能実装",
+          "subject": "選び直したワークスペースに空の原稿を作成するコアを追加"
+        },
+        {
+          "sha": "e08afe8312f7a1f199264ccedb34f3a191bde9db",
+          "shortSha": "e08afe83",
+          "date": "2026-11-29 08:54:25 +0900",
+          "category": "機能実装",
+          "subject": "左ペインから空の Markdown 原稿を作成する"
+        },
+        {
+          "sha": "3960ed7014fc92e09d1725572529d75ee6092443",
+          "shortSha": "3960ed70",
+          "date": "2026-11-29 09:00:21 +0900",
+          "category": "安全性・境界強化",
+          "subject": "照合済みの子フォルダに空の原稿を作成するコアを追加"
+        },
+        {
+          "sha": "526af17ab77fd35d01b93988f19f8031b25cb093",
+          "shortSha": "526af17a",
+          "date": "2026-11-29 09:06:28 +0900",
+          "category": "機能実装",
+          "subject": "左ペインの子フォルダから空の原稿を作成する"
+        },
+        {
+          "sha": "def35d15dc9b6a286378d852de49574f3b165f27",
+          "shortSha": "def35d15",
+          "date": "2026-11-29 09:12:10 +0900",
+          "category": "機能実装",
+          "subject": "ファイルを変更しない改名の事前検証を追加"
+        },
+        {
+          "sha": "b1b49df0940e37de3db8c399dad9dbf7de1b3024",
+          "shortSha": "b1b49df0",
+          "date": "2026-11-29 09:14:19 +0900",
+          "category": "機能実装",
+          "subject": "空原稿の作成名で従来の書記素境界を維持する"
+        },
+        {
+          "sha": "f919674d80398ce3eee4848dec15372521eb98b2",
+          "shortSha": "f919674d",
+          "date": "2026-11-29 09:18:41 +0900",
+          "category": "CI・自動テスト",
+          "subject": "第二世代CIでPDF書き出し試験を分けて実行する"
+        },
+        {
+          "sha": "1e2a484dc03ddc6060f76cbd9b1c8e995dd08562",
+          "shortSha": "1e2a484d",
+          "date": "2026-11-29 09:27:00 +0900",
+          "category": "機能実装",
+          "subject": "明示指定の日本語文字コードを読込とコピー保存に追加する"
+        },
+        {
+          "sha": "206ad6378447f3c9c9229fd44413c65c4beba715",
+          "shortSha": "206ad637",
+          "date": "2026-11-29 09:34:12 +0900",
+          "category": "機能実装",
+          "subject": "文字コードを指定して読み取り専用で開く"
+        },
+        {
+          "sha": "0cdfcd9fbe04b81fda86533eb5bda5b0441080ff",
+          "shortSha": "0cdfcd9f",
+          "date": "2026-11-29 09:45:23 +0900",
+          "category": "性能・推論検証",
+          "subject": "第二世代Local Assistの推論と編集の設計を整理する"
+        },
+        {
+          "sha": "73627728f0df43fa9ca461422337b6c70834c6dc",
+          "shortSha": "73627728",
+          "date": "2026-11-29 09:51:33 +0900",
+          "category": "安全性・境界強化",
+          "subject": "原本比較を開いたときの日本語文字コードに対応させる"
+        },
+        {
+          "sha": "a4ebc2d1689783c3907cdf8d7df98023799ca4cf",
+          "shortSha": "a4ebc2d1",
+          "date": "2026-11-29 09:57:36 +0900",
+          "category": "機能実装",
+          "subject": "読み取り専用の原稿を指定文字コードで読み直す"
+        },
+        {
+          "sha": "a27ad7f68bb2db5b972a00b319c249784f02817a",
+          "shortSha": "a27ad7f6",
+          "date": "2026-11-29 10:06:47 +0900",
+          "category": "機能実装",
+          "subject": "コピー保存で今回だけの文字コードを指定できるようにする"
+        },
+        {
+          "sha": "3572fb5c1cad5f4ab7e9b78b63ed767023d09cf8",
+          "shortSha": "3572fb5c",
+          "date": "2026-11-29 10:10:19 +0900",
+          "category": "安全性・境界強化",
+          "subject": "原本保存の事前検証で開いたときの文字コードを使う"
+        },
+        {
+          "sha": "408b4f2417e530da9e04f3fcbfedee07351a7fef",
+          "shortSha": "408b4f24",
+          "date": "2026-11-29 10:14:51 +0900",
+          "category": "安全性・境界強化",
+          "subject": "原本の置換と改名で実体を保証できない条件を記録する"
+        },
+        {
+          "sha": "5d730496cc270a4c04ecd9549431e36f5197ae18",
+          "shortSha": "5d730496",
+          "date": "2026-11-29 10:24:01 +0900",
+          "category": "機能実装",
+          "subject": "内部PDFを余白付きの用紙に合成する処理を追加する"
+        },
+        {
+          "sha": "e409a1f3fe737439d47bfe111ca0f4080725539d",
+          "shortSha": "e409a1f3",
+          "date": "2026-11-29 10:30:49 +0900",
+          "category": "機能実装",
+          "subject": "PDF用紙片を順に取得し途中の取消と上限で停止する"
+        },
+        {
+          "sha": "4124168d1cd17518340b1ebf48652ca63801807b",
+          "shortSha": "4124168d",
+          "date": "2026-11-29 10:40:20 +0900",
+          "category": "機能実装",
+          "subject": "非表示WebKitで用紙出力候補の改ページを検証する"
+        },
+        {
+          "sha": "6203ec11d356868756c9808b79af25752fbbdd45",
+          "shortSha": "6203ec11",
+          "date": "2026-11-29 10:44:24 +0900",
+          "category": "機能実装",
+          "subject": "用紙出力候補に字形の張り出しを見込んだ余白を設ける"
+        },
+        {
+          "sha": "783c6f5ad3e03eb727c30f646df098bffb20dcbd",
+          "shortSha": "783c6f5a",
+          "date": "2026-11-29 10:51:15 +0900",
+          "category": "機能実装",
+          "subject": "PDF用紙出力の合成待機を取消と期限切れで打ち切ることを確認する"
+        },
+        {
+          "sha": "fafb136bb3e9df654e29438e4a56f5c44791884b",
+          "shortSha": "fafb136b",
+          "date": "2026-11-29 10:59:03 +0900",
+          "category": "機能実装",
+          "subject": "通常のPDF書き出しをA4相当の用紙単位に切り替える"
+        },
+        {
+          "sha": "3049f644851f98647409f1bc752ae57978acc944",
+          "shortSha": "3049f644",
+          "date": "2026-11-29 11:04:51 +0900",
+          "category": "機能実装",
+          "subject": "明示した書名・著者・言語をEPUBの書誌に反映する"
+        },
+        {
+          "sha": "cd4a15b680e2afd9f4e8627dc25ea851bc1767de",
+          "shortSha": "cd4a15b6",
+          "date": "2026-11-29 11:08:55 +0900",
+          "category": "安全性・境界強化",
+          "subject": "PDF組版の拒否条件を合成試験から判別できるようにする"
+        },
+        {
+          "sha": "be32e2c1bc1ae6860572ceb1a649726aedc25327",
+          "shortSha": "be32e2c1",
+          "date": "2026-11-29 11:14:40 +0900",
+          "category": "機能実装",
+          "subject": "PDFの文書全体の幅と高さの超過を切り分ける"
+        },
+        {
+          "sha": "eddd51b4fb5b0b73799a33b090a293f21fb60f95",
+          "shortSha": "eddd51b4",
+          "date": "2026-11-29 11:21:43 +0900",
+          "category": "機能実装",
+          "subject": "PDF組版で末尾余白だけの空列を作らない"
+        },
+        {
+          "sha": "13b24f7a6d9e9c3f4c4c304b305fba153bd7913c",
+          "shortSha": "13b24f7a",
+          "date": "2026-11-29 11:32:10 +0900",
+          "category": "機能実装",
+          "subject": "単一・複数原稿のEPUB書き出しで書誌を指定できるようにする"
+        },
+        {
+          "sha": "5367d39e9bc71f69f65e6842cb995314ab1c906c",
+          "shortSha": "5367d39e",
+          "date": "2026-11-29 11:39:48 +0900",
+          "category": "機能実装",
+          "subject": "EPUB生成器で検証済みの表紙画像を同梱する"
+        },
+        {
+          "sha": "5244b2e1a6e9e00c5f7ce5a05c442e055a6ce55c",
+          "shortSha": "5244b2e1",
+          "date": "2026-11-29 11:45:59 +0900",
+          "category": "機能実装",
+          "subject": "表紙の読込みに本文と同じファイル検査を使う"
+        },
+        {
+          "sha": "2608ea1690dfa4e8659ea8f6b8932a507d1e7706",
+          "shortSha": "2608ea16",
+          "date": "2026-11-29 11:54:51 +0900",
+          "category": "機能実装",
+          "subject": "EPUB書き出しの書誌シートで表紙を指定できるようにする"
+        },
+        {
+          "sha": "e25991d7471b5e7df1e502ef6394de649cc0e003",
+          "shortSha": "e25991d7",
+          "date": "2026-11-29 11:59:23 +0900",
+          "category": "機能実装",
+          "subject": "読書ブロックの高さからページ範囲を求める"
+        },
+        {
+          "sha": "9de59858766310eedc691f7db41ac24a43ce34cd",
+          "shortSha": "9de59858",
+          "date": "2026-11-29 12:06:02 +0900",
+          "category": "性能・推論検証",
+          "subject": "読書行を共通化し描画寸法でページ分割を検証する"
+        },
+        {
+          "sha": "31dc39819fe6f06d898d8597be99e0449696144a",
+          "shortSha": "31dc3981",
+          "date": "2026-11-29 12:16:50 +0900",
+          "category": "機能実装",
+          "subject": "単一原稿の読書画面にページ送りを追加する"
+        },
+        {
+          "sha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
+          "shortSha": "b0d270ed",
+          "date": "2026-11-29 12:22:24 +0900",
+          "category": "機能実装",
+          "subject": "単一原稿の読書画面に見開きを追加する"
+        },
+        {
+          "sha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "shortSha": "1fe68aa9",
+          "date": "2026-11-29 12:31:49 +0900",
+          "category": "機能実装",
+          "subject": "複数原稿の読書画面にページ表示と見開きを追加する"
         }
       ],
-      "shortstatAll": "142 files changed, 38686 insertions(+), 215 deletions(-)",
-      "shortstatNext": "120 files changed, 24280 insertions(+)",
-      "shortstatNonNext": "22 files changed, 14406 insertions(+), 215 deletions(-)",
+      "shortstatAll": "165 files changed, 45386 insertions(+), 215 deletions(-)",
+      "shortstatNext": "140 files changed, 30646 insertions(+)",
+      "shortstatNonNext": "25 files changed, 14740 insertions(+), 215 deletions(-)",
       "g1ProductFilesChanged": 0
     },
     "github": {
       "fetchStatus": "ok",
-      "capturedAt": "2026-11-28T10:03:18.817Z",
+      "capturedAt": "2026-11-29T03:33:41.438Z",
       "reviewsFetchStatus": "ok",
       "runsFetchStatus": "ok",
       "pr": {
@@ -885,42 +1214,52 @@
         "url": "https://github.com/lero003/hazakura-editor/pull/71",
         "baseRefName": "main",
         "headRefName": "next-native-editor",
-        "headRefOid": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-        "additions": 38686,
+        "headRefOid": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+        "additions": 45386,
         "deletions": 215,
-        "changedFiles": 142,
+        "changedFiles": 165,
         "createdAt": "2026-11-25T07:17:30Z",
-        "updatedAt": "2026-11-28T07:32:21Z",
-        "body": "旧段階的リファクタ（#70）を取り込まず、第一世代の製品コード・既存ビルド・配布履歴を維持します。Phase 0〜5 と棚卸しを整理し、独立した next の初回 SwiftUI / TextKit 2 スクラッチを追加しました。Swift Testing 7件、開発用アドホック .app の生成と厳密検証、文書リンク、第一世代の製品差分なしを確認。実機IME・GUI受け入れ、性能、正式署名・出荷は未実施。実原稿を扱わない開発用検証です。",
+        "updatedAt": "2026-11-29T03:31:51Z",
+        "body": "## 概要\n\n第一世代を置き換えず、独立した `next/` に SwiftUI / AppKit / TextKit 2 の第二世代を再構築しました。現行の技術検証版を実機比較に渡すためのドラフトです。旧 PR #70・第一世代の製品コードと配布計画は変更しません。\n\n- 編集・安全性：タブごとの確定原文・選択・Undo、読み取り専用の原本と独立した編集用コピー、上書きしない新規保存、原本の版比較、未保存原稿の退避と復元。\n- 読書・出力：Markdownプレビュー、本文検索・章・複数原稿の読書、HTML／PDF／EPUB書き出しの試作。生成中の中止後は書き込みません。\n- Local Assist：合成候補の明示採用デモと固定合成入力のオンデバイス推論CLIは通常版と分離。実原稿の推論連携はありません。\n\n## 確認済みの基準点\n\n`3c9f70e8` のクリーンなツリー（`next/` は `577f1b9b` と同一）で、Swift Testing 549件、合成原稿8件のハッシュと同名4組のバイト一致、開発用3バンドルのビルド・アドホック署名と権限宣言、ダッシュボードのNodeテスト29件が成功。アプリの実画面は未確認です。同SHAの [Next Native](https://github.com/lero003/hazakura-editor/actions/runs/46133621000) と [Quality](https://github.com/lero003/hazakura-editor/actions/runs/46133621095) も成功しています。\n\n## 実機への引き渡し\n\n- [実機手順](https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/next-native-acceptance.md)と[記録ひな形](https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/next-native-acceptance-record.md)：実際の日本語IME・Undo・フォーカス、保存／復旧、ピッカーとサンドボックス、閲覧アプリ、VoiceOver、二世代の性能を別途確認します。\n- [作業キュー](https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/current-work.md#active-queue)・[検証状態](https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/current-status.md#実機引き渡しの基準点)が正本です。[ダッシュボード](https://github.com/lero003/hazakura-editor/tree/next-native-editor/next-dashboard)は評価・進捗の補助です。\n- 原本への書き戻しと外部競合解決、実原稿の推論連携、設定移行は未実装。正式署名・公証・配布・世代交代は今回の引き渡しと別にオーナーが判断します。\n",
         "statusCheckRollup": [
           {
             "__typename": "CheckRun",
-            "completedAt": "2026-11-28T07:35:34Z",
-            "conclusion": "SUCCESS",
-            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698/job/140907345975",
+            "completedAt": "0001-01-01T00:00:00Z",
+            "conclusion": "",
+            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860/job/141214760601",
             "name": "swift",
-            "startedAt": "2026-11-28T07:32:29Z",
-            "status": "COMPLETED",
+            "startedAt": "2026-11-29T03:31:58Z",
+            "status": "IN_PROGRESS",
             "workflowName": "Next Native"
           },
           {
             "__typename": "CheckRun",
-            "completedAt": "2026-11-28T07:34:50Z",
-            "conclusion": "SUCCESS",
-            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345454",
+            "completedAt": "0001-01-01T00:00:00Z",
+            "conclusion": "",
+            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220779551/job/141214746488",
+            "name": "swift",
+            "startedAt": "2026-11-29T03:31:55Z",
+            "status": "IN_PROGRESS",
+            "workflowName": "Next Native"
+          },
+          {
+            "__typename": "CheckRun",
+            "completedAt": "0001-01-01T00:00:00Z",
+            "conclusion": "",
+            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760993",
             "name": "frontend",
-            "startedAt": "2026-11-28T07:32:28Z",
-            "status": "COMPLETED",
+            "startedAt": "2026-11-29T03:31:57Z",
+            "status": "IN_PROGRESS",
             "workflowName": "Quality"
           },
           {
             "__typename": "CheckRun",
-            "completedAt": "2026-11-28T07:36:12Z",
-            "conclusion": "SUCCESS",
-            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345604",
+            "completedAt": "0001-01-01T00:00:00Z",
+            "conclusion": "",
+            "detailsUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760717",
             "name": "native",
-            "startedAt": "2026-11-28T07:32:28Z",
-            "status": "COMPLETED",
+            "startedAt": "2026-11-29T03:31:58Z",
+            "status": "IN_PROGRESS",
             "workflowName": "Quality"
           }
         ]
@@ -928,168 +1267,168 @@
       "reviewsCount": 0,
       "recentRuns": [
         {
-          "conclusion": "success",
-          "createdAt": "2026-11-28T07:32:25Z",
-          "databaseId": 46121671706,
+          "conclusion": "",
+          "createdAt": "2026-11-29T03:31:55Z",
+          "databaseId": 46220783865,
           "event": "pull_request",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "status": "completed",
-          "updatedAt": "2026-11-28T07:36:13Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "status": "in_progress",
+          "updatedAt": "2026-11-29T03:31:59Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865",
           "workflowName": "Quality"
         },
         {
-          "conclusion": "success",
-          "createdAt": "2026-11-28T07:32:25Z",
-          "databaseId": 46121671698,
+          "conclusion": "",
+          "createdAt": "2026-11-29T03:31:55Z",
+          "databaseId": 46220783860,
           "event": "pull_request",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "status": "completed",
-          "updatedAt": "2026-11-28T07:35:35Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "status": "in_progress",
+          "updatedAt": "2026-11-29T03:31:59Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860",
           "workflowName": "Next Native"
         },
         {
-          "conclusion": "success",
-          "createdAt": "2026-11-28T06:57:22Z",
-          "databaseId": 46118961740,
-          "event": "pull_request",
-          "headSha": "7e097768792192b463957a949a1aad9a5934bc20",
-          "status": "completed",
-          "updatedAt": "2026-11-28T06:59:21Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46118961740",
-          "workflowName": "Next Native"
-        },
-        {
-          "conclusion": "success",
-          "createdAt": "2026-11-28T06:57:22Z",
-          "databaseId": 46118961697,
-          "event": "pull_request",
-          "headSha": "7e097768792192b463957a949a1aad9a5934bc20",
-          "status": "completed",
-          "updatedAt": "2026-11-28T07:02:45Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46118961697",
-          "workflowName": "Quality"
-        },
-        {
-          "conclusion": "success",
-          "createdAt": "2026-11-25T22:03:28Z",
-          "databaseId": 45709897679,
-          "event": "pull_request",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "status": "completed",
-          "updatedAt": "2026-11-25T22:10:32Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45709897679",
-          "workflowName": "Quality"
-        },
-        {
-          "conclusion": "success",
-          "createdAt": "2026-11-25T22:03:28Z",
-          "databaseId": 45709897901,
-          "event": "pull_request",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "status": "completed",
-          "updatedAt": "2026-11-25T22:06:34Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45709897901",
-          "workflowName": "Next Native"
-        },
-        {
-          "conclusion": "success",
-          "createdAt": "2026-11-25T22:03:23Z",
-          "databaseId": 45709883989,
+          "conclusion": "",
+          "createdAt": "2026-11-29T03:31:52Z",
+          "databaseId": 46220779551,
           "event": "push",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "status": "completed",
-          "updatedAt": "2026-11-25T22:06:23Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45709883989",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "status": "in_progress",
+          "updatedAt": "2026-11-29T03:31:55Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220779551",
           "workflowName": "Next Native"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:52:52Z",
-          "databaseId": 45708336713,
+          "createdAt": "2026-11-29T03:22:31Z",
+          "databaseId": 46220065984,
           "event": "pull_request",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:58:37Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45708336713",
+          "updatedAt": "2026-11-29T03:26:09Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220065984",
           "workflowName": "Quality"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:52:52Z",
-          "databaseId": 45708336661,
+          "createdAt": "2026-11-29T03:22:31Z",
+          "databaseId": 46220065945,
           "event": "pull_request",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:55:33Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45708336661",
+          "updatedAt": "2026-11-29T03:26:33Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220065945",
           "workflowName": "Next Native"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:52:46Z",
-          "databaseId": 45708324534,
+          "createdAt": "2026-11-29T03:22:28Z",
+          "databaseId": 46220062417,
           "event": "push",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:55:32Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45708324534",
+          "updatedAt": "2026-11-29T03:26:49Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220062417",
           "workflowName": "Next Native"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:41:47Z",
-          "databaseId": 45706688872,
+          "createdAt": "2026-11-29T03:16:57Z",
+          "databaseId": 46219639342,
           "event": "pull_request",
-          "headSha": "ff439e1584253dc1d1d98f3a4246112b8635a279",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:44:55Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45706688872",
+          "updatedAt": "2026-11-29T03:19:22Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46219639342",
           "workflowName": "Next Native"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:41:47Z",
-          "databaseId": 45706688895,
+          "createdAt": "2026-11-29T03:16:57Z",
+          "databaseId": 46219639268,
           "event": "pull_request",
-          "headSha": "ff439e1584253dc1d1d98f3a4246112b8635a279",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:48:10Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45706688895",
+          "updatedAt": "2026-11-29T03:20:52Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46219639268",
           "workflowName": "Quality"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:41:43Z",
-          "databaseId": 45706680333,
+          "createdAt": "2026-11-29T03:16:54Z",
+          "databaseId": 46219635074,
           "event": "push",
-          "headSha": "ff439e1584253dc1d1d98f3a4246112b8635a279",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:44:57Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45706680333",
+          "updatedAt": "2026-11-29T03:19:26Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46219635074",
           "workflowName": "Next Native"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:25:48Z",
-          "databaseId": 45704268091,
+          "createdAt": "2026-11-29T03:06:09Z",
+          "databaseId": 46218814460,
           "event": "pull_request",
-          "headSha": "e3ec0da7e6b4b4a9d0c9e6cf849de9c4ec3aaf01",
+          "headSha": "9de59858766310eedc691f7db41ac24a43ce34cd",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:37:42Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45704268091",
+          "updatedAt": "2026-11-29T03:11:29Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218814460",
           "workflowName": "Quality"
         },
         {
           "conclusion": "success",
-          "createdAt": "2026-11-25T21:25:48Z",
-          "databaseId": 45704267835,
+          "createdAt": "2026-11-29T03:06:09Z",
+          "databaseId": 46218814554,
           "event": "pull_request",
-          "headSha": "e3ec0da7e6b4b4a9d0c9e6cf849de9c4ec3aaf01",
+          "headSha": "9de59858766310eedc691f7db41ac24a43ce34cd",
           "status": "completed",
-          "updatedAt": "2026-11-25T21:38:35Z",
-          "url": "https://github.com/lero003/hazakura-editor/actions/runs/45704267835",
+          "updatedAt": "2026-11-29T03:08:26Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218814554",
+          "workflowName": "Next Native"
+        },
+        {
+          "conclusion": "success",
+          "createdAt": "2026-11-29T03:06:06Z",
+          "databaseId": 46218811029,
+          "event": "push",
+          "headSha": "9de59858766310eedc691f7db41ac24a43ce34cd",
+          "status": "completed",
+          "updatedAt": "2026-11-29T03:09:46Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218811029",
+          "workflowName": "Next Native"
+        },
+        {
+          "conclusion": "success",
+          "createdAt": "2026-11-29T02:59:29Z",
+          "databaseId": 46218283488,
+          "event": "pull_request",
+          "headSha": "e25991d7471b5e7df1e502ef6394de649cc0e003",
+          "status": "completed",
+          "updatedAt": "2026-11-29T03:03:58Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218283488",
+          "workflowName": "Next Native"
+        },
+        {
+          "conclusion": "success",
+          "createdAt": "2026-11-29T02:59:29Z",
+          "databaseId": 46218283516,
+          "event": "pull_request",
+          "headSha": "e25991d7471b5e7df1e502ef6394de649cc0e003",
+          "status": "completed",
+          "updatedAt": "2026-11-29T03:05:20Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218283516",
+          "workflowName": "Quality"
+        },
+        {
+          "conclusion": "success",
+          "createdAt": "2026-11-29T02:59:27Z",
+          "databaseId": 46218280620,
+          "event": "push",
+          "headSha": "e25991d7471b5e7df1e502ef6394de649cc0e003",
+          "status": "completed",
+          "updatedAt": "2026-11-29T03:02:35Z",
+          "url": "https://github.com/lero003/hazakura-editor/actions/runs/46218280620",
           "workflowName": "Next Native"
         }
       ]
@@ -1098,28 +1437,28 @@
       "available": true,
       "fetchStatus": "ok",
       "targetPath": "next/",
-      "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "headShortSha": "6232c758",
-      "dirty": false,
-      "dirtyFileCount": 0,
-      "capturedAt": "2026-11-28T10:03:20.825Z",
-      "sourceFiles": 50,
-      "sourceLines": 9735,
-      "testFiles": 62,
-      "testLines": 14089,
-      "testAnnotations": 549,
+      "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "headShortSha": "1fe68aa9",
+      "dirty": true,
+      "dirtyFileCount": 1,
+      "capturedAt": "2026-11-29T03:33:43.970Z",
+      "sourceFiles": 60,
+      "sourceLines": 12646,
+      "testFiles": 73,
+      "testLines": 17604,
+      "testAnnotations": 691,
       "suiteAnnotations": 9,
       "modules": [
         {
           "module": "Sources/HazakuraNext",
-          "files": 23,
-          "lines": 5524,
+          "files": 32,
+          "lines": 7956,
           "tests": 0
         },
         {
           "module": "Sources/HazakuraNextCore",
-          "files": 20,
-          "lines": 3203,
+          "files": 21,
+          "lines": 3682,
           "tests": 0
         },
         {
@@ -1142,15 +1481,15 @@
         },
         {
           "module": "Tests/HazakuraNextTests",
-          "files": 35,
-          "lines": 7743,
-          "tests": 260
+          "files": 44,
+          "lines": 10497,
+          "tests": 361
         },
         {
           "module": "Tests/HazakuraNextCoreTests",
-          "files": 22,
-          "lines": 4440,
-          "tests": 232
+          "files": 24,
+          "lines": 5201,
+          "tests": 273
         },
         {
           "module": "Tests/HazakuraNextEditorTests",
@@ -1237,206 +1576,220 @@
       "note": "CIの最終成功時に記録した詳細値。最新HEADの状態は mechanical.ci を参照し、旧HEADの成功を最新HEADの成功として扱わない。"
     },
     "ci": {
-      "targetSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "targetShortSha": "6232c758",
+      "targetSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "targetShortSha": "1fe68aa9",
       "targetSource": "GitHub PR headRefOid",
-      "capturedAt": "2026-11-28T10:03:18.716Z",
+      "capturedAt": "2026-11-29T03:33:41.345Z",
       "fetchStatus": "ok",
-      "state": "success",
-      "label": "最新HEAD 全成功",
-      "tone": "ok",
-      "reason": "最新HEAD（6232c758）に紐づく全ワークフローが成功しています。",
+      "state": "running",
+      "label": "最新HEAD 実行中",
+      "tone": "info",
+      "reason": "Next Native / Quality が最新HEADで実行中です。",
       "workflows": [
         {
           "name": "Next Native",
-          "state": "success",
-          "label": "最新HEAD 全成功",
-          "tone": "ok",
+          "state": "running",
+          "label": "最新HEAD 実行中",
+          "tone": "info",
           "source": "PR statusCheckRollup",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "shortSha": "6232c758",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "shortSha": "1fe68aa9",
           "matchesTarget": true,
-          "startedAt": "2026-11-28T07:32:29Z",
-          "completedAt": "2026-11-28T07:35:34Z",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698",
+          "startedAt": "2026-11-29T03:31:58Z",
+          "completedAt": "2026-11-29T03:31:59Z",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860",
           "checks": [
             {
               "name": "swift",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698/job/140907345975"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860/job/141214760601"
+            },
+            {
+              "name": "swift",
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220779551/job/141214746488"
             }
           ]
         },
         {
           "name": "Quality",
-          "state": "success",
-          "label": "最新HEAD 全成功",
-          "tone": "ok",
+          "state": "running",
+          "label": "最新HEAD 実行中",
+          "tone": "info",
           "source": "PR statusCheckRollup",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "shortSha": "6232c758",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "shortSha": "1fe68aa9",
           "matchesTarget": true,
-          "startedAt": "2026-11-28T07:32:28Z",
-          "completedAt": "2026-11-28T07:34:50Z",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706",
+          "startedAt": "2026-11-29T03:31:57Z",
+          "completedAt": "2026-11-29T03:31:59Z",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865",
           "checks": [
             {
               "name": "frontend",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345454"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760993"
             },
             {
               "name": "native",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345604"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760717"
             }
           ]
         }
       ],
       "failureWorkflows": [],
-      "runningWorkflows": [],
-      "successWorkflows": [
+      "runningWorkflows": [
         {
           "name": "Next Native",
-          "state": "success",
-          "label": "最新HEAD 全成功",
-          "tone": "ok",
+          "state": "running",
+          "label": "最新HEAD 実行中",
+          "tone": "info",
           "source": "PR statusCheckRollup",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "shortSha": "6232c758",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "shortSha": "1fe68aa9",
           "matchesTarget": true,
-          "startedAt": "2026-11-28T07:32:29Z",
-          "completedAt": "2026-11-28T07:35:34Z",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698",
+          "startedAt": "2026-11-29T03:31:58Z",
+          "completedAt": "2026-11-29T03:31:59Z",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860",
           "checks": [
             {
               "name": "swift",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671698/job/140907345975"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783860/job/141214760601"
+            },
+            {
+              "name": "swift",
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220779551/job/141214746488"
             }
           ]
         },
         {
           "name": "Quality",
-          "state": "success",
-          "label": "最新HEAD 全成功",
-          "tone": "ok",
+          "state": "running",
+          "label": "最新HEAD 実行中",
+          "tone": "info",
           "source": "PR statusCheckRollup",
-          "headSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-          "shortSha": "6232c758",
+          "headSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+          "shortSha": "1fe68aa9",
           "matchesTarget": true,
-          "startedAt": "2026-11-28T07:32:28Z",
-          "completedAt": "2026-11-28T07:34:50Z",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706",
+          "startedAt": "2026-11-29T03:31:57Z",
+          "completedAt": "2026-11-29T03:31:59Z",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865",
           "checks": [
             {
               "name": "frontend",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345454"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760993"
             },
             {
               "name": "native",
-              "state": "success",
-              "status": "COMPLETED",
-              "conclusion": "SUCCESS",
-              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46121671706/job/140907345604"
+              "state": "running",
+              "status": "IN_PROGRESS",
+              "conclusion": "",
+              "url": "https://github.com/lero003/hazakura-editor/actions/runs/46220783865/job/141214760717"
             }
           ]
         }
       ],
+      "successWorkflows": [],
       "missingWorkflows": [],
       "oldHeadWorkflows": [],
       "oldHeadSuccesses": [
         {
+          "workflowName": "Quality",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
+          "shortSha": "b0d270ed",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220065984",
+          "updatedAt": "2026-11-29T03:26:09Z",
+          "conclusion": "success"
+        },
+        {
           "workflowName": "Next Native",
-          "headSha": "7e097768792192b463957a949a1aad9a5934bc20",
-          "shortSha": "7e097768",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46118961740",
-          "updatedAt": "2026-11-28T06:59:21Z",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
+          "shortSha": "b0d270ed",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220065945",
+          "updatedAt": "2026-11-29T03:26:33Z",
+          "conclusion": "success"
+        },
+        {
+          "workflowName": "Next Native",
+          "headSha": "b0d270eda1874d9c39fc0d33f846a8a87daa9613",
+          "shortSha": "b0d270ed",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46220062417",
+          "updatedAt": "2026-11-29T03:26:49Z",
+          "conclusion": "success"
+        },
+        {
+          "workflowName": "Next Native",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
+          "shortSha": "31dc3981",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46219639342",
+          "updatedAt": "2026-11-29T03:19:22Z",
           "conclusion": "success"
         },
         {
           "workflowName": "Quality",
-          "headSha": "7e097768792192b463957a949a1aad9a5934bc20",
-          "shortSha": "7e097768",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46118961697",
-          "updatedAt": "2026-11-28T07:02:45Z",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
+          "shortSha": "31dc3981",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46219639268",
+          "updatedAt": "2026-11-29T03:20:52Z",
+          "conclusion": "success"
+        },
+        {
+          "workflowName": "Next Native",
+          "headSha": "31dc39819fe6f06d898d8597be99e0449696144a",
+          "shortSha": "31dc3981",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46219635074",
+          "updatedAt": "2026-11-29T03:19:26Z",
           "conclusion": "success"
         },
         {
           "workflowName": "Quality",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "shortSha": "577f1b9b",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45709897679",
-          "updatedAt": "2026-11-25T22:10:32Z",
+          "headSha": "9de59858766310eedc691f7db41ac24a43ce34cd",
+          "shortSha": "9de59858",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46218814460",
+          "updatedAt": "2026-11-29T03:11:29Z",
           "conclusion": "success"
         },
         {
           "workflowName": "Next Native",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "shortSha": "577f1b9b",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45709897901",
-          "updatedAt": "2026-11-25T22:06:34Z",
-          "conclusion": "success"
-        },
-        {
-          "workflowName": "Next Native",
-          "headSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
-          "shortSha": "577f1b9b",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45709883989",
-          "updatedAt": "2026-11-25T22:06:23Z",
-          "conclusion": "success"
-        },
-        {
-          "workflowName": "Quality",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
-          "shortSha": "d8d013eb",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45708336713",
-          "updatedAt": "2026-11-25T21:58:37Z",
-          "conclusion": "success"
-        },
-        {
-          "workflowName": "Next Native",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
-          "shortSha": "d8d013eb",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45708336661",
-          "updatedAt": "2026-11-25T21:55:33Z",
-          "conclusion": "success"
-        },
-        {
-          "workflowName": "Next Native",
-          "headSha": "d8d013ebb6f311aa74719428580d5e65c78bd5d5",
-          "shortSha": "d8d013eb",
-          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/45708324534",
-          "updatedAt": "2026-11-25T21:55:32Z",
+          "headSha": "9de59858766310eedc691f7db41ac24a43ce34cd",
+          "shortSha": "9de59858",
+          "runUrl": "https://github.com/lero003/hazakura-editor/actions/runs/46218814554",
+          "updatedAt": "2026-11-29T03:08:26Z",
           "conclusion": "success"
         }
       ],
-      "oldHeadSuccessCount": 13,
+      "oldHeadSuccessCount": 12,
       "checkSourceNote": "statusCheckRollup は PR の現在の headRefOid に紐づく check として扱います。recentRuns は headSha を照合し、旧HEADの成功は current の成功に数えません。"
     },
     "provenance": {
-      "targetSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "targetShortSha": "6232c758",
+      "targetSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "targetShortSha": "1fe68aa9",
       "targetSource": "GitHub PR headRefOid",
-      "gitHead": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "githubHead": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-      "sourceSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
+      "gitHead": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "githubHead": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+      "sourceSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
       "evaluationSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
       "evaluationShortSha": "577f1b9b",
-      "generatedAt": "2026-11-28T10:03:18.716Z",
+      "generatedAt": "2026-11-29T03:33:41.345Z",
       "evaluatedAt": "2026-11-28T15:50:00+09:00",
-      "sourceCapturedAt": "2026-11-28T10:03:20.825Z",
+      "sourceCapturedAt": "2026-11-29T03:33:43.970Z",
       "matches": {
         "githubVsGit": true,
         "githubVsTarget": true,
@@ -1446,24 +1799,29 @@
       },
       "evaluation": {
         "headMoved": true,
-        "impact": "dashboard_only",
-        "nonDashboardChangesSinceEvaluation": 1,
-        "productFilesChangedSinceEvaluation": 0,
-        "supportingFilesChangedSinceEvaluation": 1
+        "impact": "code_changed",
+        "nonDashboardChangesSinceEvaluation": 61,
+        "productFilesChangedSinceEvaluation": 50,
+        "supportingFilesChangedSinceEvaluation": 11
       },
       "source": {
         "available": true,
-        "dirty": false,
+        "dirty": true,
         "fetchStatus": "ok"
       },
       "warnings": [
         {
-          "code": "evaluation_head_moved",
+          "code": "source_dirty",
           "severity": "info",
-          "message": "最新HEADが定性評価の対象SHAから進んでいます。next/ の製品コード変更はありません（ダッシュボード・文書・CIのみ）。評価内容への影響は限定的です。"
+          "message": "ソース集計は next/ の作業ツリーを含みます（未コミット変更あり）。"
+        },
+        {
+          "code": "evaluation_head_moved",
+          "severity": "warning",
+          "message": "最新HEADが定性評価の対象SHAから進んでいます。next/ の製品コード変更があります。評価の更新を検討してください。"
         }
       ],
-      "status": "dashboard-only"
+      "status": "stale"
     }
   },
   "evaluation": {
@@ -1471,8 +1829,8 @@
     "evaluatedCommitSha": "577f1b9b4e58155193264d7f3cd0f7426d3fc1e8",
     "evaluatedShortSha": "577f1b9b",
     "isStaleRelativeToHead": true,
-    "latestObservedHeadSha": "6232c7588f79bb1d7fe41c4fa20d27d19ef4221c",
-    "worktreeContext": "ワークスペースの再開はローカルの実装 0f22c505 を追補。ほかの機能の評価とCIはそれぞれ保存済みの対象SHAの記録。",
+    "latestObservedHeadSha": "1fe68aa96efebff0ec572406a1477cef90f22c5f",
+    "worktreeContext": "前回のフォルダ再開の補助GUIは 0f22c505。タブ・位置の再開、名前と本文の検索、macOSからの原稿オープンはローカル作業差分。未選択の再開タブは編集面を初選択まで遅延。選択中タブの「保存して閉じる」と「別名で保存」を実装・自動確認。競合通知からも別名保存でき、成功後は同じタブの⌘Sが新しいファイルだけを更新する。取消・既存名拒否では原本と復旧を維持する。2タブの読み取り専用差分と、横断本文検索の一致位置選択を自動確認。横断検索は保存版・版照合を維持し、同じ行の後続一致も開ける。同名タブは親フォルダ名または番号で判別できる。状態バーの原文行数を⌘Lとそろえ、CRLF・CR・LFおよび混在を自動確認。タブの読み上げ用ラベルに未保存・読み取り専用を追加（VoiceOverは未測定）。未保存変更のないウィンドウは赤ボタン・⌘Wで非表示にし、再表示要求に同じタブと編集面を使う（非表示試験済み、実際のDock操作は未測定）。Swift Testing 1,314件と開発バンドル4種の静的照合に成功。8タブの非表示比較は別記録。画面上での操作・IMEと実アプリの性能は未測定。ほかの評価とCIは保存済みの対象SHAの記録。",
     "scoringRules": {
       "states": [
         {
@@ -1744,7 +2102,7 @@
           "編集用コピーの新規ファイル保存（O_EXCLステージング＋renameatx_np RENAME_EXCL、U+FEFF先頭誤認拒否）",
           "3版比較（開いた時点 / ディスク版 / 編集版）と Non-Git 行差分（4 MiB / 12,000行予算）",
           "バイナリマニフェスト（HZDRAFT + SHA-256 + flock + fsync + renameat）による未保存退避・復元・安全削除",
-          "選択フォルダと子フォルダの一覧に加え、通常開発版で前回の1件を再開（配布版の権限・受け入れは未確認）",
+          "通常開発版で前回のフォルダと編集用タブを明示再開し、同じディスク版なら編集位置も戻す（配布版の権限・GUIは未測定）",
           "OriginalSavePreflight（原本上書き前検証の読み取り専用コア）および Sandbox Preview バンドル生成"
         ],
         "remaining": [
@@ -1881,7 +2239,7 @@
         "implementationStatus": "部分実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "検索結果上限64件超の扱い、置換機能、正規表現、E2/E3実機確認。",
+        "missingParts": "状態バーの原文行数と⌘Lが同じCRLF・CR・LF規則を使うことを合成確認。正規表現なし。E2/E3の状態バー表示、折り返し、移動・検索の実機確認は未実施。",
         "evidence": [
           {
             "label": "SourceSearch.swift",
@@ -1903,7 +2261,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "タブ上限8件制限の緩和検討、並べ替え、タブセッション永続化、E1/E4実機確認。",
+        "missingParts": "前回のフォルダ内で編集用タブを再開する。未選択の再開タブは初選択まで編集面を作らず、同じディスク版ならカーソル・選択・表示段落を戻す。同名原稿は親フォルダ名または番号で区別し、読み上げ用ラベルに未保存・読み取り専用を含める。未保存変更がなければウィンドウの非表示と再表示で同じ作業を維持する（AppKitの非表示試験済み）。タブ上限8件、並べ替え、狭幅・VoiceOver・実際のDock再表示を含むE1/E4/W1の実機確認は残る。",
         "evidence": [
           {
             "label": "ScratchTabs.swift",
@@ -1925,7 +2283,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "補助計測のみ",
-        "missingParts": "通常開発版で前回選んだフォルダ1件の再開を実装。合成テストで記録の再利用、同名の差し替え、権限拒否、取消を検証。別IDの権限付きアドホック版では再起動、子フォルダから原稿を開く操作、移動後の再選択・取消と本文の保全を画面確認。現行配布構成での再開と正式実機受け入れは未測定。保存済みタブ・編集位置の復元は未実装。",
+        "missingParts": "通常開発版で前回のフォルダ・タブ・同じディスク版の編集位置を明示再開。⌘Pの名前検索では候補の照合、差し替え・リンクの拒否、取消・編集中タブの保全を合成試験で確認。⇧⌘Fで保存版の本文を横断検索し、原稿ごとに最大64件から一致位置を選べる。通常開発版にmacOSからの複数原稿オープンを追加し、起動前受け取り・下書き維持・取消を合成試験で確認した。別IDの補助GUIは以前のフォルダ再開だけ。タブ・位置・検索・Finder／DockのGUIと現行配布構成は未測定。",
         "evidence": [
           {
             "label": "SelectedFolderCatalog.swift",
@@ -2022,7 +2380,7 @@
         "implementationStatus": "実装済み",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "実機NSSavePanelでの保存・取消・既存名拒否、および編集後UTF-16全バイト一致の実機確認（S1追加）。",
+        "missingParts": "コピー保存と別に、ファイルメニューと競合通知から「別名で保存…」を使い、確認済みの新規ファイルへ同じタブを切り替える。既存名の拒否と次回⌘Sの保存先を合成確認。パネル・IME・選択・Undo・配布版での保存（S1）は実機未確認。",
         "evidence": [
           {
             "label": "SelectedTextCopyWriter.swift",
@@ -2084,7 +2442,7 @@
         "implementationStatus": "実装済み",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "Save All（原本保存）自体が未実装のため破棄確認中心。実機での終了確認とEsc取消（E4）が未確認。",
+        "missingParts": "選択中タブの「保存して閉じる」は実装・自動検証済み。ウィンドウ・終了の一括保存は未実装。確認シート、Esc、IME、閉じた後のフォーカス（E4）は実機未確認。",
         "evidence": [
           {
             "label": "WindowExitGate.swift",
@@ -2106,7 +2464,7 @@
         "implementationStatus": "実装済み",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "4 MiB / 12,000行上限。文字単位ハイライトや並置ビュー等のUI磨き込みはこれから。",
+        "missingParts": "原本比較に加え、開いている2タブの確定本文も読み取り専用で比較できる。比較予算は従来どおり。未オープンの2ファイルの直接比較、履歴・差分採用は対象外。実機のシート・VoiceOverは未確認。",
         "evidence": [
           {
             "label": "LineDiff.swift",
@@ -2838,10 +3196,10 @@
           "id": "S3",
           "group": "安全・保存 (S)",
           "scope": "両世代比較",
-          "title": "フォルダの一覧・選択範囲の原稿オープン・前回の再開（S3／W1）",
+          "title": "フォルダ一覧・再開・検索・macOSから開く（S3／W1–W4）",
           "g1Result": "未測定",
           "g2Result": "未測定",
-          "autoRef": "WorkspaceFolderCatalogTests"
+          "autoRef": "WorkspaceFolderCatalogTests / WorkspaceQuickOpenSessionTests / WorkspaceSourceSearchTests / WorkspaceFolderSourceSearchTests / SystemDocumentOpenTests"
         },
         {
           "id": "S4",
@@ -3020,6 +3378,32 @@
             {
               "label": "LayoutProbeCommand.swift",
               "path": "next/Sources/HazakuraNextLayoutProbe/LayoutProbeCommand.swift"
+            }
+          ]
+        },
+        {
+          "metric": "複数タブの開く処理・保持（補助計測）",
+          "g1Value": "未測定",
+          "g2Value": "2 MiB × 8タブ：編集面作成累計 84.97 ms、開き済み編集面への切替 0.32 ms、保持時フットプリント 66.13 MiB（各中央値）",
+          "condition": "128 KiB／2 MiB × 1・4・8タブを各5回、macOS 27.2.1 arm64の非表示Releaseプローブで測定。実アプリの描画・IME・メモリと同条件比較は未測定。",
+          "comparable": false,
+          "evidence": [
+            {
+              "label": "タブ数・原稿容量の補助計測",
+              "path": "docs/next-native-candidate-plan.md#tab-load-baseline"
+            }
+          ]
+        },
+        {
+          "metric": "8タブ再開時の一括／遅延作成（補助計測）",
+          "g1Value": "未測定",
+          "g2Value": "2 MiB × 8タブ：読込み＋準備 137.99 → 81.22 ms、初選択 0.49 → 7.38 ms、準備直後のフットプリント 66.58 → 50.89 MiB（各中央値）",
+          "condition": "両方式で全8原稿を保持し、非表示Releaseプローブで各5回比較。再切替は両方式とも0.25 ms。実アプリ画面・IME・同条件の世代間比較は未測定。",
+          "comparable": false,
+          "evidence": [
+            {
+              "label": "8タブの比較条件と結果",
+              "path": "docs/next-native-candidate-plan.md#tab-resume-comparison"
             }
           ]
         },
@@ -3603,10 +3987,70 @@
       "source": "evaluation.featureComparison"
     },
     "headMovedSinceEvaluation": true,
-    "evaluationImpact": "dashboard_only",
-    "nonDashboardChangesSinceEvaluation": 1,
+    "evaluationImpact": "code_changed",
+    "nonDashboardChangesSinceEvaluation": 61,
     "changedFilesSinceEvaluation": [
-      ".github/workflows/quality.yml"
+      ".github/workflows/next-native.yml",
+      ".github/workflows/quality.yml",
+      "docs/README.md",
+      "docs/current-status.md",
+      "docs/current-work.md",
+      "docs/handoff.md",
+      "docs/next-native-acceptance-record.md",
+      "docs/next-native-acceptance.md",
+      "docs/next-native-candidate-plan.md",
+      "docs/next-native-local-assist-design.md",
+      "docs/roadmap.md",
+      "next/README.md",
+      "next/Sources/HazakuraNext/BookPreviewView.swift",
+      "next/Sources/HazakuraNext/BookReadingCursor.swift",
+      "next/Sources/HazakuraNext/EPUBCover.swift",
+      "next/Sources/HazakuraNext/EPUBMetadataSheet.swift",
+      "next/Sources/HazakuraNext/LineDiffView.swift",
+      "next/Sources/HazakuraNext/MarkdownEPUBExport.swift",
+      "next/Sources/HazakuraNext/MarkdownPDFExport.swift",
+      "next/Sources/HazakuraNext/MarkdownPDFPaper.swift",
+      "next/Sources/HazakuraNext/MarkdownPreviewView.swift",
+      "next/Sources/HazakuraNext/MarkdownReaderPagePane.swift",
+      "next/Sources/HazakuraNext/MarkdownReaderPages.swift",
+      "next/Sources/HazakuraNext/MarkdownReaderSpread.swift",
+      "next/Sources/HazakuraNext/OriginalFileComparisonView.swift",
+      "next/Sources/HazakuraNext/ScratchApplicationDelegate.swift",
+      "next/Sources/HazakuraNext/ScratchWorkspaceView.swift",
+      "next/Sources/HazakuraNext/TextEncodingLabel.swift",
+      "next/Sources/HazakuraNext/WorkspaceSession.swift",
+      "next/Sources/HazakuraNext/WorkspaceSidePanes.swift",
+      "next/Sources/HazakuraNextCore/EPUBStoredArchive.swift",
+      "next/Sources/HazakuraNextCore/OriginalSavePreflight.swift",
+      "next/Sources/HazakuraNextCore/ScratchTabs.swift",
+      "next/Sources/HazakuraNextCore/SelectedFileBytes.swift",
+      "next/Sources/HazakuraNextCore/SelectedFolderCatalog.swift",
+      "next/Sources/HazakuraNextCore/SelectedTextCopyWriter.swift",
+      "next/Sources/HazakuraNextCore/SelectedTextFile.swift",
+      "next/Tests/HazakuraNextCoreTests/EPUBStoredArchiveTests.swift",
+      "next/Tests/HazakuraNextCoreTests/OriginalSavePreflightTests.swift",
+      "next/Tests/HazakuraNextCoreTests/SelectedFileBytesTests.swift",
+      "next/Tests/HazakuraNextCoreTests/SelectedFolderCatalogTests.swift",
+      "next/Tests/HazakuraNextCoreTests/SelectedTextFileTests.swift",
+      "next/Tests/HazakuraNextTests/BookReadingCursorTests.swift",
+      "next/Tests/HazakuraNextTests/EPUBCoverFileTests.swift",
+      "next/Tests/HazakuraNextTests/EPUBCoverTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownEPUBExportTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownPDFExportTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownPDFPaperTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownReaderPageMeasurementTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownReaderPagePaneTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownReaderPagesTests.swift",
+      "next/Tests/HazakuraNextTests/MarkdownReaderSpreadTests.swift",
+      "next/Tests/HazakuraNextTests/ScratchExitTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceBookEPUBTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceCopySaveTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceEPUBExportTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceFolderCatalogTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceHTMLExportTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceOriginalComparisonTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspacePreviewPaneTests.swift",
+      "next/Tests/HazakuraNextTests/WorkspaceTabNavigationTests.swift"
     ],
     "evaluationDeltaError": null,
     "computedAcceptance": {
@@ -3673,7 +4117,7 @@
       "providedMatches": true,
       "source": "evaluation.acceptanceAndPerformance.acceptanceRows"
     },
-    "productFilesChangedSinceEvaluation": 0,
-    "supportingFilesChangedSinceEvaluation": 1
+    "productFilesChangedSinceEvaluation": 50,
+    "supportingFilesChangedSinceEvaluation": 11
   }
 }

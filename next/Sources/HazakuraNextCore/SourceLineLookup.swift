@@ -1,4 +1,23 @@
 package enum SourceLineLookup {
+    /// Same source lines as line navigation, including the empty line after a trailing terminator.
+    /// Count directly in the existing representation, without building an array of lines.
+    package static func lineCount(in source: String) -> Int {
+        if let count = source.utf8.withContiguousStorageIfAvailable({ countLines(in: $0) }) {
+            return count
+        }
+        return countLines(in: source.utf16)
+    }
+
+    private static func countLines<Units: Sequence>(in units: Units) -> Int where Units.Element: FixedWidthInteger {
+        var count = 1
+        var previousWasCR = false
+        for unit in units {
+            if unit == 0x0D || (unit == 0x0A && !previousWasCR) { count += 1 }
+            previousWasCR = unit == 0x0D
+        }
+        return count
+    }
+
     /// Returns the zero-based UTF-16 offset at the start of a one-based source line.
     /// Like Markdown preview source mapping, only LF, CR, and CRLF end a line.
     /// Other whitespace and Unicode separators (such as U+2028) do not split lines.

@@ -2,15 +2,39 @@ import Foundation
 
 @main
 struct HazakuraNextLayoutProbe {
-    @MainActor static func main() {
+    @MainActor static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        let tabs = TabProbeCommand.request(for: arguments)
+        let resume = TabProbeCommand.resumeRequest(for: arguments)
+        if tabs != nil || resume != nil {
+            #if DEBUG
+            FileHandle.standardError.write(Data("タブ計測はReleaseビルド専用です。\n".utf8))
+            exit(2)
+            #else
+            do {
+                if let tabs {
+                    print(try await TabProbeCommand.measure(tabs).jsonLine())
+                } else if let resume {
+                    print(try await TabProbeCommand.measureResume(resume).jsonLine())
+                }
+            } catch {
+                let stage = (error as? TabProbeCommand.Failure)?.rawValue ?? "report"
+                FileHandle.standardError.write(Data("非表示のタブ計測を完了できませんでした（\(stage)）。\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+            #endif
+        }
         let line: String?
         if LayoutProbeCommand.accepts(arguments) {
             line = try? LayoutProbeCommand.measure(using: TextKitViewportTrial.measure)?.jsonLine()
         } else if let profile = EditingProbeCommand.profile(for: arguments) {
             line = try? EditingProbeCommand.measure(profile)?.jsonLine()
         } else {
-            FileHandle.standardError.write(Data("Usage: HazakuraNextLayoutProbe --measure | --measure-editing PROFILE\n".utf8))
+            let usage = "Usage: HazakuraNextLayoutProbe --measure | --measure-editing PROFILE | "
+                + "--measure-tabs {128k-japanese|2m-japanese} TAB_COUNT (1...8; Release only) | "
+                + "--measure-tab-resume {128k-japanese|2m-japanese} {eager|deferred} (8 tabs; Release only)\n"
+            FileHandle.standardError.write(Data(usage.utf8))
             exit(2)
         }
         guard let line else {

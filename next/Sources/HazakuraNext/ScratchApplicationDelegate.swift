@@ -13,6 +13,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private(set) var session: WorkspaceSession?
     private var exitGate = WindowExitGate()
     private var presentedExit: WindowExitGate.Ticket?
+    private var startupDocuments: SystemDocumentSelection? = SystemDocumentSelection()
     private(set) var exitCleanupTask: Task<Void, Never>?
     private let recovery: RecoveryCheckpointQueue?
     private let recoveryUnavailable: Bool
@@ -66,7 +67,32 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
         showWindow()
+        finishStartupDocumentDelivery()
         NSApp.activate()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if startupDocuments != nil {
+            startupDocuments?.append(urls)
+            return
+        }
+        guard !urls.isEmpty else { return }
+        if presentedExit != nil {
+            session?.noticeBlockedSystemDocumentOpen()
+            return
+        }
+        var selection = SystemDocumentSelection()
+        selection.append(urls)
+        if application.isHidden { application.unhide(nil) }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        showWindow()
+        session?.requestSystemDocumentOpen(selection)
+    }
+
+    func finishStartupDocumentDelivery() {
+        guard let session, let selection = startupDocuments else { return }
+        startupDocuments = nil
+        if !selection.isEmpty { session.requestSystemDocumentOpen(selection) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -128,7 +154,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         switch exitGate.request(.window, tabs: session.tabs,
                                 busy: session.isBusy || session.hasNativeMarkedText || sender.attachedSheet != nil) {
         case .allow:
-            return true
+            // Keep the in-process workspace available for Dock reopen. Quit and
+            // a confirmed discard still take their original teardown paths.
+            workspaceAssist?.stop()
+            sender.orderOut(nil)
+            return false
         case .blocked:
             break
         case .confirm(let ticket):
@@ -145,6 +175,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         workspaceAssist?.abandon()
         workspaceAssist = nil
         session?.invalidateTabDiscard()
+        session?.rememberWorkspaceTabsOnExit()
         session?.clearFolderCatalog()
         if let id = session?.bookPreviewRequest?.id { session?.dismissBookPreview(id) }
         if let id = session?.appearanceSettingsRequest?.id { session?.dismissAppearanceSettings(id) }
@@ -173,6 +204,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             confirm(ticket, in: window) { [replyToQuit] discard in replyToQuit(sender, discard) }
             return .terminateLater
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        session?.rememberWorkspaceTabsOnExit()
     }
 
     private func confirm(_ ticket: WindowExitGate.Ticket, in window: NSWindow, finish: @escaping (Bool) -> Void) {
@@ -268,6 +303,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
         addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
         addCommand(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…", "わーくすぺーすふぉるだをひらく…"), #selector(openWorkspaceFolder(_:)), "O", to: file)
+        addCommand(language.quickOpenTitle, #selector(quickOpen(_:)), "p", to: file)
         if recentWorkspaceStore != nil {
             addCommand(language.recentWorkspaceTitle(name: nil), #selector(openRecentWorkspace(_:)), "", to: file)
         }
@@ -275,6 +311,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {
             addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
+            addCommand(language.saveAsTitle, #selector(saveAs(_:)), "", to: file)
         }
         addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "S", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
@@ -303,6 +340,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         addCommand(language.title("原文を検索…", "Find in Source…", "げんぶんをさがす…"), #selector(searchSource(_:)), "f", to: edit)
+        addCommand(language.workspaceSourceSearchTitle, #selector(searchWorkspaceSource(_:)), "f", to: edit, modifiers: [.command, .shift])
         if supportsSystemAssist {
             edit.addItem(.separator())
             let hasCoreAI = assistSystemCoordinator?.hasCoreAI == true
@@ -391,9 +429,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func openWorkspaceFolder(_ sender: Any?) { menuSession?.requestFolderCatalog(in: .sidebar) }
     @objc private func openRecentWorkspace(_ sender: Any?) { menuSession?.requestRecentWorkspace() }
+    @objc private func quickOpen(_ sender: Any?) { menuSession?.requestQuickOpen() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
+    @objc private func saveAs(_ sender: Any?) { menuSession?.requestSaveAs() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
 
     private static let copyEncodings: [SelectedTextFile.Encoding] = [
@@ -408,6 +448,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func exportPDF(_ sender: Any?) { menuSession?.requestExport(.pdf) }
     @objc private func exportEPUB(_ sender: Any?) { menuSession?.requestExport(.epub) }
     @objc private func searchSource(_ sender: Any?) { menuSession?.requestSourceSearch() }
+    @objc private func searchWorkspaceSource(_ sender: Any?) { menuSession?.requestWorkspaceSourceSearch() }
     @objc private func jumpToSourceLine(_ sender: Any?) { menuSession?.requestLineJump() }
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
     @objc private func previewBook(_ sender: Any?) { menuSession?.requestBookPreview() }
@@ -488,9 +529,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
         case #selector(showFolderCatalog(_:)), #selector(openWorkspaceFolder(_:)):
             menuSession?.canRequestFolderCatalog == true
+        case #selector(quickOpen(_:)), #selector(searchWorkspaceSource(_:)): menuSession?.canRequestQuickOpen == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true
+        case #selector(saveAs(_:)): menuSession?.canSaveAs == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
         case #selector(saveEncodedCopy(_:)):
             Self.copyEncodings.indices.contains(item.tag) && menuSession?.canSaveCopy == true

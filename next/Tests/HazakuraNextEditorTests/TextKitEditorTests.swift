@@ -1519,6 +1519,70 @@ struct TextKitEditorTests {
         #expect(events == [.composing(true), .source("候補"), .composing(false)])
     }
 
+    @Test(arguments: [false, true])
+    func initialWorkspacePositionRestoresTheViewportIndependentlyOfTheSelection(inTopInset: Bool) throws {
+        let source = "# 👩‍💻\r\n" + (0..<120).map { "段落 \($0) と本文\n" }.joined()
+        let selection = inTopInset ? NSRange(location: source.utf16.count - 1, length: 0)
+            : NSRange(location: 2, length: "👩‍💻".utf16.count)
+        let documentID = UUID()
+        let original = TextKitEditor.makeScrollView(initialText: source, documentID: documentID, coordinator: nil)
+        let firstWindow = makeRevealWindow(containing: original)
+        defer { firstWindow.contentView = nil }
+        let text = try #require(original.documentView as? NSTextView)
+        text.setSelectedRange(selection)
+        if inTopInset {
+            original.contentView.scroll(to: NSPoint(x: 0, y: 10))
+            original.reflectScrolledClipView(original.contentView)
+        } else {
+            text.scrollRangeToVisible(NSRange(location: source.utf16.count / 2, length: 0))
+        }
+        text.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        let oldTop = original.documentVisibleRect.minY
+        #expect(inTopInset ? (oldTop > 1 && oldTop < text.textContainerOrigin.y) : oldTop > 20)
+        let position = try #require(TextKitEditor.captureResumePosition(in: firstWindow, documentID: documentID, source: source))
+        #expect(TextKitEditor.captureResumePosition(in: firstWindow, documentID: UUID(), source: source) == nil)
+        #expect(TextKitEditor.captureResumePosition(in: firstWindow, documentID: documentID, source: "別の版") == nil)
+
+        let reopened = TextKitEditor.makeScrollView(initialText: source, documentID: UUID(), takeInitialPosition: { position },
+                                                    coordinator: .init { _ in Issue.record("Resume must not edit.") })
+        let nextWindow = makeRevealWindow(containing: reopened)
+        defer { nextWindow.contentView = nil }
+        reopened.layoutSubtreeIfNeeded()
+        let restored = try #require(reopened.documentView as? NSTextView)
+        #expect(restored.selectedRange() == selection)
+        #expect(abs(reopened.documentVisibleRect.minY - oldTop) < 24)
+        #expect(restored.string == source)
+        #expect(restored.undoManager?.canUndo == false)
+
+        restored.setSelectedRange(NSRange(location: 0, length: 0))
+        reopened.needsLayout = true
+        reopened.layoutSubtreeIfNeeded()
+        #expect(restored.selectedRange() == NSRange(location: 0, length: 0), "Resize must not replay the saved selection.")
+    }
+
+    @Test
+    func initialWorkspacePositionCannotOverrideANewSelectionBeforeFirstLayout() throws {
+        let source = "# 原稿\n本文"
+        let documentID = UUID()
+        let original = TextKitEditor.makeScrollView(initialText: source, documentID: documentID, coordinator: nil)
+        let firstWindow = makeRevealWindow(containing: original)
+        defer { firstWindow.contentView = nil }
+        let text = try #require(original.documentView as? NSTextView)
+        text.setSelectedRange(NSRange(location: 2, length: 2))
+        let saved = try #require(TextKitEditor.captureResumePosition(in: firstWindow, documentID: documentID, source: source))
+
+        let reopened = TextKitEditor.makeScrollView(initialText: source, takeInitialPosition: { saved }, coordinator: nil)
+        let target = try #require(reopened.documentView as? NSTextView)
+        let newer = NSRange(location: 5, length: 0)
+        try #require(target.selectedRange() != newer)
+        target.setSelectedRange(newer)
+        #expect(target.selectedRange() == newer)
+        let nextWindow = makeRevealWindow(containing: reopened)
+        defer { nextWindow.contentView = nil }
+        reopened.layoutSubtreeIfNeeded()
+        #expect(target.selectedRange() == newer)
+    }
+
     @Test
     func revealUsesTheCurrentBufferWithoutEditingOrRegisteringUndo() async throws {
         let original = "# 👩‍💻\r\n" + String(repeating: "本文\n", count: 120)

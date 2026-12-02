@@ -6,6 +6,89 @@ import Testing
 
 @MainActor
 struct WorkspaceTabNavigationTests {
+    @Test(arguments: [(WorkspaceMenuLanguage.japanese, "、未保存の変更あり"),
+                      (.english, ", Unsaved changes"), (.kana, "、みほぞんのへんこうあり")])
+    func anInactiveModifiedTabKeepsItsUnsavedAccessibilityLabel(language: WorkspaceMenuLanguage, suffix: String) throws {
+        let session = WorkspaceSession(source: "はじめの原稿")
+        let first = try #require(session.tabs.selectedTab)
+        let name = session.tabDisplayTitle(for: first, in: language)
+        #expect(WorkspaceSession.tabAccessibilityLabel(for: first, title: name, in: language) == name)
+        session.applyCommittedSource("未保存の追記", to: first.id)
+        session.newTab()
+        let modified = try #require(session.tabs.tabs.first(where: { $0.id == first.id }))
+        let active = try #require(session.tabs.selectedTab)
+        try #require(active.id != modified.id)
+        #expect(WorkspaceSession.tabAccessibilityLabel(for: modified, title: name, in: language) == name + suffix)
+        let activeName = session.tabDisplayTitle(for: active, in: language)
+        #expect(WorkspaceSession.tabAccessibilityLabel(for: active, title: activeName, in: language) == activeName)
+    }
+
+    @Test(arguments: [true, false])
+    func sameNameEditableTabsUseTheirParentsOrStableNumbers(distinctParents: Bool) async throws {
+        let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let rootPath = try #require(canonical)
+        defer { free(rootPath) }
+        let root = URL(filePath: String(cString: rootPath), directoryHint: .isDirectory)
+            .appending(path: "hazakura-tab-labels-\(UUID())", directoryHint: .isDirectory)
+        let left = root.appending(path: "企画A/章", directoryHint: .isDirectory)
+        let right = root.appending(path: distinctParents ? "企画B/資料" : "企画B/章", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in [left, right] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("合成原稿".utf8).write(to: folder.appending(path: "同名.md"))
+        }
+        let recovery = RecoveryCheckpointQueue(backend: .init(checkpoint: { _ in }, candidates: { [] }, discardConfirmed: { _ in }))
+        let session = WorkspaceSession(source: "未命名", recovery: recovery)
+        var opened: [ScratchTabs.Tab] = []
+        for folder in [left, right] {
+            session.requestOpenForEditing()
+            let request = try #require(session.openRequest)
+            let file = folder.appending(path: "同名.md")
+            await session.openSelectedFileForEditing(request) { _ in SelectedOpenAccess(url: file) }
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.originalSaveBaseline?.name == "同名.md")
+            opened.append(tab)
+            if opened.count == 1 { #expect(session.tabQualifier(for: tab, in: .japanese) == nil) }
+        }
+        let expected = distinctParents ? ["章/", "資料/"] : opened.map { "タブ \($0.number)" }
+        #expect(opened.compactMap { session.tabQualifier(for: $0, in: .japanese) } == expected)
+        let before = session.tabs.tabs.map(\.id)
+        session.selectTab(opened[0].id)
+        #expect(opened.compactMap { session.tabQualifier(for: $0, in: .japanese) } == expected)
+        #expect(session.tabs.tabs.map(\.id) == before)
+        #expect(session.tabs.tabs.allSatisfy { !$0.isDirty })
+        session.selectTab(opened[1].id)
+        session.requestTabClose()
+        #expect(session.prepareTabClose() == nil)
+        #expect(!session.tabs.tabs.contains(where: { $0.id == opened[1].id }))
+        #expect(session.tabQualifier(for: opened[0], in: .japanese) == nil)
+    }
+
+    @Test func sameNameReadOnlyTabsUseLocalizedNumbersWithoutAPath() async throws {
+        let base = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let path = try #require(base)
+        defer { free(path) }
+        let directory = URL(filePath: String(cString: path), directoryHint: .isDirectory)
+            .appending(path: "hazakura-tab-labels-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "note.txt")
+        try Data("合成原稿".utf8).write(to: file)
+        let snapshot = try await SelectedTextFile.read(from: file)
+        let session = WorkspaceSession(source: "")
+        session.tabs.openReadOnly(snapshot)
+        session.tabs.openReadOnly(snapshot)
+        let references = session.tabs.tabs.filter(\.isReadOnly)
+        try #require(references.count == 2)
+        #expect(references.compactMap { session.tabQualifier(for: $0, in: .english) } == references.map { "Tab \($0.number)" })
+        #expect(references.compactMap { session.tabQualifier(for: $0, in: .kana) } == references.map { "たぶ \($0.number)" })
+        let labels = references.map { tab in
+            let name = session.tabDisplayTitle(for: tab, in: .english)
+            return WorkspaceSession.tabAccessibilityLabel(for: tab, title: name, in: .english)
+        }
+        #expect(labels == references.map { "note.txt (Tab \($0.number)), Read-only" })
+    }
+
     @Test func cyclesInBothDirectionsWithoutChangingDraftsEvenInZenMode() throws {
         let session = WorkspaceSession(source: "# 原稿")
         let first = try #require(session.tabs.selectedID)

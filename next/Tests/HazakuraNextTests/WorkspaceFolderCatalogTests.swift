@@ -3,6 +3,8 @@ import Darwin
 import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
+import HazakuraNextEditor
+import SwiftUI
 import Testing
 
 @MainActor
@@ -110,6 +112,291 @@ struct WorkspaceFolderCatalogTests {
             #expect(secondSession.tabs.selectedTab?.document.source == "未保存の原稿")
             #expect(secondSession.tabs.tabs.count == 1)
             withExtendedLifetime(window) {}
+        }
+    }
+
+    enum PositionResumeCase: CaseIterable { case unchanged, editedOnDisk, unsavedEdit }
+
+    @Test(arguments: PositionResumeCase.allCases)
+    func workspaceResumeRestoresPositionOnlyForTheSameDiskVersion(scenario: PositionResumeCase) async throws {
+        try await withFixture { folder, _ in
+            let url = folder.appending(path: "位置.md")
+            let exact = "# 👩‍💻\r\n本文と選択範囲\r\n"
+            try Data(exact.utf8).write(to: url)
+            let suite = "hazakura-next-tests.recent-position.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let store = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: folder.appending(path: ".recovery")))
+            let window = makeWindow()
+            defer { window.contentView = nil }
+            let session = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            session.window = window
+            session.requestFolderCatalog(in: .sidebar)
+            let choice = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(choice, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: folder) }) { nil }
+            session.requestOpenForEditing()
+            let open = try #require(session.openRequest)
+            await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(droppedURL: url) }
+            let tab = try #require(session.tabs.selectedTab)
+            let scroll = TextKitEditor.makeScrollView(initialText: exact, documentID: tab.id, coordinator: nil)
+            window.contentView = scroll
+            let text = try #require(scroll.documentView as? NSTextView)
+            let selection = NSRange(location: "# 👩‍💻\r\n".utf16.count, length: 2)
+            text.setSelectedRange(selection)
+            _ = window.makeFirstResponder(nil) // Quit need not have editor focus.
+            if scenario == .unsavedEdit { session.applyCommittedSource(exact + "未保存", to: tab.id) }
+            session.rememberWorkspaceTabsOnExit()
+            session.window = nil
+
+            let current = scenario == .editedOnDisk ? "# 👩‍💻\r\n内容と選択範囲\r\n" : exact
+            if scenario == .editedOnDisk { try Data(current.utf8).write(to: url) } // Same inode and UTF-16 length.
+            let reopened = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            reopened.window = window
+            reopened.requestRecentWorkspace()
+            let resume = try #require(reopened.folderCatalogRequest)
+            await reopened.readFolderCatalog(resume) { nil }
+            let resumed = try #require(reopened.tabs.selectedTab)
+            #expect(resumed.document.source == current)
+            #expect(resumed.isDirty == false)
+            if scenario == .unchanged {
+                // The new editor may exist before its first usable layout. Its default
+                // selection must not replace the still-pending position on another exit.
+                window.contentView = TextKitEditor.makeScrollView(initialText: current, documentID: resumed.id, coordinator: nil)
+                reopened.rememberWorkspaceTabsOnExit()
+                let rootRecord = try #require(store.load())
+                #expect(store.loadTabs(for: rootRecord)?.tabs.first?.position?.editor.selection == selection)
+            }
+            let position = reopened.takeInitialEditorPosition(for: resumed.id, source: current)
+            #expect(position?.selection == (scenario == .unchanged ? selection : nil))
+            #expect(reopened.takeInitialEditorPosition(for: resumed.id, source: current) == nil)
+            #expect(try Data(contentsOf: url) == Data(current.utf8))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func resumedInactiveEditorsWaitForSelectionWithoutLosingTheirPendingPosition(hasExistingDraft: Bool) async throws {
+        try await withFixture { folder, _ in
+            let first = folder.appending(path: "前の原稿.md")
+            let second = folder.appending(path: "後の原稿.md")
+            let source = "# 👩‍💻\r\n本文と選択範囲\r\n"
+            try Data(source.utf8).write(to: first)
+            try Data("後の本文".utf8).write(to: second)
+            let suite = "hazakura-next-tests.deferred-editor.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let store = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: folder.appending(path: ".recovery")))
+            let window = makeWindow()
+            defer { window.contentView = nil }
+            let session = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            session.window = window
+            _ = try await selectSidebarRoot(folder, in: session)
+            for url in [first, second] {
+                session.requestOpenForEditing()
+                let open = try #require(session.openRequest)
+                await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(droppedURL: url) }
+            }
+            let firstOriginal = try #require(session.tabs.tabs.first { $0.document.source == source })
+            let scroll = TextKitEditor.makeScrollView(initialText: source, documentID: firstOriginal.id, coordinator: nil)
+            window.contentView = scroll
+            let text = try #require(scroll.documentView as? NSTextView)
+            let selection = (source as NSString).range(of: "選択")
+            text.setSelectedRange(selection)
+            session.rememberWorkspaceTabsOnExit()
+            session.window = nil
+            window.contentView = nil
+
+            let reopened = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            reopened.window = window
+            let starterID = try #require(reopened.tabs.selectedID)
+            if hasExistingDraft { reopened.applyCommittedSource("既存の下書き", to: starterID) }
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest)) { nil }
+            let firstTab = try #require(reopened.tabs.tabs.first { $0.document.source == source })
+            let secondTab = try #require(reopened.tabs.tabs.first { $0.document.source == "後の本文" })
+            let selected = try #require(reopened.tabs.selectedTab)
+            #expect(selected.id == (hasExistingDraft ? starterID : secondTab.id))
+            #expect(reopened.editorTabs.map(\.id) == [selected.id])
+            let expectedOrder = (hasExistingDraft ? [starterID] : []) + [firstTab.id, secondTab.id]
+            #expect(reopened.tabs.tabs.map(\.id) == expectedOrder)
+
+            // Complete fixture I/O before installing the view, so its picker tasks never run.
+            let host = NSHostingController(rootView: ScratchWorkspaceView(session: reopened).defaultAppStorage(defaults))
+            window.setContentSize(NSSize(width: 900, height: 600))
+            window.contentViewController = host
+            defer {
+                window.contentViewController = nil
+                reopened.window = nil
+            }
+            let initialEditors = try await nativeEditors(in: host.view, afterActivating: selected.document.source)
+            try #require(initialEditors.count == 1)
+            let initialEditor = try #require(initialEditors.first)
+            #expect(reopened.takeInitialEditorPosition(for: firstTab.id, source: source) == nil)
+            reopened.rememberWorkspaceTabsOnExit()
+            let record = try #require(store.load())
+            #expect(store.loadTabs(for: record)?.tabs.first?.position?.editor.selection == selection)
+
+            // IME must not activate or consume the still-unvisited tab.
+            reopened.tabs.setComposing(true, in: selected.id)
+            reopened.selectTab(firstTab.id)
+            #expect(reopened.tabs.selectedID == selected.id)
+            #expect(reopened.editorTabs.map(\.id) == [selected.id])
+            reopened.tabs.setComposing(false, in: selected.id)
+
+            reopened.selectTab(firstTab.id)
+            let firstVisit = try await nativeEditors(in: host.view, afterActivating: source)
+            try #require(firstVisit.count == 2)
+            #expect(firstVisit.contains { $0 === initialEditor })
+            let firstEditor = try #require(firstVisit.first { $0.string == source })
+            #expect(firstEditor.selectedRange() == selection)
+            let visitedEditors = Set(firstVisit.map(ObjectIdentifier.init))
+
+            firstEditor.insertText("未保存", replacementRange: NSRange(location: source.utf16.count, length: 0))
+            await recovery.waitForCurrentWorker()
+            let editedSource = source + "未保存"
+            try #require(reopened.tabs.selectedTab?.document.source == editedSource)
+            let newSelection = NSRange(location: 0, length: 0)
+            firstEditor.setSelectedRange(newSelection)
+            reopened.selectTab(selected.id)
+            let switchedBack = try await nativeEditors(in: host.view, afterActivating: selected.document.source)
+            #expect(Set(switchedBack.map(ObjectIdentifier.init)) == visitedEditors)
+            reopened.selectTab(firstTab.id)
+            let revisited = try await nativeEditors(in: host.view, afterActivating: editedSource)
+            #expect(Set(revisited.map(ObjectIdentifier.init)) == visitedEditors)
+            #expect(firstEditor.selectedRange() == newSelection, "Reselecting a mounted editor must not replay the saved selection.")
+            #expect(reopened.tabs.selectedTab?.isDirty == true)
+            #expect(window.isVisible == false)
+            #expect(try Data(contentsOf: first) == Data(source.utf8))
+        }
+    }
+
+    private func nativeEditors(in host: NSView, afterActivating source: String) async throws -> [NSTextView] {
+        func collect(in view: NSView) -> [NSTextView] {
+            if let text = view as? NSTextView, text.enclosingScrollView?.documentView === text { return [text] }
+            return view.subviews.flatMap { collect(in: $0) }
+        }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while true {
+            host.layoutSubtreeIfNeeded()
+            let editors = collect(in: host)
+            // Wait for SwiftUI to apply the new active state, not for a guessed delay or count.
+            let editableSources = editors.filter(\.isEditable).map(\.string)
+            if editableSources == [source] { return editors }
+            try #require(clock.now < deadline, "Expected hosted editable buffer: \(source); found: \(editableSources)")
+            try Task.checkCancellation()
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+
+    enum SavedLeafChange: CaseIterable { case none, replacement, symlink, movedRoot }
+
+    @Test(arguments: SavedLeafChange.allCases)
+    func recentWorkspaceReopensSavedTabsWithoutReplacingDrafts(change: SavedLeafChange) async throws {
+        try await withFixture { parent, _ in
+            let folder = parent.appending(path: "作業", directoryHint: .isDirectory)
+            let child = folder.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            let first = folder.appending(path: "原稿.md")
+            let second = child.appending(path: "原稿.md")
+            let outside = parent.appending(path: "範囲外.md")
+            let hidden = child.appending(path: ".下書き.md")
+            try Data("非表示".utf8).write(to: hidden)
+            try Data("前置き".utf8).write(to: first)
+            try Data("本文".utf8).write(to: second)
+            try Data("対象外".utf8).write(to: outside)
+            let suite = "hazakura-next-tests.recent-tabs.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: parent.appending(path: ".recovery")))
+            let store = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let session = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            session.window = window
+            session.requestFolderCatalog(in: .sidebar)
+            let choice = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(choice, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: folder) }) { nil }
+
+            for file in [outside, hidden, first, second] {
+                session.requestOpenForEditing()
+                let request = try #require(session.openRequest)
+                await session.openSelectedFileForEditing(request) { _ in SelectedOpenAccess(droppedURL: file) }
+            }
+            #expect(session.tabs.selectedTab?.document.source == "本文")
+            let listed = try #require(session.sidebarFolderCatalog)
+            session.dismissSidebarFolderCatalog(listed.id)
+            #expect(session.sidebarFolderCatalog == nil)
+            session.rememberWorkspaceTabsOnExit()
+            session.window = nil
+            let moved = parent.appending(path: "移動先", directoryHint: .isDirectory)
+            let missingSavedTab = change == .replacement || change == .symlink
+            if change == .movedRoot { try FileManager.default.moveItem(at: folder, to: moved) }
+            if missingSavedTab {
+                try FileManager.default.moveItem(at: second, to: child.appending(path: "別名.md"))
+                if change == .replacement {
+                    try Data("差し替え".utf8).write(to: second)
+                } else {
+                    try FileManager.default.createSymbolicLink(at: second, withDestinationURL: outside)
+                }
+            }
+
+            let reopened = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: store)
+            reopened.window = window
+            let scratchID = try #require(reopened.tabs.selectedID)
+            if missingSavedTab { reopened.applyCommittedSource("未保存の原稿", to: scratchID) }
+            #expect(reopened.tabs.tabs.count == 1)
+            reopened.requestRecentWorkspace()
+            let resume = try #require(reopened.folderCatalogRequest)
+            await reopened.readFolderCatalog(resume, reselectRecentRoot: { _ in
+                #expect(change == .movedRoot)
+                return SelectedOpenAccess(droppedURL: moved)
+            }) { nil }
+            let restored = reopened.tabs.tabs.filter { $0.id != scratchID }
+            #expect(restored.map(\.document.source) == (missingSavedTab ? ["前置き"] : ["前置き", "本文"]))
+            #expect(restored.allSatisfy { !$0.isReadOnly && !$0.isDirty })
+            if missingSavedTab {
+                #expect(reopened.tabs.selectedID == scratchID)
+                #expect(reopened.tabs.selectedTab?.document.source == "未保存の原稿")
+                #expect(reopened.fileNotice?.contains("1") == true)
+                reopened.rememberWorkspaceTabsOnExit()
+                let record = try #require(store.load())
+                #expect(store.loadTabs(for: record)?.tabs.count == 2)
+            } else {
+                let selected = try #require(reopened.tabs.selectedTab)
+                #expect(selected.document.source == "本文")
+                reopened.applyCommittedSource("編集中の本文", to: selected.id)
+                reopened.requestRecentWorkspace()
+                let retry = try #require(reopened.folderCatalogRequest)
+                await reopened.readFolderCatalog(retry) { nil }
+                #expect(reopened.tabs.tabs.map(\.id) == restored.map(\.id))
+                #expect(reopened.tabs.selectedTab?.document.source == "編集中の本文")
+            }
+            let currentRoot = change == .movedRoot ? moved : folder
+            #expect(try Data(contentsOf: currentRoot.appending(path: "原稿.md")) == Data("前置き".utf8))
+            #expect(try Data(contentsOf: outside) == Data("対象外".utf8))
+            if change != .symlink {
+                let currentLeaf = currentRoot.appending(path: "章").appending(path: "原稿.md")
+                #expect(try Data(contentsOf: currentLeaf) == Data((change == .replacement ? "差し替え" : "本文").utf8))
+                if change == .none {
+                    let root = try #require(reopened.sidebarFolderCatalog)
+                    let row = try #require(root.catalog.subfolders.first { $0.name == "章" })
+                    try #require(reopened.requestSidebarSubfolder(reportID: root.id, childID: row.id))
+                    let childRequest = try #require(reopened.folderCatalogRequest)
+                    await reopened.readFolderCatalog(childRequest) { nil }
+                    try #require(reopened.sidebarFolderCatalog?.id == childRequest)
+                    await recovery.waitForCurrentWorker()
+                    await (try #require(reopened.requestOriginalSave())).value
+                    #expect(try Data(contentsOf: currentLeaf) == Data("編集中の本文".utf8))
+                    let refreshed = try #require(reopened.sidebarFolderCatalog)
+                    #expect(refreshed.id != childRequest)
+                    #expect(refreshed.catalog.names == ["原稿.md"])
+                }
+            }
         }
     }
 

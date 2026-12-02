@@ -1,0 +1,89 @@
+import AppKit
+import Darwin
+import Foundation
+import HazakuraNextCore
+import Testing
+@testable import HazakuraNext
+
+@MainActor
+struct WorkspaceSaveAsMenuTests {
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func saveAsIsSeparateFromTheCopyShortcut(_ language: WorkspaceMenuLanguage) throws {
+        let domain = "WorkspaceSaveAsMenuTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let delegate = ScratchApplicationDelegate(source: "合成原稿", recovery: makeRecovery(), appearanceStore: store)
+        let file = try #require(delegate.makeMainMenu().item(withTitle: language.fileMenu)?.submenu)
+        let saveAs = try #require(file.item(withTitle: language.title("別名で保存…", "Save As…", "べつめいでほぞん…")))
+        let copy = try #require(file.item(withTitle: language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…")))
+        let action = try #require(saveAs.action)
+
+        #expect(saveAs.target === delegate)
+        #expect(action != copy.action)
+        #expect(saveAs.keyEquivalent.isEmpty)
+        let shiftedS = (copy.keyEquivalent == "s" && copy.keyEquivalentModifierMask == [.command, .shift]) ||
+            (copy.keyEquivalent == "S" && copy.keyEquivalentModifierMask == .command)
+        #expect(shiftedS)
+        #expect(delegate.validateMenuItem(saveAs) == false)
+    }
+
+    @Test func saveAsTargetsTheCurrentOriginalAndRequiresTheActiveWorkspace() async throws {
+        let resolvedPath = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let path = try #require(resolvedPath)
+        defer { free(path) }
+        let directory = URL(filePath: String(cString: path), directoryHint: .isDirectory)
+            .appending(path: "hazakura-save-as-menu-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            let resolved = directory.resolvingSymlinksInPath()
+            if resolved.path == directory.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let original = directory.appending(path: "original.md")
+        try Data("合成原稿".utf8).write(to: original, options: .withoutOverwriting)
+        let delegate = ScratchApplicationDelegate(source: "未命名", recovery: makeRecovery())
+        let window = MenuWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        // Exercise native menu routing without presenting an actual document picker.
+        window.contentViewController = nil
+        let session = try #require(delegate.session)
+        let file = try #require(delegate.makeMainMenu().item(withTitle: "ファイル")?.submenu)
+        let saveAs = try #require(file.item(withTitle: "別名で保存…"))
+        let action = try #require(saveAs.action)
+        #expect(delegate.validateMenuItem(saveAs) == false)
+
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(url: original) }
+        let selected = try #require(session.tabs.selectedID)
+        try #require(delegate.validateMenuItem(saveAs))
+
+        window.reportsKey = false
+        #expect(delegate.validateMenuItem(saveAs) == false)
+        _ = delegate.perform(action, with: saveAs)
+        #expect(session.firstSaveRequest == nil)
+
+        window.reportsKey = true
+        _ = delegate.perform(action, with: saveAs)
+        let request = try #require(session.firstSaveRequest)
+        #expect(request.attempt.documentID == selected)
+        #expect(request.attempt.priorOriginal?.name == "original.md")
+        #expect(request.closeAfterSave == false)
+        #expect(session.saveCopyRequest == nil)
+        #expect(delegate.validateMenuItem(saveAs) == false)
+        session.cancelFirstSave(request.id)
+    }
+
+    private func makeRecovery() -> RecoveryCheckpointQueue {
+        RecoveryCheckpointQueue(backend: .init(checkpoint: { _ in }, candidates: { [] }, discardConfirmed: { _ in }))
+    }
+
+    private final class MenuWindow: NSWindow {
+        var reportsKey = true
+        override var isKeyWindow: Bool { reportsKey }
+        override var isVisible: Bool { true }
+    }
+}

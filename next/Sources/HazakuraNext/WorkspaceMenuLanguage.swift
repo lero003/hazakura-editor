@@ -8,7 +8,13 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     var fileMenu: String { title("ファイル", "File", "ふぁいる") }
     var openFile: String { title("読み取り専用で開く…", "Open Read-Only…", "よみとりせんようでひらく…") }
     var openWithEncoding: String { title("文字コードを指定して開く", "Open with Encoding", "もじこーどをえらんでひらく") }
+    var quickOpenTitle: String { title("名前で原稿を探す…", "Open Manuscript by Name…", "なまえでげんこうをさがす…") }
+    var workspaceSourceSearchHeading: String {
+        title("ワークスペースの本文を検索", "Find in Workspace", "わーくすぺーすのほんぶんをさがす")
+    }
+    var workspaceSourceSearchTitle: String { workspaceSourceSearchHeading + "…" }
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
+    var saveAsTitle: String { title("別名で保存…", "Save As…", "べつめいでほぞん…") }
     var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 
     func recentWorkspaceTitle(name: String?) -> String {

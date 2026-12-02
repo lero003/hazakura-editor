@@ -9,8 +9,14 @@ public struct SelectedFolderCatalog: Sendable {
         public let name: String
         fileprivate let version: ObservedVersion
 
+        var observedByteCount: Int { version.byteCount }
+
         package func identifiesSameFile(as file: SelectedTextFile) -> Bool {
             version.identifiesSameObject(as: file.version)
+        }
+
+        package func matchesWorkspaceTab(_ fingerprint: Data) -> Bool {
+            version.workspaceTabFingerprint == fingerprint
         }
 
         private var renameExtension: String? {
@@ -518,7 +524,6 @@ public struct SelectedFolderCatalog: Sendable {
     // Per-read test seam after parsing, while both descriptors remain pinned.
     func readEntry(_ id: Data, from folder: URL, beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
         try Task.checkCancellation()
-        // A listed ID is necessarily a validated, non-dot, single leaf with no NUL or slash.
         guard let entry = entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
         return try Self.withFolderPath(folder) { pathname, _ in
             var named = stat()
@@ -527,29 +532,40 @@ public struct SelectedFolderCatalog: Sendable {
             guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
 
             return try Self.withOpenedFolder(at: pathname, invalid: .selectionChanged) { fd, stream, before in
-                guard ObservedVersion(before) == rootVersion,
-                      try Self.hasExactLeaf(entry.id, in: stream) else { throw ScanError.selectionChanged }
-                // Pass only the captured leaf bytes to openat/fstatat, never the displayed name or a child URL.
-                var leaf = entry.id
-                leaf.append(0)
-                return try leaf.withUnsafeBytes { raw in
-                    guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
-                    return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before) { child in
-                        try beforePathRevalidation()
-                        try Task.checkCancellation()
-                        // A case/normalization-insensitive lookup may still find a renamed inode.
-                        // Recheck the exact leaf bytes and both named entries before delivery. Not a lock.
-                        var namedChild = stat()
-                        var pinnedChild = stat()
-                        let unchanged = try Self.hasExactLeaf(entry.id, in: stream)
-                            && fstatat(fd, name, &namedChild, AT_SYMLINK_NOFOLLOW_ANY) == 0
-                            && ObservedVersion(namedChild) == entry.version
-                            && Self.folderMatches(rootVersion, at: pathname, pinned: fd)
-                            && fstat(child, &pinnedChild) == 0 && ObservedVersion(pinnedChild) == entry.version
-                        try Task.checkCancellation()
-                        guard unchanged else { throw ScanError.selectionChanged }
-                    }
+                try readEntry(entry, in: fd, stream: stream, before: before,
+                              beforePathRevalidation: beforePathRevalidation) {
+                    guard Self.folderMatches(rootVersion, at: pathname, pinned: fd) else { throw ScanError.selectionChanged }
                 }
+            }
+        }
+    }
+
+    private func readEntry(_ entry: Entry, in fd: Int32, stream: UnsafeMutablePointer<DIR>, before: stat,
+                           byteLimit: Int = SelectedTextFile.byteLimit, beforePathRevalidation: () throws -> Void,
+                           revalidateFolder: () throws -> Void) throws -> SelectedTextFile {
+        guard ObservedVersion(before) == rootVersion,
+              try Self.hasExactLeaf(entry.id, in: stream) else { throw ScanError.selectionChanged }
+        // A listed ID is a validated single leaf. Only its original bytes reach openat/fstatat.
+        var leaf = entry.id
+        leaf.append(0)
+        return try leaf.withUnsafeBytes { raw in
+            guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
+            try revalidateFolder()
+            return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before, byteLimit: byteLimit) { child in
+                try beforePathRevalidation()
+                try Task.checkCancellation()
+                // A case/normalization-insensitive lookup may still find a renamed inode.
+                // Recheck the exact leaf bytes and named entries before delivery. Not a lock.
+                var namedChild = stat()
+                var pinnedChild = stat()
+                guard try Self.hasExactLeaf(entry.id, in: stream),
+                      fstatat(fd, name, &namedChild, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                      ObservedVersion(namedChild) == entry.version,
+                      fstat(child, &pinnedChild) == 0, ObservedVersion(pinnedChild) == entry.version else {
+                    throw ScanError.selectionChanged
+                }
+                try revalidateFolder()
+                try Task.checkCancellation()
             }
         }
     }
@@ -598,16 +614,23 @@ public struct SelectedFolderCatalog: Sendable {
                                beforePathRevalidation: () throws -> Void) throws -> Self {
         try withListedSubfolder(child, from: parent, allowsNewVersion: allowsNewVersion) {
             _, childFD, childStream, childInfo, revalidate in
-            let version = ObservedVersion(childInfo)
-            let result = try Self.scan(folderName: child.name, in: childFD, stream: childStream,
-                                       version: version, includingSubfolders: true, listedLeafID: child.id)
-            try Task.checkCancellation()
-            try beforePathRevalidation()
-            try Task.checkCancellation()
-            try revalidate(version)
-            try Task.checkCancellation()
-            return result
+            try Self.scanListedChild(child, in: childFD, stream: childStream, info: childInfo,
+                                    beforePathRevalidation: beforePathRevalidation, revalidate: revalidate)
         }
+    }
+
+    private static func scanListedChild(_ child: Subfolder, in fd: Int32, stream: UnsafeMutablePointer<DIR>, info: stat,
+                                        beforePathRevalidation: () throws -> Void = {}, revalidate: RevalidateFolder) throws -> Self {
+        let version = ObservedVersion(info)
+        try revalidate(version)
+        let result = try scan(folderName: child.name, in: fd, stream: stream,
+                              version: version, includingSubfolders: true, listedLeafID: child.id)
+        try Task.checkCancellation()
+        try beforePathRevalidation()
+        try Task.checkCancellation()
+        try revalidate(version)
+        try Task.checkCancellation()
+        return result
     }
 
     // Keep both descriptors live. Revalidation always binds the original parent and
@@ -622,47 +645,153 @@ public struct SelectedFolderCatalog: Sendable {
                   ObservedVersion(namedParent) == rootVersion else { throw ScanError.selectionChanged }
             guard namedParent.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
             return try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { parentFD, parentStream, parentInfo in
-                guard ObservedVersion(parentInfo) == rootVersion,
-                      let volume = rootVolume, Self.realVolume(of: parentFD) == volume,
-                      try Self.hasExactLeaf(child.id, in: parentStream) else { throw ScanError.selectionChanged }
-                var leaf = child.id
-                leaf.append(0)
-                return try leaf.withUnsafeBytes { raw in
-                    guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
-                    var named = stat()
-                    guard fstatat(parentFD, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
-                          named.st_flags & UInt32(UF_HIDDEN) == 0,
-                          Self.realVolume(at: name, relativeTo: parentFD) == volume else {
+                try withListedSubfolder(child, in: parentFD, stream: parentStream, info: parentInfo,
+                                        allowsNewVersion: allowsNewVersion, revalidateParent: {
+                    guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == rootVolume,
+                          Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
                         throw ScanError.selectionChanged
                     }
-                    let namedVersion = ObservedVersion(named)
-                    let isExpectedChild = allowsNewVersion ? child.version.identifiesSameObject(as: namedVersion)
-                                                           : child.version == namedVersion
-                    guard isExpectedChild else { throw ScanError.selectionChanged }
-                    return try Self.withOpenedFolder(at: name, relativeTo: parentFD, invalid: .selectionChanged) {
-                        childFD, childStream, opened in
-                        guard ObservedVersion(opened) == namedVersion, Self.realVolume(of: childFD) == volume else {
-                            throw ScanError.selectionChanged
-                        }
-                        return try body(parentFD, childFD, childStream, opened) { version in
-                            guard namedVersion.identifiesSameObject(as: version),
-                                  try Self.hasExactLeaf(child.id, in: parentStream),
-                                  Self.realVolume(at: name, relativeTo: parentFD) == volume,
-                                  Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
-                                  Self.folderMatches(version, at: name, relativeTo: parentFD, pinned: childFD),
-                                  Self.folderMatches(rootVersion, at: path, pinned: parentFD) else {
-                                throw ScanError.selectionChanged
-                            }
-                        }
+                }, body)
+            }
+        }
+    }
+
+    private func withListedSubfolder<Result>(
+        _ child: Subfolder, in parentFD: Int32, stream: UnsafeMutablePointer<DIR>, info: stat,
+        allowsNewVersion: Bool, revalidateParent: @escaping () throws -> Void,
+        _ body: (Int32, Int32, UnsafeMutablePointer<DIR>, stat, RevalidateFolder) throws -> Result
+    ) throws -> Result {
+        guard ObservedVersion(info) == rootVersion,
+              let volume = rootVolume, Self.realVolume(of: parentFD) == volume,
+              try Self.hasExactLeaf(child.id, in: stream) else { throw ScanError.selectionChanged }
+        var leaf = child.id
+        leaf.append(0)
+        return try leaf.withUnsafeBytes { raw in
+            guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
+            var named = stat()
+            guard fstatat(parentFD, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                  named.st_flags & UInt32(UF_HIDDEN) == 0,
+                  Self.realVolume(at: name, relativeTo: parentFD) == volume else {
+                throw ScanError.selectionChanged
+            }
+            let namedVersion = ObservedVersion(named)
+            let isExpectedChild = allowsNewVersion ? child.version.identifiesSameObject(as: namedVersion)
+                                                   : child.version == namedVersion
+            guard isExpectedChild else { throw ScanError.selectionChanged }
+            return try Self.withOpenedFolder(at: name, relativeTo: parentFD, invalid: .selectionChanged) {
+                childFD, childStream, opened in
+                guard ObservedVersion(opened) == namedVersion, Self.realVolume(of: childFD) == volume else {
+                    throw ScanError.selectionChanged
+                }
+                return try body(parentFD, childFD, childStream, opened) { version in
+                    guard namedVersion.identifiesSameObject(as: version),
+                          try Self.hasExactLeaf(child.id, in: stream),
+                          Self.realVolume(at: name, relativeTo: parentFD) == volume,
+                          Self.folderMatches(version, at: name, relativeTo: parentFD, pinned: childFD) else {
+                        throw ScanError.selectionChanged
+                    }
+                    try revalidateParent()
+                }
+            }
+        }
+    }
+
+    struct WorkspaceFolderStep: Sendable {
+        let row: Subfolder
+        let catalog: SelectedFolderCatalog
+    }
+
+    func checkWorkspaceRoot(from url: URL) throws {
+        try withWorkspaceFolder(in: [], from: url) { try $0.revalidate() }
+    }
+
+    func readWorkspaceSubfolder(_ id: Data, in trail: ArraySlice<WorkspaceFolderStep>, from url: URL) throws -> Self {
+        try withWorkspaceFolder(in: trail, from: url) { folder in
+            guard let row = folder.catalog.subfolders.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
+            return try folder.catalog.withListedSubfolder(row, in: folder.fd, stream: folder.stream, info: folder.info,
+                                                        allowsNewVersion: false, revalidateParent: folder.revalidate) {
+                _, fd, stream, info, revalidate in
+                try Self.scanListedChild(row, in: fd, stream: stream, info: info, revalidate: revalidate)
+            }
+        }
+    }
+
+    func readWorkspaceEntry(_ id: Data, in trail: ArraySlice<WorkspaceFolderStep>, from url: URL,
+                            byteLimit: Int, beforePathRevalidation: () throws -> Void)
+        throws -> (file: SelectedTextFile, url: URL, parent: URL) {
+        try withWorkspaceFolder(in: trail, from: url) { folder in
+            guard let entry = folder.catalog.entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
+            // URLs are for the existing save pipeline; descriptor operations use the raw listed bytes.
+            let parent = trail.reduce(url) { $0.appendingPathComponent($1.row.name, isDirectory: true) }
+            let file = try folder.catalog.readEntry(entry, in: folder.fd, stream: folder.stream, before: folder.info, byteLimit: byteLimit,
+                                                    beforePathRevalidation: beforePathRevalidation) {
+                try folder.revalidate()
+                try Self.withFolderPath(parent) { path, _ in
+                    guard Self.folderMatches(folder.catalog.rootVersion, at: path, pinned: folder.fd) else {
+                        throw ScanError.selectionChanged
                     }
                 }
+            }
+            guard let original = folder.catalog.originalURL(for: id, in: parent, reading: file) else {
+                throw ScanError.selectionChanged
+            }
+            try Task.checkCancellation()
+            return (file, original, parent)
+        }
+    }
+
+    // This synchronous scope keeps every descriptor alive so the same named chain can
+    // be checked before and after the selected I/O; no descriptor escapes the call.
+    private struct PinnedWorkspaceFolder {
+        let catalog: SelectedFolderCatalog
+        let fd: Int32
+        let stream: UnsafeMutablePointer<DIR>
+        let info: stat
+        let revalidate: () throws -> Void
+    }
+
+    private func withWorkspaceFolder<Result>(in trail: ArraySlice<WorkspaceFolderStep>, from url: URL,
+                                             _ body: (PinnedWorkspaceFolder) throws -> Result) throws -> Result {
+        try Task.checkCancellation()
+        guard listedLeafID == nil, let volume = rootVolume else { throw ScanError.selectionChanged }
+        func descend(_ folder: PinnedWorkspaceFolder, _ remaining: ArraySlice<WorkspaceFolderStep>) throws -> Result {
+            try Task.checkCancellation()
+            guard let step = remaining.first else { return try body(folder) }
+            guard let index = folder.catalog.subfolderIndex(identifying: step.catalog),
+                  folder.catalog.subfolders[index].id == step.row.id,
+                  folder.catalog.subfolders[index].version == step.catalog.rootVersion else {
+                throw ScanError.selectionChanged
+            }
+            let row = folder.catalog.subfolders[index]
+            return try folder.catalog.withListedSubfolder(row, in: folder.fd, stream: folder.stream, info: folder.info,
+                                                         allowsNewVersion: false, revalidateParent: folder.revalidate) {
+                _, fd, stream, info, revalidate in
+                // The next synchronous frame uses this only while the current descriptors stay open.
+                try withoutActuallyEscaping(revalidate) { check in
+                    let child = PinnedWorkspaceFolder(catalog: step.catalog, fd: fd, stream: stream, info: info) {
+                        try check(step.catalog.rootVersion)
+                    }
+                    return try descend(child, remaining.dropFirst())
+                }
+            }
+        }
+        return try Self.withFolderPath(url) { path, _ in
+            try Self.withOpenedFolder(at: path, invalid: .selectionChanged) { fd, stream, info in
+                guard ObservedVersion(info) == rootVersion, Self.realVolume(of: fd) == volume else {
+                    throw ScanError.selectionChanged
+                }
+                let root = PinnedWorkspaceFolder(catalog: self, fd: fd, stream: stream, info: info) {
+                    guard Self.realVolume(at: path, relativeTo: AT_FDCWD) == volume,
+                          Self.folderMatches(rootVersion, at: path, pinned: fd) else { throw ScanError.selectionChanged }
+                }
+                return try descend(root, trail)
             }
         }
     }
 
     private static func readPinnedEntry(
         _ entry: Entry, named name: UnsafePointer<CChar>, in root: Int32, parent: stat,
-        revalidate: (Int32) throws -> Void
+        byteLimit: Int, revalidate: (Int32) throws -> Void
     ) throws -> SelectedTextFile {
         var named = stat()
         guard fstatat(root, name, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
@@ -683,7 +812,7 @@ public struct SelectedFolderCatalog: Sendable {
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ScanError.accessDenied }
         do {
             return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened,
-                                                   selectedParentVersion: .init(parent)) { _ in
+                                                   selectedParentVersion: .init(parent), byteLimit: byteLimit) { _ in
                 try revalidate(fd)
             }
         } catch SelectedTextFile.ReadError.changedWhileReading {
@@ -757,8 +886,7 @@ public struct SelectedFolderCatalog: Sendable {
         var subfolders: [Subfolder] = []
         let volume = includingSubfolders ? realVolume(of: fd) : nil
         _ = try visitDirectory(stream) { bytes, namePointer in
-            guard bytes.first != UInt8(ascii: "."), !bytes.contains(0), !bytes.contains(UInt8(ascii: "/")),
-                  let name = String(validating: bytes, as: UTF8.self), isSafeDisplayName(name) else { return false }
+            guard let name = listedName(bytes) else { return false }
 
             var info = stat()
             // A validated single component has no ancestors to follow relative to this pinned fd.
@@ -864,6 +992,16 @@ public struct SelectedFolderCatalog: Sendable {
         bytes.elementsEqual([UInt8(ascii: ".")]) || bytes.elementsEqual([UInt8(ascii: "."), UInt8(ascii: ".")])
     }
 
+    /// Shared name filter for listing and for remembering relative session components.
+    package static func permitsListedName(_ bytes: Data) -> Bool { listedName(bytes) != nil }
+
+    private static func listedName(_ bytes: some Collection<UInt8>) -> String? {
+        guard (1...255).contains(bytes.count), bytes.first != UInt8(ascii: "."),
+              !bytes.contains(0), !bytes.contains(UInt8(ascii: "/")),
+              let name = String(validating: bytes, as: UTF8.self), isSafeDisplayName(name) else { return nil }
+        return name
+    }
+
     private static func isSafeDisplayName(_ name: String) -> Bool {
         !name.unicodeScalars.contains { scalar in
             switch scalar.properties.generalCategory {
@@ -901,6 +1039,9 @@ public struct SelectedFolderCatalog: Sendable {
         var workspaceRootFingerprint: Data {
             version.identityFingerprint(domain: "hazakura-next/workspace-root/1")
         }
+
+        var workspaceTabFingerprint: Data { version.workspaceTabFingerprint }
+        var byteCount: Int { version.byteCount }
 
         func matches(_ other: SelectedTextFile.Version) -> Bool { version == other }
 

@@ -641,8 +641,8 @@ struct WorkspaceOriginalSaveTests {
         session.selectTab(sibling)
         #expect(session.selectedOriginalSaveConflict == nil)
         session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
-        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
-        #expect(session.comparisonRequestID == nil && session.saveCopyRequest == nil)
+        session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+        #expect(session.comparisonRequestID == nil && session.firstSaveRequest == nil)
         session.selectTab(id)
         session.applyCommittedSource("競合後も編集を続けた本文\r\n", to: id)
         let draft = try #require(session.tabs.recoveryDraft(for: id))
@@ -666,19 +666,26 @@ struct WorkspaceOriginalSaveTests {
 
         session.selectTab(id)
         #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
-        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
-        let cancelledCopy = try #require(session.saveCopyRequest)
-        session.cancelSaveCopy(cancelledCopy.id)
+        session.tabs.setComposing(true, in: id)
+        session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+        #expect(session.firstSaveRequest == nil)
+        session.tabs.setComposing(false, in: id)
+        session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+        let cancelledSaveAs = try #require(session.firstSaveRequest)
+        session.cancelFirstSave(cancelledSaveAs.id)
         #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
 
         let retry = try #require(session.requestOriginalSave())
         await retry.value
         let latestConflict = try #require(session.selectedOriginalSaveConflict)
         #expect(latestConflict.id != conflict.id)
-        session.performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
-        #expect(session.saveCopyRequest == nil)
+        session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+        #expect(session.firstSaveRequest == nil)
 
-        session.performOriginalSaveConflictAction(.saveCopy, conflictID: latestConflict.id)
+        // The existing File menu copy command is still non-retargeting.
+        session.requestSaveCopy()
         let copy = try #require(session.saveCopyRequest)
         let destination = fixture.directory.appending(path: "conflict-copy.txt")
         await session.writeRequestedCopy(copy.id, to: destination)
@@ -689,6 +696,247 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.tabs.recoveryDraft(for: id) == draft)
         #expect(try await store.drafts() == [draft])
         #expect(session.selectedOriginalSaveConflict?.id == latestConflict.id)
+    }
+
+    @Test(arguments: [false, true])
+    func conflictSaveAsRebindsOnlyAfterVerifiedPublication(existingDestination: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        session.applyCommittedSource("下書きの本文\r\n", to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let outside = fixture.bom + Data("別のアプリで更新\r\n".utf8)
+        try outside.write(to: fixture.file)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        let conflict = try #require(session.selectedOriginalSaveConflict)
+        let tabIDs = session.tabs.tabs.map(\.id)
+        let destination = fixture.directory.appending(path: "renamed.md")
+        let existing = Data("既存の別原稿".utf8)
+        if existingDestination { try existing.write(to: destination) }
+
+        session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+        let request = try #require(session.firstSaveRequest)
+        #expect(request.attempt.documentID == id)
+        #expect(request.language == conflict.language)
+        #expect(request.attempt.source == draft.source)
+        #expect(session.saveCopyRequest == nil)
+        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: destination))
+        await queue.waitForCurrentWorker()
+
+        #expect(try Data(contentsOf: fixture.file) == outside)
+        #expect(session.tabs.tabs.map(\.id) == tabIDs)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.document.source == draft.source)
+        if existingDestination {
+            #expect(try Data(contentsOf: destination) == existing)
+            #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
+            #expect(session.tabs.recoveryDraft(for: id) == draft)
+            #expect(try await store.drafts() == [draft])
+        } else {
+            #expect(try Data(contentsOf: destination) == fixture.bom + Data(draft.source.utf8))
+            #expect(session.selectedOriginalSaveConflict == nil)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.name == "renamed.md")
+            #expect(session.tabs.recoveryDraft(for: id) == nil)
+            #expect(try await store.drafts().isEmpty)
+            session.performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
+            #expect(session.firstSaveRequest == nil)
+            let updated = draft.source + "続き\n"
+            session.applyCommittedSource(updated, to: id)
+            let nextSave = try #require(session.requestOriginalSave())
+            await nextSave.value
+            #expect(try Data(contentsOf: destination) == fixture.bom + Data(updated.utf8))
+            #expect(try Data(contentsOf: fixture.file) == outside)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func verifiedOriginalSaveClosesOnlyTheConfirmedTab(byteIdentical: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        let siblingID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("残す別タブの本文\n", to: siblingID)
+        let sibling = try #require(session.tabs.recoveryDraft(for: siblingID))
+        await queue.waitForCurrentWorker()
+
+        let id = try await openForEditing(fixture.file, in: session)
+        let openedSource = try #require(session.tabs.selectedTab?.document.source)
+        let edited = "# か\u{3099}\r\n追記\n末尾\r"
+        // Leave the checkpoint to this save, not the normal edit worker.
+        session.tabs.applyCommittedSource(edited, to: id)
+        if byteIdentical { session.tabs.applyCommittedSource(openedSource, to: id) }
+        let confirmed = try #require(session.tabs.recoveryDraft(for: id))
+        let close = try #require(session.prepareTabClose())
+        try #require(session.canSaveFromTabClose(close))
+
+        let started = session.saveAndCloseTab(close) { attempt, url in
+            try #require(attempt.documentID == id && attempt.draft == confirmed)
+            #expect(try await store.drafts().contains(confirmed))
+            #expect(session.tabs.selectedID == id)
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            #expect(session.tabs.selectedID == id, "The tab must remain open until the session accepts the receipt.")
+            return receipt
+        }
+        let save = try #require(started)
+        #expect(session.tabs.selectedID == id)
+        await save.value
+
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(confirmed.source.utf8))
+        #expect(session.tabs.tabs.map(\.id) == [siblingID])
+        #expect(session.tabs.selectedID == siblingID)
+        #expect(session.tabs.recoveryDraft(for: siblingID) == sibling)
+        #expect(try await store.drafts() == [sibling])
+        #expect(session.pendingDiscard == nil && session.isBusy == false)
+    }
+
+    @Test func originalSaveAndCloseDoesNotCloseOverNewerCommittedInput() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let source = "か\u{3099}\r\n"
+        let later = "が\r\n"
+        let committed = session.tabs.applyCommittedSource(source, to: id)
+        let captured = try #require(committed)
+        let close = try #require(session.prepareTabClose())
+
+        let started = session.saveAndCloseTab(close) { attempt, url in
+            try #require(attempt.draft == captured)
+            let receipt = try await OriginalFileWriter.save(attempt, at: url)
+            // Deliver a native commit after publication but before the session receives the receipt.
+            session.applyCommittedSource(later, to: id)
+            return receipt
+        }
+        let save = try #require(started)
+        await save.value
+        await queue.waitForCurrentWorker()
+
+        let live = try #require(session.tabs.recoveryDraft(for: id))
+        #expect(live.revision > captured.revision)
+        #expect(live.source.utf8.elementsEqual(later.utf8))
+        #expect(try await store.drafts() == [live])
+        let savedBytes = fixture.bom + Data(source.utf8)
+        #expect(try Data(contentsOf: fixture.file) == savedBytes)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == savedBytes)
+        #expect(session.canSaveOriginal)
+    }
+
+    @Test func cancelledAndStaleCloseTicketsCannotWriteTheOriginal() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        session.applyCommittedSource("確認時の原稿\n", to: id)
+        let cancelled = try #require(session.prepareTabClose())
+        try #require(session.canSaveFromTabClose(cancelled))
+        #expect(session.resolveTabDiscard(cancelled, discard: false) == nil)
+        #expect(session.canSaveFromTabClose(cancelled) == false)
+        let current = try #require(session.prepareTabClose())
+        try #require(current != cancelled)
+        let replay = session.saveAndCloseTab(cancelled, writeOriginal: unexpectedWriter)
+        #expect(replay == nil)
+        await replay?.value
+        try #require(session.canSaveFromTabClose(current), "A cancelled request must not consume fresh consent.")
+
+        session.applyCommittedSource("確認後に確定した本文\r\n", to: id)
+        let later = try #require(session.tabs.recoveryDraft(for: id))
+        #expect(session.canSaveFromTabClose(current) == false)
+        let stale = session.saveAndCloseTab(current, writeOriginal: unexpectedWriter)
+        #expect(stale == nil)
+        await stale?.value
+        await queue.waitForCurrentWorker()
+
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.recoveryDraft(for: id) == later)
+        #expect(try await store.drafts() == [later])
+    }
+
+    @Test func closeSheetAllowsOfferingSaveButNotStartingIt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        _ = NSApplication.shared
+        let owner = SimulatedCloseSheetWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        owner.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { sheet.close(); owner.close() }
+        session.window = owner
+        let id = try await openForEditing(fixture.file, in: session)
+        let committed = session.tabs.applyCommittedSource("確認時の原稿\n", to: id)
+        let draft = try #require(committed)
+        let close = try #require(session.prepareTabClose())
+        owner.simulatedSheet = sheet
+
+        #expect(session.canSaveFromTabClose(close))
+        let blocked = session.saveAndCloseTab(close, writeOriginal: unexpectedWriter)
+        #expect(blocked == nil)
+        await blocked?.value
+        owner.simulatedSheet = nil
+
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts().isEmpty, "The blocked action must not begin save preparation.")
+    }
+
+    private final class SimulatedCloseSheetWindow: NSWindow {
+        var simulatedSheet: NSWindow?
+        override var attachedSheet: NSWindow? { simulatedSheet }
+    }
+
+    @Test(arguments: [false, true])
+    func originalSaveAndCloseKeepsTheDraftAfterConflictOrWriteFailure(conflict: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let id = try await openForEditing(fixture.file, in: session)
+        let committed = session.tabs.applyCommittedSource("手元の原稿\r\n", to: id)
+        let draft = try #require(committed)
+        let outside = Data("外部からの更新\n".utf8)
+        let close = try #require(session.prepareTabClose())
+
+        let started = session.saveAndCloseTab(close) { attempt, url in
+            try #require(attempt.draft == draft)
+            if conflict {
+                try outside.write(to: url)
+                return try await OriginalFileWriter.save(attempt, at: url)
+            }
+            throw OriginalFileWriter.SaveError.accessDenied
+        }
+        let save = try #require(started)
+        await save.value
+
+        #expect(try Data(contentsOf: fixture.file) == (conflict ? outside : fixture.originalBytes))
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect((session.selectedOriginalSaveConflict != nil) == conflict)
+        if !conflict { #expect(session.fileNotice != nil) }
+        #expect(session.pendingDiscard == nil && session.isBusy == false)
     }
 
     @Test(arguments: [false, true])

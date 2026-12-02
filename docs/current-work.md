@@ -3,19 +3,21 @@
 Status: Operational
 Scope: 現行の作業キューと、候補・検証の記録
 Authority: High（着手順。実装・公開状態は current-status）
-Last reviewed: 2026-11-29（第二世代の製品候補を優先）
+Last reviewed: 2026-12-01（第二世代の比較基準と着手順）
 
 ## Active Queue
 
-> **2026-12-02 の進捗** — 前回のワークスペース1件は通常開発版に実装し、ブックマーク権限を付けた別IDで再開と選び直しを確認した。比較基準の予備確認は自動試験まで。両世代の実機比較、現行配布構成への権限追加と受け入れ、保存済みタブと編集位置の復元は残る。[実装と検証](current-status.md#第二世代--macosネイティブ再構築)・[W1の手順](next-native-acceptance.md#w1-recent-workspace)。
+> **2026-12-02 の進捗** — 通常開発版で前回のフォルダ・編集用タブと同じディスク版の位置を再開し、選択したワークスペースでは⌘Pの名前検索に加え、⇧⌘Fで保存版を横断検索して、原稿ごとに最大64件の一致から移動先を選べる。以前の別IDでの画面確認はフォルダ再開のみ。タブ・位置・名前検索・本文検索のGUI、両世代の実機比較と配布構成は未測定。[実装と検証](current-status.md#第二世代--macosネイティブ再構築)・[W1の手順](next-native-acceptance.md#w1-recent-workspace)。
 
-1. **第二世代：想定する残開発を終えてから、製品候補を正式実機受け入れへ。** `next-native-editor` / [ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71) の `next/` は第一世代から独立。現行試作は正式な引き渡し対象にしない。先行ビルドの起動はオーナー申告のみで、正式実機結果はない。[従来の自動検証の証跡](current-status.md#先行試作の自動検証基準点)は当時の対象の記録として扱う。
-   1. **3ペインを先行。** 左は開いている原稿、中央は同一のTextKit 2編集面、右は明示操作で表示する確定版の読み取り専用プレビューから始める。
-   2. **原本保存とファイル操作を優先。** オーナー決定により、既存原稿の編集・⌘S、改名・ゴミ箱を候補に含める。[原本保存の安全条件](next-native-candidate-plan.md#原本保存は別の危険境界)に沿い、公開APIによる直前照合と安全な置換、競合・権限拒否・失敗時の原稿保全から進める。非協調更新を完全には排除できない限界を記録し、直接書込み・強制上書きに逃がさない。
-   3. [候補の完了条件](next-native-candidate-plan.md)に沿って、検索・置換、読書・出力、設定・引き継ぎ、Local Assistの通常操作と実モデルを揃える。その後に第一世代を参照して製品全体のUI/UXを一度整え、統合検証、独立レビューと候補固定を行う。正式実機受け入れ、署名・配布・世代交代はオーナーが判断する。
+1. **第二世代：統合後の比較基準を固定し、日常操作を回復する。** 開発対象は `next-native-editor` / [ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71) の `next/` のみ。正式実機受け入れや配信の完了とは区別する。
+   1. **先に予備確認。** 両世代の版・ビルド／SHAとレーンを固定し、隔離アカウントの合成原稿で、IME・原本保存・競合・復旧・子孫フォルダの権限を[実機手順](next-native-acceptance.md)から確認する。データ保全の不合格を先に直す。90255の再署名・Apple受理・配信後の実機結果は[別手順](next-native-testflight.md)に残し、アップロードは別承認。
+   2. **日常の再開を続ける。** [W1](next-native-acceptance.md#w1-recent-workspace)の再開、[W2](next-native-acceptance.md#w2-quick-open)の名前検索、[W3](next-native-acceptance.md#w3-workspace-source-search)の本文検索と移動を別々に確認する。[W4](next-native-acceptance.md#w4-system-document-open)は通常開発版でのFinder／Dock等のオープンを、起動前後・複数選択・既存タブで確認する。[同名タブの補足表示](next-native-acceptance.md#e1-same-name-tabs)は狭幅・集中表示・VoiceOverで確認する。[タブ数・原稿容量の補助計測](next-native-candidate-plan.md#tab-load-baseline)では、開き済み編集面の切替より一括初期化と保持に負荷があった。一括再開時に未選択の編集面を初回選択まで作らない方式を実装した。[8タブの非表示比較](next-native-candidate-plan.md#tab-resume-comparison)では、初回の負荷が未訪問タブの初選択へ移った。実画面では再開直後・初選択・再切替を分け、フォーカス・選択・スクロール・Undo・未保存本文を確認する。容量・タブ上限は据え置く。
+   3. **保存と閉じる操作をつなぐ。** 選択中の未保存タブの「保存して閉じる」を実装。[E4の追加確認](next-native-acceptance.md#e4-save-and-close)で通常保存と同じ版照合、取消・外部更新・後続入力、閉じた後のフォーカスを確認する。既存のコピー保存と分けて[別名で保存](next-native-acceptance.md#s1-save-as)を追加した。[原本保存の競合通知](next-native-acceptance.md#s1-original-save)からも同じ別名保存に進める。実機では次の `⌘S` の保存先と、選択・スクロール・Undoの維持を確認する。未保存変更がないときの赤ボタン・`⌘W` とDockからの再表示は[別のE4手順](next-native-acceptance.md#e4-dock-reopen)で確認する。ウィンドウ・終了時の一括保存は別スライス。
+   4. **Non-Git Diffの比較対象を広げる。** 原本の3版比較とは別に、開いている2タブの読み取り専用比較を追加した。[S2の手順](next-native-acceptance.md#s2-tab-comparison)で方向・同名・未保存本文・取消・VoiceOverを確認する。バックアップ履歴と差分の採用・復元は別の設計とする。
+   5. 以後は[第二世代ロードマップ](roadmap.md#日常利用から世代交代まで)を参照し、[製品候補の必須条件](next-native-candidate-plan.md)を満たしてから候補を固定する。正式実機受け入れ、署名・配布・世代交代はオーナーが別々に判断する。
 2. **第一世代：テーマ候補の受け入れ（別レーン、変更なし）。** 既存の実機確認を継続する。候補の状態は[現状](current-status.md)、手順は[実機スモーク](smoke-checklist.md)を参照。候補作成・出荷判定は別扱い。
 
-第二世代は実装済み機能の細かな改善より、[実用性のP1](next-native-candidate-plan.md#実機受け入れ前の実用性改善)と[候補に必要な操作](next-native-candidate-plan.md#収束に向けた残開発)を最後まで通す。安全・データ保全・重大な回帰を優先し、既存の試験で担保済みの契約は必要なく掘り直さない。ダッシュボードはまとまった機能の区切りと候補固定時に現状に合わせる。完了条件が揃ったら、重大でない改善は記録にとどめ、開発を区切る。
+[比較監査](../ui-review/first-gen-parity.md)の全項目を候補の必須実装にはしない。安全・データ保全・重大な回帰を優先する。ダッシュボードはまとまった機能の区切りと候補固定時に現状に合わせる。
 
 書き出し・終了時保護・Reader位置の段階的リファクタは第二世代の作業キューから外す。旧 `second-generation-design` ブランチ、[ドラフトPR #70](https://github.com/lero003/hazakura-editor/pull/70)、既存の未コミット作業は保持し、新レーンへそのまま移さない。ロードマップへの掲載は無人作業の承認ではなく、以下の記録や旧作業表は新規着手キューではない。
 

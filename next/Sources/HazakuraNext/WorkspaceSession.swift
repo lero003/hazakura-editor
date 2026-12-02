@@ -107,6 +107,32 @@ final class WorkspaceSession {
         let diskTabRejection: EditorSourceAdmission.Rejection?
     }
 
+    fileprivate struct TabComparisonPair {
+        let beforeID: UUID
+        let beforeRevision: UInt64
+        let afterID: UUID
+        let afterRevision: UInt64
+    }
+
+    private struct TabComparisonRequest {
+        let id = UUID()
+        let pair: TabComparisonPair
+        let beforeTitle: String
+        let afterTitle: String
+        let beforeSource: String
+        let afterSource: String
+        let language: WorkspaceMenuLanguage
+    }
+
+    struct TabComparisonReport: Identifiable {
+        let id: UUID
+        fileprivate let pair: TabComparisonPair
+        let beforeTitle: String
+        let afterTitle: String
+        let language: WorkspaceMenuLanguage
+        let diff: LineDiff.Result
+    }
+
     enum FolderCatalogPresentation {
         case sheet, sidebar
         case sidebarRecent(RecentWorkspaceStore.Record)
@@ -216,6 +242,8 @@ final class WorkspaceSession {
         didSet {
             if oldValue !== window {
                 activeAssistReview?.cancel()
+                tabComparisonRequest = nil
+                tabComparisonReport = nil
                 latestAppliedAssist = nil
                 appliedAssistReview = nil
                 pendingSourceReplacement = nil
@@ -225,7 +253,10 @@ final class WorkspaceSession {
                 firstSaveWindowGeneration = UUID()
                 if let id = firstSaveRequest?.id { cancelFirstSave(id) }
                 if let pendingOpen, pendingOpen.droppedAccess != nil { cancelOpen(pendingOpen.id) }
+                pendingSystemDocuments = nil
                 selectedOriginalAccess.removeAll()
+                workspaceTabHistoryTarget = nil
+                initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
                 if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
             }
@@ -297,8 +328,22 @@ final class WorkspaceSession {
         if activeAssistReview === handoff { activeAssistReview = nil }
     }
 
+    // Only newly restored, never-selected tabs are deferred. Once selected, keep the
+    // native editor's identity for the lifetime of the tab (selection, scroll, Undo).
+    private var deferredEditorIDs: Set<UUID> = []
+
+    var editorTabs: [ScratchTabs.Tab] {
+        guard !deferredEditorIDs.isEmpty else { return tabs.tabs }
+        return tabs.tabs.filter { !deferredEditorIDs.contains($0.id) }
+    }
+
     var tabs: ScratchTabs {
         didSet {
+            if !deferredEditorIDs.isEmpty {
+                if let selected = tabs.selectedID, deferredEditorIDs.contains(selected) { deferredEditorIDs.remove(selected) }
+                let removed = deferredEditorIDs.filter { id in !tabs.tabs.contains { $0.id == id } }
+                if !removed.isEmpty { deferredEditorIDs.subtract(removed) }
+            }
             // Check each mutation, so a round trip to another tab cannot revive the request.
             activeAssistReview?.invalidateIfTargetChanged(in: tabs)
             if let latestAppliedAssist, !tabs.tabs.contains(where: { $0.id == latestAppliedAssist.documentID }) {
@@ -322,6 +367,9 @@ final class WorkspaceSession {
                 unverifiedOriginalSaves[id] = nil
                 originalSaveConflicts[id] = nil
             }
+            for id in initialEditorPositions.keys where !tabs.tabs.contains(where: { $0.id == id && $0.document.revision == 0 }) {
+                initialEditorPositions[id] = nil
+            }
             // Includes tabs opened/closed through picker, recovery, and other non-tab-button paths.
             if let request = lineJumpRequest, !matchesSourceNavigation(request) {
                 dismissLineJump(request.id)
@@ -332,6 +380,8 @@ final class WorkspaceSession {
             if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
                 paneComparisonReport = nil
             }
+            if let request = tabComparisonRequest, !matchesTabComparison(request.pair) { tabComparisonRequest = nil }
+            if let report = tabComparisonReport, !matchesTabComparison(report.pair) { tabComparisonReport = nil }
             if let pendingSourceReplacement, !matchesSourceNavigation(pendingSourceReplacement.request) {
                 self.pendingSourceReplacement = nil
             }
@@ -363,7 +413,7 @@ final class WorkspaceSession {
     }
 
     enum OriginalSaveConflictAction {
-        case compare, saveCopy
+        case compare, saveAs
     }
 
     private var originalSaveConflicts: [UUID: OriginalSaveConflict] = [:]
@@ -376,7 +426,7 @@ final class WorkspaceSession {
         guard selectedOriginalSaveConflict?.id == conflictID else { return }
         switch action {
         case .compare: requestOriginalComparison()
-        case .saveCopy: requestSaveCopy()
+        case .saveAs: requestSaveAs()
         }
     }
 
@@ -398,6 +448,15 @@ final class WorkspaceSession {
         originalSaveTask?.cancel()
     }
     private var pendingOpen: OpenRequest?
+    private struct SystemDocumentRequest {
+        let id = UUID()
+        let selection: SystemDocumentSelection
+        let language: WorkspaceMenuLanguage
+    }
+    private var pendingSystemDocuments: SystemDocumentRequest?
+    private var readingSystemDocuments: WorkspaceMenuLanguage?
+    var systemDocumentRequestID: UUID? { pendingSystemDocuments?.id }
+    var systemDocumentLanguage: WorkspaceMenuLanguage? { pendingSystemDocuments?.language ?? readingSystemDocuments }
     var openRequest: UUID? { pendingOpen?.id }
     private enum OpenPhase { case choosing, reading }
     // Cancellation invalidates the request but keeps its slot and display language until the picker/read returns.
@@ -405,6 +464,37 @@ final class WorkspaceSession {
     var openOperationLanguage: WorkspaceMenuLanguage? { pendingOpen?.language ?? activeOpen?.language }
     private var pendingFolderCatalog: FolderCatalogRequest?
     private(set) var recentWorkspace: RecentWorkspaceStore.Record?
+    struct QuickOpenRequest: Identifiable {
+        let id = UUID()
+        let rootReportID: UUID
+        let presentationID: UUID
+        let folderName: String
+        let language: WorkspaceMenuLanguage
+        let searchesContents: Bool
+    }
+    struct WorkspaceSourceReport {
+        let id: UUID
+        let result: WorkspaceSourceSearch.Report
+    }
+    private struct QuickOpenSelection {
+        let request: QuickOpenRequest
+        let snapshot: WorkspaceQuickOpen
+        let hitID: UUID
+        var sourceMatch: (hit: WorkspaceSourceSearch.Hit, range: NSRange)?
+        var sheetClosed = false
+    }
+    private var workspaceSourceReport: WorkspaceSourceReport?
+    private var workspaceSourceRunID: UUID?
+    private var runningWorkspaceSourceSearches: Set<UUID> = []
+    private(set) var quickOpenRequest: QuickOpenRequest?
+    private(set) var quickOpenSnapshot: WorkspaceQuickOpen?
+    private(set) var quickOpenScanFailed = false
+    private var quickOpenSelection: QuickOpenSelection?
+    private var activeQuickOpenID: UUID?
+    // No scope: closing just the sidebar may release access, not the session's metadata.
+    // A partial resume never replaces the last complete record.
+    @ObservationIgnored private var workspaceTabHistoryTarget: (components: [String], fingerprint: Data)?
+    @ObservationIgnored private var initialEditorPositions: [UUID: EditorResumePosition] = [:]
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
     private var sidebarFolderTrail: [FolderCatalogReport] = [] {
@@ -457,6 +547,7 @@ final class WorkspaceSession {
     struct FirstSaveRequest {
         let attempt: ScratchTabs.FirstSaveAttempt
         let language: WorkspaceMenuLanguage
+        let closeAfterSave: Bool
         var id: UUID { attempt.id }
     }
     private(set) var firstSaveRequest: FirstSaveRequest?
@@ -471,6 +562,10 @@ final class WorkspaceSession {
     private(set) var comparisonReport: ComparisonReport?
     // Presentation only: unlike the sheet, this does not reserve the editing slot.
     private(set) var paneComparisonReport: ComparisonReport?
+    private var tabComparisonRequest: TabComparisonRequest?
+    private var readingTabComparisonID: UUID?
+    private(set) var tabComparisonReport: TabComparisonReport?
+    var tabComparisonRequestID: UUID? { tabComparisonRequest?.id }
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
     private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
@@ -576,9 +671,10 @@ final class WorkspaceSession {
     var isBusy: Bool { pendingDiscard != nil || hasExclusiveOperation }
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
     private var hasOperationBesidesComparisonReport: Bool {
-        openRequest != nil || activeOpen != nil || hasFolderCatalogOperation || isSavingOriginal ||
+        openRequest != nil || activeOpen != nil || systemDocumentLanguage != nil || hasFolderCatalogOperation || hasQuickOpenOperation || isSavingOriginal ||
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
-            comparisonRequest != nil || readingComparison != nil || markdownPreview != nil || bookPreviewRequest != nil ||
+            comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
+            tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
@@ -618,13 +714,70 @@ final class WorkspaceSession {
     func invalidateTabDiscard() { pendingDiscard = nil }
 
     private func presentTabDiscard(_ id: UUID, in window: NSWindow) {
-        let alert = DraftDiscardAlert.make(scope: .tab, language: appearanceStore?.loadMenuLanguage() ?? .japanese,
-                                           includesRecovery: recovery != nil)
+        let offersSave = canSaveFromTabClose(id)
+        let alert = DraftDiscardAlert.make(scope: .tab, language: savedMenuLanguage, includesRecovery: recovery != nil,
+                                           offersSaveAndClose: offersSave)
+        let sheet = alert.window
         alert.beginSheetModal(for: window) { [weak self, weak window] result in
             guard let self else { return }
-            let approved = result == .alertSecondButtonReturn && window != nil && window === self.window
-            self.resolveTabDiscard(id, discard: approved)
+            guard let window, window === self.window else {
+                self.resolveTabDiscard(id, discard: false)
+                return
+            }
+            guard offersSave, result == .alertThirdButtonReturn else {
+                self.resolveTabDiscard(id, discard: result == .alertSecondButtonReturn)
+                return
+            }
+            Task { @MainActor [weak self, weak window] in
+                // The reply can precede sheet detachment. Retain the request until
+                // another save sheet or the writer can safely take over.
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(2)
+                while let window, window.attachedSheet === sheet || sheet.sheetParent != nil {
+                    guard let self, self.window === window, window.isVisible, self.pendingDiscard?.id == id,
+                          clock.now < deadline else { break }
+                    do { try await clock.sleep(for: .milliseconds(20)) } catch { break }
+                }
+                guard let self, self.pendingDiscard?.id == id else { return }
+                guard let window, window === self.window, window.isVisible, sheet.sheetParent == nil else {
+                    self.resolveTabDiscard(id, discard: false)
+                    return
+                }
+                self.saveAndCloseTab(id)
+            }
         }
+    }
+
+    func canSaveFromTabClose(_ id: UUID) -> Bool {
+        guard let request = pendingDiscard, request.id == id, supportsEditableOriginals,
+              !hasExclusiveOperation, !hasUnconfirmedAssistEdit, !hasNativeMarkedText,
+              let tab = tabs.selectedTab, !tab.isReadOnly, tabs.draftForDiscard(request.ticket) != nil else { return false }
+        return tab.originalSaveBaseline == nil ||
+            (selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil)
+    }
+
+    @discardableResult
+    func saveAndCloseTab(
+        _ id: UUID,
+        writeOriginal: @escaping @MainActor (ScratchTabs.OriginalSaveAttempt, URL) async throws -> OriginalFileWriter.Receipt = {
+            try await OriginalFileWriter.save($0, at: $1)
+        }
+    ) -> Task<Void, Never>? {
+        guard pendingDiscard?.id == id else { return nil }
+        let canStart = canSaveFromTabClose(id) && window?.attachedSheet == nil
+        pendingDiscard = nil
+        guard canStart else {
+            let language = savedMenuLanguage
+            fileNotice = language.title("状態が変わったため、保存せずにタブを残しました。",
+                                        "The state changed. Nothing was saved, and the tab is still open.",
+                                        "じょうたいがかわったため、ほぞんせずにたぶをのこしました。")
+            return nil
+        }
+        if tabs.selectedTab?.originalSaveBaseline == nil {
+            requestFirstSave(closeAfterSave: true)
+            return nil
+        }
+        return requestOriginalSave(closeAfterSave: true, write: writeOriginal)
     }
 
     func selectTab(_ id: UUID) {
@@ -639,7 +792,7 @@ final class WorkspaceSession {
     }
 
     var canEditSource: Bool {
-        !isDiscarding && !hasFolderCatalogOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
+        !isDiscarding && !hasFolderCatalogOperation && !hasQuickOpenOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
             assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
             coreAIManagementRequest == nil
@@ -735,6 +888,7 @@ final class WorkspaceSession {
     func workspaceDocumentsLayoutChanged(width: CGFloat?) -> UUID? {
         guard let width, workspacePaneLayout(width: width).sidebarWidth != nil else {
             workspaceDocumentsPresentationID = nil
+            invalidateQuickOpen()
             return invalidateSidebarEntryOpening()
         }
         if workspaceDocumentsPresentationID == nil { workspaceDocumentsPresentationID = UUID() }
@@ -918,6 +1072,24 @@ final class WorkspaceSession {
             return language.title("\(origin.name) のコピー", "Copy of \(origin.name)", "\(origin.name) のこぴー")
         }
         return language.title("原稿 \(tab.number)", "Manuscript \(tab.number)", "げんこう \(tab.number)")
+    }
+
+    /// A display hint only. Use a single known folder name, never read the
+    /// filesystem or expose a full path just to distinguish open tabs.
+    func tabQualifier(for tab: ScratchTabs.Tab, in language: WorkspaceMenuLanguage) -> String? {
+        let title = Self.title(for: tab, language: language)
+        let peers = tabs.tabs.filter { Self.title(for: $0, language: language) == title }
+        guard peers.count > 1 else { return nil }
+        func folder(for id: UUID) -> String? {
+            guard let url = selectedOriginalAccess[id]?.url else { return nil }
+            let name = url.deletingLastPathComponent().lastPathComponent
+            guard !name.isEmpty, name != "/", name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  name == name.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+            return name
+        }
+        let folders = peers.compactMap { folder(for: $0.id) }
+        if Set(folders).count == peers.count, let name = folder(for: tab.id) { return name + "/" }
+        return language.title("タブ \(tab.number)", "Tab \(tab.number)", "たぶ \(tab.number)")
     }
 
     var canPreviewBook: Bool { canStartPresentationAction && tabs.tabs.count >= 2 }
@@ -1358,6 +1530,83 @@ final class WorkspaceSession {
         return reveal.range
     }
 
+    var canCompareTabs: Bool {
+        tabs.tabs.count >= 2 && tabs.selectedID != nil && !hasUnconfirmedAssistEdit && canStartPresentationAction
+    }
+
+    func tabDisplayTitle(for tab: ScratchTabs.Tab, in language: WorkspaceMenuLanguage) -> String {
+        let name = Self.title(for: tab, language: language)
+        guard let qualifier = tabQualifier(for: tab, in: language) else { return name }
+        return language.title("\(name)（\(qualifier)）", "\(name) (\(qualifier))", "\(name)（\(qualifier)）")
+    }
+
+    static func tabAccessibilityLabel(for tab: ScratchTabs.Tab, title: String, in language: WorkspaceMenuLanguage) -> String {
+        let state: String
+        if tab.isReadOnly {
+            state = language.title("読み取り専用", "Read-only", "よみとりせんよう")
+        } else if tab.isDirty {
+            state = language.title("未保存の変更あり", "Unsaved changes", "みほぞんのへんこうあり")
+        } else {
+            return title
+        }
+        return title + (language == .english ? ", " : "、") + state
+    }
+
+    func requestTabComparison(with otherID: UUID) {
+        guard canCompareTabs, let before = tabs.selectedTab, before.id != otherID,
+              let after = tabs.tabs.first(where: { $0.id == otherID }) else { return }
+        let language = savedMenuLanguage
+        let pair = TabComparisonPair(beforeID: before.id, beforeRevision: before.document.revision,
+                                     afterID: after.id, afterRevision: after.document.revision)
+        fileNotice = nil
+        exitNotice = nil
+        tabComparisonRequest = TabComparisonRequest(pair: pair,
+            beforeTitle: tabDisplayTitle(for: before, in: language),
+            afterTitle: tabDisplayTitle(for: after, in: language),
+            beforeSource: before.document.source, afterSource: after.document.source, language: language)
+    }
+
+    func dismissTabComparison(_ id: UUID) {
+        if tabComparisonRequest?.id == id { tabComparisonRequest = nil }
+        if tabComparisonReport?.id == id { tabComparisonReport = nil }
+    }
+
+    private func matchesTabComparison(_ pair: TabComparisonPair) -> Bool {
+        !tabs.isComposing && !hasUnconfirmedAssistEdit && tabs.selectedID == pair.beforeID &&
+            tabs.selectedTab?.document.revision == pair.beforeRevision &&
+            tabs.tabs.first(where: { $0.id == pair.afterID })?.document.revision == pair.afterRevision
+    }
+
+    func readTabComparison(
+        _ id: UUID,
+        compare: @MainActor (String, String) async throws -> LineDiff.Result = {
+            try await LineDiff.compare(before: $0, after: $1)
+        }
+    ) async {
+        guard readingTabComparisonID == nil, let request = tabComparisonRequest, request.id == id else { return }
+        readingTabComparisonID = id
+        defer {
+            readingTabComparisonID = nil
+            if tabComparisonRequest?.id == id { tabComparisonRequest = nil }
+        }
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && tabComparisonRequest?.id == id && !hasNativeMarkedText &&
+                window?.attachedSheet == nil && matchesTabComparison(request.pair)
+        }
+        guard stillCurrent() else { return }
+        do {
+            let diff = try await compare(request.beforeSource, request.afterSource)
+            guard stillCurrent() else { return }
+            tabComparisonReport = TabComparisonReport(id: id, pair: request.pair, beforeTitle: request.beforeTitle,
+                                                      afterTitle: request.afterTitle, language: request.language, diff: diff)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard stillCurrent() else { return }
+            fileNotice = request.language.title("タブを比較できませんでした。", "Could not compare the tabs.", "たぶをくらべられませんでした。")
+        }
+    }
+
     private var selectedComparisonBaseline: SelectedTextFile? {
         tabs.selectedTab?.originalSaveBaseline ?? tabs.selectedTab?.copyOrigin?.baseline
     }
@@ -1560,12 +1809,330 @@ final class WorkspaceSession {
     var canOpenFolderEntry: Bool { folderInputIsCommitted && tabs.canCreateTab }
     var canRequestFolderCatalog: Bool { !isBusy && folderInputIsCommitted && window?.attachedSheet == nil }
 
+    private var hasQuickOpenOperation: Bool {
+        quickOpenRequest != nil || quickOpenSelection != nil || activeQuickOpenID != nil || !runningWorkspaceSourceSearches.isEmpty
+    }
+    var canRequestQuickOpen: Bool {
+        canRequestFolderCatalog && !hasUnconfirmedAssistEdit && sidebarRootAccess != nil && !sidebarFolderTrail.isEmpty &&
+            workspaceDocumentsPresentationID.map(isCurrentDocumentsPresentation) == true
+    }
+    var quickOpenHasMarkedText: Bool {
+        (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
+    func requestQuickOpen() { requestWorkspaceSearch(searchesContents: false) }
+    func requestWorkspaceSourceSearch() { requestWorkspaceSearch(searchesContents: true) }
+
+    private func requestWorkspaceSearch(searchesContents: Bool) {
+        guard canRequestQuickOpen, let presentationID = workspaceDocumentsPresentationID,
+              let root = sidebarFolderTrail.first else { return }
+        let language = savedMenuLanguage
+        quickOpenRequest = QuickOpenRequest(rootReportID: root.id, presentationID: presentationID,
+                                            folderName: language.folderLabel(for: root.catalog.folderName), language: language,
+                                            searchesContents: searchesContents)
+        if searchesContents { sourceReveal = nil }
+        quickOpenScanFailed = false
+        fileNotice = nil
+        exitNotice = nil
+    }
+
+    private func currentQuickOpenRoot(for request: QuickOpenRequest) -> (SelectedOpenAccess, SelectedFolderCatalog)? {
+        guard let access = sidebarRootAccess, let root = sidebarFolderTrail.first,
+              root.id == request.rootReportID, isCurrentDocumentsPresentation(request.presentationID),
+              folderInputIsCommitted, !hasUnconfirmedAssistEdit else { return nil }
+        return (access, root.catalog)
+    }
+
+    func scanQuickOpen(_ id: UUID) async {
+        guard activeQuickOpenID == nil, let request = quickOpenRequest, request.id == id, !request.searchesContents,
+              quickOpenSnapshot == nil, let owner = window,
+              let (access, catalog) = currentQuickOpenRoot(for: request) else { return }
+        activeQuickOpenID = id
+        defer { activeQuickOpenID = nil; withExtendedLifetime(access) {} }
+        do {
+            let snapshot = try await WorkspaceQuickOpen.scan(root: catalog, at: access.url)
+            guard !Task.isCancelled, quickOpenRequest?.id == id, window === owner,
+                  currentQuickOpenRoot(for: request)?.0 === access else { return }
+            quickOpenSnapshot = snapshot
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, quickOpenRequest?.id == id, window === owner else { return }
+            quickOpenScanFailed = true
+        }
+    }
+
+    func resetWorkspaceSourceSearch(_ id: UUID) {
+        guard let request = quickOpenRequest, request.id == id, request.searchesContents else { return }
+        workspaceSourceRunID = nil
+        workspaceSourceReport = nil
+        quickOpenSnapshot = nil
+    }
+
+    func searchWorkspaceSource(_ id: UUID, query: String) async -> WorkspaceSourceReport? {
+        guard !Task.isCancelled, SourceSearch.canSearch(query), !quickOpenHasMarkedText,
+              let request = quickOpenRequest, request.id == id, request.searchesContents,
+              let owner = window, let (access, catalog) = currentQuickOpenRoot(for: request) else { return nil }
+        resetWorkspaceSourceSearch(id)
+        let runID = UUID()
+        workspaceSourceRunID = runID
+        runningWorkspaceSourceSearches.insert(runID)
+        defer { runningWorkspaceSourceSearches.remove(runID); withExtendedLifetime(access) {} }
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && window === owner && quickOpenRequest?.id == id && workspaceSourceRunID == runID &&
+                currentQuickOpenRoot(for: request)?.0 === access
+        }
+        do {
+            let snapshot = try await WorkspaceQuickOpen.scan(root: catalog, at: access.url)
+            guard stillCurrent() else { return nil }
+            let result = try await WorkspaceSourceSearch.search(query, using: snapshot, at: access.url)
+            guard stillCurrent() else { return nil }
+            let report = WorkspaceSourceReport(id: runID, result: result)
+            quickOpenSnapshot = snapshot
+            workspaceSourceReport = report
+            return report
+        } catch {
+            // The sheet owns the failure state, and only displays it for its current submission.
+            return nil
+        }
+    }
+
+    @discardableResult
+    func chooseWorkspaceSourceHit(_ id: UUID, reportID: UUID, hitID: UUID, matchID: Int? = nil) -> Bool {
+        guard let request = quickOpenRequest, request.id == id, request.searchesContents, !quickOpenHasMarkedText,
+              currentQuickOpenRoot(for: request) != nil, let snapshot = quickOpenSnapshot,
+              let report = workspaceSourceReport, report.id == reportID,
+              let hit = report.result.hits.first(where: { $0.id == hitID }) else { return false }
+        let match = if let matchID { hit.matches.first(where: { $0.id == matchID }) } else { hit.matches.first }
+        guard let match else { return false }
+        quickOpenSelection = QuickOpenSelection(request: request, snapshot: snapshot, hitID: hitID,
+                                                sourceMatch: (hit, match.range))
+        dismissQuickOpen(id)
+        return true
+    }
+
+    @discardableResult
+    func chooseQuickOpenHit(_ id: UUID, hitID: UUID, query: String = "") -> Bool {
+        guard let request = quickOpenRequest, request.id == id, !request.searchesContents, !quickOpenHasMarkedText,
+              currentQuickOpenRoot(for: request) != nil, let snapshot = quickOpenSnapshot,
+              snapshot.matches(query).hits.contains(where: { $0.id == hitID }) else { return false }
+        quickOpenSelection = QuickOpenSelection(request: request, snapshot: snapshot, hitID: hitID)
+        dismissQuickOpen(id)
+        return true
+    }
+
+    func dismissQuickOpen(_ id: UUID) {
+        guard quickOpenRequest?.id == id else { return }
+        resetWorkspaceSourceSearch(id)
+        quickOpenRequest = nil
+        quickOpenSnapshot = nil
+        quickOpenScanFailed = false
+    }
+
+    func quickOpenSheetDidClose() {
+        guard quickOpenRequest == nil, let window, window.attachedSheet == nil else { return }
+        quickOpenSelection?.sheetClosed = true
+    }
+    var readyQuickOpenSelectionID: UUID? {
+        quickOpenSelection?.sheetClosed == true ? quickOpenSelection?.request.id : nil
+    }
+    var quickOpenSelectionLanguage: WorkspaceMenuLanguage? { quickOpenSelection?.request.language }
+    func cancelQuickOpenSelection(_ id: UUID) {
+        if quickOpenSelection?.request.id == id { quickOpenSelection = nil }
+    }
+    private func invalidateQuickOpen() {
+        if let id = quickOpenRequest?.id { dismissQuickOpen(id) }
+        quickOpenSelection = nil
+    }
+
+    func openQuickOpenSelection(_ id: UUID) async {
+        guard readyQuickOpenSelectionID == id, let selection = quickOpenSelection else { return }
+        guard activeQuickOpenID == nil, let owner = window, owner.attachedSheet == nil,
+              let (root, _) = currentQuickOpenRoot(for: selection.request) else {
+            cancelQuickOpenSelection(id)
+            return
+        }
+        activeQuickOpenID = id
+        defer {
+            activeQuickOpenID = nil
+            cancelQuickOpenSelection(id)
+            withExtendedLifetime(root) {}
+        }
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && window === owner && owner.attachedSheet == nil &&
+                readyQuickOpenSelectionID == id && currentQuickOpenRoot(for: selection.request)?.0 === root
+        }
+        let language = selection.request.language
+        do {
+            let result = if let match = selection.sourceMatch {
+                try await WorkspaceSourceSearch.reopen(match.hit, using: selection.snapshot, at: root.url)
+            } else {
+                try await selection.snapshot.read(selection.hitID, from: root.url)
+            }
+            guard stillCurrent() else { return }
+            // Never reload an existing editable tab, especially one holding a draft.
+            if let existing = tabs.tabs.first(where: { tab in
+                tab.originalSaveBaseline?.workspaceTabFingerprint == result.file.workspaceTabFingerprint
+            }) {
+                if tabs.select(existing.id), let match = selection.sourceMatch {
+                    revealWorkspaceSourceMatch(match.range, in: existing.id, against: result.file.source, language: language)
+                }
+                return
+            }
+            // Replacing a named file on disk must not create two editable tabs for its path.
+            if selectedOriginalAccess.values.contains(where: { $0.url.pathComponents == result.url.pathComponents }) {
+                fileNotice = language.title("同じ場所の原稿が開いています。開いているタブで原本の版を確認してください。",
+                                            "A manuscript at this path is already open. Compare versions from that tab.",
+                                            "おなじばしょのげんこうがひらいています。ひらいているたぶでもとのはんをかくにんしてください。")
+                return
+            }
+            guard admitSourceToEditor(result.file.source, language: language) else { return }
+            let opened: UUID?
+            if supportsEditableOriginals {
+                let parent = result.parent == root.url ? root : SelectedOpenAccess(validatedDescendant: result.parent, retaining: root)
+                opened = openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: result.url, retaining: parent),
+                                              language: language)
+            } else {
+                opened = tabs.openReadOnly(result.file)
+                if opened == nil {
+                    fileNotice = language.title("開けませんでした。別のタブを閉じてからお試しください。",
+                                                "Close another tab before opening this file.",
+                                                "ひらけませんでした。べつのたぶをとじてからおためしください。")
+                }
+            }
+            if let opened, let match = selection.sourceMatch {
+                revealWorkspaceSourceMatch(match.range, in: opened, against: result.file.source, language: language)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard stillCurrent() else { return }
+            if error is SelectedFolderCatalog.ScanError || error is WorkspaceSourceSearch.SearchError {
+                fileNotice = language.title("原稿かフォルダが変わりました。もう一度検索してください。",
+                                            "The manuscript or folder changed. Search again.",
+                                            "げんこうかふぉるだがかわりました。もういちどけんさくしてください。")
+            } else {
+                fileNotice = Self.readFailure(error, language: language)
+            }
+        }
+    }
+
+    private func revealWorkspaceSourceMatch(_ range: NSRange, in documentID: UUID,
+                                            against diskSource: String, language: WorkspaceMenuLanguage) {
+        guard let tab = tabs.selectedTab, tab.id == documentID else { return }
+        guard SourceEquality.matches(tab.document.source, diskSource) else {
+            fileNotice = language.title("開いている本文が保存版と異なるため、検索結果の位置には移動しませんでした。",
+                                        "The open text differs from the saved version. The match was not selected.",
+                                        "ひらいているほんぶんがほぞんしたはんとちがうため、けんさくしたいちにいどうしませんでした。")
+            return
+        }
+        sourceReveal = SourceReveal(id: UUID(), documentID: documentID, revision: tab.document.revision,
+                                    source: tab.document.source, range: range,
+                                    changedNotice: language.title("原稿が変わったため、検索結果に移動しませんでした。",
+                                                                  "The manuscript changed. The match was not selected.",
+                                                                  "げんこうがかわったため、けんさくしたいちにいどうしませんでした。"),
+                                    focusesEditor: true)
+    }
+
     var remembersWorkspace: Bool { recentWorkspaceStore != nil }
-    var canRequestRecentWorkspace: Bool { recentWorkspace != nil && canRequestFolderCatalog && !isZenMode }
+    var canRequestRecentWorkspace: Bool {
+        recentWorkspace != nil && canRequestFolderCatalog && !isZenMode && !hasUnconfirmedAssistEdit
+    }
 
     func requestRecentWorkspace() {
         guard canRequestRecentWorkspace, let recentWorkspace else { return }
         enqueueFolderCatalog(.sidebarRecent(recentWorkspace))
+    }
+
+    func takeInitialEditorPosition(for id: UUID, source: String) -> EditorResumePosition? {
+        guard !deferredEditorIDs.contains(id), let position = initialEditorPositions.removeValue(forKey: id),
+              let tab = tabs.tabs.first(where: { $0.id == id && $0.document.revision == 0 }),
+              SourceEquality.matches(source, tab.document.source) else { return nil }
+        return position
+    }
+
+    func rememberWorkspaceTabsOnExit() {
+        guard supportsEditableOriginals, let store = recentWorkspaceStore,
+              let target = workspaceTabHistoryTarget else { return }
+        var saved: [RecentWorkspaceStore.SavedTabs.Tab] = []
+        var selected: Int?
+        for tab in tabs.tabs {
+            guard let baseline = tab.originalSaveBaseline, let access = selectedOriginalAccess[tab.id] else { continue }
+            let position: EditorResumePosition? = tab.isDirty || unverifiedOriginalSaves[tab.id] != nil ? nil :
+                initialEditorPositions[tab.id] ??
+                    window.flatMap { TextKitEditor.captureResumePosition(in: $0, documentID: tab.id, source: baseline.source) }
+            guard let record = RecentWorkspaceStore.savedTab(for: baseline, at: access.url, below: target.components,
+                                                             position: position) else { continue }
+            if tab.id == tabs.selectedID { selected = saved.count }
+            saved.append(record)
+        }
+        store.saveTabs(saved, selectedIndex: selected, rootFingerprint: target.fingerprint)
+    }
+
+    private var hasPristineStarterTab: Bool {
+        guard tabs.tabs.count == 1, let tab = tabs.selectedTab else { return false }
+        return tab.number == 1 && tab.document.revision == 0 && tab.originalSaveBaseline == nil && !tab.isReadOnly
+    }
+
+    private func resumeWorkspaceTabs(
+        _ saved: RecentWorkspaceStore.SavedTabs, root: SelectedOpenAccess,
+        catalog: SelectedFolderCatalog, requestID: UUID, owner: NSWindow, language: WorkspaceMenuLanguage
+    ) async throws -> Bool {
+        // Collect candidates before publishing. A cancelled request or a new IME composition
+        // leaves both the folder presentation and the live tabs untouched.
+        var opened: [(index: Int, file: SelectedTextFile, url: URL, parent: URL, position: EditorResumePosition?)] = []
+        defer { withExtendedLifetime(root) {} }
+        let openedFingerprints = Set(tabs.tabs.compactMap { $0.originalSaveBaseline?.workspaceTabFingerprint })
+        let available = ScratchTabs.limit - tabs.tabs.count + (hasPristineStarterTab ? 1 : 0)
+        for (index, tab) in saved.tabs.enumerated() where !openedFingerprints.contains(tab.fingerprint) {
+            try Task.checkCancellation()
+            guard window === owner, folderInputIsCommitted, !hasUnconfirmedAssistEdit,
+                  folderCatalogPresentation(for: requestID) != nil else {
+                throw CancellationError()
+            }
+            guard opened.count < available else { break }
+            do {
+                let candidate = try await RecentWorkspaceStore.readTab(tab, from: root.url, in: catalog)
+                opened.append((index, candidate.file, candidate.url, candidate.parent, candidate.position))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Missing, replaced, unreadable and oversized entries are reported together.
+                continue
+            }
+        }
+        try Task.checkCancellation()
+        guard window === owner, owner.attachedSheet == nil, folderInputIsCommitted, !hasUnconfirmedAssistEdit,
+              folderCatalogPresentation(for: requestID) != nil else { throw CancellationError() }
+        // Appending selects the new tab in ScratchTabs. Publish once, so these temporary
+        // selections do not create editors or move focus before the final selection.
+        var resumedTabs = tabs
+        if !opened.isEmpty && hasPristineStarterTab { _ = resumedTabs.requestCloseSelected() }
+        let previous = resumedTabs.selectedID
+        let preserveSelection = resumedTabs.selectedTab?.isDirty == true
+        var restored: [Int: UUID] = [:]
+        for (index, tab) in saved.tabs.enumerated() {
+            if let existing = resumedTabs.tabs.first(where: { $0.originalSaveBaseline?.workspaceTabFingerprint == tab.fingerprint }) {
+                restored[index] = existing.id
+            } else if let candidate = opened.first(where: { $0.index == index }), let id = resumedTabs.openEditable(candidate.file) {
+                let parentAccess = candidate.parent == root.url ? root
+                    : SelectedOpenAccess(validatedDescendant: candidate.parent, retaining: root)
+                selectedOriginalAccess[id] = SelectedOpenAccess(validatedDescendant: candidate.url, retaining: parentAccess)
+                initialEditorPositions[id] = candidate.position
+                deferredEditorIDs.insert(id)
+                restored[index] = id
+            }
+        }
+        if let target = (preserveSelection ? previous : nil) ?? saved.selectedIndex.flatMap({ restored[$0] }) ??
+            previous ?? restored.min(by: { $0.key < $1.key })?.value { resumedTabs.select(target) }
+        tabs = resumedTabs
+        let skipped = saved.tabs.count - restored.count
+        if skipped > 0 {
+            fileNotice = language.title("前回の原稿を\(skipped)件開けませんでした。一覧から確認できます。",
+                                        "Could not reopen \(skipped) previous manuscripts. Check the folder list.",
+                                        "ぜんかいのげんこうを\(skipped)けんひらけませんでした。いちらんからかくにんできます。")
+        }
+        return skipped == 0
     }
 
     func requestFolderCatalog(in presentation: FolderCatalogPresentation = .sheet) {
@@ -2023,6 +2590,7 @@ final class WorkspaceSession {
     }
 
     func clearFolderCatalog() {
+        invalidateQuickOpen()
         pendingFolderCatalog = nil
         folderCatalogReport = nil
         sidebarRootAccess = nil
@@ -2244,12 +2812,27 @@ final class WorkspaceSession {
             }
             guard let snapshot, !Task.isCancelled, folderInputIsCommitted,
                   folderCatalogPresentation(for: id) != nil else { return }
+            var pickedRecord: RecentWorkspaceStore.Record?
             if pickedRoot, let store = recentWorkspaceStore, let access = newRootAccess {
-                let record = try? await RecentWorkspaceStore.makeRecord(for: access.url, catalog: snapshot, scope: store.scope)
+                pickedRecord = try? await RecentWorkspaceStore.makeRecord(for: access.url, catalog: snapshot, scope: store.scope)
                 guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
-                store.save(record)
-                recentWorkspace = record
-                if record == nil {
+            }
+            // A reauthorization can resume the old tabs only for the same root identity.
+            let fingerprint = snapshot.workspaceRootFingerprint
+            var completeTabResume = true
+            if supportsEditableOriginals, let store = recentWorkspaceStore, let access = newRootAccess,
+               let saved = store.loadTabs(rootFingerprint: fingerprint), !saved.tabs.isEmpty {
+                if case .sidebarRecent = request.presentation, let owner = window {
+                    completeTabResume = try await resumeWorkspaceTabs(saved, root: access, catalog: snapshot,
+                                                                      requestID: id, owner: owner, language: request.language)
+                } else {
+                    completeTabResume = workspaceTabHistoryTarget?.fingerprint == fingerprint
+                }
+            }
+            if pickedRoot, let store = recentWorkspaceStore {
+                store.save(pickedRecord)
+                recentWorkspace = pickedRecord
+                if pickedRecord == nil {
                     fileNotice = request.language.title("フォルダを開きました。次回はフォルダを選び直してください。",
                                                         "Folder opened. Select it again next time.",
                                                         "ふぉるだをひらきました。つぎはふぉるだをえらびなおしてください。")
@@ -2261,6 +2844,9 @@ final class WorkspaceSession {
             case .sidebar, .sidebarRecent:
                 if case .sidebarRecent = request.presentation { hiddenSidePanes.remove(.documents) }
                 sidebarRootAccess = newRootAccess
+                workspaceTabHistoryTarget = completeTabResume ? newRootAccess.map {
+                    ($0.url.pathComponents, snapshot.workspaceRootFingerprint)
+                } : nil
                 sidebarFolderTrail = [report]
                 sidebarFolderURLs = newRootAccess.map { [$0.url] } ?? []
             case .sidebarRootRefresh: sidebarFolderTrail = [report]
@@ -2407,9 +2993,26 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func requestFirstSave() -> UUID? {
+    func requestFirstSave(closeAfterSave: Bool = false) -> UUID? {
         guard canSaveNewDraft, let id = tabs.selectedID, let attempt = tabs.prepareFirstSave(for: id) else { return nil }
-        firstSaveRequest = FirstSaveRequest(attempt: attempt, language: savedMenuLanguage)
+        return beginNewFileSave(attempt, closeAfterSave: closeAfterSave)
+    }
+
+    var canSaveAs: Bool {
+        guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
+              let tab = tabs.selectedTab, tab.originalSaveBaseline != nil else { return false }
+        return selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil
+    }
+
+    @discardableResult
+    func requestSaveAs() -> UUID? {
+        guard canSaveAs, let id = tabs.selectedID, let attempt = tabs.prepareFirstSave(for: id, replacingBinding: true)
+        else { return nil }
+        return beginNewFileSave(attempt, closeAfterSave: false)
+    }
+
+    private func beginNewFileSave(_ attempt: ScratchTabs.FirstSaveAttempt, closeAfterSave: Bool) -> UUID {
+        firstSaveRequest = FirstSaveRequest(attempt: attempt, language: savedMenuLanguage, closeAfterSave: closeAfterSave)
         fileNotice = nil
         exitNotice = nil
         return attempt.id
@@ -2436,8 +3039,10 @@ final class WorkspaceSession {
     private func firstSaveTargetMatches(_ attempt: ScratchTabs.FirstSaveAttempt) -> Bool {
         guard supportsEditableOriginals, canOutputSelectedSource, window?.attachedSheet == nil,
               !tabs.isComposing, !hasNativeMarkedText, let tab = tabs.selectedTab else { return false }
-        return tab.id == attempt.documentID && !tab.isReadOnly && tab.originalSaveBaseline == nil &&
-            tab.document.revision == attempt.revision && SourceEquality.matches(tab.document.source, attempt.source)
+        if attempt.priorOriginal != nil,
+           selectedOriginalAccess[tab.id] == nil || unverifiedOriginalSaves[tab.id] != nil { return false }
+        return attempt.matchesBinding(of: tab) && tab.document.revision == attempt.revision &&
+            SourceEquality.matches(tab.document.source, attempt.source)
     }
 
     func writeRequestedFirstSave(
@@ -2449,6 +3054,7 @@ final class WorkspaceSession {
         guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave, let recovery else { return }
         let generation = firstSaveWindowGeneration
         let attempt = request.attempt
+        let priorAccess = selectedOriginalAccess[attempt.documentID]
         let language = request.language
         isWritingFirstSave = true
         defer {
@@ -2457,7 +3063,9 @@ final class WorkspaceSession {
         }
         func requireCurrentTarget() throws {
             try Task.checkCancellation()
-            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id, firstSaveTargetMatches(attempt) else {
+            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id,
+                  selectedOriginalAccess[attempt.documentID] === priorAccess,
+                  firstSaveTargetMatches(attempt) else {
                 throw CancellationError()
             }
         }
@@ -2483,17 +3091,31 @@ final class WorkspaceSession {
             return
         }
         do {
+            if attempt.priorOriginal != nil {
+                // A removed file's path can still belong to an open tab. Do not
+                // publish there or create two editing sessions for one name.
+                let destination = access.url.standardizedFileURL.path
+                guard !selectedOriginalAccess.values.contains(where: {
+                    $0.url.standardizedFileURL.path.caseInsensitiveCompare(destination) == .orderedSame
+                }) else { throw SelectedTextCopyWriter.WriteError.alreadyExists }
+            }
             let receipt = try await writer(attempt, access.url)
-            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id else { return }
-            guard receipt.destination.absoluteString.utf8.elementsEqual(access.url.absoluteString.utf8),
+            guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id,
+                  selectedOriginalAccess[attempt.documentID] === priorAccess else { return }
+            guard attempt.priorOriginal == nil || tabs.selectedID == attempt.documentID,
+                  receipt.destination.absoluteString.utf8.elementsEqual(access.url.absoluteString.utf8),
                   tabs.recordFirstSave(attempt, receipt: receipt) else {
-                fileNotice = language.title("新しいファイルの保存結果を確認できません。原稿はこのタブに残っています。保存先を確認してください。",
-                                            "The new file could not be verified. Your draft is still open. Check the destination.",
-                                            "あたらしいふぁいるのほぞんけっかをかくにんできません。げんこうはのこっています。ほぞんさきをかくにんしてください。")
+                fileNotice = language.title("新しいファイルの保存結果を確認できません。原稿とタブの保存先は変更していません。選んだ場所を確認してください。",
+                                            "Could not verify the new file. The draft and its save location are unchanged. Check the selected destination.",
+                                            "あたらしいふぁいるをかくにんできません。げんこうとたぶのほぞんさきはかえていません。えらんだばしょをかくにんしてください。")
                 return
             }
             selectedOriginalAccess[attempt.documentID] = access
             copyWrittenRevisions[attempt.documentID] = nil
+            if attempt.priorOriginal != nil {
+                originalSaveConflicts[attempt.documentID] = nil
+                paneComparisonReport = nil
+            }
             let cleanupFailed: Bool
             if let draft = attempt.draft {
                 do {
@@ -2513,18 +3135,43 @@ final class WorkspaceSession {
                                  "Saved to a new file. Later input has not been saved.",
                                  "あたらしいふぁいるにほぞんしました。そのあとのにゅうりょくはまだほぞんしていません。")
                 : language.title("新しいファイルに保存しました。", "Saved to a new file.", "あたらしいふぁいるにほぞんしました。")
+            if attempt.priorOriginal != nil {
+                message += language.title(" 次の保存から新しいファイルを使います。",
+                                          " Future saves from this tab use the new file.",
+                                          " つぎからはあたらしいふぁいるにほぞんします。")
+            }
             if cleanupFailed {
                 message += language.title(" 保存した版の復旧記録が残っている場合があります。",
                                           " A recovery copy of the saved version may remain.",
                                           " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
             }
-            currentFileNotice = .originalSaved(documentID: attempt.documentID, revision: tab.document.revision, message: message)
+            finishDocumentSave(tab: tab, savedRevision: attempt.revision, closeAfterSave: request.closeAfterSave,
+                               cleanupFailed: cleanupFailed, message: message, language: language)
         } catch is CancellationError {
             // Cancellation from the writer is only a pre-publication result.
         } catch {
             guard firstSaveWindowGeneration == generation else { return }
             fileNotice = language.title("原稿を保存できませんでした。", "Could not save the draft. ", "げんこうをほぞんできませんでした。")
                 + Self.copyWriteFailure(error, language: language)
+        }
+    }
+
+    private func finishDocumentSave(tab: ScratchTabs.Tab, savedRevision: UInt64, closeAfterSave: Bool,
+                                    cleanupFailed: Bool, message: String, language: WorkspaceMenuLanguage) {
+        if closeAfterSave {
+            // The writer and recovery cleanup both suspend. A receipt for an older
+            // revision cannot authorize closing, even if that revision was saved.
+            if !cleanupFailed, !Task.isCancelled, window?.attachedSheet == nil,
+               !hasUnconfirmedAssistEdit, !tabs.isComposing, !hasNativeMarkedText,
+               tabs.selectedID == tab.id, tab.document.revision == savedRevision, !tab.isDirty,
+               case .closed = tabs.requestCloseSelected() {
+                fileNotice = language.title("保存してタブを閉じました。", "Saved and closed the tab.", "ほぞんしてたぶをとじました。")
+                return
+            }
+            currentFileNotice = .originalSaved(documentID: tab.id, revision: tab.document.revision,
+                message: message + language.title(" タブは開いたままです。", " The tab is still open.", " たぶはひらいたままです。"))
+        } else {
+            currentFileNotice = .originalSaved(documentID: tab.id, revision: tab.document.revision, message: message)
         }
     }
 
@@ -2555,6 +3202,7 @@ final class WorkspaceSession {
 
     @discardableResult
     func requestOriginalSave(
+        closeAfterSave: Bool = false,
         write: @escaping @MainActor (ScratchTabs.OriginalSaveAttempt, URL) async throws -> OriginalFileWriter.Receipt = {
             try await OriginalFileWriter.save($0, at: $1)
         }
@@ -2657,7 +3305,8 @@ final class WorkspaceSession {
                                                       " The folder list could not be refreshed. Refresh it in the sidebar.",
                                                       " いちらんをこうしんできませんでした。ひだりがわでいちらんをこうしんしてください。")
                         }
-                        currentFileNotice = .originalSaved(documentID: id, revision: tab.document.revision, message: message)
+                        finishDocumentSave(tab: tab, savedRevision: attempt.draft.revision, closeAfterSave: closeAfterSave,
+                                           cleanupFailed: cleanupFailed, message: message, language: language)
                     }
                 case .conflict:
                     originalSaveConflicts[id] = OriginalSaveConflict(id: attempt.id, language: language)
@@ -3396,6 +4045,111 @@ final class WorkspaceSession {
                                 language: savedMenuLanguage, forEditing: true))
     }
 
+    func noticeBlockedSystemDocumentOpen() {
+        fileNotice = savedMenuLanguage.title("操作や文字変換を終えてから、もう一度原稿を開いてください。",
+                                            "Finish the current operation or text composition, then open the manuscripts again.",
+                                            "そうさやもじのへんかんをおえてから、もういちどげんこうをひらいてください。")
+    }
+
+    @discardableResult
+    func requestSystemDocumentOpen(_ selection: SystemDocumentSelection) -> Bool {
+        guard !selection.isEmpty else { return false }
+        guard window != nil, canChangeTab, !hasUnconfirmedAssistEdit else {
+            noticeBlockedSystemDocumentOpen()
+            return false
+        }
+        fileNotice = nil
+        exitNotice = nil
+        pendingSystemDocuments = SystemDocumentRequest(selection: selection, language: savedMenuLanguage)
+        return true
+    }
+
+    func cancelSystemDocumentOpen(_ id: UUID) {
+        if pendingSystemDocuments?.id == id { pendingSystemDocuments = nil }
+    }
+
+    func readSystemDocuments(
+        _ id: UUID, read: (URL) async throws -> SelectedTextFile = { try await SelectedTextFile.read(from: $0) }
+    ) async {
+        guard let request = pendingSystemDocuments, request.id == id, readingSystemDocuments == nil,
+              let owner = window else { return }
+        let language = request.language
+        readingSystemDocuments = language
+        defer {
+            cancelSystemDocumentOpen(id)
+            readingSystemDocuments = nil
+        }
+        func stillCurrent() -> Bool {
+            guard !Task.isCancelled, pendingSystemDocuments?.id == id, window === owner else { return false }
+            guard owner.attachedSheet == nil, folderInputIsCommitted, !hasUnconfirmedAssistEdit else {
+                noticeBlockedSystemDocumentOpen()
+                return false
+            }
+            return true
+        }
+        var firstSelected: UUID?
+        var failed = request.selection.skipped
+        var firstFailure: String?
+        for access in request.selection.files {
+            guard stillCurrent() else { return }
+            do {
+                let file = try await read(access.url)
+                guard stillCurrent() else { return }
+                let existing = tabs.tabs.first { tab in
+                    if let original = tab.originalSaveBaseline {
+                        return original.workspaceTabFingerprint == file.workspaceTabFingerprint
+                    }
+                    return !supportsEditableOriginals && !tab.isComparisonSnapshot && tab.selectedFile?.version == file.version
+                }
+                if let existing {
+                    firstSelected = firstSelected ?? existing.id
+                    continue
+                }
+                // A replaced path may still have an unsaved editable tab. Do not open it for writing again.
+                if selectedOriginalAccess.values.contains(where: { $0.url.pathComponents == access.url.pathComponents }) {
+                    failed += 1
+                    firstFailure = firstFailure ?? language.title("同じ場所の原稿が開いています。原本の版を比較してください。",
+                                                                  "A manuscript at the same path is already open. Compare versions from its tab.",
+                                                                  "おなじばしょのげんこうがひらいています。もとのはんをくらべてください。")
+                    continue
+                }
+                guard tabs.canCreateTab else {
+                    failed += 1
+                    firstFailure = firstFailure ?? language.title("別のタブを閉じてから開き直してください。",
+                                                                  "Close another tab and try again.",
+                                                                  "べつのたぶをとじてから、ひらきなおしてください。")
+                    continue
+                }
+                if let rejection = EditorSourceAdmission.rejection(for: file.source) {
+                    failed += 1
+                    firstFailure = firstFailure ?? Self.editorAdmissionNotice(rejection, language: language)
+                    continue
+                }
+                if let opened = supportsEditableOriginals
+                    ? openEditableOriginal(file, access: access, language: language) : tabs.openReadOnly(file) {
+                    firstSelected = firstSelected ?? opened
+                    // Subsequent reads never take the eventual focus away from the first delivered manuscript.
+                    if let firstSelected { tabs.select(firstSelected) }
+                } else {
+                    failed += 1
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard stillCurrent() else { return }
+                failed += 1
+                firstFailure = firstFailure ?? Self.readFailure(error, language: language)
+            }
+        }
+        guard stillCurrent() else { return }
+        if let firstSelected { tabs.select(firstSelected) }
+        if failed > 0 {
+            fileNotice = language.title("開けなかったファイル：\(failed)件。",
+                                        failed == 1 ? "1 file could not be opened." : "\(failed) files could not be opened.",
+                                        "ひらけなかったふぁいる：\(failed)けん。") + (firstFailure.map { " \($0)" } ?? "")
+        }
+    }
+
     func canAcceptDroppedFile(from documentID: UUID?) -> Bool {
         window != nil && tabs.selectedID == documentID && canAddTab
     }
@@ -3494,14 +4248,16 @@ final class WorkspaceSession {
         }
     }
 
-    private func openEditableOriginal(_ file: SelectedTextFile, access: SelectedOpenAccess, language: WorkspaceMenuLanguage) {
+    @discardableResult
+    private func openEditableOriginal(_ file: SelectedTextFile, access: SelectedOpenAccess, language: WorkspaceMenuLanguage) -> UUID? {
         guard let id = tabs.openEditable(file) else {
             fileNotice = language.title("同じ原本がすでに開いているか、タブが上限に達しています。",
                                         "The original is already open for editing, or the tab limit has been reached.",
                                         "おなじもとのふぁいるがすでにひらいているか、たぶがいっぱいです。")
-            return
+            return nil
         }
         selectedOriginalAccess[id] = access
+        return id
     }
 
     private func finishOpen(

@@ -30,6 +30,23 @@ struct DraftDiscardAlertTests {
         }
     }
 
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func saveAndCloseIsExplicitAndDoesNotChangeWindowOrAppQuit(_ language: WorkspaceMenuLanguage) throws {
+        let label = language.title("保存して閉じる", "Save and Close", "ほぞんしてとじる")
+        let tab = DraftDiscardAlert.make(scope: .tab, language: language, includesRecovery: true, offersSaveAndClose: true)
+        try #require(tab.buttons.count == 3)
+        #expect(tab.buttons[0].keyEquivalent == "\u{1B}")
+        #expect(tab.buttons[1].hasDestructiveAction)
+        #expect(tab.buttons[2].title == label)
+        #expect(tab.buttons[2].keyEquivalent.isEmpty)
+        #expect(!tab.buttons[2].hasDestructiveAction)
+        for scope in [DraftDiscardAlert.Scope.window(count: 2), .application(count: 2)] {
+            let alert = DraftDiscardAlert.make(scope: scope, language: language, includesRecovery: true, offersSaveAndClose: true)
+            #expect(alert.buttons.count == 2)
+            #expect(!alert.buttons.contains { $0.title == label })
+        }
+    }
+
     @Test(arguments: [1, 2])
     func englishWindowWarningDistinguishesSingularAndPlural(_ count: Int) {
         let alert = DraftDiscardAlert.make(scope: .window(count: count), language: .english, includesRecovery: true)

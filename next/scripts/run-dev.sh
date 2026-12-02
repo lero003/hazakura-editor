@@ -47,6 +47,22 @@ if [[ -n "$bundle_id" ]]; then
     plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist"
     plutil -replace CFBundleDisplayName -string "$bundle_name" "$plist"
     plutil -replace CFBundleName -string "$bundle_name" "$plist"
+else
+    # Offer only the normal development app as an alternate, without setting defaults.
+    plutil -insert CFBundleDocumentTypes -json '[
+        {
+            "CFBundleTypeName": "Markdown",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["net.daringfireball.markdown"]
+        },
+        {
+            "CFBundleTypeName": "Plain Text",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.plain-text"]
+        }
+    ]' "$plist"
 fi
 install -m 755 "$bin_dir/HazakuraNext" "$app/Contents/MacOS/HazakuraNext"
 # Seal the generated bundle locally; the SwiftPM executable's signature does not bind Info.plist.

@@ -5,6 +5,7 @@ struct LineDiffView: View {
     let result: LineDiff.Result
     var compact = false
     let language: WorkspaceMenuLanguage
+    var showsReadByVersionHint = true
     @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
@@ -43,7 +44,7 @@ struct LineDiffView: View {
     private func notice(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(message).fontWeight(.medium)
-            if !compact {
+            if !compact && showsReadByVersionHint {
                 Text(language.title(
                     "各版の本文を確認するには「版ごとに読む」に戻ってください。",
                     "Return to “Read by Version” to see the text of each version.",

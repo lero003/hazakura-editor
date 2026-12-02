@@ -381,7 +381,8 @@ struct WorkspaceMarkdownPreviewTests {
         #expect(!delegate.windowShouldClose(window))
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
         session.dismissMarkdownPreview(preview.id)
-        #expect(delegate.windowShouldClose(window))
+        window.performClose(nil)
+        #expect(delegate.session === session)
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
     }
 }

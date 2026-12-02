@@ -68,7 +68,7 @@ let package = coreAIRuntimeBuild ? Package(
             dependencies: ["HazakuraNextCore", "HazakuraNextEditor"]
         ),
         .executableTarget(name: "HazakuraNextModelProbe"),
-        .executableTarget(name: "HazakuraNextLayoutProbe", dependencies: ["HazakuraNextEditor"]),
+        .executableTarget(name: "HazakuraNextLayoutProbe", dependencies: ["HazakuraNextCore", "HazakuraNextEditor"]),
         .executableTarget(name: "HazakuraNextCoreAIProbeHost", dependencies: ["HazakuraNextCore"]),
         .executableTarget(name: "HazakuraNextCoreAIProbeService", dependencies: ["HazakuraNextCore"]),
         .testTarget(name: "HazakuraNextLayoutProbeTests", dependencies: ["HazakuraNextLayoutProbe"]),

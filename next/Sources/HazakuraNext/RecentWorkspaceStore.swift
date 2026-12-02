@@ -1,5 +1,6 @@
 import Foundation
 import HazakuraNextCore
+import HazakuraNextEditor
 
 /// A single workspace selected in this generation. A record is never opened at startup.
 @MainActor
@@ -19,8 +20,27 @@ struct RecentWorkspaceStore {
         fileprivate let bookmark: Data
     }
 
+    struct SavedTabs: Codable {
+        struct Tab: Codable, Sendable {
+            // Exact listed components; these bytes are never appended directly to a URL.
+            struct Position: Codable, Sendable {
+                let diskFingerprint: Data
+                let editor: EditorResumePosition
+            }
+
+            let components: [Data]
+            let fingerprint: Data
+            let position: Position?
+        }
+        let rootFingerprint: Data
+        let tabs: [Tab]
+        let selectedIndex: Int?
+    }
+
     private nonisolated static let bookmarkLimit = 64 * 1024
+    private static let tabsLimit = 32 * 1024
     private static let key = "recent-workspace-v1"
+    private static let tabsKey = "recent-workspace-tabs-v1"
     private let defaults: UserDefaults
     private let domain: String
     let scope: Scope
@@ -42,11 +62,79 @@ struct RecentWorkspaceStore {
     }
 
     func save(_ record: Record?) {
+        if record?.folderFingerprint != load()?.folderFingerprint {
+            defaults.removeObject(forKey: Self.tabsKey)
+        }
         if let record, let data = try? PropertyListEncoder().encode(record) {
             defaults.set(data, forKey: Self.key)
         } else {
             defaults.removeObject(forKey: Self.key)
         }
+    }
+
+    func loadTabs(for record: Record) -> SavedTabs? {
+        loadTabs(rootFingerprint: record.folderFingerprint)
+    }
+
+    func loadTabs(rootFingerprint: Data) -> SavedTabs? {
+        guard let data = defaults.persistentDomain(forName: domain)?[Self.tabsKey] as? Data,
+              data.count <= Self.tabsLimit,
+              let saved = try? PropertyListDecoder().decode(SavedTabs.self, from: data),
+              saved.rootFingerprint == rootFingerprint, saved.tabs.count <= ScratchTabs.limit,
+              saved.selectedIndex.map(saved.tabs.indices.contains) != false,
+              saved.tabs.allSatisfy({ tab in
+                  tab.fingerprint.count == 32 && (1...WorkspaceSession.sidebarFolderDepthLimit + 1).contains(tab.components.count) &&
+                      tab.components.allSatisfy(SelectedFolderCatalog.permitsListedName)
+              }) else { return nil }
+        return saved
+    }
+
+    func saveTabs(_ tabs: [SavedTabs.Tab], selectedIndex: Int?, rootFingerprint: Data) {
+        guard rootFingerprint == load()?.folderFingerprint else { return }
+        let saved = SavedTabs(rootFingerprint: rootFingerprint, tabs: tabs, selectedIndex: selectedIndex)
+        guard let data = try? PropertyListEncoder().encode(saved), data.count <= Self.tabsLimit else { return }
+        defaults.set(data, forKey: Self.tabsKey)
+    }
+
+    /// Store only relative metadata for a file already associated with an editable tab.
+    static func savedTab(for file: SelectedTextFile, at url: URL, below rootPath: [String],
+                         position: EditorResumePosition?) -> SavedTabs.Tab? {
+        guard url.isFileURL else { return nil }
+        if case .legacyJapanese = file.format.encoding { return nil } // Catalog reads use UTF-8/UTF-16 only.
+        let path = url.pathComponents
+        guard path.count > rootPath.count, path.starts(with: rootPath),
+              path.count - rootPath.count <= WorkspaceSession.sidebarFolderDepthLimit + 1 else { return nil }
+        let components = path.dropFirst(rootPath.count).map { Data($0.utf8) }
+        guard components.allSatisfy(SelectedFolderCatalog.permitsListedName) else { return nil }
+        let savedPosition = position.map { SavedTabs.Tab.Position(diskFingerprint: file.workspacePositionFingerprint, editor: $0) }
+        return SavedTabs.Tab(components: components, fingerprint: file.workspaceTabFingerprint, position: savedPosition)
+    }
+
+    /// Walk only the listed components leading to one saved tab, never search below the root.
+    @concurrent nonisolated static func readTab(_ tab: SavedTabs.Tab, from root: URL, in catalog: SelectedFolderCatalog) async throws
+        -> (file: SelectedTextFile, url: URL, parent: URL, position: EditorResumePosition?) {
+        var folder = root
+        var listing = catalog
+        for component in tab.components.dropLast() {
+            guard let child = listing.subfolders.first(where: { $0.id == component }) else {
+                throw SelectedFolderCatalog.ScanError.entryNotListed
+            }
+            listing = try await listing.readSubfolder(child.id, from: folder)
+            folder.appendPathComponent(child.name, isDirectory: true)
+        }
+        guard let leaf = tab.components.last,
+              let entry = listing.entries.first(where: { $0.id == leaf }), entry.matchesWorkspaceTab(tab.fingerprint) else {
+            throw SelectedFolderCatalog.ScanError.selectionChanged
+        }
+        let file = try await listing.readEntry(leaf, from: folder)
+        guard EditorSourceAdmission.rejection(for: file.source) == nil,
+              let url = listing.originalURL(for: leaf, in: folder, reading: file) else {
+            throw SelectedFolderCatalog.ScanError.selectionChanged
+        }
+        let position = tab.position.flatMap { saved in
+            saved.diskFingerprint == file.workspacePositionFingerprint ? saved.editor : nil
+        }
+        return (file, url, folder, position)
     }
 
     @concurrent nonisolated static func makeRecord(for url: URL, catalog: SelectedFolderCatalog, scope: Scope)

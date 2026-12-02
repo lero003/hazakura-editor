@@ -16,6 +16,7 @@ struct DevelopmentBundle {
     var packageType = "APPL"
     var hasProbeService = false
     var expectedDisplayName: String? = nil
+    var hasTextDocumentTypes = false
 
     @discardableResult
     func verify(at url: URL, includesCoreAIService: Bool = false,
@@ -43,6 +44,7 @@ struct DevelopmentBundle {
         }
 
         try verifySignedEntitlements(info, name: name, keys: entitlementKeys)
+        try verifyDocumentTypes(in: signedPlist)
 
         if hasProbeService {
             guard let backgroundOnly = signedPlist["LSBackgroundOnly"] as? NSNumber,
@@ -72,6 +74,27 @@ struct DevelopmentBundle {
         }
         if signing == .adHoc { print("Verified \(id)") }
         return (signedPlist, info[kSecCodeInfoTeamIdentifier as String] as? String)
+    }
+
+    private func verifyDocumentTypes(in plist: [String: Any]) throws {
+        for key in ["UTImportedTypeDeclarations", "UTExportedTypeDeclarations"] where plist[key] != nil {
+            throw Failure(reason: "\(name): unexpected \(key) in the signed Info.plist")
+        }
+        let key = "CFBundleDocumentTypes"
+        guard hasTextDocumentTypes else {
+            guard plist[key] == nil else {
+                throw Failure(reason: "\(name): unexpected \(key) in the signed Info.plist")
+            }
+            return
+        }
+        let expectedTypes = [("Markdown", "net.daringfireball.markdown"), ("Plain Text", "public.plain-text")]
+            .map { typeName, contentType -> [String: Any] in
+                ["CFBundleTypeName": typeName, "CFBundleTypeRole": "Editor",
+                 "LSHandlerRank": "Alternate", "LSItemContentTypes": [contentType]]
+            }
+        guard let types = plist[key] as? NSArray, types.isEqual(to: expectedTypes) else {
+            throw Failure(reason: "\(name): expected only Markdown and plain text as alternate editors in the signed Info.plist")
+        }
     }
 }
 
@@ -407,7 +430,8 @@ let sandboxPreviewEntitlements: Set<String> = [
 ]
 let sandboxSavePreviewName = "Hazakura Editor Next Sandbox Save Preview"
 let expected = [
-    DevelopmentBundle(name: "Hazakura Editor Next", id: "dev.hazakura.editor.next.dev", entitlementKeys: []),
+    DevelopmentBundle(name: "Hazakura Editor Next", id: "dev.hazakura.editor.next.dev", entitlementKeys: [],
+                      hasTextDocumentTypes: true),
     DevelopmentBundle(name: "Hazakura Editor Next Assist Demo", id: "dev.hazakura.editor.next.assist-demo.dev", entitlementKeys: []),
     DevelopmentBundle(name: "Hazakura Editor Next Sandbox Preview", id: "dev.hazakura.editor.next.sandbox-preview.dev",
                       entitlementKeys: sandboxPreviewEntitlements),

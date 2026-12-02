@@ -5,15 +5,34 @@ import Testing
 
 @MainActor
 struct ScratchExitTests {
-    @Test func cleanWindowAndQuitDoNotAskForDiscard() {
+    @Test func cleanWindowCloseAndReopenPreserveTheWorkspaceButDoNotChangeQuit() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()
-        let window = delegate.prepareWindow()
-        #expect(delegate.windowShouldClose(window))
-        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        session.newTab()
+        let ids = session.tabs.tabs.map(\.id)
+        let active = try #require(session.tabs.selectedID)
+        let editor = try installTextView(in: window)
+        editor.string = "合成原稿"
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+
+        window.performClose(nil)
+        #expect(window.hideCount == 1)
+        #expect(delegate.window === window && delegate.session === session)
         #expect(probe.prompts.isEmpty)
-        window.close()
-        #expect(delegate.session == nil)
+        _ = delegate.applicationShouldHandleReopen(.shared, hasVisibleWindows: true)
+        #expect(window.showCount == 0)
+        _ = delegate.applicationShouldHandleReopen(.shared, hasVisibleWindows: false)
+        #expect(window.showCount == 1)
+        #expect(delegate.session === session)
+        #expect(session.tabs.tabs.map(\.id) == ids && session.tabs.selectedID == active)
+        #expect(window.firstResponder === editor && editor.selectedRange() == selection)
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
+        #expect(probe.prompts.isEmpty)
     }
 
     @Test func windowCloseKeepsEditedSessionUntilExplicitDiscard() throws {
@@ -143,7 +162,8 @@ struct ScratchExitTests {
     @Test func pendingPDFExportBlocksNativeWindowAndQuitWithoutDiscarding() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()
-        let window = delegate.prepareWindow()
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
         defer { window.close() }
         let session = try #require(delegate.session)
         session.requestExport(.pdf)
@@ -154,8 +174,11 @@ struct ScratchExitTests {
         #expect(probe.prompts.isEmpty)
         #expect(probe.replies.isEmpty)
 
+        #expect(window.hideCount == 0)
         session.cancelExport(request.id)
-        #expect(delegate.windowShouldClose(window))
+        window.performClose(nil)
+        #expect(window.hideCount == 1)
+        #expect(delegate.session === session)
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
     }
 
@@ -182,7 +205,8 @@ struct ScratchExitTests {
         editor.string = "# 原稿"
         session.applyCommittedSource(editor.string, to: id)
         #expect(session.exitNotice == nil)
-        #expect(delegate.windowShouldClose(window))
+        window.performClose(nil)
+        #expect(delegate.session === session)
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
     }
 
@@ -228,7 +252,8 @@ struct ScratchExitTests {
         #expect(view.hasMarkedText())
         #expect(session.tabs.selectedTab?.document.source == "# 原稿")
         view.unmarkText()
-        #expect(delegate.windowShouldClose(window))
+        window.performClose(nil)
+        #expect(delegate.session === session)
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
     }
 
@@ -290,6 +315,21 @@ struct ScratchExitTests {
         #expect(probe.prompts.isEmpty)
         #expect(probe.replies.isEmpty)
     }
+}
+
+// Observe AppKit presentation calls without making a test window visible.
+@MainActor
+private final class WindowPresentationProbe: NSWindow {
+    private(set) var hideCount = 0
+    private(set) var showCount = 0
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+    }
+
+    override func orderOut(_ sender: Any?) { hideCount += 1 }
+    override func makeKeyAndOrderFront(_ sender: Any?) { showCount += 1 }
 }
 
 @MainActor

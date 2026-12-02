@@ -9,7 +9,8 @@ struct DraftDiscardAlert {
         case application(count: Int)
     }
 
-    static func make(scope: Scope, language: WorkspaceMenuLanguage, includesRecovery: Bool) -> NSAlert {
+    static func make(scope: Scope, language: WorkspaceMenuLanguage, includesRecovery: Bool,
+                     offersSaveAndClose: Bool = false) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         let keepEditing = language.title("編集を続ける", "Keep Editing", "へんしゅうをつづける")
@@ -43,6 +44,16 @@ struct DraftDiscardAlert {
         let discard = alert.addButton(withTitle: discardTitle)
         discard.keyEquivalent = ""
         discard.hasDestructiveAction = true
+        if case .tab = scope, offersSaveAndClose {
+            alert.messageText = language.title("このタブに未保存の変更があります", "This tab has unsaved changes", "このたぶにほぞんしていないへんこうがあります")
+            if includesRecovery {
+                alert.informativeText = language.title("破棄すると、未保存の変更と復旧記録は失われます。",
+                                                       "Discarding removes the unsaved changes and their recovery records.",
+                                                       "はきすると、ほぞんしていないへんこうとふっきゅうきろくがきえます。")
+            }
+            let save = alert.addButton(withTitle: language.title("保存して閉じる", "Save and Close", "ほぞんしてとじる"))
+            save.keyEquivalent = ""
+        }
         return alert
     }
 

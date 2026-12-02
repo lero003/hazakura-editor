@@ -69,7 +69,7 @@ public struct ScratchTabs {
         }
     }
 
-    /// A snapshot for an exclusive first save. Neither the snapshot nor its receipt grants file access.
+    /// A snapshot for a save to a new file. Neither the snapshot nor its receipt grants file access.
     package struct FirstSaveAttempt: Sendable {
         package let id = UUID()
         package let documentID: UUID
@@ -77,7 +77,18 @@ public struct ScratchTabs {
         package let source: String
         package let encoding: SelectedTextFile.Encoding
         package let draft: RecoveryDraft?
+        package let priorOriginal: SelectedTextFile?
         fileprivate let recoveryID: UUID
+
+        package func matchesBinding(of tab: Tab) -> Bool {
+            guard tab.id == documentID, tab.recoveryID == recoveryID, !tab.isReadOnly else { return false }
+            switch (priorOriginal, tab.originalSaveBaseline) {
+            case (nil, nil): return true
+            case let (expected?, current?):
+                return current.version == expected.version && current.originalBytes == expected.originalBytes
+            default: return false
+            }
+        }
     }
 
     public struct DiscardTicket: Equatable {
@@ -137,24 +148,26 @@ public struct ScratchTabs {
         return appendTab(ScratchDocument(source: file.source), file: .editable(baseline: file, savedRevision: 0))
     }
 
-    package func prepareFirstSave(for id: UUID) -> FirstSaveAttempt? {
-        guard !isComposing, let tab = tabs.first(where: { $0.id == id }),
-              tab.file == nil, let recoveryID = tab.recoveryID else { return nil }
+    package func prepareFirstSave(for id: UUID, replacingBinding: Bool = false) -> FirstSaveAttempt? {
+        guard !isComposing, let tab = tabs.first(where: { $0.id == id }), !tab.isReadOnly,
+              let recoveryID = tab.recoveryID else { return nil }
+        let priorOriginal = tab.originalSaveBaseline
+        guard replacingBinding == (priorOriginal != nil) else { return nil }
         let source = tab.document.source
         // A body-leading U+FEFF needs a separate marker to survive reopening.
-        let inheritedEncoding = tab.copyOrigin?.format.encoding ?? .utf8
+        let inheritedEncoding = priorOriginal?.format.encoding ?? tab.copyOrigin?.format.encoding ?? .utf8
         let encoding: SelectedTextFile.Encoding = inheritedEncoding == .utf8 && source.unicodeScalars.first?.value == 0xFEFF
             ? .utf8BOM : inheritedEncoding
         return FirstSaveAttempt(documentID: id, revision: tab.document.revision, source: source,
-                                encoding: encoding, draft: tab.recoveryDraft, recoveryID: recoveryID)
+                                encoding: encoding, draft: tab.recoveryDraft, priorOriginal: priorOriginal, recoveryID: recoveryID)
     }
 
-    /// Bind an untitled tab to the verified publication without recreating its editor or draft.
+    /// Bind the same editing tab to a verified new file, without recreating its editor or draft.
     @discardableResult
     package mutating func recordFirstSave(_ attempt: FirstSaveAttempt, receipt: SelectedTextCopyWriter.FirstSaveReceipt) -> Bool {
         guard receipt.attemptID == attempt.id, case let .saved(file) = receipt.outcome,
-              let index = tabs.firstIndex(where: { $0.id == attempt.documentID }), tabs[index].file == nil,
-              tabs[index].recoveryID == attempt.recoveryID, attempt.revision <= tabs[index].document.revision,
+              let index = tabs.firstIndex(where: { $0.id == attempt.documentID }),
+              attempt.matchesBinding(of: tabs[index]), attempt.revision <= tabs[index].document.revision,
               (attempt.revision < tabs[index].document.revision ||
                SourceEquality.matches(tabs[index].document.source, attempt.source)),
               file.format.encoding == attempt.encoding,

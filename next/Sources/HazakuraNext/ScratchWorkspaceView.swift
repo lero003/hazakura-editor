@@ -40,7 +40,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private enum SavePurpose {
-        case firstSave(UUID, SelectedTextFile.Encoding, WorkspaceMenuLanguage)
+        case firstSave(WorkspaceSession.FirstSaveRequest)
         case copy(SelectedTextFile.Encoding, WorkspaceMenuLanguage)
         case assistRescue
         case export(WorkspaceSession.ExportFormat, WorkspaceMenuLanguage)
@@ -62,7 +62,9 @@ struct ScratchWorkspaceView: View {
 
     private var workspaceContent: some View {
         let openID = session.openRequest
+        let systemDocumentID = session.systemDocumentRequestID
         let folderID = session.folderCatalogRequest
+        let quickOpenID = session.readyQuickOpenSelectionID
         let canReceiveSidebarTrash = folderID.map { session.canReceiveSidebarTrashSelection($0) } ?? false
         let folderOpening = session.folderEntryOpening
         let folderOpeningID = folderOpening?.hasStarted == true ? folderOpening?.id : nil
@@ -70,6 +72,7 @@ struct ScratchWorkspaceView: View {
         let saveID = session.saveCopyRequest?.id
         let exportID = session.exportPickerID
         let compareID = session.comparisonRequestID
+        let tabComparisonID = session.tabComparisonRequestID
         return VStack(alignment: .leading, spacing: 0) {
             if session.isZenMode {
                 focusedTabBar
@@ -133,6 +136,9 @@ struct ScratchWorkspaceView: View {
         .task(id: openID) {
             if let openID { await presentRequestedOpen(openID) }
         }
+        .task(id: systemDocumentID) {
+            if let systemDocumentID { await session.readSystemDocuments(systemDocumentID) }
+        }
         .task(id: folderID) {
             if let folderID {
                 if session.hasSidebarTrashRequest {
@@ -157,8 +163,11 @@ struct ScratchWorkspaceView: View {
                 await session.readPreparedFolderEntry(folderOpeningID) { try await pickFolderForEntry($0) }
             }
         }
+        .task(id: quickOpenID) {
+            if let quickOpenID { await session.openQuickOpenSelection(quickOpenID) }
+        }
         .task(id: firstSaveID) {
-            if let firstSaveID { await saveNewDraft(firstSaveID) }
+            if let firstSaveID { await saveToNewFile(firstSaveID) }
         }
         .task(id: saveID) {
             if let saveID {
@@ -193,6 +202,9 @@ struct ScratchWorkspaceView: View {
                 }
             }
         }
+        .task(id: tabComparisonID) {
+            if let tabComparisonID { await session.readTabComparison(tabComparisonID) }
+        }
         .onChange(of: canReceiveSidebarTrash) {
             dismissStaleSidebarTrashPrompt()
         }
@@ -213,6 +225,9 @@ struct ScratchWorkspaceView: View {
             session.clearFolderCatalog()
             if let id = session.comparisonRequestID { session.cancelOriginalComparison(id) }
             if let id = session.comparisonReport?.id { session.dismissOriginalComparison(id) }
+            if let id = session.tabComparisonRequestID ?? session.tabComparisonReport?.id {
+                session.dismissTabComparison(id)
+            }
             session.workspaceDocumentsLayoutChanged(width: nil)
             session.workspacePreviewLayoutChanged(width: nil)
             if let id = session.markdownPreview?.id { session.dismissMarkdownPreview(id) }
@@ -248,6 +263,27 @@ struct ScratchWorkspaceView: View {
         }
     }
 
+    private func attachingQuickOpenSheet<Content: View>(to content: Content) -> some View {
+        let id = session.quickOpenRequest?.id
+        return content.sheet(item: Binding(get: { session.quickOpenRequest }, set: { request in
+            if request == nil, let id { session.dismissQuickOpen(id) }
+        }), onDismiss: session.quickOpenSheetDidClose) { request in
+            Group {
+                if request.searchesContents {
+                    WorkspaceSourceSearchView(session: session, request: request)
+                } else {
+                    WorkspaceQuickOpenView(session: session, request: request)
+                }
+            }
+            .hazakuraSheet()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { event in
+            if let window = event.object as? NSWindow, window === session.window {
+                session.quickOpenSheetDidClose()
+            }
+        }
+    }
+
     private func attachingCoreAIManagementSheet<Content: View>(to content: Content) -> some View {
         let id = session.coreAIManagementRequest?.id
         return content.sheet(item: Binding(get: { session.coreAIManagementRequest }, set: { request in
@@ -257,6 +293,16 @@ struct ScratchWorkspaceView: View {
                 session.dismissCoreAIManagement(request.id)
             }
             .hazakuraSheet()
+        }
+    }
+
+    private func attachingTabComparisonSheet<Content: View>(to content: Content) -> some View {
+        let id = session.tabComparisonReport?.id
+        return content.sheet(item: Binding(get: { session.tabComparisonReport }, set: { report in
+            if report == nil, let id { session.dismissTabComparison(id) }
+        })) { report in
+            TabComparisonView(report: report)
+                .hazakuraSheet()
         }
     }
 
@@ -272,7 +318,9 @@ struct ScratchWorkspaceView: View {
         let assistSampleID = session.assistReviewSample?.id
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
-        return attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)).sheet(item: Binding(get: { session.comparisonReport }, set: { report in
+        let withWorkspaceSheets = attachingQuickOpenSheet(to: attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)))
+        return attachingTabComparisonSheet(to: withWorkspaceSheets)
+            .sheet(item: Binding(get: { session.comparisonReport }, set: { report in
             if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
         })) { report in
             OriginalFileComparisonView(session: session, report: report)
@@ -386,8 +434,14 @@ struct ScratchWorkspaceView: View {
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if isComposing { return session.fileCompositionNotice ?? compositionNotice }
-        if session.openRequest != nil {
-            return openLanguage.title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
+        if let language = session.systemDocumentLanguage {
+            return session.systemDocumentRequestID != nil
+                ? language.title("原稿を開いています…", "Opening manuscripts…", "げんこうをひらいています…")
+                : language.title("読込みを中止しました。処理の終了を待っています…", "Reading canceled. Waiting for the operation to finish…", "よみこみをちゅうししました。しょりがおわるのをまっています…")
+        }
+        if session.openRequest != nil || session.readyQuickOpenSelectionID != nil {
+            return (session.quickOpenSelectionLanguage ?? openLanguage)
+                .title("ファイルを開いています…", "Opening file…", "ふぁいるをひらいています…")
         }
         if session.hasSidebarMarkdownCreationRequest, let language = folderLanguage {
             return session.isCreatingSidebarMarkdown
@@ -426,9 +480,7 @@ struct ScratchWorkspaceView: View {
             return session.savedMenuLanguage.title("原本に保存しています…", "Saving to the original file…",
                                                    "もとのふぁいるにほぞんしています…")
         }
-        if let request = session.firstSaveRequest {
-            return request.language.title("原稿を保存しています…", "Saving the draft…", "げんこうをほぞんしています…")
-        }
+        if let request = session.firstSaveRequest { return newFileSaveProgress(request) }
         if let request = session.saveCopyRequest {
             return request.language.title("新しいファイルにコピーを保存しています…", "Saving a copy as a new file…",
                                           "あたらしいふぁいるにこぴーをほぞんしています…")
@@ -464,6 +516,9 @@ struct ScratchWorkspaceView: View {
         }
         if let language = comparisonLanguage {
             return language.title("原本を比較しています…", "Comparing with the original…", "げんぽんとくらべています…")
+        }
+        if session.tabComparisonRequestID != nil {
+            return session.savedMenuLanguage.title("タブの差分を計算しています…", "Comparing tabs…", "たぶのちがいをしらべています…")
         }
         if let notice = session.exitNotice {
             if let nativeEditLimit = session.nativeEditLimitNotice { return notice + "\n" + nativeEditLimit }
@@ -1026,10 +1081,10 @@ struct ScratchWorkspaceView: View {
         return result
     }
 
-    private func saveNewDraft(_ id: UUID) async {
+    private func saveToNewFile(_ id: UUID) async {
         defer { session.cancelFirstSave(id) }
         guard let request = session.prepareFirstSaveDestination(id) else { return }
-        await withSelectedDestination(for: .firstSave(id, request.attempt.encoding, request.language)) { access in
+        await withSelectedDestination(for: .firstSave(request)) { access in
             await session.writeRequestedFirstSave(id, to: access)
         }
     }
@@ -1039,14 +1094,25 @@ struct ScratchWorkspaceView: View {
               let window = session.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else { return }
         let panel = NSSavePanel()
         switch purpose {
-        case let .firstSave(_, encoding, language):
-            let encodingName = encoding.displayName(in: language)
-            panel.title = language.title("原稿を保存", "Save Draft", "げんこうをほぞん")
-            panel.message = language.title("\(encodingName)で保存します。既存のファイルは置き換えません。",
-                                           "Save as \(encodingName). Existing files won’t be replaced.",
-                                           "\(encodingName)でほぞんします。いまあるふぁいるはおきかえません。")
+        case let .firstSave(request):
+            let language = request.language
+            let encodingName = request.attempt.encoding.displayName(in: language)
+            if let priorOriginal = request.attempt.priorOriginal {
+                panel.title = language.title("別名で保存", "Save As", "べつめいでほぞん")
+                panel.message = language.title(
+                    "\(encodingName)で新しいファイルに保存します。既存のファイルは上書きしません。このタブでは以後、⌘Sで新しいファイルに保存します。",
+                    "Save as \(encodingName). Existing files won’t be overwritten. After saving, ⌘S in this tab will save to the new file.",
+                    "\(encodingName)であたらしいふぁいるにほぞんします。いまあるふぁいるはうわがきしません。このたぶでは、つぎから⌘Sであたらしいふぁいるにほぞんします。"
+                )
+                panel.nameFieldStringValue = priorOriginal.name
+            } else {
+                panel.title = language.title("原稿を保存", "Save Draft", "げんこうをほぞん")
+                panel.message = language.title("\(encodingName)で保存します。既存のファイルは置き換えません。",
+                                               "Save as \(encodingName). Existing files won’t be replaced.",
+                                               "\(encodingName)でほぞんします。いまあるふぁいるはおきかえません。")
+                panel.nameFieldStringValue = language.title("名称未設定.md", "Untitled.md", "なまえなし.md")
+            }
             panel.prompt = language.title("保存", "Save", "ほぞん")
-            panel.nameFieldStringValue = language.title("名称未設定.md", "Untitled.md", "なまえなし.md")
             panel.allowedContentTypes = []
             panel.isExtensionHidden = false
         case let .copy(encoding, language):
@@ -1115,9 +1181,10 @@ struct ScratchWorkspaceView: View {
         if savePanel === panel { savePanel = nil }
         guard answer == .OK, let destination = panel.url else { return }
         // Balance the panel's implicit scope. Copy/export borrow it; a verified first save
-        // transfers ownership to the same tab for subsequent saves, without a bookmark.
+        // or Save As transfers ownership to the same tab for subsequent saves, without a bookmark.
         let access = SelectedOpenAccess(url: destination)
-        if case let .firstSave(id, _, _) = purpose {
+        if case let .firstSave(request) = purpose {
+            let id = request.id
             // AppKit can deliver OK before finishing the sheet animation. Wait for
             // observed detachment, never for a guessed number of main-queue turns.
             let clock = ContinuousClock()
@@ -1285,6 +1352,8 @@ struct ScratchWorkspaceView: View {
                 session.requestFolderCatalog(in: .sidebar)
             }
             .disabled(!session.canRequestFolderCatalog)
+            Button(language.quickOpenTitle, action: session.requestQuickOpen)
+                .disabled(!session.canRequestQuickOpen)
             if let recent = session.recentWorkspace {
                 Button(language.recentWorkspaceTitle(name: recent.name), action: session.requestRecentWorkspace)
                     .disabled(!session.canRequestRecentWorkspace)
@@ -1381,15 +1450,13 @@ struct ScratchWorkspaceView: View {
                             "ほぞんまえのかくにんでいっちしなかったため、もとのふぁいるはおきかえていません。てもとのげんこうはそのままへんしゅうできます。"
                         ), symbol: "exclamationmark.triangle", tint: theme.warning)
                         HStack(spacing: 4) {
-                            HazakuraInlineAction(title: conflict.language.title("原本の版を比較…", "Compare Original Versions…",
-                                                                                "げんぽんのばんをくらべる…")) {
+                            HazakuraInlineAction(title: conflict.language.compareOriginal) {
                                 performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
                             }
-                            HazakuraInlineAction(title: conflict.language.title("新しいファイルにコピーを保存…",
-                                                                                "Save a Copy as a New File…",
-                                                                                "あたらしいふぁいるにこぴーをほぞん…")) {
-                                performOriginalSaveConflictAction(.saveCopy, conflictID: conflict.id)
+                            HazakuraInlineAction(title: conflict.language.saveAsTitle) {
+                                performOriginalSaveConflictAction(.saveAs, conflictID: conflict.id)
                             }
+                            .disabled(!session.canSaveAs)
                         }
                         .disabled(!session.canOfferTabBarActions)
                     }
@@ -1431,6 +1498,14 @@ struct ScratchWorkspaceView: View {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                       window.attachedSheet == nil else { return }
                 session.cancelOriginalSave(saveAttemptID)
+            }
+        } else if let quickOpenID = session.readyQuickOpenSelectionID, let language = session.quickOpenSelectionLanguage {
+            HazakuraInlineAction(title: language.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
+                session.cancelQuickOpenSelection(quickOpenID)
+            }
+        } else if let id = session.systemDocumentRequestID, let language = session.systemDocumentLanguage {
+            HazakuraInlineAction(title: language.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
+                session.cancelSystemDocumentOpen(id)
             }
         } else if let readID = session.cancellableOpenReadID {
             HazakuraInlineAction(title: openLanguage.title("読込みを中止", "Cancel Reading", "よみこみをちゅうし")) {
@@ -1476,6 +1551,12 @@ struct ScratchWorkspaceView: View {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                       window.attachedSheet == nil else { return }
                 session.cancelOriginalComparison(compareID)
+            }
+        } else if let tabComparisonID = session.tabComparisonRequestID {
+            let language = session.savedMenuLanguage
+            HazakuraInlineAction(title: language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
+                guard session.tabComparisonRequestID == tabComparisonID else { return }
+                session.dismissTabComparison(tabComparisonID)
             }
         }
     }
@@ -1551,7 +1632,7 @@ struct ScratchWorkspaceView: View {
                     .monospacedDigit()
                     .foregroundStyle(theme.statusText)
                 statusSeparator
-                Text("\(lineCount(in: tab.document.source)) 行")
+                Text("\(SourceLineLookup.lineCount(in: tab.document.source)) 行")
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(theme.statusText)
@@ -1582,10 +1663,17 @@ struct ScratchWorkspaceView: View {
             .frame(width: 1, height: 10)
     }
 
+    private func newFileSaveProgress(_ request: WorkspaceSession.FirstSaveRequest) -> String {
+        if request.attempt.priorOriginal != nil {
+            return request.language.title("別名で保存しています…", "Saving as a new file…", "べつめいでほぞんしています…")
+        }
+        return request.language.title("原稿を保存しています…", "Saving the draft…", "げんこうをほぞんしています…")
+    }
+
     private var statusStateText: String {
         if session.isDiscarding { return "復旧記録を確認しています…" }
         if session.isSavingOriginal { return "原本に保存しています…" }
-        if session.firstSaveRequest != nil { return "原稿を保存しています…" }
+        if let request = session.firstSaveRequest { return newFileSaveProgress(request) }
         if session.saveCopyRequest != nil { return "コピーを保存しています…" }
         guard let tab = selectedTab else { return "タブがありません" }
         if tab.isReadOnly {
@@ -1604,10 +1692,6 @@ struct ScratchWorkspaceView: View {
             return theme.accent
         }
         return theme.accent
-    }
-
-    private func lineCount(in source: String) -> Int {
-        source.isEmpty ? 1 : source.split(separator: "\n", omittingEmptySubsequences: false).count
     }
 
     private func shortByteCount(_ bytes: Int) -> String {
@@ -1838,6 +1922,9 @@ struct ScratchWorkspaceView: View {
                     session.requestOriginalComparison()
                 }
             }
+            if session.tabs.tabs.count >= 2, let fromID = session.tabs.selectedID {
+                tabComparisonMenu(fromID: fromID)
+            }
             if session.recovery != nil {
                 Divider()
                 Button("原稿を復元…") { session.requestRecovery() }
@@ -1860,9 +1947,24 @@ struct ScratchWorkspaceView: View {
         .accessibilityLabel("その他の操作")
     }
 
+    private func tabComparisonMenu(fromID: UUID) -> some View {
+        let language = session.savedMenuLanguage
+        let otherTabs = session.tabs.tabs.filter { $0.id != fromID }
+        return Menu(language.title("別のタブと比較", "Compare with Tab", "べつのたぶとくらべる")) {
+            ForEach(otherTabs) { tab in
+                Button(session.tabDisplayTitle(for: tab, in: language)) {
+                    guard session.canCompareTabs, session.tabs.selectedID == fromID else { return }
+                    session.requestTabComparison(with: tab.id)
+                }
+            }
+        }
+        .disabled(!session.canCompareTabs)
+    }
+
     private func tabButton(for tab: ScratchTabs.Tab) -> some View {
         let isSelected = session.tabs.selectedID == tab.id
-        let title = WorkspaceSession.title(for: tab)
+        let language = session.savedMenuLanguage
+        let title = session.tabDisplayTitle(for: tab, in: language)
         let dirty = tab.isDirty
         return Button {
             session.selectTab(tab.id)
@@ -1876,6 +1978,7 @@ struct ScratchWorkspaceView: View {
                     .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? theme.text : theme.mutedText)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 if dirty {
                     Circle()
                         .fill(theme.accent)
@@ -1898,7 +2001,7 @@ struct ScratchWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityValue(tab.isReadOnly ? "読み取り専用" : "")
+        .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
         .help(title)
     }
 
@@ -1909,16 +2012,20 @@ struct ScratchWorkspaceView: View {
                 .foregroundStyle(theme.accent)
                 .accessibilityHidden(true)
             if let tab = selectedTab {
-                let title = WorkspaceSession.title(for: tab)
+                let language = session.savedMenuLanguage
+                let title = session.tabDisplayTitle(for: tab, in: language)
                 Text(verbatim: title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
                     .help(title)
                 if tab.isReadOnly {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(theme.faintText)
+                        .accessibilityHidden(true)
                 }
             } else {
                 Text("タブがありません")
@@ -1947,13 +2054,13 @@ struct ScratchWorkspaceView: View {
     }
 
     private var editors: some View {
-        // Do not conditionally rebuild the editor when it loses selection. AppKit retains
-        // the document's cursor, scroll geometry and undo manager while it is inactive.
+        // A resumed tab joins on first selection and then keeps the same ForEach identity.
+        // Inactive mounted editors retain native selection, scroll geometry and undo.
         let replacementID = session.readySourceReplacementID
         let revealID = session.readySourceRevealID
         let isLMode = session.isLMode
         return ZStack {
-            ForEach(session.tabs.tabs) { tab in
+            ForEach(session.editorTabs) { tab in
                 let id = tab.id
                 let isSelected = session.tabs.selectedID == id
                 let onEditorReady = sourceReplacementHandler(replacementID, documentID: id)
@@ -1976,6 +2083,9 @@ struct ScratchWorkspaceView: View {
                     onFileDrop: { session.requestDroppedFile($0, from: id) }
                 ) { source in
                     session.applyCommittedSource(source, to: id)
+                }
+                .restoringInitialPosition { [source = tab.document.source] in
+                    session.takeInitialEditorPosition(for: id, source: source)
                 }
                 .onNativeEditLimitExceeded { session.reportNativeEditLimit($0, for: id) }
                 .opacity(isSelected ? 1 : 0)

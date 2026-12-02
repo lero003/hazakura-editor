@@ -3,6 +3,14 @@ import HazakuraNextCore
 import Testing
 
 struct SourceLineLookupTests {
+    @Test(arguments: [("", 1), ("a\nb", 2), ("a\rb", 2), ("a\r\nb", 2),
+                      ("\r\n甲👩‍💻\re\u{0301}\n\n😀\r\n尾\r", 7), ("a\u{2028}b\u{0085}c\u{2029}d", 1)])
+    func displayedLineCountAgreesWithLineNavigation(source: String, expected: Int) {
+        #expect(SourceLineLookup.lineCount(in: source) == expected)
+        #expect(SourceLineLookup.utf16Offset(of: expected, in: source) != nil)
+        #expect(SourceLineLookup.utf16Offset(of: expected + 1, in: source) == nil)
+    }
+
     @Test(arguments: ["", "原稿👩‍💻"])
     func firstLineExistsWithoutATerminator(source: String) {
         #expect(SourceLineLookup.utf16Offset(of: 1, in: source) == 0)
@@ -59,6 +67,7 @@ struct SourceLineLookupTests {
         #expect(SourceLineLookup.utf16Offset(of: 2, in: input) == 5)
         #expect(SourceLineLookup.utf16Offset(of: 3, in: input) == 8)
         #expect(SourceLineLookup.utf16Offset(of: 4, in: input) == 11)
+        #expect(SourceLineLookup.lineCount(in: input) == 3_001)
         #expect(SourceLineLookup.utf16Offset(of: 3_001, in: input) == 11_000)
         #expect(SourceLineLookup.utf16Offset(of: 3_002, in: input) == nil)
     }

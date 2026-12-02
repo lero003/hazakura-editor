@@ -80,6 +80,15 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         updateHeadingMarkers()
     }
 
+    fileprivate func matchesPositionCapture(for documentID: UUID, in window: NSWindow) -> Bool {
+        self.documentID == documentID && self.window === window && !isDismantled && !isProcessingEdit && !hasMarkedText()
+    }
+
+    fileprivate func acceptsInitialPosition(ifSelectionIs initialSelection: [NSValue]) -> Bool {
+        !isDismantled && characterEditGeneration == 0 && !isProcessingEdit && !hasMarkedText() &&
+            selectedRanges == initialSelection
+    }
+
     func reviewedEditUndoManager(in window: NSWindow, for documentID: UUID) -> UndoManager? {
         guard !isProcessingEdit, self.documentID == documentID,
               let undoManager, canReview(in: window, undo: undoManager), policyAllowsEdits,
@@ -492,6 +501,24 @@ private final class EditorScrollView: NSScrollView {
         }
     }
 
+    fileprivate var takeInitialPosition: (@MainActor () -> EditorResumePosition?)?
+    fileprivate var initialSelection: [NSValue] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if takeInitialPosition != nil && window != nil { needsLayout = true }
+    }
+
+    override func layout() {
+        super.layout()
+        guard window != nil, contentView.bounds.width > 0, contentView.bounds.height > 0,
+              let take = takeInitialPosition, let editor = documentView as? MarkdownTextView else { return }
+        takeInitialPosition = nil // Never replay in response to a subsequent SwiftUI update or resize.
+        // Until there is a usable viewport, the session still owns the position.
+        guard let position = take(), editor.acceptsInitialPosition(ifSelectionIs: initialSelection) else { return }
+        position.apply(to: editor, in: self)
+    }
+
     override func tile() {
         super.tile()
         applyEditorLayout()
@@ -577,6 +604,7 @@ public struct TextKitEditor: NSViewRepresentable {
     private let onEditorReady: (@MainActor (NSTextView) -> Void)?
     private let fileDropHandler: EditorFileDrop.Handler
     private var nativeEditLimitHandler: (EditorSourceAdmission.Rejection) -> Void = { _ in }
+    private var takeInitialPosition: (@MainActor () -> EditorResumePosition?)?
     private let onChange: (String) -> Void
 
     /// `initialText` and `documentID` are bound when the native view is created;
@@ -658,10 +686,17 @@ public struct TextKitEditor: NSViewRepresentable {
         return coordinator
     }
 
+    /// Transfer the saved position at the first usable layout of a new editor, never on updates.
+    package func restoringInitialPosition(_ take: @escaping @MainActor () -> EditorResumePosition?) -> Self {
+        var editor = self
+        editor.takeInitialPosition = take
+        return editor
+    }
+
     public func makeNSView(context: Context) -> NSScrollView {
         Self.makeScrollView(initialText: initialText, documentID: documentID, isActive: isActive,
                             isReadOnly: isReadOnly, isFocusLayout: isFocusLayout, textSize: textSize,
-                            coordinator: context.coordinator)
+                            takeInitialPosition: takeInitialPosition, coordinator: context.coordinator)
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
@@ -681,8 +716,25 @@ public struct TextKitEditor: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        (nsView as? EditorScrollView)?.takeInitialPosition = nil
         (nsView.documentView as? MarkdownTextView)?.markDismantled()
         coordinator.stopObserving()
+    }
+
+    /// Look only in the session's native view tree: inactive tabs retain their own presentation.
+    @MainActor
+    package static func captureResumePosition(in window: NSWindow, documentID: UUID, source: String) -> EditorResumePosition? {
+        func capture(_ view: NSView) -> EditorResumePosition? {
+            if let editor = view as? MarkdownTextView {
+                guard editor.matchesPositionCapture(for: documentID, in: window) else { return nil }
+                return EditorResumePosition.capture(in: editor, source: source)
+            }
+            for child in view.subviews {
+                if let position = capture(child) { return position }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(capture)
     }
 
     /// Capture only the matching, focused native buffer. Callers gate production window visibility and key status.
@@ -787,7 +839,8 @@ public struct TextKitEditor: NSViewRepresentable {
 
     package static func makeScrollView(
         initialText: String, documentID: UUID? = nil, isActive: Bool = true, isReadOnly: Bool = false,
-        isFocusLayout: Bool = false, textSize: CGFloat = 14, coordinator: Coordinator?
+        isFocusLayout: Bool = false, textSize: CGFloat = 14,
+        takeInitialPosition: (@MainActor () -> EditorResumePosition?)? = nil, coordinator: Coordinator?
     ) -> NSScrollView {
         let scrollView = EditorScrollView()
         scrollView.hasVerticalScroller = true
@@ -854,6 +907,10 @@ public struct TextKitEditor: NSViewRepresentable {
         textView.headingMarkers.installValidator(in: manager)
         storage.delegate = textView
         coordinator?.observeEdits(in: textView, storage: storage)
+        if let takeInitialPosition {
+            scrollView.initialSelection = textView.selectedRanges
+            scrollView.takeInitialPosition = takeInitialPosition
+        }
         return scrollView
     }
 
