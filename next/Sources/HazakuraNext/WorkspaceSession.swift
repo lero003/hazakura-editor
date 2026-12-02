@@ -4327,7 +4327,9 @@ final class WorkspaceSession {
     }
 
     var supportsEditableOriginals: Bool { recovery != nil && !recoveryUnavailable }
-    var canOpenForEditing: Bool { supportsEditableOriginals && canAddTab }
+    var canOpenForEditing: Bool {
+        supportsEditableOriginals && canChangeTab && (tabs.canCreateTab || !selectedOriginalAccess.isEmpty)
+    }
 
     func requestOpenForEditing(legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil) {
         guard canOpenForEditing else { return }
@@ -4622,10 +4624,34 @@ final class WorkspaceSession {
         do {
             // The editor may have regained focus and started composing during the read.
             guard let (file, access) = try await read(pendingOpen.legacyEncoding),
-                  window === owner, canContinueOpen(request),
-                  admitSourceToEditor(file.source, language: language) else { return }
+                  window === owner, canContinueOpen(request) else { return }
+            if pendingOpen.forEditing, let access, supportsEditableOriginals,
+               let existing = tabs.tabs.first(where: { tab in
+                   guard let held = selectedOriginalAccess[tab.id] else { return false }
+                   return SourceEquality.matches(held.url.path, access.url.path)
+               }), let baseline = existing.originalSaveBaseline {
+                // Reuse the native editor without touching its save baseline or retained access.
+                guard baseline.workspaceTabFingerprint == file.workspaceTabFingerprint,
+                      baseline.format.encoding == file.format.encoding else {
+                    fileNotice = language.title(
+                        "同じ場所の原稿が開いています。原本の版を比較してください。",
+                        "A manuscript at the same path is already open. Compare versions from its tab.",
+                        "おなじばしょのげんこうがひらいています。もとのはんをくらべてください。"
+                    )
+                    return
+                }
+                tabs.select(existing.id)
+                return
+            }
+            guard admitSourceToEditor(file.source, language: language) else { return }
             if pendingOpen.forEditing {
                 guard let access, supportsEditableOriginals else { return }
+                guard tabs.canCreateTab else {
+                    fileNotice = language.title("新しい原稿を開くには、別のタブを閉じてください。",
+                                                "Close another tab to open a new manuscript.",
+                                                "あたらしいげんこうをひらくには、べつのたぶをとじてください。")
+                    return
+                }
                 openEditableOriginal(file, access: access, language: language)
             } else if let replacingID = pendingOpen.replacingTabID {
                 switch (pendingOpen.legacyEncoding, file.format.encoding) {

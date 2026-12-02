@@ -32,6 +32,83 @@ struct WorkspaceOriginalSaveTests {
         #expect(!session.canSaveOriginal)
     }
 
+    @Test(arguments: [false, true])
+    func selectingAnAlreadyOpenOriginalReturnsToItsDraft(_ full: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        session.applyCommittedSource("手元の推敲\r\n", to: id)
+        await queue.waitForCurrentWorker()
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        session.newTab()
+        if full {
+            for _ in session.tabs.tabs.count..<ScratchTabs.limit { session.newTab() }
+            #expect(session.tabs.tabs.count == ScratchTabs.limit)
+        }
+        let ids = session.tabs.tabs.map(\.id)
+        try #require(session.tabs.selectedID != id)
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request) { _ in
+            SelectedOpenAccess(url: fixture.file, needsStop: false)
+        }
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(session.fileNotice == nil)
+        #expect(session.canSaveOriginal)
+        if full {
+            let other = fixture.directory.appending(path: "別の原稿.txt")
+            try Data("別の原稿".utf8).write(to: other, options: .withoutOverwriting)
+            session.requestOpenForEditing()
+            let fullRequest = try #require(session.openRequest)
+            await session.openSelectedFileForEditing(fullRequest) { _ in
+                SelectedOpenAccess(url: other, needsStop: false)
+            }
+            #expect(session.tabs.selectedID == id)
+            #expect(session.tabs.tabs.map(\.id) == ids)
+            #expect(session.fileNotice?.contains("別のタブを閉じ") == true)
+        }
+    }
+
+    @Test func selectingAReplacedPathDoesNotCreateAnotherWritableTab() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: fixture.recoveryDirectory))
+        let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        session.applyCommittedSource("手元の推敲", to: id)
+        await queue.waitForCurrentWorker()
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let changed = Data("外部で差し替えた本文".utf8)
+        try changed.write(to: fixture.file, options: .atomic)
+        let replacement = try await SelectedTextFile.read(from: fixture.file)
+        try #require(replacement.workspaceTabFingerprint != baseline.workspaceTabFingerprint)
+        session.newTab()
+        let selected = session.tabs.selectedID
+        let ids = session.tabs.tabs.map(\.id)
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request) { _ in
+            SelectedOpenAccess(url: fixture.file, needsStop: false)
+        }
+        #expect(session.tabs.selectedID == selected)
+        #expect(session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try Data(contentsOf: fixture.file) == changed)
+        #expect(session.fileNotice?.contains("比較") == true)
+    }
+
     @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP])
     func explicitlyOpenedLegacyOriginalKeepsItsEncodingOnSuccessAndRejectsLoss(_ encoding: SelectedTextFile.LegacyJapaneseEncoding) async throws {
         let fixture = try Fixture()
