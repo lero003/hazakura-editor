@@ -2933,12 +2933,16 @@
       {
         "id": "safe-conflict-external",
         "domain": "保存競合と外部更新",
-        "contract": "新規コピー保存は O_EXCL + renameatx_np(RENAME_EXCL) で既存上書きを禁止。原本比較は開いた時点の device/inode・タイムスタンプ・全バイトと今回読取を区別し、同一ファイル判定とバイト変更を分離。原本保存の事前検証はコアのみ実装。",
+        "contract": "新規コピー保存は既存ファイルを上書きしない。復旧を使える開発版の原本保存は置換前に名前・実体・版・バイトを照合する。置換前の競合通知からは、同じ原本を保持中の権限で読み直し、再選択なしで読み取り専用の比較へ進める。照合・読込みに失敗したときだけ選択パネルに戻る。本文・保存基準・復旧を変えない。",
         "implementationStatus": "部分実装",
-        "autoVerification": "自動検証済み（OriginalSavePreflightTests 13件, SelectedTextCopyWriterTests 15件, WorkspaceOriginalComparisonTests 14件）",
-        "guiVerification": "未確認（原本への上書き保存・外部競合解決UI自体が未実装、S1/S2実機も未実施）",
-        "bundleScope": "通常開発版・権限検証用バンドルで挙動分離。原本上書きは両バンドルとも未接続。",
+        "autoVerification": "自動検証済み（同じ実体への外部追記、別実体を明示選択または取消、ディスク・下書き・復旧の保全）",
+        "guiVerification": "S1/S2の実機受け入れは未測定。競合からの比較・選択パネル・IMEを個別に確認する。",
+        "bundleScope": "原本保存は復旧が有効な通常開発版とSandbox Save Preview。読み取り専用のSandbox Previewとは区別する。配布構成は未確認。",
         "evidence": [
+          {
+            "label": "競合からの比較の回帰テスト",
+            "path": "next/Tests/HazakuraNextTests/WorkspaceOriginalSaveTests.swift"
+          },
           {
             "label": "OriginalSavePreflight.swift",
             "path": "next/Sources/HazakuraNextCore/OriginalSavePreflight.swift"

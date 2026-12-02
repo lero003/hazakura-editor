@@ -892,16 +892,29 @@ struct WorkspaceOriginalSaveTests {
         session.cancelOriginalComparison(cancelledComparison)
         #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
 
+        let later = Data("さらに外部で追記\n".utf8)
+        let handle = try FileHandle(forWritingTo: fixture.file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: later)
+        try handle.close()
+        session.tabs.setComposing(true, in: id)
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        #expect(session.comparisonRequestID == nil)
+        session.tabs.setComposing(false, in: id)
         session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
         let comparison = try #require(session.comparisonRequestID)
         await session.readOriginalComparison(comparison) { _ in
-            try await SelectedTextFile.read(from: fixture.file)
+            Issue.record("Comparing the same authorized original must not ask for another selection.")
+            return nil
         }
-        #expect(session.comparisonReport?.comparison.diskStatus == .modified)
+        let report = try #require(session.comparisonReport)
+        #expect(report.comparison.diskStatus == .modified)
+        #expect(report.comparison.disk.originalBytes == outside + later)
+        #expect(report.comparison.draftSource == draft.source)
         let opened = session.openComparedDisk(comparison)
         let diskID = try #require(opened)
         #expect(diskID != id && session.tabs.selectedTab?.isReadOnly == true)
-        #expect(session.tabs.selectedTab?.document.source == "外部で変更した本文\n")
+        #expect(session.tabs.selectedTab?.document.source == "外部で変更した本文\nさらに外部で追記\n")
         #expect(session.selectedOriginalSaveConflict == nil)
 
         session.selectTab(id)
@@ -931,11 +944,55 @@ struct WorkspaceOriginalSaveTests {
         await session.writeRequestedCopy(copy.id, to: destination)
         await queue.waitForCurrentWorker()
         #expect(try Data(contentsOf: destination) == fixture.bom + Data(draft.source.utf8))
-        #expect(try Data(contentsOf: fixture.file) == outside)
+        #expect(try Data(contentsOf: fixture.file) == outside + later)
         #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
         #expect(session.tabs.recoveryDraft(for: id) == draft)
         #expect(try await store.drafts() == [draft])
         #expect(session.selectedOriginalSaveConflict?.id == latestConflict.id)
+    }
+
+    @Test func conflictComparisonRequiresExplicitSelectionForAReplacement() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        session.applyCommittedSource("未保存の推敲\r\n", to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let replacement = Data("別実体の原稿\n".utf8)
+        try replacement.write(to: fixture.file, options: .atomic)
+        let disk = try await SelectedTextFile.read(from: fixture.file)
+        try #require(disk.identity != baseline.identity)
+        await (try #require(session.requestOriginalSave())).value
+        let conflict = try #require(session.selectedOriginalSaveConflict)
+
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        var pickerCalls = 0
+        await session.readOriginalComparison(try #require(session.comparisonRequestID)) { _ in
+            pickerCalls += 1
+            return nil
+        }
+        #expect(pickerCalls == 1 && session.comparisonReport == nil)
+        #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        await session.readOriginalComparison(try #require(session.comparisonRequestID)) { _ in
+            pickerCalls += 1
+            return disk
+        }
+        let report = try #require(session.comparisonReport)
+        #expect(pickerCalls == 2)
+        #expect(report.comparison.diskStatus == .differentIdentity)
+        #expect(report.comparison.disk.originalBytes == replacement)
+        #expect(!session.canOpenComparedDisk(report.id))
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(try Data(contentsOf: fixture.file) == replacement)
     }
 
     @Test(arguments: [false, true])

@@ -89,6 +89,19 @@ final class WorkspaceSession {
     enum ComparisonPresentation { case sheet, pane }
 
     private struct ComparisonRequest: Identifiable {
+        enum DiskSource {
+            case picker
+            case captured(SelectedTextFile)
+            case saveConflict(UUID)
+
+            var dependsOnOriginalContext: Bool {
+                switch self {
+                case .picker: false
+                case .captured, .saveConflict: true
+                }
+            }
+        }
+
         let id = UUID()
         let presentation: ComparisonPresentation
         let documentID: UUID
@@ -96,7 +109,7 @@ final class WorkspaceSession {
         let baseline: SelectedTextFile
         let draftSource: String
         let language: WorkspaceMenuLanguage
-        var capturedDisk: SelectedTextFile? = nil
+        var diskSource: DiskSource = .picker
     }
 
     struct ComparisonReport: Identifiable {
@@ -293,7 +306,9 @@ final class WorkspaceSession {
                 initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
                 if case .reopenedDiskChange = currentFileNotice { currentFileNotice = nil }
-                if let request = comparisonRequest, request.capturedDisk != nil { cancelOriginalComparison(request.id) }
+                if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext {
+                    cancelOriginalComparison(request.id)
+                }
                 if oldValue != nil || sidebarRootAccess != nil { clearFolderCatalog() }
             }
         }
@@ -383,7 +398,7 @@ final class WorkspaceSession {
             if case .reopenedDiskChange(let change) = currentFileNotice, !matchesReopenedDiskChange(change) {
                 currentFileNotice = nil
             }
-            if let request = comparisonRequest, request.capturedDisk != nil,
+            if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext,
                tabs.selectedID != request.documentID || tabs.selectedTab?.document.revision != request.revision || tabs.isComposing {
                 cancelOriginalComparison(request.id)
             }
@@ -476,13 +491,21 @@ final class WorkspaceSession {
     }
 
     func performOriginalSaveConflictAction(_ action: OriginalSaveConflictAction, conflictID: UUID) {
-        guard selectedOriginalSaveConflict?.id == conflictID else { return }
+        guard let conflict = selectedOriginalSaveConflict, conflict.id == conflictID else { return }
         switch action {
-        case .compare: requestOriginalComparison()
+        case .compare:
+            guard canCompareOriginal, canOutputSelectedSource, let tab = tabs.selectedTab,
+                  let baseline = tab.originalSaveBaseline, selectedOriginalAccess[tab.id] != nil else { return }
+            fileNotice = nil
+            exitNotice = nil
+            comparisonRequest = ComparisonRequest(presentation: .sheet, documentID: tab.id,
+                                                  revision: tab.document.revision, baseline: baseline,
+                                                  draftSource: tab.document.source, language: conflict.language,
+                                                  diskSource: .saveConflict(conflict.id))
         case .saveAs: requestSaveAs()
         case .openLatest:
             guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
-                  let conflict = selectedOriginalSaveConflict, let id = tabs.selectedID,
+                  let id = tabs.selectedID,
                   selectedOriginalAccess[id] != nil else { return }
             guard tabs.canCreateTab else {
                 fileNotice = conflict.language.title("別タブで開くには、先にほかのタブを閉じてください。手元の原稿はそのままです。",
@@ -1956,7 +1979,7 @@ final class WorkspaceSession {
         comparisonRequest = ComparisonRequest(presentation: .sheet, documentID: tab.id,
                                               revision: tab.document.revision, baseline: baseline,
                                               draftSource: tab.document.source, language: change.language,
-                                              capturedDisk: change.disk)
+                                              diskSource: .captured(change.disk))
     }
 
     private func requestOriginalComparison(in presentation: ComparisonPresentation) {
@@ -2079,10 +2102,25 @@ final class WorkspaceSession {
                 legacyEncoding = nil
             }
             let disk: SelectedTextFile?
-            if let captured = request.capturedDisk {
-                disk = captured
-            } else {
+            switch request.diskSource {
+            case .picker:
                 disk = try await readSelected(legacyEncoding)
+            case .captured(let captured):
+                disk = captured
+            case .saveConflict:
+                guard canFinishOriginalComparison(request), window?.attachedSheet == nil,
+                      let access = selectedOriginalAccess[request.documentID] else { return }
+                do {
+                    defer { withExtendedLifetime(access) {} }
+                    disk = try await SelectedTextFile.readLatest(from: access.url, matching: request.baseline)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // A replacement, or a file no longer readable through the retained
+                    // access, still requires an explicit selection before comparison.
+                    guard canFinishOriginalComparison(request), window?.attachedSheet == nil else { return }
+                    disk = try await readSelected(legacyEncoding)
+                }
             }
             guard let disk, canFinishOriginalComparison(request) else { return }
             if let legacyEncoding, disk.format.encoding != .legacyJapanese(legacyEncoding) {
@@ -2117,7 +2155,11 @@ final class WorkspaceSession {
     }
 
     private func canFinishOriginalComparison(_ request: ComparisonRequest) -> Bool {
-        !Task.isCancelled && comparisonRequest?.id == request.id && validateComparisonSource(request)
+        guard !Task.isCancelled, comparisonRequest?.id == request.id, validateComparisonSource(request) else { return false }
+        if case .saveConflict(let id) = request.diskSource {
+            return selectedOriginalSaveConflict?.id == id && selectedOriginalAccess[request.documentID] != nil && canOutputSelectedSource
+        }
+        return true
     }
 
     private func validateComparisonSource(_ request: ComparisonRequest) -> Bool {
