@@ -111,6 +111,75 @@ struct WorkspaceSourceSearchTests {
         #expect(session.readySourceRevealID == nil)
     }
 
+    @Test(arguments: [false, true])
+    func resumesCachedSearchAtTheNextMatchAfterATabRoundTrip(selectMatchInOtherTab: Bool) async throws {
+        let source = "🌸 窓、窓、窓"
+        let session = WorkspaceSession(source: "")
+        let original = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: original)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
+        // Identical text and revision must not make another document eligible.
+        session.newTab()
+        let other = try #require(session.tabs.selectedID)
+        try #require(other != original)
+        session.applyCommittedSource(source, to: other)
+        try #require(session.tabs.selectedTab?.document.revision == revision)
+        session.selectTab(original)
+        try #require(session.tabs.selectedID == original)
+
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let report = try #require(await session.searchSource(request.id, query: "窓"))
+        try #require(report.results.allMatches?.count == 3)
+        try #require(report.results.matches.count == 3)
+        let middle = report.results.matches[1]
+        try #require(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: middle.id))
+        try #require(session.takeSourceReveal(request.id, documentID: original, editorSource: source) == middle.range)
+        try #require(session.canRepeatSourceSearch(.next))
+
+        session.selectTab(other)
+        try #require(session.tabs.selectedID == other)
+        #expect(session.canRepeatSourceSearch(.next) == false)
+        #expect(session.canRepeatSourceSearch(.previous) == false)
+        let otherLookup = session.repeatSourceSearch(.next) { _, _, _, _ in
+            Issue.record("Another tab cannot reuse these search matches.")
+            return nil
+        }
+        await otherLookup?.value
+        #expect(otherLookup == nil)
+        #expect(session.readySourceRevealID == nil)
+
+        session.requestSourceSearch()
+        let otherRequest = try #require(session.sourceSearchRequest)
+        let otherReport = try #require(await session.searchSource(otherRequest.id, query: "🌸"))
+        if selectMatchInOtherTab {
+            let match = try #require(otherReport.results.matches.first)
+            try #require(session.selectSourceSearchMatch(otherRequest.id, reportID: otherReport.id, matchID: match.id))
+            #expect(session.takeSourceReveal(otherRequest.id, documentID: other, editorSource: source) == match.range)
+        } else {
+            session.dismissSourceSearch(otherRequest.id)
+        }
+
+        session.selectTab(original)
+        try #require(session.tabs.selectedID == original)
+        try #require(session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.readySourceRevealID == nil, "Returning to the tab alone must not move the selection.")
+        if selectMatchInOtherTab {
+            #expect(!session.canRepeatSourceSearch(.next))
+            return
+        }
+        try #require(session.canRepeatSourceSearch(.next))
+        let lookup = session.repeatSourceSearch(.next) { _, _, _, _ in
+            Issue.record("A complete cached result must not be scanned again after switching tabs.")
+            return nil
+        }
+        await lookup?.value
+        #expect(lookup == nil)
+        let reveal = try #require(session.readySourceRevealID)
+        #expect(session.sourceSearchRequest == nil)
+        #expect(session.takeSourceReveal(reveal, documentID: original, editorSource: source) == report.results.matches[2].range)
+    }
+
     @Test func repeatsFromBothEndsOfAFullyCollectedTenMiBManuscript() async throws {
         // Keep the original admissible while placing the final match far past the listed prefix.
         let byteCount = 10 * 1_024 * 1_024
@@ -163,7 +232,7 @@ struct WorkspaceSourceSearchTests {
         #expect(session.tabs.recoveryDrafts == drafts)
     }
 
-    enum OverflowInterruption: CaseIterable, Sendable { case edit, lineJump, reopenFind }
+    enum OverflowInterruption: CaseIterable, Sendable { case edit, lineJump, reopenFind, roundTrip }
 
     @Test(.timeLimit(.minutes(1)), arguments: OverflowInterruption.allCases)
     func pendingOverflowLookupCannotOverrideAnotherAction(_ interruption: OverflowInterruption) async throws {
@@ -208,11 +277,33 @@ struct WorkspaceSourceSearchTests {
             session.requestSourceSearch()
             let reopened = try #require(session.sourceSearchRequest)
             session.cancelSourceSearch(reopened.id)
+        case .roundTrip:
+            let revision = try #require(session.tabs.selectedTab?.document.revision)
+            session.newTab()
+            let other = try #require(session.tabs.selectedID)
+            try #require(other != id)
+            #expect(session.canRepeatSourceSearch(.next) == false)
+            // Stay on the main actor without suspending until the original tab is selected again.
+            session.selectTab(id)
+            try #require(session.tabs.selectedID == id)
+            try #require(session.tabs.selectedTab?.document.revision == revision)
         }
         resume.continuation.finish()
         await lookup.value
         #expect(session.readySourceRevealID == nil)
-        #expect(session.canRepeatSourceSearch(.next) == (interruption != .edit))
+        let canRepeat = session.canRepeatSourceSearch(.next)
+        #expect(canRepeat == (interruption != .edit))
+        if interruption == .roundTrip && canRepeat {
+            let previous = try #require(report.results.matches.dropLast().last)
+            let backLookup = session.repeatSourceSearch(.previous) { _, _, _, _ in
+                Issue.record("The pending lookup must not advance beyond the last listed match.")
+                return nil
+            }
+            await backLookup?.value
+            #expect(backLookup == nil)
+            let reveal = try #require(session.readySourceRevealID)
+            #expect(session.takeSourceReveal(reveal, documentID: id, editorSource: source) == previous.range)
+        }
     }
 
     @Test func rejectsSupersededReportsAndDropsPendingResultsOnComposition() async throws {

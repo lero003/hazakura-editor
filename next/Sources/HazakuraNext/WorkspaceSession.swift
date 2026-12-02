@@ -483,8 +483,14 @@ final class WorkspaceSession {
             if let request = sourceSearchRequest, !matchesSourceNavigation(request) {
                 dismissSourceSearch(request.id)
             }
-            if let recentSourceMatches, !matchesSourceNavigation(recentSourceMatches.request) {
-                self.recentSourceMatches = nil
+            if let request = recentSourceMatches?.request, !matchesSourceNavigation(request) {
+                if tabs.selectedID != request.documentID,
+                   tabs.tabs.contains(where: { $0.id == request.documentID && $0.document.revision == request.revision }) {
+                    // Keep the last completed position on its own tab, never the in-flight lookup.
+                    cancelRepeatedSourceLookup()
+                } else {
+                    recentSourceMatches = nil
+                }
             }
             if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
                 paneComparisonReport = nil
@@ -1891,7 +1897,8 @@ final class WorkspaceSession {
         guard !Task.isCancelled, !sourceSearchHasMarkedText, sourceSearchRunID == runID,
               sourceSearchRequest?.id == id, matchesSourceNavigation(request), let results else { return nil }
         let report = SourceSearchReport(id: runID, results: results, query: query)
-        if let recent = recentSourceMatches, !recent.query.utf8.elementsEqual(query.utf8) {
+        if let recent = recentSourceMatches, recent.request.documentID == request.documentID,
+           !recent.query.utf8.elementsEqual(query.utf8) {
             // Search is byte-exact, even for canonically equivalent Unicode spellings.
             recentSourceMatches = nil
         }
