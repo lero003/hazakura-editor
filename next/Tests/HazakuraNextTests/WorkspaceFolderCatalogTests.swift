@@ -404,6 +404,69 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func recentWorkspaceDoesNotBindAnAlreadyOpenPathToASecondEditableTab() async throws {
+        try await withFixture { parent, _ in
+            let folder = parent.appending(path: "作業", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let file = folder.appending(path: "原稿.md")
+            let other = folder.appending(path: "続き.md")
+            let originalBytes = Data("前回開いた原稿\r\n".utf8)
+            let otherBytes = Data("再開できる原稿\n".utf8)
+            try originalBytes.write(to: file, options: .withoutOverwriting)
+            try otherBytes.write(to: other, options: .withoutOverwriting)
+            let suite = "hazakura-next-tests.resume-occupied-path.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let store = DraftRecoveryStore(directory: parent.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            @MainActor func open(_ url: URL, in session: WorkspaceSession) async throws {
+                session.requestOpenForEditing()
+                await session.openSelectedFileForEditing(try #require(session.openRequest)) { _ in
+                    SelectedOpenAccess(droppedURL: url)
+                }
+            }
+            let previous = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            previous.window = window
+            _ = try await selectSidebarRoot(folder, in: previous)
+            try await open(file, in: previous)
+            try await open(other, in: previous)
+            previous.rememberWorkspaceTabsOnExit()
+            previous.window = nil
+
+            let parked = parent.appending(path: "一時保管.md")
+            let interim = parent.appending(path: "置き換え版.md")
+            try FileManager.default.moveItem(at: file, to: parked)
+            let interimBytes = Data("別実体の原稿\n".utf8)
+            try interimBytes.write(to: file, options: .withoutOverwriting)
+            let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            reopened.window = window
+            try await open(file, in: reopened)
+            let active = try #require(reopened.tabs.selectedTab)
+            let activeBaseline = try #require(active.originalSaveBaseline)
+            let edited = "別実体を編集中\n"
+            reopened.applyCommittedSource(edited, to: active.id)
+            await queue.waitForCurrentWorker()
+            let draft = try #require(reopened.tabs.recoveryDraft(for: active.id))
+            try FileManager.default.moveItem(at: file, to: interim)
+            try FileManager.default.moveItem(at: parked, to: file)
+
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest)) { nil }
+            let sources = reopened.tabs.tabs.map(\.document.source)
+            #expect(sources == ["", edited, "再開できる原稿\n"])
+            #expect(reopened.tabs.selectedID == active.id)
+            #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.version == activeBaseline.version)
+            #expect(reopened.fileNotice?.contains("1件開けませんでした") == true)
+            #expect(try await store.drafts() == [draft])
+            #expect(try Data(contentsOf: file) == originalBytes)
+            #expect(try Data(contentsOf: interim) == interimBytes)
+            #expect(try Data(contentsOf: other) == otherBytes)
+        }
+    }
+
     @Test func movedOrReplacedRecentWorkspaceRequiresASelectionAndCancelKeepsTheDraft() async throws {
         try await withFixture { parent, _ in
             let original = parent.appending(path: "前回の原稿", directoryHint: .isDirectory)

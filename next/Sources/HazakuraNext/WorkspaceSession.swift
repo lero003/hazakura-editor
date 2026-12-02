@@ -2448,6 +2448,11 @@ final class WorkspaceSession {
             guard opened.count < available else { break }
             do {
                 let candidate = try await RecentWorkspaceStore.readTab(tab, from: root.url, in: catalog)
+                // An already-open original may no longer name the same file. Do not
+                // attach a second editor to that path or count it against free slots.
+                guard !selectedOriginalAccess.values.contains(where: { SourceEquality.matches($0.url.path, candidate.url.path) }) else {
+                    continue
+                }
                 opened.append((index, candidate.file, candidate.url, candidate.parent, candidate.position))
             } catch is CancellationError {
                 throw CancellationError()
