@@ -839,6 +839,31 @@ struct WorkspaceOriginalSaveTests {
     }
 
     @Test(arguments: [false, true])
+    func windowCloseSaveHidesOnlyAfterOriginalSaveIsVerified(conflict: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let id = try await openForEditing(fixture.file, in: session)
+        let edited = "手元の原稿\r\n"
+        let external = Data("外部の原稿\r\n".utf8)
+        session.applyCommittedSource(edited, to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        if conflict { try external.write(to: fixture.file) }
+        var hideCount = 0
+        let task = try #require(session.saveSingleDraftBeforeWindowClose(id) { hideCount += 1 })
+        await task.value
+        #expect(hideCount == (conflict ? 0 : 1))
+        #expect(session.tabs.selectedID == id && session.tabs.tabs.count == 2)
+        #expect(session.tabs.selectedTab?.document.source == edited)
+        #expect((session.selectedOriginalSaveConflict != nil) == conflict)
+        let expectedBytes = conflict ? external : fixture.bom + Data(edited.utf8)
+        #expect(try Data(contentsOf: fixture.file) == expectedBytes)
+        #expect(try await store.drafts() == (conflict ? [draft] : []))
+    }
+
+    @Test(arguments: [false, true])
     func verifiedOriginalSaveClosesOnlyTheConfirmedTab(byteIdentical: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

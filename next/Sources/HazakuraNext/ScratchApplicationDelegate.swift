@@ -5,7 +5,8 @@ import SwiftUI
 /// AppKit owns the single window and both exit paths; SwiftUI owns its contents.
 @MainActor
 final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-    typealias PresentExit = @MainActor (NSWindow, WindowExitGate.Ticket, @escaping @MainActor (Bool) -> Void) -> Void
+    typealias SaveBeforeClose = @MainActor () -> Void
+    typealias PresentExit = @MainActor (NSWindow, WindowExitGate.Ticket, SaveBeforeClose?, @escaping @MainActor (Bool) -> Void) -> Void
     typealias ReplyToQuit = @MainActor (NSApplication, Bool) -> Void
 
     let source: String
@@ -57,9 +58,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.windowTitle = windowTitle
         self.applicationName = applicationName
         let includesRecovery = recovery != nil
-        self.presentExit = presentExit ?? { window, ticket, completion in
+        self.presentExit = presentExit ?? { window, ticket, save, completion in
             Self.presentNativeExit(window, ticket, includesRecovery: includesRecovery,
-                                   language: appearanceStore?.loadMenuLanguage() ?? .japanese, completion)
+                                   language: appearanceStore?.loadMenuLanguage() ?? .japanese, save: save, completion)
         }
         self.replyToQuit = replyToQuit
     }
@@ -156,8 +157,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case .allow:
             // Keep the in-process workspace available for Dock reopen. Quit and
             // a confirmed discard still take their original teardown paths.
-            workspaceAssist?.stop()
-            sender.orderOut(nil)
+            hideWorkspaceWindow(sender)
             return false
         case .blocked:
             break
@@ -210,9 +210,41 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         session?.rememberWorkspaceTabsOnExit()
     }
 
+    private func hideWorkspaceWindow(_ window: NSWindow) {
+        workspaceAssist?.stop()
+        window.orderOut(nil)
+    }
+
     private func confirm(_ ticket: WindowExitGate.Ticket, in window: NSWindow, finish: @escaping (Bool) -> Void) {
         presentedExit = ticket
-        presentExit(window, ticket) { [weak self, weak window] discard in
+        let save: SaveBeforeClose?
+        if ticket.destination == .window, let target = session?.singleWindowCloseSaveTarget {
+            save = { [weak self, weak window] in
+                guard let self, self.presentedExit == ticket, self.exitCleanupTask == nil else { return }
+                guard let window, window === self.window, let session = self.session else {
+                    self.presentedExit = nil
+                    self.exitGate = WindowExitGate()
+                    return
+                }
+                let stillSaveable = session.singleWindowCloseSaveTarget == target && window.attachedSheet == nil
+                let approved = self.exitGate.approveSaveBeforeWindowClose(ticket, tabs: session.tabs, busy: !stillSaveable)
+                self.presentedExit = nil
+                guard approved else {
+                    let language = session.savedMenuLanguage
+                    session.exitNotice = language.title("状態が変わったため、保存せずにウィンドウを残しました。",
+                        "The state changed. Nothing was saved, and the window is still open.",
+                        "じょうたいがかわったため、ほぞんせずにうぃんどうをのこしました。")
+                    return
+                }
+                session.saveSingleDraftBeforeWindowClose(target) { [weak self, weak window, weak session] in
+                    guard let self, let window, let session, self.window === window, self.session === session else { return }
+                    self.hideWorkspaceWindow(window)
+                }
+            }
+        } else {
+            save = nil
+        }
+        presentExit(window, ticket, save) { [weak self, weak window] discard in
             guard let self, presentedExit == ticket, exitCleanupTask == nil else { return }
             guard let window, window === self.window, let session else {
                 presentedExit = nil
@@ -251,6 +283,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         _ ticket: WindowExitGate.Ticket,
         includesRecovery: Bool,
         language: WorkspaceMenuLanguage,
+        save: SaveBeforeClose?,
         _ completion: @escaping @MainActor (Bool) -> Void
     ) {
         if NSApp.isHidden { NSApp.unhide(nil) }
@@ -259,8 +292,29 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         NSApp.activate()
         let scope: DraftDiscardAlert.Scope = ticket.destination == .application
             ? .application(count: ticket.count) : .window(count: ticket.count)
-        let alert = DraftDiscardAlert.make(scope: scope, language: language, includesRecovery: includesRecovery)
-        alert.beginSheetModal(for: window) { result in completion(result == .alertSecondButtonReturn) }
+        let alert = DraftDiscardAlert.make(scope: scope, language: language, includesRecovery: includesRecovery,
+                                           offersSaveAndClose: save != nil)
+        let sheet = alert.window
+        alert.beginSheetModal(for: window) { [weak window] result in
+            guard let save, result == .alertThirdButtonReturn else {
+                completion(result == .alertSecondButtonReturn)
+                return
+            }
+            Task { @MainActor [weak window] in
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(2)
+                while let window, window.attachedSheet === sheet || sheet.sheetParent != nil {
+                    guard window.isVisible, clock.now < deadline else { break }
+                    do { try await clock.sleep(for: .milliseconds(20)) } catch { break }
+                }
+                guard !Task.isCancelled, let window, window.isVisible,
+                      window.attachedSheet == nil, sheet.sheetParent == nil else {
+                    completion(false)
+                    return
+                }
+                save()
+            }
+        }
     }
 
     // Keep standard text actions on the responder chain; app-specific actions share the window's session.

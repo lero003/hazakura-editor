@@ -51,8 +51,15 @@ struct DraftDiscardAlert {
                                                        "Discarding removes the unsaved changes and their recovery records.",
                                                        "はきすると、ほぞんしていないへんこうとふっきゅうきろくがきえます。")
             }
-            let save = alert.addButton(withTitle: language.title("保存して閉じる", "Save and Close", "ほぞんしてとじる"))
-            save.keyEquivalent = ""
+        }
+        if offersSaveAndClose {
+            switch scope {
+            case .tab, .window(count: 1):
+                let save = alert.addButton(withTitle: language.title("保存して閉じる", "Save and Close", "ほぞんしてとじる"))
+                save.keyEquivalent = ""
+            case .window, .application:
+                break
+            }
         }
         return alert
     }

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 @testable import HazakuraNext
 import HazakuraNextCore
 import Testing
@@ -68,6 +69,58 @@ struct ScratchExitTests {
         #expect(window.firstResponder === editor && editor.selectedRange() == selection)
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
         #expect(probe.prompts.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func windowSaveAndCloseRequiresTheConfirmedDraftAndKeepsTabsForReopen(changesAfterConsent: Bool) async throws {
+        let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let resolved = try #require(canonical)
+        defer { free(resolved) }
+        let directory = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+            .appending(path: "hazakura-window-save-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        let store = DraftRecoveryStore(directory: directory.appending(path: "recovery", directoryHint: .isDirectory))
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate(recovery: RecoveryCheckpointQueue(store: store))
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let dirty = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("明示保存する原稿", to: dirty)
+        session.newTab()
+        let clean = try #require(session.tabs.selectedID)
+        #expect(!delegate.windowShouldClose(window))
+        let initial = try #require(probe.prompts.last?.save)
+        session.applyCommittedSource("確認後に変わった原稿", to: dirty)
+        initial()
+        #expect(session.firstSaveRequest == nil && window.hideCount == 0 && session.tabs.selectedID == clean)
+        session.applyCommittedSource("明示保存する原稿", to: dirty)
+        #expect(!delegate.windowShouldClose(window))
+        let prompt = try #require(probe.prompts.last)
+        let save = try #require(prompt.save)
+        initial() // This old confirmation cannot start a save during the new one.
+        #expect(session.firstSaveRequest == nil)
+        save()
+        let request = try #require(session.firstSaveRequest)
+        #expect(session.tabs.selectedID == dirty)
+        #expect(window.hideCount == 0)
+        save() // Replaying consent cannot start another save.
+        #expect(session.firstSaveRequest?.id == request.id)
+        if changesAfterConsent { session.applyCommittedSource("別タブの後続入力", to: clean) }
+        let file = directory.appending(path: "draft.md")
+        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: file, needsStop: false))
+        #expect(try Data(contentsOf: file) == Data("明示保存する原稿".utf8))
+        #expect(window.hideCount == (changesAfterConsent ? 0 : 1))
+        #expect(delegate.session === session && session.tabs.tabs.map(\.id) == [dirty, clean])
+        #expect(session.tabs.recoveryDrafts.map(\.source) == (changesAfterConsent ? ["別タブの後続入力"] : []))
+        #expect(probe.replies.isEmpty)
     }
 
     @Test func windowCloseKeepsEditedSessionUntilExplicitDiscard() throws {
@@ -372,13 +425,13 @@ private final class WindowPresentationProbe: NSWindow {
 
 @MainActor
 private final class ExitProbe {
-    typealias Prompt = (ticket: WindowExitGate.Ticket, finish: @MainActor (Bool) -> Void)
+    typealias Prompt = (ticket: WindowExitGate.Ticket, save: (@MainActor () -> Void)?, finish: @MainActor (Bool) -> Void)
     var prompts: [Prompt] = []
     var replies: [Bool] = []
 
-    func makeDelegate() -> ScratchApplicationDelegate {
-        ScratchApplicationDelegate(source: "# 原稿", presentExit: { [weak self] _, ticket, finish in
-            self?.prompts.append((ticket, finish))
+    func makeDelegate(recovery: RecoveryCheckpointQueue? = nil) -> ScratchApplicationDelegate {
+        ScratchApplicationDelegate(source: "# 原稿", recovery: recovery, presentExit: { [weak self] _, ticket, save, finish in
+            self?.prompts.append((ticket, save, finish))
         }, replyToQuit: { [weak self] _, allow in
             self?.replies.append(allow)
         })

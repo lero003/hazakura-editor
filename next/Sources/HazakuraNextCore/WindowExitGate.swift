@@ -41,9 +41,17 @@ public struct WindowExitGate {
 
     /// Only the current ticket is consumed, even if its response is canceled or no longer safe.
     public mutating func resolve(_ ticket: Ticket, discard: Bool, tabs: ScratchTabs, busy: Bool) -> Bool {
+        finish(ticket, approved: discard, tabs: tabs, busy: busy)
+    }
+
+    package mutating func approveSaveBeforeWindowClose(_ ticket: Ticket, tabs: ScratchTabs, busy: Bool) -> Bool {
+        finish(ticket, approved: ticket.destination == .window && ticket.count == 1, tabs: tabs, busy: busy)
+    }
+
+    private mutating func finish(_ ticket: Ticket, approved: Bool, tabs: ScratchTabs, busy: Bool) -> Bool {
         guard pending == ticket else { return false }
         pending = nil
-        guard discard, !busy, !tabs.isComposing else { return false }
+        guard approved, !busy, !tabs.isComposing else { return false }
         return ticket.editedRevisions == Self.editedScratchRevisions(in: tabs)
     }
 

@@ -109,7 +109,7 @@ struct WorkspaceSaveAsMenuTests {
         let request = try #require(session.firstSaveRequest)
         #expect(request.attempt.documentID == selected)
         #expect(request.attempt.priorOriginal?.name == "original.md")
-        #expect(request.closeAfterSave == false)
+        guard case .none = request.followUp else { Issue.record("Save As must keep the tab and window open."); return }
         #expect(session.saveCopyRequest == nil)
         #expect(delegate.validateMenuItem(saveAs) == false)
         session.cancelFirstSave(request.id)

@@ -87,7 +87,7 @@ PR #71 `next-native-editor` に、UIブラッシュアップ、子フォルダ�
 
 | 優先 | 場面 | 確認した差と受け入れで見ること |
 |---|---|---|
-| P1 | **保存して閉じる** | 第一世代には「保存」「すべて保存」がある。第二世代は、保存できる選択タブの確認に「保存して閉じる」を追加。未命名は保存先を選び、編集用原稿は既存の原本保存を使う。取消・保存失敗・後続入力ではタブを残す。ウィンドウと終了の一括保存は未実装。[第一世代](../src/components/app/CloseDialogs.tsx#L47-L98)／[第二世代の実機手順](../docs/next-native-acceptance.md#e4-save-and-close) |
+| P1 | **保存して閉じる** | 第一世代には「保存」「すべて保存」がある。第二世代は、保存できる選択タブの確認に「保存して閉じる」を追加。未命名は保存先を選び、編集用原稿は既存の原本保存を使う。取消・保存失敗・後続入力ではタブを残す。未保存原稿が1件のウィンドウでも、[保存して閉じる](../docs/next-native-acceptance.md#e4-window-save-and-close)を選べる。複数原稿とアプリ終了の保存は引き続き未対応で、第一世代との差が残る。[第一世代](../src/components/app/CloseDialogs.tsx#L47-L98)／[第二世代の実機手順](../docs/next-native-acceptance.md#e4-save-and-close) |
 | P1 | **別名で保存し、その原稿を続ける** | 第一世代の別名保存は同じ編集セッションを新しいパスへ付け替える。第二世代でもファイルメニューと原本保存の競合通知の「別名で保存…」から、確認できた新規ファイルへ同じタブを切り替える。両世代の `⇧⌘S` は別名保存。第二世代の「コピーを保存…」は別のメニュー操作で、次の `⌘S` の保存先は変えない。割当と処理の選択は自動確認済み、実際のキー入力は未測定。[第一世代・キー割当](../src-tauri/src/menu.rs#L309-L315)・[通常操作](../src/hooks/document/useSaveActions.ts#L91-L125)・[競合](../src/components/app/SaveConflictDialog.tsx#L46-L76)／[第二世代の実機手順](../docs/next-native-acceptance.md#s1-save-as)・[競合からの手順](../docs/next-native-acceptance.md#s1-original-save) |
 | P1 | **赤ボタンで閉じて、Dockから戻る** | 第一世代と同様、第二世代でも未保存の変更がなければウィンドウを非表示にし、Dockから同じ作業に戻る。未保存時の破棄確認と `⌘Q` は別扱い。Dockと編集フォーカス・スクロール・Undoの実機確認は残る。[第一世代](../src/hooks/app/useWindowCloseConfirmation.ts#L56-L78)／[第二世代の実機手順](../docs/next-native-acceptance.md#e4-dock-reopen) |
 | P2 | **Undoで保存時の原文に戻す** | 第一世代は本文・改行・文字コードを保存時と比較する。第二世代は本文が同じでも版が違えば未保存表示と退避の対象になる。未保存表示の改善を検討しても、保存時のディスク照合と退避の安全条件は省かない。[第一世代](../src/features/editor/editorTabs.ts#L85-L90)／[第二世代](../next/Sources/HazakuraNextCore/ScratchTabs.swift#L40-L53) |

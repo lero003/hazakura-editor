@@ -744,7 +744,7 @@ private final class RecoveryExitProbe {
     var replies: [Bool] = []
 
     func makeDelegate(recovery: RecoveryCheckpointQueue) -> ScratchApplicationDelegate {
-        ScratchApplicationDelegate(source: "原稿", recovery: recovery, presentExit: { _, _, finish in
+        ScratchApplicationDelegate(source: "原稿", recovery: recovery, presentExit: { _, _, _, finish in
             self.completions.append(finish)
         }, replyToQuit: { _, allow in
             self.replies.append(allow)
