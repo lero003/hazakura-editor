@@ -1555,11 +1555,12 @@ final class WorkspaceSession {
 
     func confirmLineJump(_ id: UUID, line: Int) -> Bool {
         guard let request = lineJumpRequest, request.id == id, matchesSourceNavigation(request),
+              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
               let tab = tabs.selectedTab,
               let offset = SourceLineLookup.utf16Offset(of: line, in: tab.document.source) else { return false }
         sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: request.revision,
                                     source: tab.document.source, range: NSRange(location: offset, length: 0),
-                                    changedNotice: "原稿が変わったため、指定の行に移動していません。")
+                                    changedNotice: "原稿が変わったため、指定の行に移動していません。", focusesEditor: true)
         lineJumpRequest = nil
         return true
     }
