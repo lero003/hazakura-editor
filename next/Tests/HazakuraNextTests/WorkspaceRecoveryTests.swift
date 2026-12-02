@@ -54,6 +54,59 @@ struct WorkspaceRecoveryTests {
         #expect(!FileManager.default.fileExists(atPath: afterDismissal.path))
     }
 
+    @Test func fullTabsRefuseRestoreButAllowSavingTheWholeRecoveryRecord() async throws {
+        let folder = try makeRecoveryFixtureFolder()
+        defer {
+            let resolved = folder.resolvingSymlinksInPath()
+            if resolved.path == folder.path { try? FileManager.default.removeItem(at: resolved) }
+        }
+        let directory = folder.appending(path: "recovery", directoryHint: .isDirectory)
+        let store = DraftRecoveryStore(directory: directory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "元のタブ", recovery: queue)
+        let stored = RecoveryDraft(id: UUID(), revision: 2, source: "\u{FEFF}# 復旧原稿\r\nか\u{3099}\r末尾📝\n")
+        try #require(EditorSourceAdmission.rejection(for: stored.source) == nil)
+        try await store.checkpoint(stored)
+
+        let selectedID = try #require(session.tabs.selectedID)
+        for _ in session.tabs.tabs.count..<ScratchTabs.limit { session.newTab() }
+        let otherID = try #require(session.tabs.selectedID)
+        try #require(otherID != selectedID && session.tabs.tabs.count == ScratchTabs.limit)
+        session.applyCommittedSource("選択中の未保存原稿\r\n", to: selectedID)
+        session.applyCommittedSource("別タブの未保存原稿\n", to: otherID)
+        session.selectTab(selectedID)
+        try #require(session.tabs.selectedID == selectedID)
+        await queue.waitForCurrentWorker()
+        let tabs = session.tabs.tabs
+        let activeDrafts = session.tabs.recoveryDrafts
+        try #require(activeDrafts.count == 2)
+        try #require(activeDrafts.allSatisfy { queue.hasCheckpointed($0) })
+        let manifest = directory.appending(path: "drafts.manifest")
+        let manifestBefore = try Data(contentsOf: manifest)
+
+        session.requestRecovery()
+        try #require(session.showsRecovery)
+        let candidates = try await session.recoveryCandidates()
+        try #require(candidates == [stored])
+        let candidate = try #require(candidates.first)
+        #expect(session.canRestoreRecoveryDraft == false)
+        #expect(session.restore(candidate) == .unavailable)
+        let destination = folder.appending(path: "復旧.txt")
+        try await session.writeRecoveryCopy(candidate, to: destination)
+
+        #expect(try Data(contentsOf: destination) == Data(stored.source.utf8))
+        #expect(session.tabs.selectedID == selectedID)
+        #expect(session.tabs.tabs.map(\.id) == tabs.map(\.id))
+        #expect(session.tabs.tabs.map { Data($0.document.source.utf8) } == tabs.map { Data($0.document.source.utf8) })
+        #expect(session.tabs.tabs.map(\.document.revision) == tabs.map(\.document.revision))
+        #expect(session.tabs.tabs.map(\.isDirty) == tabs.map(\.isDirty))
+        #expect(session.tabs.recoveryDrafts == activeDrafts)
+        #expect(session.showsRecovery)
+        await queue.waitForCurrentWorker()
+        #expect(try Data(contentsOf: manifest) == manifestBefore)
+        #expect(try await session.recoveryCandidates() == [stored])
+    }
+
     @Test(arguments: [EditorSourceAdmission.Rejection.paragraphTooLong, .tooManyLines])
     func rejectsRecoveryBeyondEditorLimitsWithoutConsumingIt(_ rejection: EditorSourceAdmission.Rejection) async throws {
         let source = switch rejection {

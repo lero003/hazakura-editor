@@ -19,6 +19,10 @@ struct DraftRecoveryView: View {
     private var selectedDraft: RecoveryDraft? { candidates.first { $0.id == selectedID } }
     private var isOperating: Bool { request != nil || copyRequest != nil }
     private var busy: Bool { isLoading || isOperating }
+    private var tabCapacityNotice: String? {
+        guard !busy, selectedDraft != nil, session.tabs.tabs.count >= ScratchTabs.limit else { return nil }
+        return DraftRecoveryPresentation.fullTabNotice(language: language)
+    }
     private var deletionRetryNotice: String {
         language.title(
             "本文の変換を確定またはキャンセルしてから、もう一度復旧記録の削除を確認してください。",
@@ -41,8 +45,8 @@ struct DraftRecoveryView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
-                if let notice {
-                    Text(verbatim: notice)
+                if let message = notice ?? tabCapacityNotice {
+                    Text(verbatim: message)
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
@@ -367,6 +371,15 @@ enum DraftRecoveryPresentation {
 
     static func saveFullTextAction(language: WorkspaceMenuLanguage) -> String {
         saveFullTextTitle(language: language) + "…"
+    }
+
+    static func fullTabNotice(language: WorkspaceMenuLanguage) -> String {
+        let action = saveFullTextAction(language: language)
+        return language.title(
+            "タブが上限の\(ScratchTabs.limit)件に達しているため、別のタブには開けません。「\(action)」なら、原稿を閉じずに新しいファイルへ保存できます。",
+            "All \(ScratchTabs.limit) tabs are in use. Choose “\(action)” to save to a new file without closing any tabs.",
+            "たぶがじょうげんの\(ScratchTabs.limit)けんにたっしているので、べつのたぶにはひらけません。「\(action)」なら、げんこうをとじずにあたらしいふぁいるへほぞんできます。"
+        )
     }
 
     @MainActor

@@ -23,6 +23,13 @@ struct DraftRecoveryViewTests {
         #expect(DraftRecoveryPresentation.excerpt(for: draft, language: language).utf8.elementsEqual(draft.source.utf8))
     }
 
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func fullTabNoticeNamesTheAvailableFullTextAction(_ language: WorkspaceMenuLanguage) {
+        let notice = DraftRecoveryPresentation.fullTabNotice(language: language)
+        #expect(notice.contains(String(ScratchTabs.limit)))
+        #expect(notice.contains(DraftRecoveryPresentation.saveFullTextAction(language: language)))
+    }
+
     @MainActor
     @Test(arguments: WorkspaceMenuLanguage.allCases,
           [EditorSourceAdmission.Rejection.paragraphTooLong, .tooManyLines])
