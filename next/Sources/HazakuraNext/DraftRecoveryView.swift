@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct DraftRecoveryView: View {
     let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
     @Environment(\.dismiss) private var dismiss
     @State private var candidates: [RecoveryDraft] = []
     @State private var selectedID: UUID?
@@ -18,15 +19,25 @@ struct DraftRecoveryView: View {
     private var selectedDraft: RecoveryDraft? { candidates.first { $0.id == selectedID } }
     private var isOperating: Bool { request != nil || copyRequest != nil }
     private var busy: Bool { isLoading || isOperating }
-    private let deletionRetryNotice = "本文の変換を確定またはキャンセルしてから、もう一度復旧記録の削除を確認してください。"
+    private var deletionRetryNotice: String {
+        language.title(
+            "本文の変換を確定またはキャンセルしてから、もう一度復旧記録の削除を確認してください。",
+            "Confirm or cancel text composition before confirming deletion of the recovery record again.",
+            "ほんぶんのへんかんをかくていするか、とりけしてから、もういちどふっきゅうきろくのさくじょをかくにんしてください。"
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("原稿の復元")
+                Text(language.title("原稿の復元", "Restore Drafts", "げんこうのふくげん"))
                     .font(.system(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("退避された原稿を別の未保存タブに開きます。元のファイルや復旧記録は変更しません。")
+                Text(language.title(
+                    "退避された原稿を別の未保存タブに開くか、全文を新しいテキストファイルに保存できます。元のファイルや復旧記録は変更しません。",
+                    "Open a recovered draft in a new unsaved tab, or save the full text to a new text file. Neither action changes the original file or the recovery record.",
+                    "たいひしたげんこうをべつのみほぞんたぶにひらくか、ぜんぶんをあたらしいてきすとふぁいるにほぞんできます。もとのふぁいるやふっきゅうきろくはかえません。"
+                ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -48,7 +59,7 @@ struct DraftRecoveryView: View {
                 if isLoading {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text("復旧記録を確認しています…")
+                        Text(language.title("復旧記録を確認しています…", "Checking recovery records…", "ふっきゅうきろくをかくにんしています…"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.mutedText)
                     }
@@ -59,10 +70,14 @@ struct DraftRecoveryView: View {
                             .font(.system(size: 30, weight: .light))
                             .foregroundStyle(theme.faintText)
                             .accessibilityHidden(true)
-                        Text("表示できる復旧記録はありません")
+                        Text(language.title("表示できる復旧記録はありません", "No recovery records to show", "ひょうじできるふっきゅうきろくはありません"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.text)
-                        Text("編集を続けると、ここに復旧用の退避が表示されます。")
+                        Text(language.title(
+                            "編集を続けると、ここに復旧用の退避が表示されます。",
+                            "Drafts saved for recovery will appear here as you keep editing.",
+                            "へんしゅうをつづけると、ここにふっきゅうようのたいひがひょうじされます。"
+                        ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.mutedText)
                     }
@@ -71,7 +86,7 @@ struct DraftRecoveryView: View {
                     VStack(spacing: 8) {
                         List(selection: $selectedID) {
                             ForEach(candidates, id: \.id) { draft in
-                                Text(verbatim: DraftRecoveryPresentation.label(for: draft))
+                                Text(verbatim: DraftRecoveryPresentation.label(for: draft, language: language))
                                     .lineLimit(1)
                                     .tag(draft.id)
                             }
@@ -82,13 +97,17 @@ struct DraftRecoveryView: View {
 
                         ScrollView {
                             if let draft = selectedDraft {
-                                Text(verbatim: DraftRecoveryPresentation.excerpt(for: draft))
+                                Text(verbatim: DraftRecoveryPresentation.excerpt(for: draft, language: language))
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .foregroundStyle(theme.mutedText)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(10)
                             } else {
-                                Text("記録を選択すると本文の抜粋を確認できます。")
+                                Text(language.title(
+                                    "記録を選択すると本文の抜粋を確認できます。",
+                                    "Select a record to preview an excerpt.",
+                                    "きろくをえらぶと、ほんぶんのばっすいをかくにんできます。"
+                                ))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(theme.faintText)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,31 +147,40 @@ struct DraftRecoveryView: View {
                 notice = deletionRetryNotice
             } catch {
                 await reload()
-                notice = "復旧記録を削除できませんでした。記録が変更されたか、保存領域にアクセスできません。"
+                notice = language.title(
+                    "復旧記録を削除できませんでした。記録が変更されたか、保存領域にアクセスできません。",
+                    "Could not delete the recovery record. It may have changed, or recovery storage may be unavailable.",
+                    "ふっきゅうきろくをさくじょできませんでした。きろくがかわったか、ほぞんばしょをひらけません。"
+                )
             }
         }
-        .alert("この復旧記録を削除しますか？", isPresented: showsRemoval, presenting: pendingRemoval) { draft in
-            Button("削除", role: .destructive) {
+        .alert(language.title("この復旧記録を削除しますか？", "Delete This Recovery Record?", "このふっきゅうきろくをさくじょしますか？"),
+               isPresented: showsRemoval, presenting: pendingRemoval) { draft in
+            Button(language.title("削除", "Delete", "さくじょ"), role: .destructive) {
                 guard session.recoveryDeletionInputIsCommitted else {
                     notice = deletionRetryNotice
                     return
                 }
                 request = draft
             }
-            Button("キャンセル", role: .cancel) {}
+            Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel) {}
         } message: { _ in
-            Text("削除すると、この記録からは復元できなくなります。原本は変更されません。")
+            Text(language.title(
+                "削除すると、この記録からは復元できなくなります。原本は変更されません。",
+                "You will no longer be able to recover the draft from this record. The original file will not change.",
+                "さくじょすると、このきろくからはふくげんできなくなります。もとのふぁいるはかわりません。"
+            ))
         }
     }
 
     @Environment(\.hazakuraTheme) private var theme
     private var footer: some View {
         HStack(spacing: 8) {
-            Button("記録を削除…") { pendingRemoval = selectedDraft }
+            Button(language.title("記録を削除…", "Delete Record…", "きろくをさくじょ…")) { pendingRemoval = selectedDraft }
                 .buttonStyle(.borderless)
                 .foregroundStyle(theme.mutedText)
                 .disabled(selectedDraft == nil || busy)
-            Button("全文を保存…") {
+            Button(DraftRecoveryPresentation.saveFullTextAction(language: language)) {
                 guard !busy, let draft = selectedDraft else { return }
                 copyRequest = CopyRequest(draft: draft)
             }
@@ -160,19 +188,22 @@ struct DraftRecoveryView: View {
             .foregroundStyle(theme.mutedText)
             .disabled(selectedDraft == nil || busy)
             Spacer()
-            Button("閉じる") { dismiss() }
+            Button(language.title("閉じる", "Close", "とじる")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .disabled(isOperating)
-            Button("別のタブに開く") {
+            Button(language.title("別のタブに開く", "Open in New Tab", "べつのたぶにひらく")) {
                 guard !busy, let selectedDraft else { return }
                 switch session.restore(selectedDraft) {
                 case .restored:
                     dismiss()
                 case .unavailable:
-                    notice = "復元できませんでした。タブの数と変換状態を確認してください。"
+                    notice = language.title(
+                        "復元できませんでした。タブの数と変換状態を確認してください。",
+                        "Could not restore the draft. Check whether there is room for another tab or text is still being composed.",
+                        "ふくげんできませんでした。たぶのかずと、へんかんちゅうのもじがないかをかくにんしてください。"
+                    )
                 case .exceedsEditorLimit(let rejection):
-                    notice = WorkspaceSession.editorAdmissionNotice(rejection, language: .japanese) +
-                        "「全文を保存…」から別のファイルに保存できます。"
+                    notice = DraftRecoveryPresentation.editorLimitNotice(rejection, language: language)
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -189,7 +220,13 @@ struct DraftRecoveryView: View {
         notice = nil
         guard let owner = session.window, let sheet = windowReference.view?.window,
               sheet.sheetParent === owner, sheet.isVisible, sheet.isKeyWindow, sheet.attachedSheet == nil else {
-            if !Task.isCancelled { notice = "保存画面を開けませんでした。復元画面を開き直してください。" }
+            if !Task.isCancelled {
+                notice = language.title(
+                    "保存画面を開けませんでした。復元画面を開き直してください。",
+                    "Could not open the save dialog. Close and reopen Restore Drafts.",
+                    "ほぞんがめんをひらけませんでした。ふくげんがめんをひらきなおしてください。"
+                )
+            }
             return
         }
         let isCurrent = {
@@ -197,10 +234,14 @@ struct DraftRecoveryView: View {
                 copyRequest === request && !request.invalidated && !Task.isCancelled
         }
         let panel = NSSavePanel()
-        panel.title = "復旧記録の全文を保存"
-        panel.message = "記録の全文をUTF-8のテキストファイルに保存します。既存のファイルや復旧記録は変更しません。"
-        panel.prompt = "全文を保存"
-        panel.nameFieldStringValue = "復旧原稿.txt"
+        panel.title = language.title("復旧記録の全文を保存", "Save Full Recovery Text", "ふっきゅうきろくのぜんぶんをほぞん")
+        panel.message = language.title(
+            "記録の全文をUTF-8のテキストファイルに保存します。既存のファイルや復旧記録は変更しません。",
+            "Save the full record as a UTF-8 text file. Existing files and recovery records will not change.",
+            "きろくのぜんぶんをUTF-8のてきすとふぁいるにほぞんします。すでにあるふぁいるやふっきゅうきろくはかえません。"
+        )
+        panel.prompt = DraftRecoveryPresentation.saveFullTextTitle(language: language)
+        panel.nameFieldStringValue = language.title("復旧原稿.txt", "Recovered Draft.txt", "ふっきゅうげんこう.txt")
         panel.allowedContentTypes = [.plainText]
         panel.isExtensionHidden = false
         panel.canCreateDirectories = false
@@ -214,7 +255,13 @@ struct DraftRecoveryView: View {
         }
         request.panel = nil
         guard answer == .OK, let destination = panel.url else {
-            if answer != .cancel, isCurrent() { notice = "保存画面を開けませんでした。もう一度お試しください。" }
+            if answer != .cancel, isCurrent() {
+                notice = language.title(
+                    "保存画面を開けませんでした。もう一度お試しください。",
+                    "Could not open the save dialog. Try again.",
+                    "ほぞんがめんをひらけませんでした。もういちどおためしください。"
+                )
+            }
             return
         }
         // Balance the picker grant, including late OK replies to a retired sheet.
@@ -222,16 +269,38 @@ struct DraftRecoveryView: View {
         guard isCurrent() else { return }
         do {
             try await session.writeRecoveryCopy(request.draft, to: destination, whilePresented: isCurrent)
-            if isCurrent() { notice = "復旧記録の全文を保存しました。元の記録は残っています。" }
+            if isCurrent() {
+                notice = language.title(
+                    "復旧記録の全文を保存しました。元の記録は残っています。",
+                    "Saved the full text. The recovery record is still available.",
+                    "ふっきゅうきろくのぜんぶんをほぞんしました。もとのきろくはのこっています。"
+                )
+            }
         } catch is CancellationError {
             return
         } catch WorkspaceSession.RecoveryCopyError.candidateChanged {
-            if isCurrent() { notice = "記録が変わったため、保存していません。復元画面を開き直してください。" }
+            if isCurrent() {
+                notice = language.title(
+                    "記録が変わったため、保存していません。復元画面を開き直してください。",
+                    "The record changed, so no file was saved. Close and reopen Restore Drafts.",
+                    "きろくがかわったため、ほぞんしていません。ふくげんがめんをひらきなおしてください。"
+                )
+            }
         } catch SelectedTextCopyWriter.WriteError.alreadyExists {
-            if isCurrent() { notice = "同じ名前の項目が既にあります。別の名前を選んでください。" }
+            if isCurrent() {
+                notice = language.title(
+                    "同じ名前の項目が既にあります。別の名前を選んでください。",
+                    "An item with that name already exists. Choose a different name.",
+                    "おなじなまえのこうもくがすでにあります。べつのなまえをえらんでください。"
+                )
+            }
         } catch {
             if isCurrent() {
-                notice = "全文を保存できませんでした。書き込めるフォルダと新しい .txt ファイル名を選んでください。復旧記録は変更していません。"
+                notice = language.title(
+                    "全文を保存できませんでした。書き込めるフォルダと新しい .txt ファイル名を選んでください。復旧記録は変更していません。",
+                    "Could not save the full text. Choose a writable folder and a new .txt filename. The recovery record was not changed.",
+                    "ぜんぶんをほぞんできませんでした。かきこめるふぉるだとあたらしい .txt のふぁいるめいをえらんでください。ふっきゅうきろくはかえていません。"
+                )
             }
         }
     }
@@ -280,7 +349,11 @@ struct DraftRecoveryView: View {
             notice = nil
         } catch {
             guard !Task.isCancelled else { return }
-            notice = "復旧記録を読み込めませんでした。既存の記録には書き込んでいません。"
+            notice = language.title(
+                "復旧記録を読み込めませんでした。既存の記録には書き込んでいません。",
+                "Could not read recovery records. No existing records were changed.",
+                "ふっきゅうきろくをよみこめませんでした。すでにあるきろくはかえていません。"
+            )
             candidates = []
         }
     }
@@ -288,14 +361,34 @@ struct DraftRecoveryView: View {
 
 /// Derives display text only; recovery always receives the original draft.
 enum DraftRecoveryPresentation {
-    static func excerpt(for draft: RecoveryDraft) -> String {
-        draft.source.isEmpty ? "（空の原稿）" : boundedText(draft.source, scalarLimit: 1_200)
+    static func saveFullTextTitle(language: WorkspaceMenuLanguage) -> String {
+        language.title("全文を保存", "Save Full Text", "ぜんぶんをほぞん")
     }
 
-    static func label(for draft: RecoveryDraft) -> String {
+    static func saveFullTextAction(language: WorkspaceMenuLanguage) -> String {
+        saveFullTextTitle(language: language) + "…"
+    }
+
+    @MainActor
+    static func editorLimitNotice(_ rejection: EditorSourceAdmission.Rejection, language: WorkspaceMenuLanguage) -> String {
+        let action = saveFullTextAction(language: language)
+        return WorkspaceSession.editorAdmissionNotice(rejection, language: language) + language.title(
+            "「\(action)」から新しいファイルに保存できます。",
+            " Choose “\(action)” to save the draft to a new file.",
+            "「\(action)」からあたらしいふぁいるにほぞんできます。"
+        )
+    }
+
+    static func excerpt(for draft: RecoveryDraft, language: WorkspaceMenuLanguage = .japanese) -> String {
+        draft.source.isEmpty
+            ? language.title("（空の原稿）", "(Empty draft)", "（からのげんこう）")
+            : boundedText(draft.source, scalarLimit: 1_200)
+    }
+
+    static func label(for draft: RecoveryDraft, language: WorkspaceMenuLanguage = .japanese) -> String {
         let line = boundedText(draft.source, scalarLimit: 120, firstLineOnly: true)
             .trimmingCharacters(in: .whitespaces)
-        let title = line.isEmpty ? "原稿" : line
+        let title = line.isEmpty ? language.title("原稿", "Draft", "げんこう") : line
         return "\(title) · \(draft.id.uuidString.prefix(8))"
     }
 

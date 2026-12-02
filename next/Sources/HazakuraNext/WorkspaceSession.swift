@@ -1612,6 +1612,7 @@ final class WorkspaceSession {
 
     func confirmHeadingJump(_ id: UUID, headingID: Int) -> Bool {
         guard let request = headingJumpRequest, request.id == id, matchesSourceNavigation(request),
+              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
               let tab = tabs.selectedTab, sourceHeadings.contains(where: { $0.id == headingID }) else { return false }
         sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: request.revision, source: tab.document.source,
                                     range: NSRange(location: headingID, length: 0),

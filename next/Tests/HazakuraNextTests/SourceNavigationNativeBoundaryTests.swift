@@ -72,6 +72,64 @@ struct SourceNavigationNativeBoundaryTests {
         #expect(await session.loadSourceHeadings(newRequest.id) == nil)
     }
 
+    enum HeadingJumpAction: CaseIterable, Sendable { case confirm, cancel }
+
+    @Test(arguments: HeadingJumpAction.allCases)
+    func headingJumpWaitsForSheetInputAndRequestsEditorFocusOnlyOnConfirmation(_ action: HeadingJumpAction) async throws {
+        let prefix = "前書き 🌸\r\n\r\n"
+        let source = prefix + "## 桜のしおり"
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let revision = session.tabs.selectedTab?.document.revision
+        let drafts = session.tabs.recoveryDrafts
+        try #require(drafts.isEmpty == false)
+
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let host = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { host.simulatedSheet = nil; sheet.close(); host.close() }
+        session.window = host
+        session.requestHeadingJump()
+        let id = try #require(session.headingJumpRequest?.id)
+        host.simulatedSheet = sheet
+        guard case .available(let headings) = try #require(await session.loadSourceHeadings(id)) else {
+            Issue.record("Expected a verified heading")
+            return
+        }
+        let heading = try #require(headings.first)
+
+        let fieldEditor = NSTextView(frame: frame)
+        sheet.contentView = fieldEditor
+        try #require(sheet.makeFirstResponder(fieldEditor))
+        fieldEditor.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(fieldEditor.hasMarkedText() && session.hasNativeMarkedText == false && session.tabs.isComposing == false)
+        let marked = fieldEditor.markedRange()
+        try #require(session.confirmHeadingJump(id, headingID: heading.id) == false)
+        #expect(session.headingJumpRequest?.id == id && session.readySourceRevealID == nil)
+        #expect(sheet.firstResponder === fieldEditor && fieldEditor.markedRange() == marked)
+
+        fieldEditor.unmarkText()
+        switch action {
+        case .confirm:
+            try #require(session.confirmHeadingJump(id, headingID: heading.id))
+            host.simulatedSheet = nil
+            #expect(session.sourceRevealNeedsFocus(id, documentID: documentID))
+            #expect(session.takeSourceReveal(id, documentID: documentID, editorSource: source) ==
+                    NSRange(location: prefix.utf16.count, length: 0))
+        case .cancel:
+            session.dismissHeadingJump(id)
+            host.simulatedSheet = nil
+            #expect(session.sourceRevealNeedsFocus(id, documentID: documentID) == false)
+        }
+        #expect(session.headingJumpRequest == nil && session.readySourceRevealID == nil)
+        #expect(session.tabs.selectedID == documentID && session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.tabs.selectedTab?.document.source == source && session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func headingJumpLeavesLineNavigationAvailableForLargeDrafts() async throws {
         let source = "# 合成原稿\n" + String(repeating: "paragraph\n\n", count: 12_000)
         let session = WorkspaceSession(source: source)

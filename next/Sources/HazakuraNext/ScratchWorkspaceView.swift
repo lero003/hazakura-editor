@@ -387,7 +387,7 @@ struct ScratchWorkspaceView: View {
                 .hazakuraSheet()
         }
         .sheet(isPresented: Binding(get: { session.showsRecovery }, set: { session.showsRecovery = $0 })) {
-            DraftRecoveryView(session: session)
+            DraftRecoveryView(session: session, language: session.savedMenuLanguage)
                 .hazakuraSheet()
         }
     }
@@ -1841,7 +1841,7 @@ struct ScratchWorkspaceView: View {
             }
 
             if session.recovery != nil {
-                HazakuraIconButton(systemImage: "clock.arrow.circlepath", label: "原稿を復元",
+                HazakuraIconButton(systemImage: "clock.arrow.circlepath", label: recoveryActionTitle,
                                    isDisabled: !session.canRequestRecovery) {
                     session.requestRecovery()
                 }
@@ -1942,6 +1942,10 @@ struct ScratchWorkspaceView: View {
         .accessibilityLabel("ペインの表示")
     }
 
+    private var recoveryActionTitle: String {
+        session.savedMenuLanguage.title("原稿を復元", "Restore Drafts", "げんこうをふくげん")
+    }
+
     private var overflowMenu: some View {
         Menu {
             Button(session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…") {
@@ -1970,7 +1974,7 @@ struct ScratchWorkspaceView: View {
             }
             if session.recovery != nil {
                 Divider()
-                Button("原稿を復元…") { session.requestRecovery() }
+                Button(recoveryActionTitle + "…") { session.requestRecovery() }
                     .disabled(!session.canRequestRecovery)
             }
             Divider()
