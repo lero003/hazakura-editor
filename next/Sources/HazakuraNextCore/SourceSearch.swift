@@ -10,6 +10,8 @@ package enum SourceSearch {
     package struct Results: Sendable, Equatable {
         package let matches: [Match]
         package let hasMore: Bool
+        // Only used to build bounded display context from the same source snapshot.
+        let firstUTF8Range: Range<Int>?
         // Nil means the full set was not collected; a prefix is never valid for Replace All.
         package let allMatches: [Match]?
     }
@@ -39,14 +41,16 @@ package enum SourceSearch {
     package static func search(_ query: String, in source: String, collectingForReplacement: Bool = false) -> Results? {
         let limit = collectingForReplacement ? replacementLimit : matchLimit
         var matches: [Match] = []
-        guard let exhausted = visitMatches(query, in: source, visit: { match in
+        var firstUTF8Range: Range<Int>?
+        guard let exhausted = visitMatches(query, in: source, visit: { match, utf8Range in
             if matches.count == limit { return false }
+            if matches.isEmpty { firstUTF8Range = utf8Range }
             matches.append(match)
             return true
         }) else { return nil }
         let listed = matches.count > matchLimit ? Array(matches.prefix(matchLimit)) : matches
         return Results(matches: listed, hasMore: !exhausted || matches.count > matchLimit,
-                       allMatches: exhausted ? matches : nil)
+                       firstUTF8Range: firstUTF8Range, allMatches: exhausted ? matches : nil)
     }
 
     /// Find a different match on the same snapshot, wrapping only at the actual end.
@@ -55,7 +59,7 @@ package enum SourceSearch {
                                       direction: Direction) -> Match? {
         var candidate: Match?
         var wrapped: Match?
-        guard visitMatches(query, in: source, visit: { match in
+        guard visitMatches(query, in: source, visit: { match, _ in
             switch direction {
             case .next:
                 if wrapped == nil { wrapped = match }
@@ -71,7 +75,7 @@ package enum SourceSearch {
     }
 
     /// Returns true at end of input, false when the visitor stops, and nil on rejection or cancellation.
-    private static func visitMatches(_ query: String, in source: String, visit: (Match) -> Bool) -> Bool? {
+    private static func visitMatches(_ query: String, in source: String, visit: (Match, Range<Int>) -> Bool) -> Bool? {
         guard !Task.isCancelled, canSearch(query), source.utf8.count <= sourceByteLimit else { return nil }
 
         let pattern = Array(query.utf8)
@@ -105,7 +109,9 @@ package enum SourceSearch {
                 if start.contains(endOffset - pattern.count, in: text), end.contains(endOffset, in: text) {
                     // No query contains CR or LF, so its start and end share the current line.
                     let range = NSRange(location: utf16Offset - matchLength, length: matchLength)
-                    guard visit(Match(range: range, line: line)) else { return Task.isCancelled ? nil : false }
+                    guard visit(Match(range: range, line: line), (endOffset - pattern.count)..<endOffset) else {
+                        return Task.isCancelled ? nil : false
+                    }
                     prefixLength = 0
                 } else {
                     // Invalid candidates must not hide an overlapping valid match.

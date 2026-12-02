@@ -223,12 +223,17 @@ private struct WorkspaceSourceSearchRow: View {
         let matches = hit.hasMoreMatches
             ? language.title("一致：\(count)件超", "More than \(count) matches", "いっち：\(count)けんよりおおい")
             : language.title("一致：\(count)件", count == 1 ? "1 match" : "\(count) matches", "いっち：\(count)けん")
+        let excerpt = hit.firstExcerpt
+        let resultLabel = "\(hit.name), \(parent), \(line), \(matches)" + (excerpt.map { ", \($0)" } ?? "")
         HStack(spacing: 12) {
             Button { open(nil) } label: {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(hit.name).lineLimit(1).truncationMode(.middle)
                         Text(parent).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        if let excerpt {
+                            Text(verbatim: excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 8)
                     if count == 1 {
@@ -243,7 +248,7 @@ private struct WorkspaceSourceSearchRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "\(hit.name), \(parent), \(line), \(matches)"))
+            .accessibilityLabel(Text(verbatim: resultLabel))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .onKeyPress(.return) { open(nil); return .handled }
 

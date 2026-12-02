@@ -34,9 +34,11 @@ struct WorkspaceSourceSearchTests {
             #expect(report.hits.map(\.hasMoreMatches) == [false, true])
             #expect(Set(report.hits.map(\.id)).count == 2)
             let hit = try #require(report.hits.first)
+            #expect(hit.firstExcerpt == "😀a.*")
             #expect(hit.matches.map(\.line) == [2, 3, 4])
             #expect(hit.matches.map(\.id) == [7, 11, 15])
             let capped = try #require(report.hits.last)
+            #expect(capped.firstExcerpt == "a.*")
             #expect(capped.matches.map(\.id) == (0..<64).map { $0 * 5 })
             #expect(capped.matches.last?.line == 64)
             let opened = try await WorkspaceSourceSearch.reopen(hit, using: snapshot, at: root)
@@ -60,6 +62,50 @@ struct WorkspaceSourceSearchTests {
         }
     }
 
+    @Test(arguments: ["\r\n", "\u{2028}"])
+    func firstExcerptStaysOnTheFirstMatchingLine(_ separator: String) async throws {
+        try await withFixture { root in
+            let source = "手前\(separator)本文 needle 直後\(separator)次 needle"
+            try Data(source.utf8).write(to: root.appending(path: "excerpt.md"))
+
+            let snapshot = try await scan(root)
+            let report = try await WorkspaceSourceSearch.search("needle", using: snapshot, at: root)
+            let hit = try #require(report.hits.first)
+            #expect(hit.matchCount == 2)
+            #expect(hit.firstExcerpt == "本文 needle 直後")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func firstExcerptKeepsTheEntireLongMatchWithBoundedUTF8Context(_ withTrailingContext: Bool) async throws {
+        try await withFixture { root in
+            let query = String(repeating: "検索", count: 20) + "🦊"
+            let leftContext = String(repeating: "あ", count: 31)
+            let rightContext = withTrailingContext ? String(repeating: "い", count: 32) : ""
+            // A cut at 96 bytes before the match lands inside the emoji, not on a scalar boundary.
+            let prefix = "先頭\r\n" + String(repeating: "界", count: 1_024) + "😀" + leftContext
+            let suffix = withTrailingContext ? rightContext + "後ろ" : ""
+            let source = prefix + query + suffix
+            try Data(source.utf8).write(to: root.appending(path: "excerpt.md"))
+
+            let snapshot = try await scan(root)
+            let report = try await WorkspaceSourceSearch.search(query, using: snapshot, at: root)
+            let hit = try #require(report.hits.first)
+            let excerpt = try #require(hit.firstExcerpt)
+            let match = try #require(excerpt.range(of: query))
+            let before = excerpt[..<match.lowerBound]
+            let after = excerpt[match.upperBound...]
+            let shownLeft = before.hasPrefix("…") ? before.dropFirst() : before
+            #expect(shownLeft.hasSuffix("あ"))
+            #expect(prefix.hasSuffix(shownLeft))
+            #expect(shownLeft.utf8.count <= 96)
+            let expectedAfter = withTrailingContext ? [rightContext, "\(rightContext)…"] : [""]
+            #expect(expectedAfter.contains(String(after)))
+            #expect(hit.firstLine == 2)
+            #expect(hit.firstRange == NSRange(location: prefix.utf16.count, length: query.utf16.count))
+        }
+    }
+
     @Test func disclosesInvalidOversizedBinaryAndStaleFilesAsSkipped() async throws {
         try await withFixture { root in
             try Data([0xFF, 0x41]).write(to: root.appending(path: "invalid.md"))
@@ -74,6 +120,7 @@ struct WorkspaceSourceSearchTests {
             try Data("needle in a different version".utf8).write(to: stale)
             let report = try await WorkspaceSourceSearch.search("needle", using: snapshot, at: root)
             #expect(report.hits.map(\.name) == ["README"])
+            #expect(report.hits.map(\.firstExcerpt) == ["needle"])
             #expect(report.skippedFileCount == 5)
             #expect(report.isPartial)
         }
