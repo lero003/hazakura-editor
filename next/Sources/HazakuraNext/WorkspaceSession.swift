@@ -112,13 +112,19 @@ final class WorkspaceSession {
             case picker
             case captured(SelectedTextFile)
             case saveConflict(UUID)
+            case checkRetainedOriginal(SelectedOpenAccess)
 
             var dependsOnOriginalContext: Bool {
                 switch self {
                 case .picker: false
-                case .captured, .saveConflict: true
+                case .captured, .saveConflict, .checkRetainedOriginal: true
                 }
             }
+        }
+
+        var isDiskCheck: Bool {
+            if case .checkRetainedOriginal = diskSource { return true }
+            return false
         }
 
         let id = UUID()
@@ -780,7 +786,7 @@ final class WorkspaceSession {
     private(set) var exportRequest: ExportRequest?
     @ObservationIgnored private var cancelActiveExportRenderer: (() -> Void)?
     private var comparisonRequest: ComparisonRequest?
-    private var readingComparison: (id: UUID, language: WorkspaceMenuLanguage)?
+    private var readingComparison: (id: UUID, language: WorkspaceMenuLanguage, isDiskCheck: Bool)?
     private(set) var comparisonReport: ComparisonReport?
     // Presentation only: unlike the sheet, this does not reserve the editing slot.
     private(set) var paneComparisonReport: ComparisonReport?
@@ -864,6 +870,7 @@ final class WorkspaceSession {
         case sourceReplacementRejected(WorkspaceMenuLanguage)
         case nativeEditLimit(documentID: UUID, revision: UInt64, message: String)
         case originalSaved(documentID: UUID, revision: UInt64, message: String)
+        case originalDiskCheck(documentID: UUID, revision: UInt64, message: String)
     }
 
     private var currentFileNotice: FileNotice?
@@ -887,7 +894,8 @@ final class WorkspaceSession {
                 return language.title("対象の原稿や入力状態を確認できなかったため、置換していません。",
                     "The manuscript or its input state could not be verified. Nothing was replaced.",
                     "たいしょうのげんこうやにゅうりょくのじょうたいをかくにんできなかったため、おきかえていません。")
-            case .nativeEditLimit(let id, let revision, let message), .originalSaved(let id, let revision, let message):
+            case .nativeEditLimit(let id, let revision, let message), .originalSaved(let id, let revision, let message),
+                 .originalDiskCheck(let id, let revision, let message):
                 guard let tab = tabs.selectedTab, tab.id == id, tab.document.revision == revision,
                       !tabs.isComposing else { return nil }
                 return message
@@ -963,6 +971,7 @@ final class WorkspaceSession {
 
     var comparisonRequestID: UUID? { comparisonRequest?.id }
     var comparisonOperationLanguage: WorkspaceMenuLanguage? { comparisonRequest?.language ?? readingComparison?.language }
+    var isCheckingOriginalDisk: Bool { comparisonRequest?.isDiskCheck ?? readingComparison?.isDiskCheck ?? false }
     var isFinishingCancelledComparison: Bool { comparisonRequest == nil && readingComparison != nil }
     private var hasFolderCatalogOperation: Bool {
         folderCatalogRequest != nil || activeFolderReadID != nil || folderCatalogReport != nil || folderEntryOpening != nil
@@ -2385,6 +2394,23 @@ final class WorkspaceSession {
         requestOriginalComparison(in: .sheet)
     }
 
+    var canCheckOriginalDisk: Bool {
+        guard canCompareOriginal, let window, window.isVisible, window.isKeyWindow,
+              let tab = tabs.selectedTab, !tab.isReadOnly, tab.originalSaveBaseline != nil,
+              unverifiedOriginalSaves[tab.id] == nil else { return false }
+        return selectedOriginalAccess[tab.id] != nil
+    }
+
+    /// Use only the retained grant for the active original. No picker, writer, or automatic reload.
+    func requestOriginalDiskCheck() {
+        guard canCheckOriginalDisk, let tab = tabs.selectedTab, let baseline = tab.originalSaveBaseline,
+              let access = selectedOriginalAccess[tab.id] else { return }
+        comparisonRequest = ComparisonRequest(presentation: .sheet, documentID: tab.id,
+                                              revision: tab.document.revision, baseline: baseline,
+                                              draftSource: tab.document.source, language: savedMenuLanguage,
+                                              diskSource: .checkRetainedOriginal(access))
+    }
+
     func requestReopenedDiskComparison(_ id: UUID) {
         guard canCompareOriginal, canOutputSelectedSource, let change = reopenedDiskChange, change.id == id,
               let tab = tabs.selectedTab, let baseline = tab.originalSaveBaseline else { return }
@@ -2633,10 +2659,13 @@ final class WorkspaceSession {
 
     func readOriginalComparison(
         _ id: UUID, using readSelected: @MainActor (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?,
-        compare: @MainActor (SelectedTextFile, SelectedTextFile, String) async -> OriginalFileComparison
+        compare: @MainActor (SelectedTextFile, SelectedTextFile, String) async -> OriginalFileComparison,
+        readLatest: @MainActor (URL, SelectedTextFile) async throws -> SelectedTextFile = {
+            try await SelectedTextFile.readLatest(from: $0, matching: $1)
+        }
     ) async {
         guard let request = comparisonRequest, request.id == id, readingComparison == nil else { return }
-        readingComparison = (id, request.language)
+        readingComparison = (id, request.language, request.isDiskCheck)
         defer {
             readingComparison = nil
             cancelOriginalComparison(id)
@@ -2655,6 +2684,9 @@ final class WorkspaceSession {
                 disk = try await readSelected(legacyEncoding)
             case .captured(let captured):
                 disk = captured
+            case .checkRetainedOriginal(let access):
+                await performOriginalDiskCheck(request, access: access, readLatest: readLatest)
+                return
             case .saveConflict:
                 guard canFinishOriginalComparison(request), window?.attachedSheet == nil,
                       let access = selectedOriginalAccess[request.documentID] else { return }
@@ -2695,6 +2727,57 @@ final class WorkspaceSession {
             let prefix = language.title("比較先を読み取れませんでした。", "Could not read the file for comparison. ",
                                         "くらべるふぁいるをよみとれませんでした。")
             fileNotice = prefix + Self.readFailure(error, language: language)
+        }
+    }
+
+    private func performOriginalDiskCheck(
+        _ request: ComparisonRequest, access: SelectedOpenAccess,
+        readLatest: @MainActor (URL, SelectedTextFile) async throws -> SelectedTextFile
+    ) async {
+        func currentTab() -> ScratchTabs.Tab? {
+            guard !Task.isCancelled, comparisonRequest?.id == request.id,
+                  let window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil,
+                  !tabs.isComposing, !hasNativeMarkedText,
+                  let tab = tabs.selectedTab, tab.id == request.documentID, !tab.isReadOnly,
+                  tab.document.revision == request.revision, let baseline = tab.originalSaveBaseline,
+                  baseline.version == request.baseline.version, baseline.originalBytes == request.baseline.originalBytes,
+                  unverifiedOriginalSaves[tab.id] == nil, selectedOriginalAccess[tab.id] === access else { return nil }
+            return tab
+        }
+
+        func publish(_ message: String) {
+            exitNotice = nil
+            currentFileNotice = .originalDiskCheck(documentID: request.documentID, revision: request.revision, message: message)
+        }
+
+        guard currentTab() != nil else { return }
+        let language = request.language
+        do {
+            let disk = try await readLatest(access.url, request.baseline)
+            guard let tab = currentTab() else { return }
+            // Never bind a second object's bytes to a held original. The real reader checks the selected parent too.
+            guard request.baseline.version.identifiesSameObject(as: disk.version),
+                  request.baseline.name.utf8.elementsEqual(disk.name.utf8) else {
+                throw SelectedTextFile.ReadError.changedWhileReading
+            }
+            if request.baseline.originalBytes == disk.originalBytes {
+                publish(language.title("確認した原本の本文バイトは、最後に確認した保存版と同じです。",
+                                       "The original’s bytes match the last confirmed saved version.",
+                                       "かくにんしたげんぽんのほんぶんは、さいごにかくにんしたほぞんばんとおなじです。"))
+            } else {
+                exitNotice = nil
+                currentFileNotice = .reopenedDiskChange(ReopenedDiskChange(
+                    language: language, documentID: tab.id, baselineVersion: request.baseline.version,
+                    disk: disk, skippedSearchJump: false
+                ))
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard currentTab() != nil else { return }
+            publish(language.title("同じ原本の変更を確認できませんでした。必要なら原本を選び直してください。",
+                                   "Could not verify changes to the same original. Select the original again if needed.",
+                                   "おなじげんぽんのへんこうをかくにんできませんでした。ひつようならげんぽんをえらびなおしてください。"))
         }
     }
 

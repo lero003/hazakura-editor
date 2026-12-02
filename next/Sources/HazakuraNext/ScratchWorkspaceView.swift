@@ -475,10 +475,17 @@ struct ScratchWorkspaceView: View {
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if session.isFinishingCancelledComparison, let language = comparisonLanguage {
-            let waitingNotice = language.title("比較を中止しました。処理の終了を待っています…",
-                                               "Comparison canceled. Waiting for the operation to finish…",
-                                               "ひかくをちゅうししました。しょりがおわるのをまっています…")
+            let waitingNotice = session.isCheckingOriginalDisk
+                ? language.title("原本の確認を中止しました。処理の終了を待っています…",
+                                 "Original check canceled. Waiting for the read to finish…",
+                                 "げんぽんのかくにんをちゅうししました。よみとりがおわるのをまっています…")
+                : language.title("比較を中止しました。処理の終了を待っています…",
+                                 "Comparison canceled. Waiting for the operation to finish…",
+                                 "ひかくをちゅうししました。しょりがおわるのをまっています…")
             return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
+        }
+        if session.isCheckingOriginalDisk, let language = comparisonLanguage {
+            return language.title("原本の変更を確認しています…", "Checking the original for changes…", "げんぽんのへんこうをかくにんしています…")
         }
         if let request = session.imagePreviewRequest, session.imagePreviewReadingID == request.id {
             let readingNotice = request.language.title("画像を読み込んでいます…", "Reading image…", "がぞうをよみこんでいます…")
@@ -1680,7 +1687,10 @@ struct ScratchWorkspaceView: View {
             }
         } else if let compareID = session.comparisonRequestID,
                   let language = session.originalComparisonLanguage(for: compareID) {
-            HazakuraInlineAction(title: language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
+            let title = session.isCheckingOriginalDisk
+                ? language.title("原本の確認を中止", "Cancel Original Check", "げんぽんのかくにんをちゅうし")
+                : language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")
+            HazakuraInlineAction(title: title) {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,
                       window.attachedSheet == nil else { return }
                 session.cancelOriginalComparison(compareID)
@@ -1698,8 +1708,8 @@ struct ScratchWorkspaceView: View {
                 session.revealExport(export.id)
             }
         } else if session.exitNotice == nil, let change = session.reopenedDiskChange {
-            HazakuraInlineAction(title: change.language.title("選択時のディスク版と比較…", "Compare with Selected Disk Version…",
-                                                              "えらんだときのふぁいるとくらべる…"),
+            HazakuraInlineAction(title: change.language.title("確認したディスク版と比較…", "Compare with Checked Disk Version…",
+                                                              "かくにんしたでぃすくばんとくらべる…"),
                                  isDisabled: !session.canOfferOriginalComparison) {
                 guard let window = session.window, window.isVisible, window.isKeyWindow else { return }
                 session.requestReopenedDiskComparison(change.id)

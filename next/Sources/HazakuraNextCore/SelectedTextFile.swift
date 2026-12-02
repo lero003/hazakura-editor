@@ -77,7 +77,7 @@ public struct SelectedTextFile: Sendable {
         }
 
         /// Excludes content and metadata changes while also checking for reuse of an inode.
-        func identifiesSameObject(as other: Self) -> Bool {
+        package func identifiesSameObject(as other: Self) -> Bool {
             identity == other.identity && generation == other.generation && birthTime == other.birthTime
         }
 

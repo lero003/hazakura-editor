@@ -398,6 +398,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             addCommand(language.recentWorkspaceTitle(name: nil), #selector(openRecentWorkspace(_:)), "", to: file)
         }
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
+        addCommand(language.checkOriginalDisk, #selector(checkOriginalDisk(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         let compareTabs = NSMenuItem(title: language.compareWithTab, action: nil, keyEquivalent: "")
         compareTabs.tag = Self.tabComparisonMenuTag
@@ -582,6 +583,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func openRecentWorkspace(_ sender: Any?) { menuSession?.requestRecentWorkspace() }
     @objc private func quickOpen(_ sender: Any?) { menuSession?.requestQuickOpen() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
+    @objc private func checkOriginalDisk(_ sender: Any?) { menuSession?.requestOriginalDiskCheck() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
     @objc private func saveAs(_ sender: Any?) { menuSession?.requestSaveAs() }
@@ -693,6 +695,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             menuSession?.canRequestFolderCatalog == true
         case #selector(quickOpen(_:)), #selector(searchWorkspaceSource(_:)): menuSession?.canRequestQuickOpen == true
         case #selector(makeEditableCopy(_:)): menuSession?.canMakeEditableCopy == true
+        case #selector(checkOriginalDisk(_:)): menuSession?.canCheckOriginalDisk == true
         case #selector(compareOriginal(_:)): menuSession?.canCompareOriginal == true
         case #selector(compareWithTab(_:)): tabComparisonSelection(item) != nil
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true

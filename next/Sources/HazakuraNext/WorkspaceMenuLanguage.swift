@@ -13,6 +13,7 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
         title("ワークスペースの本文を検索", "Find in Workspace", "わーくすぺーすのほんぶんをさがす")
     }
     var workspaceSourceSearchTitle: String { workspaceSourceSearchHeading + "…" }
+    var checkOriginalDisk: String { title("原本の変更を確認", "Check Original for Changes", "げんぽんのへんこうをかくにん") }
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
     var compareWithTab: String { title("別のタブと比較", "Compare with Tab", "べつのたぶとくらべる") }
     var saveAsTitle: String { title("別名で保存…", "Save As…", "べつめいでほぞん…") }
