@@ -1708,7 +1708,7 @@ struct WorkspaceFolderCatalogTests {
             #expect(session.fileNotice == "Could not open the manuscript from the list. The file changed while it was being read. Select it again.")
         } else {
             await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.tooManyEntries }
-            #expect(session.fileNotice == "Could not list manuscripts in the folder. Choose a folder with at most \(SelectedFolderCatalog.entryLimit) items directly inside it.")
+            #expect(session.fileNotice == "Could not list manuscripts in the folder. Choose a folder containing at most \(SelectedFolderCatalog.entryLimit) listable items and \(SelectedFolderCatalog.scanLimit) items in total.")
         }
         #expect(!session.isBusy)
         #expect(session.tabs.tabs.map(\.id) == [draftID])
@@ -1937,7 +1937,7 @@ struct WorkspaceFolderCatalogTests {
         try await withFixture { root, initialCatalog in
             if exceedsLimit {
                 let existingCount = try FileManager.default.contentsOfDirectory(atPath: root.path).count
-                for index in existingCount..<SelectedFolderCatalog.entryLimit {
+                for index in existingCount..<SelectedFolderCatalog.scanLimit {
                     try Data().write(to: root.appending(path: ".excluded-\(index)"))
                 }
             }
@@ -2068,7 +2068,7 @@ struct WorkspaceFolderCatalogTests {
             let newFile = child.appending(path: name)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
             if outcome == .exceedsLimit {
-                for index in 0..<SelectedFolderCatalog.entryLimit {
+                for index in 0..<SelectedFolderCatalog.scanLimit {
                     try Data().write(to: child.appending(path: ".excluded-\(index)"))
                 }
             }
@@ -2691,6 +2691,7 @@ struct WorkspaceFolderCatalogTests {
         #expect(session.folderCatalogReport == nil)
         #expect(session.folderCatalogRequest == nil)
         #expect(session.fileNotice?.contains("512") == true)
+        #expect(session.fileNotice?.contains("2048") == true)
         #expect(session.isBusy == false)
     }
 

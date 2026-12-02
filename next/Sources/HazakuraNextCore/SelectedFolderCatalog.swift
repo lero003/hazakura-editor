@@ -45,7 +45,10 @@ public struct SelectedFolderCatalog: Sendable {
     public let entries: [Entry]
     public let subfolders: [Subfolder]
     public var names: [String] { entries.map(\.name) }
+    /// Maximum visible files and eligible subfolders combined.
     public static let entryLimit = 512
+    /// Maximum raw entries visited, including excluded names but not `.` and `..`.
+    public static let scanLimit = 2_048
 
     package var workspaceRootFingerprint: Data { rootVersion.workspaceRootFingerprint }
 
@@ -903,6 +906,7 @@ public struct SelectedFolderCatalog: Sendable {
                 }
             default: break
             }
+            guard entries.count + subfolders.count <= entryLimit else { throw ScanError.tooManyEntries }
             return false
         }
         // Stable byte order; do not collapse canonically equivalent names.
@@ -921,7 +925,7 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    /// Visit at most the original scan bound and allow the caller to stop on one exact name.
+    /// Bound raw work separately from the number of rows the listing retains.
     private static func visitDirectory(
         _ stream: UnsafeMutablePointer<DIR>,
         _ visit: (UnsafeRawBufferPointer.SubSequence, UnsafePointer<CChar>) throws -> Bool
@@ -940,7 +944,7 @@ public struct SelectedFolderCatalog: Sendable {
                 if isDotEntry(bytes) { return false }
                 // Count even invalid or excluded names, not just displayed entries.
                 count += 1
-                guard count <= entryLimit else { throw ScanError.tooManyEntries }
+                guard count <= scanLimit else { throw ScanError.tooManyEntries }
                 guard length > 0, length < storage.count, storage[length] == 0,
                       let base = storage.bindMemory(to: CChar.self).baseAddress else { return false }
                 return try visit(bytes, base)

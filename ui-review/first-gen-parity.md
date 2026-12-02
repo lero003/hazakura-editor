@@ -108,7 +108,7 @@ PR #71 `next-native-editor` に、UIブラッシュアップ、子フォルダ�
 |---|---:|---|---|
 | ファイル読込・保存／復旧 | 読込・符号化後の保存は10 MiB、未保存退避はUTF-8換算16 MiB/件・合計32 MiB | 短段落の10 MiB合成原稿を開く→原文検索→退避→保存まで自動確認。復号・編集で予算を超えた場合は原本保存を拒否し本文を残す | 通常開発版でのIME、複数の長編原稿のメモリ・退避時間、第一世代との同条件比較は未測定。[計測と条件](../docs/next-native-candidate-plan.md#markdown以外のテキストと編集上限) |
 | 同時タブ | 8 | AIエージェントの出力確認で届く | 未訪問の再開タブだけ編集面の遅延作成を実装。訪問済みの編集面は維持し、[実アプリでの初回と再切替](../docs/next-native-acceptance.md#w1-editor-position)を確認してから上限を再評価する。 |
-| フォルダ直下 | 走査512項目 | 非表示・除外対象も数えるため、表示が512件未満でも走査が失敗する。初回は一覧が出ず、更新なら前の一覧が残る。第一世代は表示候補を2,000件まで表示する | 段階表示や明示検索を比較し、途中までの結果と古い一覧を区別する。[第一世代](../src-tauri/src/util.rs#L510-L533)／[第二世代](../next/Sources/HazakuraNextCore/SelectedFolderCatalog.swift#L783-L805) |
+| フォルダ直下 | 走査2,048項目／表示512件 | 非表示などが多くても両上限の範囲なら一覧を表示。超過時は部分一覧を出さず、更新なら前の一覧が残る。第一世代は表示候補を2,000件まで表示する | [両上限の実機手順](../docs/next-native-acceptance.md#w1-folder-list-budgets)で応答を確認する。表示512件で足りない場合の段階表示は別に評価。[第一世代](../src-tauri/src/util.rs#L510-L533)／[第二世代](../next/Sources/HazakuraNextCore/SelectedFolderCatalog.swift#L883-L954) |
 | 1段落 | 64 KiB | 長い1行・表・コードで拒否 | 段落単位の遅延レイアウト。安全性の境界は維持 |
 | 行数 | 10万行 | 長いログ・生成物で拒否 | 表示上限と保存上限を分ける |
 | 選択中の原稿の検索 | 一覧64件／一括置換1,024件 | 一覧の外も `⌘G`／`⇧⌘G` で移動できる。全件を確認できた場合だけ一括置換し、1,025件以上では部分置換しない。第一世代にも最大999件と探索予算がある | 上限の分離は実装・合成確認済み。[E3a](../docs/next-native-acceptance.md#e3a-replacement-limits)で、実際の案内・Undo・大きい原稿での応答を確認する。[第一世代](../src/hooks/find/useFindMatches.ts#L68-L103)／[第二世代](../next/Sources/HazakuraNextCore/SourceSearch.swift#L17-L19) |
