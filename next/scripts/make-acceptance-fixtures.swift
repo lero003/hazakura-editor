@@ -128,6 +128,18 @@ private func makeLongManuscriptFixtures() -> [(name: String, bytes: Data)] {
     ]
 }
 
+private let resumeChapterDirectory = "章"
+
+private func makeWorkspaceResumeFixtures() -> [(name: String, bytes: Data)] {
+    [
+        ("原稿.md", Data("# ルートの原稿\n\nルートで書いた本文。\n".utf8)),
+        ("\(resumeChapterDirectory)/原稿.md", Data("# 子フォルダの原稿\n\n子フォルダで書いた本文。\n".utf8)),
+        // Known encodings of the S1 sample: 日 + CRLF + # + CR.
+        ("\(resumeChapterDirectory)/旧原稿-shift-jis.txt", Data([0x93, 0xFA, 0x0D, 0x0A, 0x23, 0x0D])),
+        ("\(resumeChapterDirectory)/旧原稿-euc-jp.txt", Data([0xC6, 0xFC, 0x0D, 0x0A, 0x23, 0x0D])),
+    ]
+}
+
 private func canonicalTemporaryDirectory() throws -> URL {
     try FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
         guard let path else { throw POSIXError(.EINVAL) }
@@ -140,7 +152,7 @@ private func canonicalTemporaryDirectory() throws -> URL {
     }
 }
 
-private func generate(_ fixtures: [(name: String, bytes: Data)]) throws -> URL {
+private func generate(_ fixtures: [(name: String, bytes: Data)], subdirectories: [String]) throws -> URL {
     let temp = try canonicalTemporaryDirectory()
     let root = temp.appendingPathComponent("hazakura-acceptance-\(UUID().uuidString)", isDirectory: true)
 
@@ -152,6 +164,9 @@ private func generate(_ fixtures: [(name: String, bytes: Data)]) throws -> URL {
     for lane in ["first", "next"] {
         let folder = root.appendingPathComponent(lane, isDirectory: true)
         try createPrivateDirectory(at: folder)
+        for name in subdirectories {
+            try createPrivateDirectory(at: folder.appendingPathComponent(name, isDirectory: true))
+        }
         for (name, bytes) in fixtures {
             try bytes.write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
             let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
@@ -164,18 +179,24 @@ private func generate(_ fixtures: [(name: String, bytes: Data)]) throws -> URL {
 }
 
 let fixtures: [(name: String, bytes: Data)]
+let subdirectories: [String]
 switch Array(CommandLine.arguments.dropFirst()) {
 case []:
     fixtures = makeFixtures()
+    subdirectories = []
 case ["--long-manuscripts"]:
     fixtures = makeLongManuscriptFixtures()
+    subdirectories = []
+case ["--workspace-resume"]:
+    fixtures = makeWorkspaceResumeFixtures()
+    subdirectories = [resumeChapterDirectory]
 default:
-    FileHandle.standardError.write(Data("Usage: swift next/scripts/make-acceptance-fixtures.swift [--long-manuscripts]\n".utf8))
+    FileHandle.standardError.write(Data("Usage: swift next/scripts/make-acceptance-fixtures.swift [--long-manuscripts | --workspace-resume]\n".utf8))
     exit(2)
 }
 
 do {
-    print(try generate(fixtures).path)
+    print(try generate(fixtures, subdirectories: subdirectories).path)
 } catch {
     FileHandle.standardError.write(Data("Could not create acceptance fixtures: \(error)\n".utf8))
     exit(1)
