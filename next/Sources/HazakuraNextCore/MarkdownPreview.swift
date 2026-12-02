@@ -76,6 +76,16 @@ package enum MarkdownPreview {
     }
 
     private static let byteLimit = 128 * 1_024
+    private static let readerByteLimit = 256 * 1_024
+    private static let readerProjection = ReaderProjection()
+
+    // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
+    // projections serial even when a dismissed sheet is still finishing its scan.
+    private actor ReaderProjection {
+        func render(_ source: String) throws -> Result {
+            try MarkdownPreview.project(source, includesReadingAnchors: true, includesQuoteMarkers: false)
+        }
+    }
     private static let blockLimit = 2_000
     private static let runsPerBlockLimit = 512
     private static let tableColumnLimit = 8
@@ -85,15 +95,29 @@ package enum MarkdownPreview {
     private static let projectionWorkLimit = 8_192
 
     @concurrent
+    package static func renderForReader(_ source: String) async throws -> Result {
+        try Task.checkCancellation()
+        let admitted = source.utf8.prefix(readerByteLimit + 1).count <= readerByteLimit
+        try Task.checkCancellation()
+        guard admitted else { return .unavailable(.inputTooLarge) }
+        return try await readerProjection.render(source)
+    }
+
+    @concurrent
     package static func render(
         _ source: String, includesReadingAnchors: Bool = false, includesQuoteMarkers: Bool = false
     ) async throws -> Result {
         try Task.checkCancellation()
-        guard source.utf8.prefix(byteLimit + 1).count <= byteLimit else {
-            try Task.checkCancellation()
-            return .unavailable(.inputTooLarge)
-        }
+        let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
+        try Task.checkCancellation()
+        guard admitted else { return .unavailable(.inputTooLarge) }
+        return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers)
+    }
 
+    private static func project(
+        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool
+    ) throws -> Result {
+        try Task.checkCancellation()
         // Parse in memory with no base URL or extended attributes. The parser's attributed
         // output is never displayed or passed to the caller, even when conversion fails.
         let parsed: AttributedString

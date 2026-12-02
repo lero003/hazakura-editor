@@ -1014,9 +1014,9 @@ private struct WorkspaceMarkdownResultView: View {
             }
         case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
             previewMessage(language.title(
-                "原稿がプレビューの上限を超えています。原文は編集ペインで確認できます。",
-                "The manuscript exceeds the preview limits. You can still read the source in the editor.",
-                "げんこうがぷれびゅーのじょうげんをこえています。げんぶんはへんしゅうぺいんでかくにんできます。"
+                "このペインのプレビュー上限を超えています。「読書表示で開く」か、編集ペインで原文を確認してください。",
+                "This manuscript exceeds the side preview limit. Choose Open in Reader or read the source in the editor.",
+                "このぺいんのぷれびゅーのじょうげんをこえています。「どくしょひょうじでひらく」か、へんしゅうぺいんでげんぶんをかくにんしてください。"
             ), symbol: "exclamationmark.triangle")
         case .unavailable(.parseFailed):
             previewMessage(language.title(

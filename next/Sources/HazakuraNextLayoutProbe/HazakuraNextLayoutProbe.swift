@@ -4,6 +4,15 @@ import Foundation
 struct HazakuraNextLayoutProbe {
     @MainActor static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if let profile = ReaderProbeCommand.profile(for: arguments) {
+            do {
+                print(try await ReaderProbeCommand.measure(profile).jsonLine())
+            } catch {
+                FileHandle.standardError.write(Data("読書用のMarkdown整形を計測できませんでした。\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
         let tabs = TabProbeCommand.request(for: arguments)
         let resume = TabProbeCommand.resumeRequest(for: arguments)
         if tabs != nil || resume != nil {
@@ -33,7 +42,8 @@ struct HazakuraNextLayoutProbe {
         } else {
             let usage = "Usage: HazakuraNextLayoutProbe --measure | --measure-editing PROFILE | "
                 + "--measure-tabs {128k-japanese|2m-japanese} TAB_COUNT (1...8; Release only) | "
-                + "--measure-tab-resume {128k-japanese|2m-japanese} {eager|deferred} (8 tabs; Release only)\n"
+                + "--measure-tab-resume {128k-japanese|2m-japanese} {eager|deferred} (8 tabs; Release only) | "
+                + "--measure-reader {128k-plain|128k-dense|256k-plain|256k-dense}\n"
             FileHandle.standardError.write(Data(usage.utf8))
             exit(2)
         }

@@ -352,6 +352,40 @@ struct MarkdownPreviewTests {
         #expect(try await MarkdownPreview.render(atLimit + "!") == .unavailable(.inputTooLarge))
     }
 
+    @Test func explicitReaderRendersToTheEndOfItsOwnByteBudget() async throws {
+        let line = String(repeating: "春の川辺を歩きました。", count: 12) + "\r\n\r\n"
+        let heading = "# 末尾の見出し 🌸\r\n"
+        let byteLimit = 256 * 1024
+        let count = (byteLimit - heading.utf8.count - 4) / line.utf8.count
+        let padding = byteLimit - heading.utf8.count - count * line.utf8.count - 4
+        let prefix = String(repeating: line, count: count) + String(repeating: "x", count: padding) + "\r\n\r\n"
+        let source = prefix + heading
+        try #require(source.utf8.count == byteLimit)
+        let result = try await MarkdownPreview.renderForReader(source)
+        guard case .rendered(let blocks) = result else {
+            Issue.record("Expected the Reader to render the whole manuscript, got \(result).")
+            return
+        }
+        let last = try #require(blocks.last)
+        #expect(text(last) == "末尾の見出し 🌸")
+        #expect(last.headingLocation?.utf16Offset == prefix.utf16.count)
+        #expect(MarkdownReadingAnchor.capture(blockIndex: blocks.count - 1, in: blocks) != nil)
+        #expect(try await MarkdownPreview.render(source) == .unavailable(.inputTooLarge))
+        #expect(try await MarkdownPreview.renderForReader(source + "!") == .unavailable(.inputTooLarge))
+    }
+
+    @Test func readerKeepsTheSharedStructuralAndCancellationBoundaries() async throws {
+        let tooMany = String(repeating: "項目\n\n", count: 2_001)
+        let tooDense = String(repeating: "`甲` `乙` `丙`\n\n", count: 1_000)
+        #expect(try await MarkdownPreview.renderForReader(tooMany) == .unavailable(.tooManyBlocks))
+        #expect(try await MarkdownPreview.renderForReader(tooDense) == .unavailable(.tooComplex))
+        await withThrowingTaskGroup(of: MarkdownPreview.Result.self) { group in
+            group.cancelAll()
+            group.addTask { try await MarkdownPreview.renderForReader("# 未表示") }
+            await #expect(throws: CancellationError.self) { try await group.next() }
+        }
+    }
+
     @Test func blockLimitRejectsAllOutputAboveIt() async throws {
         let atLimit = String(repeating: "項目\n\n", count: 2_000)
         let blocks = try await render(atLimit)

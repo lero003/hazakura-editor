@@ -2508,7 +2508,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "右ペインのMarkdown入力は128 KiB。単一Readerは入力・構造の上限で、段落・行数の範囲内かつ16 MiB以下の確定原文を装飾なし・読み取り専用で全文表示。Readerの末尾・Esc・VoiceOverは実機未測定。複数章・書き出しの上限は据え置き。",
+        "missingParts": "右ペインのMarkdown入力は128 KiB、明示の単一Readerは256 KiB。256 KiBの末尾見出し・原文位置と、サイズ超過・複雑さの拒否を自動検証。上限では同じ行／段落条件と16 MiBの範囲で、確定原文を装飾なしで全文表示。Readerの末尾・Esc・VoiceOverは実機未測定。複数章・書き出しの上限は据え置き。",
         "evidence": [
           {
             "label": "MarkdownPreview.swift",

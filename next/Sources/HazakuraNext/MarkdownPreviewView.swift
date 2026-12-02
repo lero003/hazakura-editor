@@ -210,7 +210,7 @@ struct MarkdownPreviewView: View {
         guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         let outcome: Phase
         do {
-            let projection = try await MarkdownPreview.render(source, includesReadingAnchors: true)
+            let projection = try await MarkdownPreview.renderForReader(source)
             guard !Task.isCancelled, !isClosing, isCurrent() else { return }
             switch projection {
             case .rendered(let blocks):
