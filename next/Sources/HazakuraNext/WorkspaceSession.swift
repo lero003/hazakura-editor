@@ -4450,9 +4450,10 @@ final class WorkspaceSession {
                                             "げんこうのこうぞうがかきだしのじょうげんをこえています。")
         switch error as? MarkdownHTMLExport.ExportError {
         case .unavailable(.inputTooLarge):
-            return language.title("原稿が書き出しの上限（128 KiB）を超えています。",
-                                  "The draft exceeds the 128 KiB export limit.",
-                                  "げんこうがかきだしのじょうげん（128 KiB）をこえています。")
+            let limitKiB = format == .html ? MarkdownPreview.htmlExportByteLimit / 1_024 : 128
+            return language.title("原稿が書き出しの上限（\(limitKiB) KiB）を超えています。",
+                                  "The draft exceeds the \(limitKiB) KiB export limit.",
+                                  "げんこうがかきだしのじょうげん（\(limitKiB) KiB）をこえています。")
         case .unavailable(.tooManyBlocks), .unavailable(.tooComplex): return structureLimit
         case .tooLarge:
             if format == .html {

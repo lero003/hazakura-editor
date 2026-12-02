@@ -171,17 +171,37 @@ struct MarkdownHTMLExportTests {
         #expect(html.hasSuffix("</body>\n</html>\n"))
     }
 
+    @Test func exportsTheLastHeadingOfA256KiBManuscript() async throws {
+        let limit = 256 * 1_024
+        let paragraph = String(repeating: "執筆用の短い段落。", count: 9) + "\n\n"
+        let last = "## 末尾の目印 & 校正"
+        let available = limit - last.utf8.count - 4  // Inline-code delimiters and blank line.
+        let source = String(repeating: paragraph, count: available / paragraph.utf8.count)
+            + "`" + String(repeating: "&", count: available % paragraph.utf8.count) + "`\n\n" + last
+        try #require(source.utf8.count == limit)
+        let html = try await MarkdownHTMLExport.render(source: source)
+        #expect(html.hasSuffix("<h2>末尾の目印 &amp; 校正</h2>\n</body>\n</html>\n"))
+        #expect(html.contains("<code>&amp;"))
+    }
+
     @Test(arguments: [MarkdownPreview.Limit.inputTooLarge, .tooManyBlocks, .tooComplex])
     func preservesPreviewLimits(reason: MarkdownPreview.Limit) async {
         let source: String
         switch reason {
-        case .inputTooLarge: source = String(repeating: "é", count: 65_536) + "!"
+        case .inputTooLarge: source = String(repeating: "é", count: 128 * 1_024) + "!"
         case .tooManyBlocks: source = String(repeating: "項目\n\n", count: 2_000) + "末尾"
         case .tooComplex: source = "最初\n\n" + String(repeating: "`甲` 乙 ", count: 300)
         case .parseFailed: return
         }
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(reason)) {
             try await MarkdownHTMLExport.render(source: source)
+        }
+    }
+
+    @Test func standaloneHTMLDoesNotEnlargeTheXHTMLProjectionBudget() async {
+        let source = String(repeating: "é", count: 65_536) + "!"
+        await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
+            try await MarkdownHTMLExport.projectedBlocks(source: source)
         }
     }
 

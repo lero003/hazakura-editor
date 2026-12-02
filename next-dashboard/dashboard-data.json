@@ -2508,7 +2508,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "右ペインのMarkdown入力は128 KiB、明示の単一Readerは256 KiB。256 KiBの末尾見出し・原文位置と、サイズ超過・複雑さの拒否を自動検証。上限では同じ行／段落条件と16 MiBの範囲で、確定原文を装飾なしで全文表示。Readerの末尾・Esc・VoiceOverは実機未測定。複数章・書き出しの上限は据え置き。",
+        "missingParts": "右ペインのMarkdown入力は128 KiB、明示の単一Readerは256 KiB。256 KiBの末尾見出し・原文位置と、サイズ超過・複雑さの拒否を自動検証。上限では同じ行／段落条件と16 MiBの範囲で、確定原文を装飾なしで全文表示。Readerの末尾・Esc・VoiceOverは実機未測定。複数章・書き出しの入力上限は別。",
         "evidence": [
           {
             "label": "MarkdownPreview.swift",
@@ -2734,7 +2734,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "リンク/画像埋込未対応（2 MiB・128 KiB入力上限）。成功通知のファイル名と明示操作でのFinder表示を追加。成功した宛先だけを渡すことは自動検証済み。実機保存・ブラウザ表示・Finderでの選択（R2）は未測定。",
+        "missingParts": "HTML単体はUTF-8入力256 KiB・構造上限・生成物2 MiB。256 KiBの末尾と1バイト超の拒否を合成検証。リンク・画像埋込は未対応。PDF／EPUBの上限は別。保存パネル・ブラウザ描画・Finderの選択・第一世代比較は未測定。",
         "evidence": [
           {
             "label": "MarkdownHTMLExport.swift",

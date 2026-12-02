@@ -16,7 +16,18 @@ package enum MarkdownHTMLExport {
 
     @concurrent
     package static func render(source: String) async throws -> String {
+        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source))
+        return try renderDocument(blocks)
+    }
+
+    /// PDF layout and capture retain the smaller projection budget.
+    @concurrent
+    package static func renderForPDF(source: String) async throws -> String {
         let blocks = try await projectedBlocks(source: source)
+        return try renderDocument(blocks)
+    }
+
+    private static func renderDocument(_ blocks: [MarkdownPreview.Block]) throws -> String {
         var output = Output()
         // Preserve projected whitespace (including hard breaks) without author-supplied CSS.
         try output.appendMarkup("""
@@ -45,7 +56,10 @@ package enum MarkdownHTMLExport {
 
     @concurrent
     package static func projectedBlocks(source: String) async throws -> [MarkdownPreview.Block] {
-        let preview = try await MarkdownPreview.render(source)
+        try await requireBlocks(MarkdownPreview.render(source))
+    }
+
+    private static func requireBlocks(_ preview: MarkdownPreview.Result) throws -> [MarkdownPreview.Block] {
         try Task.checkCancellation()
         switch preview {
         case .rendered(let blocks): return blocks

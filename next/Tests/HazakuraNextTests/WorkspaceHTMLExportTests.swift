@@ -136,8 +136,8 @@ struct WorkspaceHTMLExportTests {
         }, writeHTML: { _, _ in Issue.record("A failed render must not publish a file.") }))
 
         let expected = language == .english
-            ? "Could not export HTML. The draft exceeds the 128 KiB export limit."
-            : "HTMLをかきだせませんでした。げんこうがかきだしのじょうげん（128 KiB）をこえています。"
+            ? "Could not export HTML. The draft exceeds the 256 KiB export limit."
+            : "HTMLをかきだせませんでした。げんこうがかきだしのじょうげん（256 KiB）をこえています。"
         #expect(session.fileNotice == expected)
         #expect(session.exportRequest == nil && session.canEditSource)
         #expect(session.tabs.selectedID == id)
@@ -377,12 +377,11 @@ struct WorkspaceHTMLExportTests {
         #expect(view.hasMarkedText())
     }
 
-    private func nativeExportFixture() throws -> (WorkspaceSession, NSWindow, NSTextView) {
+    private func nativeExportFixture(session: WorkspaceSession = WorkspaceSession(source: "# 原稿")) throws -> (WorkspaceSession, NSWindow, NSTextView) {
         _ = NSApplication.shared
         let window = ExportTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                                       styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        let session = WorkspaceSession(source: "# 原稿")
         session.window = window
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = view
@@ -674,16 +673,95 @@ struct WorkspaceHTMLExportTests {
         #expect(session.canExport)
     }
 
+    @Test(arguments: [200 * 1_024, 256 * 1_024 + 1])
+    func realHTMLExportOfLongJapaneseDraftPreservesEditingAndSavedState(_ sourceBytes: Int) async throws {
+        let paragraph = "春の庭にやわらかな光が差し、桜の枝の向こうで小鳥が鳴きました。風に揺れる花びらを見ながら、今日の出来事を静かに書き留めます。"
+        let block = paragraph + "\r\n\r\n"
+        let firstHeading = "長い合成原稿"
+        let lastHeading = "末尾の合成見出し"
+        let start = "# \(firstHeading)\r\n\r\n"
+        let end = "\r\n\r\n## \(lastHeading)\r\n"
+        let (repetitions, remainder) = (sourceBytes - start.utf8.count - end.utf8.count)
+            .quotientAndRemainder(dividingBy: block.utf8.count)
+        // Fix the UTF-8 size independently of the paragraph/block budget, including the one-byte overflow case.
+        let padding = String(repeating: "補", count: remainder / 3) + String(repeating: "x", count: remainder % 3)
+        let source = start + String(repeating: block, count: repetitions) + padding + end
+        try #require(source.utf8.count == sourceBytes)
+        try #require(repetitions + 3 < 2_000)
+
+        let folder = try temporaryExportFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = folder.appending(path: "original.md")
+        let output = folder.appending(path: "export.html")
+        let savedHeading = "保存版だけの見出し"
+        let siblingHeading = "別のタブの見出し"
+        let savedBytes = Data([0xEF, 0xBB, 0xBF]) + Data("# \(savedHeading)\r\n".utf8)
+        try savedBytes.write(to: original, options: .withoutOverwriting)
+        try #require(FileManager.default.fileExists(atPath: output.path) == false)
+
+        let probe = HTMLExportProbe()
+        let recovery = RecoveryCheckpointQueue(backend: .init(
+            checkpoint: { await probe.recordCheckpoint($0) }, candidates: { [] },
+            discardConfirmed: { _ in Issue.record("Export must not discard any recovery records.") },
+            discardExact: { _ in Issue.record("Export must not retire any recovery records."); return false }
+        ))
+        let session = WorkspaceSession(source: "# \(siblingHeading)", recovery: recovery)
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(url: original, needsStop: false) }
+        let opened = try #require(session.tabs.selectedTab)
+        let baseline = try #require(opened.originalSaveBaseline)
+        try #require(opened.isDirty == false && baseline.originalBytes == savedBytes)
+        let (_, window, editor) = try nativeExportFixture(session: session)
+        defer { window.close() }
+        session.applyCommittedSource(source, to: opened.id)
+        editor.string = source
+        let selection = (source as NSString).range(of: lastHeading)
+        editor.setSelectedRange(selection)
+        try #require(selection.length > 0 && editor.selectedRange() == selection)
+        let draft = try #require(session.tabs.recoveryDraft(for: opened.id))
+        let tabIDs = session.tabs.tabs.map(\.id)
+        await recovery.waitForCurrentWorker()
+        try #require(recovery.hasCheckpointed(draft))
+
+        session.requestExport(.html)
+        let request = try #require(session.exportPickerID)
+        try #require(session.exportDestinationRequest(request) != nil)
+        await session.writeRequestedExport(request, to: output)
+
+        #expect(session.exportRequest == nil && session.isBusy == false && session.canEditSource)
+        #expect(session.tabs.selectedID == opened.id && session.tabs.tabs.map(\.id) == tabIDs)
+        #expect(window.firstResponder === editor && editor.selectedRange() == selection)
+        #expect(editor.string.utf8.elementsEqual(source.utf8))
+        let after = try #require(session.tabs.selectedTab)
+        #expect(after.document.source.utf8.elementsEqual(source.utf8))
+        #expect(after.document.revision == draft.revision && after.isDirty)
+        #expect(after.originalSaveBaseline?.version == baseline.version)
+        #expect(after.originalSaveBaseline?.originalBytes == savedBytes)
+        #expect(try Data(contentsOf: original) == savedBytes)
+        #expect(session.tabs.recoveryDrafts == [draft])
+        await recovery.waitForCurrentWorker()
+        #expect(await probe.checkpoints == [draft])
+
+        if sourceBytes > 256 * 1_024 {
+            #expect(session.fileNotice?.contains("256 KiB") == true)
+            #expect(session.completedExport == nil)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [original.lastPathComponent])
+        } else {
+            #expect(session.completedExport?.id == request)
+            let contents = try Data(contentsOf: output)
+            let html = try #require(String(data: contents, encoding: .utf8))
+            let paragraphCount = html.components(separatedBy: "<p>\(paragraph)</p>").count - 1
+            #expect(paragraphCount == repetitions)
+            #expect(html.contains("<h1>\(firstHeading)</h1>"))
+            #expect(html.contains("<h2>\(lastHeading)</h2>"))
+            #expect(html.contains(savedHeading) == false && html.contains(siblingHeading) == false)
+        }
+    }
+
     @Test(arguments: [false, true])
     func realWriterExportsTheOpenedSnapshotAndRefusesExistingOrLinkedDestinations(_ utf16: Bool) async throws {
-        let real = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
-            path.flatMap { Darwin.realpath($0, nil) }
-        }
-        let canonical = try #require(real)
-        defer { free(canonical) }
-        let folder = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
-            .appending(path: "hazakura-html-workspace-\(UUID())", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let folder = try temporaryExportFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let opened = folder.appending(path: "original.html")
         let exported = folder.appending(path: "export.html")
@@ -730,6 +808,19 @@ struct WorkspaceHTMLExportTests {
         #expect(session.tabs.selectedID == readOnly)
         #expect(session.tabs.selectedTab?.selectedFile?.originalBytes == initial)
         #expect(session.tabs.recoveryDrafts.isEmpty)
+    }
+
+    private func temporaryExportFolder() throws -> URL {
+        let real = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let canonical = try #require(real)
+        defer { free(canonical) }
+        let folder = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+            .appending(path: "hazakura-html-workspace-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        return folder
     }
 }
 

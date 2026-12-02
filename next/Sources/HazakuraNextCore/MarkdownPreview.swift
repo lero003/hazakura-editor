@@ -77,6 +77,7 @@ package enum MarkdownPreview {
 
     private static let byteLimit = 128 * 1_024
     private static let readerByteLimit = 256 * 1_024
+    package static let htmlExportByteLimit = 256 * 1_024
     private static let readerProjection = ReaderProjection()
 
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
@@ -107,6 +108,20 @@ package enum MarkdownPreview {
     package static func render(
         _ source: String, includesReadingAnchors: Bool = false, includesQuoteMarkers: Bool = false
     ) async throws -> Result {
+        try projectBounded(source, byteLimit: byteLimit, includesReadingAnchors: includesReadingAnchors,
+                           includesQuoteMarkers: includesQuoteMarkers)
+    }
+
+    /// Only standalone HTML opts into this budget. All projection work limits still apply.
+    @concurrent
+    static func renderForHTMLExport(_ source: String) async throws -> Result {
+        try projectBounded(source, byteLimit: htmlExportByteLimit, includesReadingAnchors: false,
+                           includesQuoteMarkers: false)
+    }
+
+    private static func projectBounded(
+        _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool
+    ) throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
         try Task.checkCancellation()

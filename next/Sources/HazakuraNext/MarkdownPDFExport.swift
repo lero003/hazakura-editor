@@ -23,7 +23,7 @@ enum MarkdownPDFExport {
         assemblePaper: @escaping MarkdownPDFPaper.Assembly = { try await MarkdownPDFPaper.assemble($0) },
         didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }
     ) async throws -> Data {
-        let html = try await MarkdownHTMLExport.render(source: source)
+        let html = try await MarkdownHTMLExport.renderForPDF(source: source)
         try Task.checkCancellation()
         return try await Capture(assemblePaper: assemblePaper, didRequestTile: didRequestTile)
             .run(html: html, didStartCapture: didStartCapture)

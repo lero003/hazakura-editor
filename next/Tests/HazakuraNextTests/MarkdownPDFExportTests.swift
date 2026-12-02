@@ -32,6 +32,15 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func rejectsInputAboveThePDFProjectionLimitBeforeCapture() async {
+        let source = String(repeating: "é", count: 65_536) + "!"
+        await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
+            try await MarkdownPDFExport.render(source: source, didStartCapture: {
+                Issue.record("Oversized PDF input must not start capture")
+            })
+        }
+    }
+
     // Keep the CI regression and its controls, and cover the trailing-margin
     // overflow reproduced locally. Every variant must preserve the full text.
     @Test(arguments: PaperFixture.allCases)
