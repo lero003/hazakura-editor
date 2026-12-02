@@ -85,16 +85,51 @@ struct LineDiffTests {
         expectReconstruction(rows, before: before, after: after)
     }
 
-    @Test func totalUTF8ByteBudgetCountsBothInputs() async throws {
-        let source = String(repeating: "é", count: 1_048_576) // 2 MiB in UTF-8
-        #expect(try await LineDiff.compare(before: source, after: source) == .identical)
-        #expect(try await LineDiff.compare(before: source, after: source + "\n") == .exceedsBudget)
+    @Test(arguments: [
+        ("甲", "甲", LineDiff.Result.identical),
+        ("甲", "乙", LineDiff.Result.exceedsBudget),
+        ("\u{212B}", "A\u{030A}", LineDiff.Result.exceedsBudget) // Canonically equivalent, both 3 UTF-8 bytes.
+    ])
+    func onlyByteIdenticalLongDocumentsBypassRowBudgets(
+        _ beforeTail: String, _ afterTail: String, _ expected: LineDiff.Result
+    ) async throws {
+        // 10,239 LF-terminated lines and one unterminated line, each 1 KiB.
+        let line = String(repeating: "原", count: 341) + "\n"
+        let prefix = String(repeating: line, count: 10_239) + String(repeating: "原", count: 340) + " "
+        let before = prefix + beforeTail
+        let after = prefix + afterTail
+        try #require(before.utf8.count == 10 * 1_024 * 1_024)
+        try #require(after.utf8.count == before.utf8.count)
+
+        let result = try await LineDiff.compare(before: before, after: after)
+        #expect(result == expected)
     }
 
-    @Test func totalLineBudgetCountsBothInputsEvenWhenIdentical() async throws {
-        let atLimit = String(repeating: "\r\n", count: 6_000)
+    @Test func identicalInputsStillRespectThePerSourceUTF8ByteLimit() async throws {
+        let line = String(repeating: "é", count: 511) + "\r\n" // 1 KiB in UTF-8
+        let atLimit = String(repeating: line, count: 16 * 1_024)
         #expect(try await LineDiff.compare(before: atLimit, after: atLimit) == .identical)
-        #expect(try await LineDiff.compare(before: atLimit, after: atLimit + "\r") == .exceedsBudget)
+
+        let overLimit = atLimit + "x"
+        #expect(try await LineDiff.compare(before: overLimit, after: overLimit) == .exceedsBudget)
+    }
+
+    @Test func totalUTF8ByteBudgetCountsBothInputs() async throws {
+        let prefix = String(repeating: "é", count: 1_048_575)
+        let before = prefix + "é" // 2 MiB in UTF-8
+        let after = prefix + "ñ"
+        let rows = try requireRows(await LineDiff.compare(before: before, after: after))
+        #expect(rows.map(\.kind) == [.removed, .added])
+        #expect(try await LineDiff.compare(before: before, after: after + "x") == .exceedsBudget)
+    }
+
+    @Test func totalLineBudgetCountsBothInputs() async throws {
+        let prefix = String(repeating: "\r\n", count: 5_999)
+        let before = prefix + "甲\r\n"
+        let after = prefix + "乙\r\n"
+        let rows = try requireRows(await LineDiff.compare(before: before, after: after))
+        #expect(rows.count == 6_001)
+        #expect(try await LineDiff.compare(before: before, after: after + "\r") == .exceedsBudget)
     }
 
     @Test func overBudgetMiddleNeverReturnsPartialRows() async throws {

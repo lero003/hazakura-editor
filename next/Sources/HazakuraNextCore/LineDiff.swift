@@ -32,7 +32,8 @@ package enum LineDiff {
         rows.filter { $0.kind != .unchanged }
     }
 
-    // Input limits apply to both sources combined, even if they are identical.
+    // The row budgets are combined. Exact equality can use the editor's per-source byte budget.
+    private static let equalityByteLimit = RecoveryDraft.sourceByteLimit
     private static let byteLimit = 4 * 1_024 * 1_024
     private static let lineLimit = 12_000
     private static let cellLimit = 1_000_000
@@ -45,8 +46,10 @@ package enum LineDiff {
               let afterBytes = try boundedBytes(after, limit: byteLimit - beforeBytes.count),
               let beforeLines = try split(beforeBytes, limit: lineLimit),
               let afterLines = try split(afterBytes, limit: lineLimit - beforeLines.count) else {
+            // Do not expand the row budget or return a partial diff for different sources.
+            let identical = try matchesWithinEqualityBudget(before, after)
             try Task.checkCancellation()
-            return .exceedsBudget
+            return identical ? .identical : .exceedsBudget
         }
 
         var leading = 0
@@ -142,6 +145,35 @@ package enum LineDiff {
                 }
             }
         }
+    }
+
+    /// Compare source bytes without building rows or materializing a larger UTF-8 buffer.
+    private static func matchesWithinEqualityBudget(_ before: String, _ after: String) throws -> Bool {
+        if before.isContiguousUTF8, after.isContiguousUTF8 {
+            var before = before
+            var after = after
+            return try before.withUTF8 { left in
+                try after.withUTF8 { right in
+                    guard left.count == right.count, left.count <= equalityByteLimit else { return false }
+                    guard let lhs = left.baseAddress, let rhs = right.baseAddress else { return left.isEmpty }
+                    let chunkSize = 64 * 1_024
+                    for offset in stride(from: 0, to: left.count, by: chunkSize) {
+                        try Task.checkCancellation()
+                        if memcmp(lhs + offset, rhs + offset, min(chunkSize, left.count - offset)) != 0 { return false }
+                    }
+                    return true
+                }
+            }
+        }
+        // Bridged strings may not have contiguous UTF-8 storage. Walk at most the budget plus one byte.
+        var left = before.utf8.makeIterator()
+        var right = after.utf8.makeIterator()
+        for offset in 0...equalityByteLimit {
+            if offset.isMultiple(of: 4_096) { try Task.checkCancellation() }
+            guard let byte = left.next() else { return right.next() == nil }
+            guard offset < equalityByteLimit, right.next() == byte else { return false }
+        }
+        return false
     }
 
     private static func boundedBytes(_ source: String, limit: Int) throws -> [UInt8]? {

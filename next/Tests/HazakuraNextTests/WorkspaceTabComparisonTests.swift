@@ -77,6 +77,40 @@ struct WorkspaceTabComparisonTests {
         #expect(try Data(contentsOf: original) == external)
     }
 
+    @Test func comparesTwoByteIdenticalTenMiBManuscriptTabsWithoutChangingThem() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appending(path: "first.md")
+        let second = directory.appending(path: "second.md")
+        let paragraph = String(repeating: "桜", count: 100) + "。\r\n\r\n"
+        let (count, padding) = (10 * 1_024 * 1_024).quotientAndRemainder(dividingBy: paragraph.utf8.count)
+        let source = String(repeating: paragraph, count: count) + String(repeating: "x", count: padding)
+        let bytes = Data(source.utf8)
+        try bytes.write(to: first, options: .withoutOverwriting)
+        try bytes.write(to: second, options: .withoutOverwriting)
+
+        let session = WorkspaceSession(source: "")
+        for file in [first, second] {
+            session.requestOpen()
+            let openID = try #require(session.openRequest)
+            await session.openSelectedFile(openID) { _ in try await SelectedTextFile.read(from: file) }
+        }
+        let tabs = session.tabs.tabs.filter(\.isReadOnly)
+        try #require(tabs.count == 2)
+        let selectedID = try #require(session.tabs.selectedID)
+        let drafts = session.tabs.recoveryDrafts
+        let other = try #require(tabs.first(where: { $0.id != selectedID }))
+        session.requestTabComparison(with: other.id)
+        let id = try #require(session.tabComparisonRequestID)
+        await session.readTabComparison(id)
+        #expect(try #require(session.tabComparisonReport).diff == .identical)
+        #expect(session.tabs.selectedID == selectedID)
+        #expect(session.tabs.tabs.filter(\.isReadOnly).map(\.id) == tabs.map(\.id))
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(try Data(contentsOf: first) == bytes)
+        #expect(try Data(contentsOf: second) == bytes)
+    }
+
     @Test(arguments: [false, true])
     func comparesAnAlreadyOpenReadOnlyTabEvenIfItsFileDisappears(readOnlyIsBefore: Bool) async throws {
         let directory = try temporaryDirectory()
@@ -289,14 +323,14 @@ struct WorkspaceTabComparisonTests {
         #expect(session.tabComparisonReport == nil)
     }
 
-    @Test func comparisonSurfacesTheCombinedLineBudgetInsteadOfAnUnchangedResult() async throws {
-        // Each tab is well within the editor limit; together they exceed the diff's 12,000-line budget.
-        let source = String(repeating: "行\n", count: 6_001)
-        let session = WorkspaceSession(source: source)
+    @Test func comparisonSurfacesTheCombinedLineBudgetForDifferentSources() async throws {
+        // Each tab is within the editor limit; their differing sources exceed the combined row budget.
+        let prefix = String(repeating: "行\n", count: 6_000)
+        let session = WorkspaceSession(source: prefix + "甲\n")
         let afterID = try #require(session.tabs.selectedID)
         let newTab = session.tabs.newTab()
         let beforeID = try #require(newTab)
-        session.applyCommittedSource(source, to: beforeID)
+        session.applyCommittedSource(prefix + "乙\n", to: beforeID)
         session.requestTabComparison(with: afterID)
         let id = try #require(session.tabComparisonRequestID)
 
