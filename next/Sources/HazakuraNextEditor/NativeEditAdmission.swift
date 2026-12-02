@@ -50,7 +50,7 @@ enum NativeEditAdmission {
             utf16Offset = NSMaxRange(range)
         }
         parts.append(scalars[end...])
-        return result(for: EditorSourceAdmission.rejection(in: parts.joined()))
+        return result(for: EditorSourceAdmission.rejection(inParts: parts))
     }
 
     private static func checkLocalEdit(_ source: NSString, range: NSRange, replacement: String) -> Decision? {

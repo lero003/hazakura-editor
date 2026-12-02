@@ -416,7 +416,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
             return .refused(nil)
         }
         let parts = [scalars[..<first], replacement.unicodeScalars[...], scalars[last...]]
-        if let limit = EditorSourceAdmission.rejection(in: parts.joined()) { return .refused(limit) }
+        if let limit = EditorSourceAdmission.rejection(inParts: parts) { return .refused(limit) }
         return .pending
     }
 

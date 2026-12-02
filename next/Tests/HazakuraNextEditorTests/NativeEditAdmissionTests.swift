@@ -32,6 +32,77 @@ struct NativeEditAdmissionTests {
     }
 
     @Test
+    func splitsAndJoinsShortParagraphsInTenMiBSource() throws {
+        let paragraph = String(repeating: "界", count: 41) + "🙂\n"
+        let source = String(repeating: paragraph, count: 81_920)
+        let byteCount = source.utf8.count
+        try #require(byteCount == 10 * 1024 * 1024)
+        let admitted = try admittedSource(source)
+        let paragraphLength = paragraph.utf16.count
+        let midpoint = paragraphLength * 40_960
+        expectEdit(in: admitted, range: NSRange(location: midpoint + 12, length: 0), replacement: "\n")
+        expectEdit(in: admitted, range: NSRange(location: midpoint + paragraphLength - 1, length: 1), replacement: "")
+    }
+
+    @Test
+    func refusesToSplitCRLFAtTheLineLimit() throws {
+        let prefix = String(repeating: "行\n", count: EditorSourceAdmission.maximumLineCount - 2) + "前\r"
+        let source = try admittedSource(prefix + "\n後")
+        expectEdit(in: source, range: NSRange(location: prefix.utf16.count, length: 0), replacement: "間",
+                   rejection: .tooManyLines)
+    }
+
+    @Test(arguments: ["", "\n\r"])
+    func allowsFormingCRLFAcrossEditSeamsAtTheLineLimit(_ replacement: String) throws {
+        let prefix = String(repeating: "行\n", count: EditorSourceAdmission.maximumLineCount - 3) + "前\r"
+        let source = try admittedSource(prefix + "間\n後")
+        // Deleting 間 joins the two original breaks; replacing it with LF+CR forms one CRLF at each seam.
+        expectEdit(in: source, range: NSRange(location: prefix.utf16.count, length: 1), replacement: replacement)
+    }
+
+    @Test
+    func countsTheFinalEmptyLineAtTheLimit() throws {
+        let belowLimit = String(repeating: "行\n", count: EditorSourceAdmission.maximumLineCount - 2)
+        let before = try admittedSource(belowLimit)
+        expectEdit(in: before, range: NSRange(location: before.length, length: 0), replacement: "\n")
+
+        let atLimit = try admittedSource(belowLimit + "\n")
+        expectEdit(in: atLimit, range: NSRange(location: atLimit.length, length: 0), replacement: "\n",
+                   rejection: .tooManyLines)
+    }
+
+    @Test(arguments: [0, 1])
+    func deletingNewlineRespectsTheJoinedParagraphByteLimit(_ extraBytes: Int) throws {
+        let repetitions = EditorSourceAdmission.maximumParagraphBytes / 8
+        let left = String(repeating: "界a", count: repetitions)
+        let right = String(repeating: "🙂", count: repetitions) + String(repeating: "b", count: extraBytes)
+        let source = try admittedSource(left + "\n" + right)
+        expectEdit(in: source, range: NSRange(location: left.utf16.count, length: 1), replacement: "",
+                   rejection: extraBytes == 0 ? nil : .paragraphTooLong)
+    }
+
+    private func admittedSource(_ source: String, sourceLocation: SourceLocation = #_sourceLocation) throws -> NSString {
+        let rejection = EditorSourceAdmission.rejection(for: source)
+        try #require(rejection == nil, sourceLocation: sourceLocation)
+        return source as NSString
+    }
+
+    private func expectEdit(in source: NSString, range: NSRange, replacement: String,
+                            rejection: EditorSourceAdmission.Rejection? = nil,
+                            sourceLocation: SourceLocation = #_sourceLocation) {
+        let proposed = source.replacingCharacters(in: range, with: replacement)
+        let canonical = EditorSourceAdmission.rejection(for: proposed)
+        #expect(canonical == rejection, sourceLocation: sourceLocation)
+        let decision = NativeEditAdmission.check(source, ranges: [range], replacements: [replacement],
+                                                 sourceIsAdmitted: true)
+        switch decision {
+        case .allowed: #expect(canonical == nil, sourceLocation: sourceLocation)
+        case .overLimit(let reason): #expect(canonical == reason, sourceLocation: sourceLocation)
+        case .invalidRanges: Issue.record("A valid scalar-aligned edit was refused.", sourceLocation: sourceLocation)
+        }
+    }
+
+    @Test
     func refusesARangeInsideASurrogatePair() {
         let source = "前🙂後" as NSString
         let decision = NativeEditAdmission.check(source,
