@@ -193,6 +193,22 @@ package actor SavedVersionHistoryStore {
         }
     }
 
+    /// Rebinds existing history only for a verified original save. Never initializes an archive.
+    package func carryForward(_ transition: OriginalFileWriter.HistoryTransition) async throws -> Bool {
+        guard transition.previous != transition.current else { return false }
+        try Task.checkCancellation()
+        guard let fd = try PrivateManifestFiles.openDirectory(directory, localOnly: true, create: false) else { return false }
+        defer { _ = close(fd) }
+        // Only probe for presence here; read and validate again under the lock before changing anything.
+        guard try PrivateManifestFiles.namedFile(in: fd, named: Self.manifestName) != nil else { return false }
+        return try await PrivateManifestFiles.withLock(in: fd, named: Self.lockName, createLock: false, isolation: self) { fd in
+            var (history, current) = try Self.readHistory(in: fd)
+            guard try history.carryForward(from: transition.previous, to: transition.current) else { return false }
+            try Self.replaceHistory(history, in: fd, current: current)
+            return true
+        }
+    }
+
     /// Removes one explicitly chosen entry, without editing the original or a recovery draft.
     package func remove(_ id: UUID, for key: SavedVersionHistory.DocumentKey) async throws -> Bool {
         try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
@@ -245,7 +261,12 @@ private enum PrivateManifestFiles {
         try Task.checkCancellation()
         let fd = try openDirectory(directory, localOnly: localOnly)
         defer { _ = close(fd) }
-        let lockFD = try openLock(in: fd, named: lockName)
+        return try await withLock(in: fd, named: lockName, isolation: isolation, body)
+    }
+
+    static func withLock<Result>(in fd: Int32, named lockName: String, createLock: Bool = true,
+                                  isolation: isolated any Actor, _ body: (Int32) throws -> Result) async throws -> Result {
+        let lockFD = try openLock(in: fd, named: lockName, create: createLock)
         defer { _ = close(lockFD) }
 
         let clock = ContinuousClock()
@@ -265,8 +286,8 @@ private enum PrivateManifestFiles {
         }
     }
 
-    static func openLock(in directoryFD: Int32, named name: String) throws -> Int32 {
-        let fd = try openLockFile(in: directoryFD, named: name)
+    static func openLock(in directoryFD: Int32, named name: String, create: Bool = true) throws -> Int32 {
+        let fd = try openLockFile(in: directoryFD, named: name, create: create)
         do {
             let info = try stat(of: fd)
             try validatePrivateFile(info)
@@ -280,21 +301,33 @@ private enum PrivateManifestFiles {
     }
 
     // Lock inodes are stable across all manifest replacements. Never unlink them.
-    static func openLockFile(in directoryFD: Int32, named name: String) throws -> Int32 {
-        if let existing = try openExisting(in: directoryFD, named: name, access: O_RDWR) { return existing.fd }
+    static func openLockFile(in directoryFD: Int32, named name: String, create: Bool) throws -> Int32 {
+        let flags = O_RDWR | fileFlags
+        // Inspect the returned descriptor, not timestamps captured during a concurrent
+        // first creation. Opening the lock never truncates it or follows a symlink.
+        let existing = openat(directoryFD, name, flags)
+        if existing >= 0 { return existing }
+        guard errno == ENOENT else { throw openError(errno) }
+        guard create else { throw StoreError.unsafeLocation }
 
         // Distinguish a first creation race from any other error. Darwin can return
         // ENOENT when two ordinary O_CREAT opens race to create an absent name.
-        let created = openat(directoryFD, name, O_RDWR | O_CREAT | O_EXCL | fileFlags, 0o600)
+        let created = openat(directoryFD, name, flags | O_CREAT | O_EXCL, 0o600)
         if created >= 0 { return created }
         guard errno == EEXIST else { throw openError(errno) }
-        guard let raced = try openExisting(in: directoryFD, named: name, access: O_RDWR) else {
-            throw StoreError.unsafeLocation
-        }
-        return raced.fd
+        let raced = openat(directoryFD, name, flags)
+        guard raced >= 0 else { throw openError(errno) }
+        return raced
     }
 
     static func openDirectory(_ directory: URL, localOnly: Bool = false) throws -> Int32 {
+        guard let fd = try openDirectory(directory, localOnly: localOnly, create: true) else {
+            throw StoreError.ioFailure
+        }
+        return fd
+    }
+
+    static func openDirectory(_ directory: URL, localOnly: Bool, create: Bool) throws -> Int32? {
         let host = directory.host(percentEncoded: false) ?? ""
         let path = directory.path(percentEncoded: false)
         let parts = path.split(separator: "/")
@@ -310,14 +343,22 @@ private enum PrivateManifestFiles {
         let parentFD = parent.withUnsafeFileSystemRepresentation { pathname in
             pathname.map { open($0, Self.directoryFlags) } ?? -1
         }
-        guard parentFD >= 0 else { throw Self.openError(errno) }
+        guard parentFD >= 0 else {
+            let error = errno
+            if !create, error == ENOENT { return nil }
+            throw Self.openError(error)
+        }
         defer { _ = close(parentFD) }
 
         // Refuse aliased path components before any creation. Only this leaf can be created.
         if localOnly { try validateLocalVolume(on: parentFD) }
-        if mkdirat(parentFD, name, 0o700) != 0, errno != EEXIST { throw Self.openError(errno) }
+        if create, mkdirat(parentFD, name, 0o700) != 0, errno != EEXIST { throw Self.openError(errno) }
         let fd = openat(parentFD, name, Self.directoryFlags)
-        guard fd >= 0 else { throw Self.openError(errno) }
+        guard fd >= 0 else {
+            let error = errno
+            if !create, error == ENOENT { return nil }
+            throw Self.openError(error)
+        }
         do {
             if localOnly { try validateLocalVolume(on: fd) }
             let info = try Self.stat(of: fd)

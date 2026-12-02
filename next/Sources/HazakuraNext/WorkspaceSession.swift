@@ -901,6 +901,7 @@ final class WorkspaceSession {
     private(set) var isDiscarding = false
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
+    let savedVersionHistoryStore: SavedVersionHistoryStore?
     let assistSystemCoordinator: AssistGenerationCoordinator?
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private let bookCompositionStore: BookCompositionStore?
@@ -913,10 +914,12 @@ final class WorkspaceSession {
          recentWorkspaceStore: RecentWorkspaceStore? = nil,
          assistSystemCoordinator: AssistGenerationCoordinator? = nil,
          coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
+         savedVersionHistoryStore: SavedVersionHistoryStore? = nil,
          onMenuLanguageChange: @escaping @MainActor () -> Void = {}) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
+        self.savedVersionHistoryStore = savedVersionHistoryStore
         self.assistSystemCoordinator = assistSystemCoordinator
         self.coreAIManagementAccess = coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
@@ -4086,6 +4089,24 @@ final class WorkspaceSession {
         return tabs.recoveryDraft(for: tab.id) != nil
     }
 
+    /// A history association is ancillary to the already confirmed save. In particular it
+    /// cannot change whether saving, recovery cleanup, or the pending exit succeeded.
+    private func carryForwardSavedVersionHistory(_ receipt: OriginalFileWriter.Receipt,
+                                                 attempt: ScratchTabs.OriginalSaveAttempt, original: URL) async -> Bool {
+        guard let store = savedVersionHistoryStore, case .saved(let saved) = receipt.outcome,
+              let transition = receipt.historyTransition else { return false }
+        do {
+            // Reject receipts produced for a different path, even if its inode matched the attempt.
+            let previous = try SavedVersionHistory.DocumentKey(exactFileURL: original, version: attempt.baseline.version)
+            let current = try SavedVersionHistory.DocumentKey(exactFileURL: original, version: saved.version)
+            guard previous == transition.previous, current == transition.current else { return true }
+            _ = try await store.carryForward(transition)
+            return false
+        } catch {
+            return true
+        }
+    }
+
     @discardableResult
     func requestOriginalSave(
         followUp: SaveFollowUp = .none,
@@ -4169,6 +4190,8 @@ final class WorkspaceSession {
                             cleanupFailed = true
                         }
                         guard window === owner, selectedOriginalAccess[id] === access else { return }
+                        let historyCarryFailed = await carryForwardSavedVersionHistory(receipt, attempt: attempt, original: access.url)
+                        guard window === owner, selectedOriginalAccess[id] === access else { return }
                         let listRefreshFailed: Bool
                         if case .saved = receipt.outcome {
                             listRefreshFailed = await refreshSidebarAfterOriginalSave(attempt.baseline, using: access)
@@ -4187,6 +4210,11 @@ final class WorkspaceSession {
                             message += language.title(" 保存した版の復旧記録が残っている場合があります。",
                                                       " A recovery copy of the saved version may remain.",
                                                       " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
+                        }
+                        if historyCarryFailed {
+                            message += language.title(" 保存版履歴を新しい原本に引き継げませんでした。既存の履歴は削除していません。",
+                                                      " The saved-version history could not be carried forward. Existing history was not deleted.",
+                                                      " ほぞんばんのりれきをあたらしいもとのふぁいるにひきつげませんでした。いままでのりれきはけしていません。")
                         }
                         if listRefreshFailed {
                             message += language.title(" 一覧は更新できませんでした。左ペインで一覧を更新してください。",

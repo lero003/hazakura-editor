@@ -32,6 +32,60 @@ struct WorkspaceOriginalSaveTests {
         #expect(!session.canSaveOriginal)
     }
 
+    enum HistoryCondition: CaseIterable, Sendable { case existing, absent, unreadable }
+
+    @Test(arguments: HistoryCondition.allCases)
+    func confirmedSaveIsIndependentOfTheHistoryOutcome(_ condition: HistoryCondition) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let previous = "前の版\r\n"
+        let edited = "保存した版\r\n"
+        try (fixture.bom + Data(previous.utf8)).write(to: fixture.file, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let historyDirectory = fixture.directory.appending(path: "history", directoryHint: .isDirectory)
+        let historyStore = SavedVersionHistoryStore(directory: historyDirectory)
+        let session = WorkspaceSession(source: "合成原稿", recovery: RecoveryCheckpointQueue(store: store),
+                                       savedVersionHistoryStore: historyStore)
+        let id = try await openForEditing(fixture.file, in: session)
+        let confirmedOriginal = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        let originalKey = try SavedVersionHistory.DocumentKey(exactFileURL: fixture.file, version: confirmedOriginal.version)
+        let entry: SavedVersionHistory.Entry?
+        let manifest = historyDirectory.appending(path: "versions.manifest")
+        let corrupt = Data("broken history".utf8)
+        switch condition {
+        case .existing:
+            entry = try await historyStore.record(previous, for: originalKey, at: Date(timeIntervalSinceReferenceDate: 10))
+        case .absent:
+            entry = nil
+        case .unreadable:
+            entry = try await historyStore.record(previous, for: originalKey, at: Date(timeIntervalSinceReferenceDate: 10))
+            try corrupt.write(to: manifest)
+        }
+
+        let unrelated = RecoveryDraft(id: UUID(), revision: 1, source: "別の復旧記録")
+        try await store.checkpoint(unrelated)
+        session.applyCommittedSource(edited, to: id)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(edited.utf8))
+        #expect(session.tabs.selectedTab?.isDirty == false)
+        #expect(session.tabs.selectedTab?.document.source == edited)
+        #expect(try await store.drafts() == [unrelated])
+        let reopened = try await SelectedTextFile.read(from: fixture.file)
+        let newKey = try SavedVersionHistory.DocumentKey(exactFileURL: fixture.file, version: reopened.version)
+        #expect(originalKey != newKey)
+        switch condition {
+        case .existing:
+            #expect(try await historyStore.versions(for: newKey) == [try #require(entry)])
+            #expect(try await historyStore.versions(for: originalKey).isEmpty)
+        case .absent:
+            #expect(FileManager.default.fileExists(atPath: historyDirectory.path) == false)
+        case .unreadable:
+            #expect(try Data(contentsOf: manifest) == corrupt)
+            #expect(session.fileNotice?.contains("保存版履歴を新しい原本に引き継げませんでした") == true)
+        }
+    }
+
     @Test func tenMiBManuscriptCanBeOpenedSearchedCheckpointedAndSaved() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

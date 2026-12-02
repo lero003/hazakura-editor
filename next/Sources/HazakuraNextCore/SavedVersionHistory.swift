@@ -6,6 +6,7 @@ import Foundation
 package struct SavedVersionHistory: Sendable {
     package enum Failure: Error, Equatable, Sendable {
         case invalidDocument, invalidDate, capacityExceeded, corruptArchive, unsupportedArchive
+        case destinationHistoryExists
     }
 
     package struct DocumentKey: Hashable, Sendable {
@@ -45,7 +46,7 @@ package struct SavedVersionHistory: Sendable {
     }
 
     private struct Record: Sendable {
-        let key: DocumentKey
+        var key: DocumentKey
         let entry: Entry
         let sourceBytes: Int
     }
@@ -88,6 +89,16 @@ package struct SavedVersionHistory: Sendable {
     mutating func remove(_ id: UUID, for key: DocumentKey) -> Bool {
         guard let index = records.firstIndex(where: { $0.key == key && $0.entry.id == id }) else { return false }
         totalSourceBytes -= records.remove(at: index).sourceBytes
+        return true
+    }
+
+    /// Rebinds only the exact old key, without merging histories or changing entries or budgets.
+    mutating func carryForward(from previous: DocumentKey, to current: DocumentKey) throws -> Bool {
+        guard previous != current, records.contains(where: { $0.key == previous }) else { return false }
+        guard !records.contains(where: { $0.key == current }) else { throw Failure.destinationHistoryExists }
+        for index in records.indices where records[index].key == previous {
+            records[index].key = current
+        }
         return true
     }
 

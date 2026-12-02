@@ -11,14 +11,27 @@ package enum OriginalFileWriter {
         case unverifiedAfterReplacement(retainedDirectory: URL)
     }
 
+    /// Identifies the before and after history keys of a verified replacement, without granting file access.
+    package struct HistoryTransition: Sendable {
+        package let previous: SavedVersionHistory.DocumentKey
+        package let current: SavedVersionHistory.DocumentKey
+
+        fileprivate init(previous: SavedVersionHistory.DocumentKey, current: SavedVersionHistory.DocumentKey) {
+            self.previous = previous
+            self.current = current
+        }
+    }
+
     /// Only this writer can attach an outcome to the attempt it actually used.
     package struct Receipt: Sendable {
         package let attemptID: UUID
         package let outcome: Outcome
+        package let historyTransition: HistoryTransition?
 
-        fileprivate init(attemptID: UUID, outcome: Outcome) {
+        fileprivate init(attemptID: UUID, outcome: Outcome, historyTransition: HistoryTransition?) {
             self.attemptID = attemptID
             self.outcome = outcome
+            self.historyTransition = historyTransition
         }
     }
 
@@ -33,7 +46,16 @@ package enum OriginalFileWriter {
     package static func save(_ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL) async throws -> Receipt {
         let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url,
                                beforeFinalCheck: {}, afterReplacement: {})
-        return Receipt(attemptID: attempt.id, outcome: outcome)
+        let historyTransition: HistoryTransition?
+        if case let .saved(file) = outcome,
+           let previous = try? SavedVersionHistory.DocumentKey(exactFileURL: url, version: attempt.baseline.version),
+           let current = try? SavedVersionHistory.DocumentKey(exactFileURL: url, version: file.version),
+           previous != current {
+            historyTransition = HistoryTransition(previous: previous, current: current)
+        } else {
+            historyTransition = nil
+        }
+        return Receipt(attemptID: attempt.id, outcome: outcome, historyTransition: historyTransition)
     }
 
     @concurrent
