@@ -176,8 +176,8 @@ test("カタログ数・対象内・対象外・将来検討・状態内訳を�
   assert.equal(progress.futureConsiderationItems, 6);
   assert.equal(progress.statusBreakdown["実装済み"], 9);
   assert.equal(progress.statusBreakdown["試作実装"], 14);
-  assert.equal(progress.statusBreakdown["部分実装"], 4);
-  assert.equal(progress.statusBreakdown["未着手"], 9);
+  assert.equal(progress.statusBreakdown["部分実装"], 5);
+  assert.equal(progress.statusBreakdown["未着手"], 8);
   assert.equal(progress.statusBreakdown["保留・対象外"], 1);
   assert.equal(progress.acceptance.totalItems, 24);
   assert.equal(progress.acceptance.passed, 0);

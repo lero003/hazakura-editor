@@ -5141,14 +5141,18 @@ details[open] > summary::after { content: "−"; }
         "name": "ローカル/HTTPS画像の許可境界表示",
         "disposition": "継承",
         "g1Status": "実装済み（workspace相対・明示許可・NSURLSession有界fetch）",
-        "implementationStatus": "未着手",
-        "verificationStatus": "未実施",
+        "implementationStatus": "部分実装",
+        "verificationStatus": "部分検証",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "通常版の「画像参照を挿入…」で、保存先のあるMarkdownと同じフォルダからPNG/JPEGを選び、相対参照だけを編集面へ挿入できる。挿入・Undo・復旧と保存前の原本不変を自動確認。実ピッカーは未測定。独立した画像段落から候補名を抽出し、明示選択で同じ親・名前に一致した画像だけを読むコアも自動確認。右ペインの実表示、Reader・出力の図版、リモート取得は未実装。",
+        "missingParts": "画像参照の挿入と、独立した画像段落を右ペインで表示する経路を実装。明示選択した同じ親・同じ名前の静止PNG/JPEGを1枚だけ表示する。同名の別箇所、取消・不一致、版・タブ・ペイン変更による失効を合成確認。実ピッカーと実表示は未測定。Reader・出力の図版、インライン・表の画像とリモート取得は未実装。",
         "evidence": [
           {
-            "label": "MarkdownPreviewView.swift",
-            "path": "next/Sources/HazakuraNext/MarkdownPreviewView.swift"
+            "label": "右プレビューの画像（W7）",
+            "path": "docs/next-native-acceptance.md#w7-workspace-image-preview"
+          },
+          {
+            "label": "WorkspacePaneImageTests.swift",
+            "path": "next/Tests/HazakuraNextTests/WorkspacePaneImageTests.swift"
           }
         ],
         "factType": "verified_fact"

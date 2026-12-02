@@ -332,12 +332,23 @@ final class WorkspaceSession {
         weak var association: SelectedOpenAccess?
     }
 
+    fileprivate struct WorkspaceImageTarget {
+        let revision: MarkdownPreviewRevision
+        let blockIndex: Int
+        let leaf: LocalMarkdownImageReference.Leaf
+        weak var association: SelectedOpenAccess?
+    }
+
     struct ImagePreviewRequest: Identifiable {
         let id = UUID()
         let language: WorkspaceMenuLanguage
         fileprivate var insertion: ImageInsertionTarget? = nil
+        fileprivate var workspaceImage: WorkspaceImageTarget? = nil
         var isInsertion: Bool { insertion != nil }
+        var isWorkspaceImage: Bool { workspaceImage != nil }
     }
+
+    private var displayedWorkspaceImage: (target: WorkspaceImageTarget, image: CGImage)?
 
     struct ImagePreviewReport: Identifiable {
         let id: UUID
@@ -367,6 +378,7 @@ final class WorkspaceSession {
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
                 if let id = headingJumpRequest?.id { dismissHeadingJump(id) }
                 imagePreviewRequest = nil
+                displayedWorkspaceImage = nil
                 imagePreviewReport = nil
                 imagePreviewNotice = nil
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
@@ -523,6 +535,10 @@ final class WorkspaceSession {
                 } else {
                     recentSourceMatches = nil
                 }
+            }
+            if displayedWorkspaceImage.map({ !matchesWorkspaceImage($0.target) }) == true ||
+                imagePreviewRequest?.workspaceImage.map({ !matchesWorkspaceImage($0) }) == true {
+                discardWorkspaceImage()
             }
             if let report = paneComparisonReport, !isSelectedComparisonRevision(report) {
                 paneComparisonReport = nil
@@ -1698,6 +1714,45 @@ final class WorkspaceSession {
         canOfferMarkdownPaneAction(for: revision) && !hasNativeMarkedText
     }
 
+    private func workspaceImageAssociation(for revision: MarkdownPreviewRevision) -> SelectedOpenAccess? {
+        guard markdownPreviewRevision == revision, paneComparisonReport == nil,
+              let tab = tabs.selectedTab, !tab.isReadOnly, tab.originalSaveBaseline != nil,
+              let association = selectedOriginalAccess[revision.documentID],
+              ["md", "markdown"].contains(association.url.pathExtension.lowercased()) else { return nil }
+        return association
+    }
+
+    func canOfferWorkspaceImage(for revision: MarkdownPreviewRevision) -> Bool {
+        window != nil && canOfferMarkdownPaneAction(for: revision) && workspaceImageAssociation(for: revision) != nil
+    }
+
+    func requestWorkspaceImage(_ leaf: LocalMarkdownImageReference.Leaf, blockIndex: Int, for revision: MarkdownPreviewRevision) {
+        guard canOfferWorkspaceImage(for: revision), canChangeTab,
+              let window, window.isKeyWindow, window.isVisible,
+              let association = workspaceImageAssociation(for: revision), (0..<2_000).contains(blockIndex) else { return }
+        let target = WorkspaceImageTarget(revision: revision, blockIndex: blockIndex, leaf: leaf, association: association)
+        imagePreviewNotice = nil
+        imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage, workspaceImage: target)
+    }
+
+    private func matchesWorkspaceImage(_ target: WorkspaceImageTarget) -> Bool {
+        guard let association = target.association else { return false }
+        return workspaceImageAssociation(for: target.revision) === association
+    }
+
+    func workspaceImage(for revision: MarkdownPreviewRevision, blockIndex: Int,
+                        leaf: LocalMarkdownImageReference.Leaf) -> CGImage? {
+        guard let displayed = displayedWorkspaceImage, displayed.target.revision == revision,
+              displayed.target.blockIndex == blockIndex, displayed.target.leaf == leaf,
+              matchesWorkspaceImage(displayed.target) else { return nil }
+        return displayed.image
+    }
+
+    func discardWorkspaceImage() {
+        displayedWorkspaceImage = nil
+        if let request = imagePreviewRequest, request.isWorkspaceImage { dismissImagePreview(request.id) }
+    }
+
     func captureManualMarkdownPanePreview(for revision: MarkdownPreviewRevision) -> MarkdownPreviewSnapshot? {
         guard canOfferMarkdownPaneAction(for: revision) else { return nil }
         return captureMarkdownPreview()
@@ -2348,12 +2403,14 @@ final class WorkspaceSession {
             return nil
         }
         workspacePreviewPresentationID = nil
+        discardWorkspaceImage()
         return invalidatePaneComparison()
     }
 
     private func retireMarkdownPanePresentation() {
         // An explicit close/reopen can happen before SwiftUI reports a layout change.
         if workspacePreviewPresentationID != nil { workspacePreviewPresentationID = UUID() }
+        discardWorkspaceImage()
         invalidatePaneComparison()
     }
 
@@ -2458,7 +2515,9 @@ final class WorkspaceSession {
                                               ? EditorSourceAdmission.rejection(for: comparison.disk.source) : nil)
             switch request.presentation {
             case .sheet: comparisonReport = report
-            case .pane: paneComparisonReport = report
+            case .pane:
+                discardWorkspaceImage()
+                paneComparisonReport = report
             }
         } catch is CancellationError {
             // Cancelling the picker or the read must not publish a comparison.
@@ -3927,6 +3986,7 @@ final class WorkspaceSession {
                 return
             }
             selectedOriginalAccess[attempt.documentID] = access
+            if displayedWorkspaceImage?.target.revision.documentID == attempt.documentID { discardWorkspaceImage() }
             copyWrittenRevisions[attempt.documentID] = nil
             if attempt.priorOriginal != nil {
                 originalSaveConflicts[attempt.documentID] = nil
@@ -4961,12 +5021,30 @@ final class WorkspaceSession {
             if imagePreviewRequest?.id == id { imagePreviewRequest = nil }
         }
         func canContinue() -> Bool {
-            imagePreviewRequest?.id == id && window === owner && owner.attachedSheet == nil &&
-                !tabs.isComposing && !hasNativeMarkedText && !Task.isCancelled
+            guard imagePreviewRequest?.id == id, window === owner, owner.attachedSheet == nil,
+                  !tabs.isComposing, !hasNativeMarkedText, !Task.isCancelled else { return false }
+            if let target = request.workspaceImage {
+                return owner.isVisible && owner.isKeyWindow && matchesWorkspaceImage(target)
+            }
+            return true
         }
         do {
             guard canContinue(), let access = try await select(), canContinue() else { return }
             imagePreviewReadingID = id
+            if let target = request.workspaceImage, let association = target.association {
+                defer { withExtendedLifetime(access) {} }
+                // Match only the URL supplied by the picker. Never derive a file URL from Markdown.
+                guard try LocalMarkdownImageReference.matches(target.leaf, image: access.url, manuscript: association.url) else {
+                    imagePreviewNotice = request.language.title("参照されている画像ファイルを選んでください。",
+                        "Choose the referenced image file.", "さんしょうされているがぞうふぁいるをえらんでください。")
+                    return
+                }
+                let preview = try await read(access.url)
+                guard canContinue() else { return }
+                displayedWorkspaceImage = (target, preview.image)
+                return
+            }
+            guard !request.isWorkspaceImage else { return }
             // Borrow only the selected image's grant. Do not retain it in a preview or an edit.
             defer { withExtendedLifetime(access) {} }
             let reference: String?

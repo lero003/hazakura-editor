@@ -702,17 +702,16 @@ struct ScratchWorkspaceView: View {
     private func presentImagePreview(_ id: UUID) async {
         guard let request = session.imagePreviewRequest, request.id == id else { return }
         await session.openImagePreview(id, select: {
-            try await chooseImagePreviewAccess(id, language: request.language, isInsertion: request.isInsertion)
+            try await chooseImagePreviewAccess(request)
         })
     }
 
-    private func chooseImagePreviewAccess(
-        _ id: UUID, language: WorkspaceMenuLanguage, isInsertion: Bool
-    ) async throws -> SelectedOpenAccess? {
+    private func chooseImagePreviewAccess(_ request: WorkspaceSession.ImagePreviewRequest) async throws -> SelectedOpenAccess? {
         guard let window = session.window, window.isVisible else { return nil }
-        let isCurrent = { session.imagePreviewRequest?.id == id && session.window === window && window.isVisible }
+        let isCurrent = { session.imagePreviewRequest?.id == request.id && session.window === window && window.isVisible }
+        let language = request.language
         let panel = NSOpenPanel()
-        if isInsertion {
+        if request.isInsertion {
             panel.title = language.title("参照する画像を選ぶ", "Choose an Image to Reference", "さんしょうするがぞうをえらぶ")
             panel.message = language.title(
                 "原稿と同じフォルダにあるPNGまたはJPEGを1枚選んでください。本文に画像参照を挿入し、選択範囲があれば置き換えます。原稿ファイルや画像は変更しません。",
@@ -720,6 +719,14 @@ struct ScratchWorkspaceView: View {
                 "げんこうとおなじふぉるだにある PNG または JPEG を1まいえらんでください。ほんぶんにがぞうさんしょうをいれ、えらんだぶんがあればおきかえます。げんこうのふぁいるやがぞうはかえません。"
             )
             panel.prompt = language.title("参照を挿入", "Insert Reference", "さんしょうをいれる")
+        } else if request.isWorkspaceImage {
+            panel.title = language.title("本文に表示する画像を選ぶ", "Choose an Image for the Preview", "ほんぶんにひょうじするがぞうをえらぶ")
+            panel.message = language.title(
+                "原稿と同じフォルダにある、本文の参照と同じ名前のPNGまたはJPEGを1枚選んでください。原稿や画像は変更しません。",
+                "Choose the PNG or JPEG in the manuscript’s folder with the name used in the reference. The manuscript and image won’t be modified.",
+                "げんこうとおなじふぉるだにある、ほんぶんのさんしょうとおなじなまえの PNG または JPEG を1まいえらんでください。げんこうやがぞうはかえません。"
+            )
+            panel.prompt = language.title("画像を表示", "Show Image", "がぞうをひょうじ")
         } else {
             panel.title = language.title("見る画像を選ぶ", "Choose an Image to Preview", "みるがぞうをえらぶ")
             panel.message = language.title("PNGまたはJPEGを1枚選んでください。画像や原稿は変更しません。",

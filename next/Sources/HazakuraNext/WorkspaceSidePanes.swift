@@ -684,6 +684,7 @@ struct WorkspaceMarkdownPane: View {
                                    isDisabled: !canOfferAction) {
                     guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
                     let following = !followsEdits
+                    session.discardWorkspaceImage()
                     state = WorkspaceMarkdownPaneState()
                     followsEdits = following
                     if !following { state.refresh(for: revision, in: session) }
@@ -877,7 +878,7 @@ struct WorkspaceLiveMarkdownPreview {
 
     static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
         await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) }, render: { source in
-            try await MarkdownPreview.render(source)
+            try await MarkdownPreview.renderForWorkspacePreview(source)
         })
     }
 
@@ -976,7 +977,7 @@ private struct WorkspaceMarkdownPaneBody: View {
         .task(priority: .userInitiated) {
             do {
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
-                let rendered = try await MarkdownPreview.render(snapshot.source)
+                let rendered = try await MarkdownPreview.renderForWorkspacePreview(snapshot.source)
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 result = rendered
             } catch is CancellationError {
@@ -1013,7 +1014,8 @@ private struct WorkspaceMarkdownResultView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(blocks.indices, id: \.self) { index in
-                        MarkdownPreviewBlockView(block: blocks[index], textSize: textSize, language: language)
+                        WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
+                                                  session: session, language: language, textSize: textSize)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1059,5 +1061,46 @@ private struct WorkspaceMarkdownResultView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
+    }
+}
+
+private struct WorkspaceMarkdownBlockRow: View {
+    let block: MarkdownPreview.Block
+    let blockIndex: Int
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
+    let textSize: MarkdownReaderTextSize
+
+    var body: some View {
+        let fallback = MarkdownPreviewBlockView(block: block, textSize: textSize, language: language)
+        if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
+            let image = session.workspaceImage(for: revision, blockIndex: blockIndex, leaf: leaf)
+            let caption = Text(verbatim: run.text)
+            VStack(alignment: .leading, spacing: 6) {
+                if let image {
+                    Image(image, scale: 1, label: caption)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 320)
+                }
+                fallback.accessibilityHidden(image != nil)
+                Button(language.title("画像を選んで表示…", "Choose Image to Show…", "がぞうをえらんでひょうじ…")) {
+                    session.requestWorkspaceImage(leaf, blockIndex: blockIndex, for: revision)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!session.canOfferWorkspaceImage(for: revision))
+                .accessibilityValue(caption)
+                .accessibilityHint(Text(language.title(
+                    "原稿と同じフォルダにある参照先の画像を選びます。",
+                    "Choose the referenced image in the same folder as the manuscript.",
+                    "げんこうとおなじふぉるだにある、さんしょうさきのがぞうをえらびます。"
+                )))
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            fallback
+        }
     }
 }
