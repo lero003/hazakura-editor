@@ -725,9 +725,20 @@ struct WorkspaceHTMLExportTests {
         try #require(recovery.hasCheckpointed(draft))
 
         session.requestExport(.html)
-        let request = try #require(session.exportPickerID)
-        try #require(session.exportDestinationRequest(request) != nil)
-        await session.writeRequestedExport(request, to: output)
+        let request: UUID?
+        if sourceBytes > 256 * 1_024 {
+            #expect(session.exportRequest == nil)
+            #expect(session.epubMetadataRequestID == nil)
+            #expect(session.exportPickerID == nil)
+            #expect(session.fileNotice?.contains("256 KiB") == true)
+            #expect(session.completedExport == nil)
+            request = nil
+        } else {
+            let picker = try #require(session.exportPickerID)
+            try #require(session.exportDestinationRequest(picker) != nil)
+            await session.writeRequestedExport(picker, to: output)
+            request = picker
+        }
 
         #expect(session.exportRequest == nil && session.isBusy == false && session.canEditSource)
         #expect(session.tabs.selectedID == opened.id && session.tabs.tabs.map(\.id) == tabIDs)
@@ -743,11 +754,7 @@ struct WorkspaceHTMLExportTests {
         await recovery.waitForCurrentWorker()
         #expect(await probe.checkpoints == [draft])
 
-        if sourceBytes > 256 * 1_024 {
-            #expect(session.fileNotice?.contains("256 KiB") == true)
-            #expect(session.completedExport == nil)
-            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [original.lastPathComponent])
-        } else {
+        if let request {
             #expect(session.completedExport?.id == request)
             let contents = try Data(contentsOf: output)
             let html = try #require(String(data: contents, encoding: .utf8))
@@ -756,6 +763,8 @@ struct WorkspaceHTMLExportTests {
             #expect(html.contains("<h1>\(firstHeading)</h1>"))
             #expect(html.contains("<h2>\(lastHeading)</h2>"))
             #expect(html.contains(savedHeading) == false && html.contains(siblingHeading) == false)
+        } else {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [original.lastPathComponent])
         }
     }
 

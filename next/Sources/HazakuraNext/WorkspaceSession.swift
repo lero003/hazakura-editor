@@ -30,6 +30,26 @@ final class WorkspaceSession {
         case html, pdf, epub
 
         var name: String { rawValue.uppercased() }
+
+        fileprivate var documentInputByteLimit: Int {
+            switch self {
+            case .html: MarkdownPreview.htmlExportByteLimit
+            case .pdf: MarkdownPreview.standardInputByteLimit
+            case .epub: MarkdownPreview.singleEPUBExportByteLimit
+            }
+        }
+
+        fileprivate func inputLimitMessage(language: WorkspaceMenuLanguage) -> String {
+            let limitKiB = documentInputByteLimit / 1_024
+            return language.title("原稿が書き出しの上限（\(limitKiB) KiB）を超えています。",
+                                  "The draft exceeds the \(limitKiB) KiB export limit.",
+                                  "げんこうがかきだしのじょうげん（\(limitKiB) KiB）をこえています。")
+        }
+
+        fileprivate func failure(_ reason: String, language: WorkspaceMenuLanguage) -> String {
+            language.title("\(name)を書き出せませんでした。", "Could not export \(name). ",
+                           "\(name)をかきだせませんでした。") + reason
+        }
     }
 
     fileprivate struct BookExportInput {
@@ -57,8 +77,7 @@ final class WorkspaceSession {
         fileprivate let input: Input
 
         fileprivate func failure(_ reason: String) -> String {
-            language.title("\(format.name)を書き出せませんでした。", "Could not export \(format.name). ",
-                           "\(format.name)をかきだせませんでした。") + reason
+            format.failure(reason, language: language)
         }
         fileprivate var phase: Phase = .picking
         fileprivate struct EPUBDetails {
@@ -4214,9 +4233,18 @@ final class WorkspaceSession {
     func requestExport(_ format: ExportFormat) {
         guard canExport, let selected = tabs.selectedTab else { return }
         exitNotice = nil
+        let language = savedMenuLanguage
+        let source = selected.document.source
+        let limit = format.documentInputByteLimit
+        // Only check the bounded input size on the UI path. Structure and output
+        // size still require rendering, and remain checked before publication.
+        guard source.utf8.prefix(limit + 1).count <= limit else {
+            fileNotice = format.failure(format.inputLimitMessage(language: language), language: language)
+            return
+        }
         fileNotice = nil
-        exportRequest = ExportRequest(format: format, language: savedMenuLanguage, input: .document(
-            id: selected.id, revision: selected.document.revision, source: selected.document.source
+        exportRequest = ExportRequest(format: format, language: language, input: .document(
+            id: selected.id, revision: selected.document.revision, source: source
         ), phase: format == .epub ? .waitingForMetadata : .picking)
     }
 
@@ -4450,14 +4478,7 @@ final class WorkspaceSession {
                                             "げんこうのこうぞうがかきだしのじょうげんをこえています。")
         switch error as? MarkdownHTMLExport.ExportError {
         case .unavailable(.inputTooLarge):
-            let limitKiB = switch format {
-            case .html: MarkdownPreview.htmlExportByteLimit / 1_024
-            case .epub: MarkdownPreview.singleEPUBExportByteLimit / 1_024
-            case .pdf: 128
-            }
-            return language.title("原稿が書き出しの上限（\(limitKiB) KiB）を超えています。",
-                                  "The draft exceeds the \(limitKiB) KiB export limit.",
-                                  "げんこうがかきだしのじょうげん（\(limitKiB) KiB）をこえています。")
+            return format.inputLimitMessage(language: language)
         case .unavailable(.tooManyBlocks), .unavailable(.tooComplex): return structureLimit
         case .tooLarge:
             if format == .html {

@@ -117,13 +117,25 @@ struct WorkspaceEPUBExportTests {
         await recovery.waitForCurrentWorker()
         try #require(recovery.hasCheckpointed(draft))
 
-        let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 校正", author: "合成著者", language: .japanese)
         session.requestExport(.epub)
-        let request = try #require(session.epubMetadataRequestID)
-        try #require(session.confirmEPUBMetadata(request, metadata: metadata))
-        session.startPickingEPUBExport(request)
-        try #require(session.exportDestinationRequest(request) != nil)
-        await session.writeRequestedExport(request, to: destination)
+        let request: UUID?
+        if sourceBytes > 256 * 1_024 {
+            #expect(session.exportRequest == nil)
+            #expect(session.epubMetadataRequestID == nil)
+            #expect(session.exportPickerID == nil)
+            #expect(session.completedExport == nil)
+            #expect(session.fileNotice?.contains("EPUBを書き出せませんでした") == true)
+            #expect(session.fileNotice?.contains("256 KiB") == true)
+            request = nil
+        } else {
+            let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 校正", author: "合成著者", language: .japanese)
+            let metadataRequest = try #require(session.epubMetadataRequestID)
+            try #require(session.confirmEPUBMetadata(metadataRequest, metadata: metadata))
+            session.startPickingEPUBExport(metadataRequest)
+            try #require(session.exportDestinationRequest(metadataRequest) != nil)
+            await session.writeRequestedExport(metadataRequest, to: destination)
+            request = metadataRequest
+        }
 
         #expect(session.exportRequest == nil && session.isBusy == false && session.canEditSource)
         #expect(session.tabs.selectedID == opened.id && session.tabs.tabs.map(\.id) == tabIDs)
@@ -139,12 +151,7 @@ struct WorkspaceEPUBExportTests {
 
         let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
         let originalEntries = Set([original.lastPathComponent, recoveryDirectory.lastPathComponent])
-        if sourceBytes > 256 * 1_024 {
-            #expect(session.completedExport == nil)
-            #expect(session.fileNotice?.contains("EPUBを書き出せませんでした") == true)
-            #expect(session.fileNotice?.contains("256 KiB") == true)
-            #expect(files == originalEntries)
-        } else {
+        if let request {
             #expect(session.completedExport?.id == request)
             #expect(files == originalEntries.union([destination.lastPathComponent]))
             let archive = try Data(contentsOf: destination)
@@ -156,6 +163,8 @@ struct WorkspaceEPUBExportTests {
             #expect(contents.components(separatedBy: "<p>\(paragraph)</p>").count - 1 == repetitions)
             #expect(contents.contains("<h2>末章</h2>"))
             #expect(contents.contains("<p>桜 &amp; 末尾の目印。</p>"))
+        } else {
+            #expect(files == originalEntries)
         }
     }
 

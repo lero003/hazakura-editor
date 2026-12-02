@@ -75,7 +75,7 @@ package enum MarkdownPreview {
         package let strikethrough: Bool
     }
 
-    private static let byteLimit = 128 * 1_024
+    package static let standardInputByteLimit = 128 * 1_024
     private static let readerByteLimit = 256 * 1_024
     package static let htmlExportByteLimit = 256 * 1_024
     package static let singleEPUBExportByteLimit = 256 * 1_024
@@ -109,7 +109,7 @@ package enum MarkdownPreview {
     package static func render(
         _ source: String, includesReadingAnchors: Bool = false, includesQuoteMarkers: Bool = false
     ) async throws -> Result {
-        try projectBounded(source, byteLimit: byteLimit, includesReadingAnchors: includesReadingAnchors,
+        try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: includesReadingAnchors,
                            includesQuoteMarkers: includesQuoteMarkers)
     }
 
