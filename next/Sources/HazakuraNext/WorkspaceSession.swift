@@ -1581,6 +1581,9 @@ final class WorkspaceSession {
     }
 
     var canRequestSourceSearch: Bool { canOpenSourceNavigation }
+    var sourceSearchHasMarkedText: Bool {
+        (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
 
     func requestSourceSearch() {
         guard canRequestSourceSearch, let tab = tabs.selectedTab else { return }
@@ -1611,14 +1614,14 @@ final class WorkspaceSession {
         _ id: UUID, query: String,
         scan: @MainActor (String, String) async -> SourceSearch.Results? = WorkspaceSession.scanSource
     ) async -> SourceSearchReport? {
-        guard !Task.isCancelled, let request = sourceSearchRequest, request.id == id,
+        guard !Task.isCancelled, !sourceSearchHasMarkedText, let request = sourceSearchRequest, request.id == id,
               matchesSourceNavigation(request), let source = tabs.selectedTab?.document.source else { return nil }
         let runID = UUID()
         sourceSearchRunID = runID
         sourceSearchReport = nil
         guard SourceSearch.canSearch(query) else { return nil }
         let results = await scan(source, query)
-        guard !Task.isCancelled, sourceSearchRunID == runID,
+        guard !Task.isCancelled, !sourceSearchHasMarkedText, sourceSearchRunID == runID,
               sourceSearchRequest?.id == id, matchesSourceNavigation(request), let results else { return nil }
         let report = SourceSearchReport(id: runID, results: results, query: query)
         lastSourceQueryByTab[request.documentID] = query
@@ -1631,8 +1634,8 @@ final class WorkspaceSession {
     }
 
     func selectSourceSearchMatch(_ id: UUID, reportID: UUID, matchID: Int) -> Bool {
-        guard let request = sourceSearchRequest, request.id == id, matchesSourceNavigation(request),
-              let tab = tabs.selectedTab, let report = sourceSearchReport, report.id == reportID,
+        guard !sourceSearchHasMarkedText, let request = sourceSearchRequest, request.id == id,
+              matchesSourceNavigation(request), let tab = tabs.selectedTab, let report = sourceSearchReport, report.id == reportID,
               let index = report.results.matches.firstIndex(where: { $0.id == matchID }) else { return false }
         let match = report.results.matches[index]
         recentSourceMatches = RecentSourceMatches(request: request, results: report.results, query: report.query, location: match.id)
@@ -1730,8 +1733,7 @@ final class WorkspaceSession {
     private func requestSourceReplacement(_ id: UUID, reportID: UUID, scope: SourceReplacementScope, text: String,
                                           onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void) -> Bool {
         guard canReplaceSourceSearchMatch, let request = sourceSearchRequest, request.id == id,
-              pendingSourceReplacement == nil,
-              (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              pendingSourceReplacement == nil, !sourceSearchHasMarkedText,
               let report = sourceSearchReport, report.id == reportID,
               let source = tabs.selectedTab?.document.source, SourceSearch.canUseReplacement(text) else { return false }
         let matches: [SourceSearch.Match]

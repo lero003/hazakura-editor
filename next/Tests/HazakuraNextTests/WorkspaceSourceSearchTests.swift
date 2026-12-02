@@ -267,6 +267,48 @@ struct WorkspaceSourceSearchTests {
         session.dismissSourceSearch(request.id)
     }
 
+    @Test func markedTextInTheSearchSheetBlocksSearchAndNavigation() async throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let host = ReplacementHost(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { host.simulatedSheet = nil; sheet.close(); host.close() }
+        let source = "窓辺\r\nもう一つの窓辺"
+        let session = WorkspaceSession(source: source)
+        session.window = host
+        session.requestSourceSearch()
+        let request = try #require(session.sourceSearchRequest)
+        let input = NSTextView(frame: frame)
+        sheet.contentView = input
+        try #require(sheet.makeFirstResponder(input))
+        host.simulatedSheet = sheet
+        let report = try #require(await session.searchSource(request.id, query: "窓辺"))
+        let first = try #require(report.results.matches.first)
+
+        input.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(input.hasMarkedText())
+        #expect(!session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: first.id))
+        #expect(session.readySourceRevealID == nil)
+        try #require(session.sourceSearchRequest?.id == request.id)
+        let rejected = await session.searchSource(request.id, query: "候補") { _, _ in
+            Issue.record("Do not scan while the sheet field has marked text.")
+            return nil
+        }
+        #expect(rejected == nil)
+        #expect(input.hasMarkedText())
+        #expect(session.tabs.selectedTab?.document.source == source)
+
+        input.unmarkText()
+        #expect(session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: first.id))
+        #expect(session.readySourceRevealID == request.id)
+        host.simulatedSheet = nil
+        let tabID = try #require(session.tabs.selectedID)
+        #expect(session.takeSourceReveal(request.id, documentID: tabID, editorSource: source) == first.range)
+    }
+
     @Test func byteDifferentNativeBufferCannotApplyASelection() async throws {
         let source = "か\u{3099} 原稿"
         let session = WorkspaceSession(source: source)

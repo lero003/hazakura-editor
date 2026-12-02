@@ -21,6 +21,7 @@ struct SourceSearchView: View {
 
     var body: some View {
         let submitted = submission
+        let firstMatch = showsReplacement ? nil : report?.results.matches.first
         VStack(alignment: .leading, spacing: 12) {
             Text("原文を検索").font(.headline)
             Text(verbatim: request.title).lineLimit(1).foregroundStyle(.secondary)
@@ -50,10 +51,20 @@ struct SourceSearchView: View {
             }
             HStack {
                 Spacer()
-                Button("閉じる") { session.dismissSourceSearch(request.id) }
-                    .keyboardShortcut(.cancelAction)
-                Button("検索", action: submit).keyboardShortcut(.defaultAction)
-                    .disabled(!SourceSearch.canSearch(input) || (submitted != nil && report == nil && !failed))
+                Button("閉じる") {
+                    if !session.sourceSearchHasMarkedText { session.dismissSourceSearch(request.id) }
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(firstMatch == nil ? "検索" : "最初の一致へ移動") {
+                    if let report, let firstMatch {
+                        navigateToMatch(reportID: report.id, matchID: firstMatch.id)
+                    } else {
+                        submit()
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!SourceSearch.canSearch(input) || (submitted != nil && report == nil && !failed) ||
+                          (!showsReplacement && report?.results.matches.isEmpty == true))
             }
         }
         .defaultFocus($isSearchFieldFocused, true)
@@ -91,10 +102,7 @@ struct SourceSearchView: View {
                     ForEach(Array(report.results.matches.enumerated()), id: \.element.id) { index, match in
                         HStack {
                             Button("\(index + 1)件目：\(match.line)行目へ移動") {
-                                if !session.selectSourceSearchMatch(request.id, reportID: report.id, matchID: match.id) {
-                                    resetResults()
-                                    failed = true
-                                }
+                                navigateToMatch(reportID: report.id, matchID: match.id)
                             }
                             if showsReplacement && session.canReplaceSourceSearchMatch {
                                 Button(replacement.isEmpty ? "この1件を削除" : "この1件を置換") {
@@ -112,7 +120,16 @@ struct SourceSearchView: View {
         }
     }
 
+    private func navigateToMatch(reportID: UUID, matchID: Int) {
+        guard !session.sourceSearchHasMarkedText else { return }
+        if !session.selectSourceSearchMatch(request.id, reportID: reportID, matchID: matchID) {
+            resetResults()
+            failed = true
+        }
+    }
+
     private func requestReplacement(reportID: UUID, matchID: Int? = nil) {
+        guard !session.sourceSearchHasMarkedText else { return }
         var rejection: EditorSourceAdmission.Rejection?
         let reportLimit: (EditorSourceAdmission.Rejection) -> Void = { rejection = $0 }
         let accepted = if let matchID {
@@ -152,7 +169,7 @@ struct SourceSearchView: View {
     }
 
     private func submit() {
-        guard SourceSearch.canSearch(input) else { return }
+        guard !session.sourceSearchHasMarkedText, SourceSearch.canSearch(input) else { return }
         resetResults()
         submission = Submission(query: input)
     }
