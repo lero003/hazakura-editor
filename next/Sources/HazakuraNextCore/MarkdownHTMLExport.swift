@@ -59,6 +59,11 @@ package enum MarkdownHTMLExport {
         try await requireBlocks(MarkdownPreview.render(source))
     }
 
+    @concurrent
+    package static func projectedBlocksForSingleEPUB(source: String) async throws -> [MarkdownPreview.Block] {
+        try await requireBlocks(MarkdownPreview.renderForSingleEPUBExport(source))
+    }
+
     private static func requireBlocks(_ preview: MarkdownPreview.Result) throws -> [MarkdownPreview.Block] {
         try Task.checkCancellation()
         switch preview {

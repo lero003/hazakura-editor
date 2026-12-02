@@ -260,9 +260,33 @@ struct MarkdownEPUBExportTests {
         }
     }
 
+    @Test func exportsTheWholeSingleManuscriptAt256KiBInChapterOrder() async throws {
+        let limit = 256 * 1_024
+        let paragraph = String(repeating: "校正用の日本語の短い段落。", count: 6)
+        let block = paragraph + "\n\n"
+        let first = "# はじめ\n\n"
+        let last = "\n\n# おわり & 校正\n\n末尾の目印。\n"
+        let available = limit - first.utf8.count - last.utf8.count
+        let (count, remainder) = available.quotientAndRemainder(dividingBy: block.utf8.count)
+        let source = first + String(repeating: block, count: count) + String(repeating: "x", count: remainder) + last
+        try #require(source.utf8.count == limit)
+
+        let files = try await exportedFiles(source)
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        let spine = try nodes("itemref", in: package).compactMap { ($0 as? XMLElement)?.attribute(forName: "idref")?.stringValue }
+        #expect(spine == ["chapter-1", "chapter-2"])
+        let nav = try document("EPUB/nav.xhtml", in: files)
+        #expect(try nodes("a", in: nav).map(\.stringValue) == ["はじめ", "おわり & 校正"])
+        let firstChapter = try document("EPUB/chapter-1.xhtml", in: files)
+        #expect(try nodes("p", in: firstChapter).filter { $0.stringValue == paragraph }.count == count)
+        let lastChapter = try document("EPUB/chapter-2.xhtml", in: files)
+        #expect(try nodes("h1", in: lastChapter).map(\.stringValue) == ["おわり & 校正"])
+        #expect(try nodes("p", in: lastChapter).map(\.stringValue) == ["末尾の目印。"])
+    }
+
     @Test func preservesPreviewLimitsAndCancellation() async {
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
-            try await MarkdownEPUBExport.render(source: String(repeating: "a", count: 128 * 1024 + 1))
+            try await MarkdownEPUBExport.render(source: String(repeating: "a", count: 256 * 1_024 + 1))
         }
         await withThrowingTaskGroup(of: Data.self) { group in
             group.cancelAll()

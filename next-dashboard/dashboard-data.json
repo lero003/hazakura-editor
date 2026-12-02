@@ -2734,7 +2734,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "HTML単体はUTF-8入力256 KiB・構造上限・生成物2 MiB。256 KiBの末尾と1バイト超の拒否を合成検証。リンク・画像埋込は未対応。PDF／EPUBの上限は別。保存パネル・ブラウザ描画・Finderの選択・第一世代比較は未測定。",
+        "missingParts": "HTML単体はUTF-8入力256 KiB・構造上限・生成物2 MiB。256 KiBの末尾と1バイト超の拒否を合成検証。リンク・画像埋込は未対応。PDF・単一原稿のEPUB・複数原稿の上限はそれぞれ別。保存パネル・ブラウザ描画・Finderの選択・第一世代比較は未測定。",
         "evidence": [
           {
             "label": "MarkdownHTMLExport.swift",
@@ -2770,7 +2770,7 @@
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "書名・著者・言語と任意のローカル表紙に対応。本文中の画像同梱は未対応。合成出力はEPUBCheck 5.4.0で確認済み。成功通知のファイル名と明示操作でのFinder表示を追加。Apple Booksでの閲覧・Finderでの選択（R2）は未測定。",
+        "missingParts": "単一原稿はUTF-8入力256 KiB、最大128章・出力16 MiB。256 KiBの章順・末尾と1バイト超の非書込みを合成検証。256 KiBの合成出力はEPUBCheck 5.4.0でエラー・警告なし。複数原稿の入力予算は据え置き。任意の表紙は可、本文内画像の同梱は未対応。書誌・保存パネル・閲覧アプリ・Finder実機と第一世代比較は未測定。",
         "evidence": [
           {
             "label": "MarkdownEPUBExport.swift",

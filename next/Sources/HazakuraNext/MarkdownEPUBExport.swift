@@ -72,7 +72,7 @@ enum MarkdownEPUBExport {
 
     @concurrent
     static func render(source: String, metadata: Metadata, cover: EPUBCover?) async throws -> Data {
-        let blocks = try await MarkdownHTMLExport.projectedBlocks(source: source)
+        let blocks = try await MarkdownHTMLExport.projectedBlocksForSingleEPUB(source: source)
         let outline = MarkdownPreviewOutline(blocks: blocks)
         let chapters = MarkdownReaderChapters(blocks: blocks, outline: outline).chapters
         return try buildArchive(chapters.enumerated().map { index, chapter in

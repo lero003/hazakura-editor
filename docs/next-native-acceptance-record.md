@@ -76,6 +76,7 @@
 | [R1（ワークスペース内の複数フォルダReader）](next-native-acceptance.md#r1-workspace-book) | 未測定 | 未測定 | 直下を初期表示とし、明示切替・相対フォルダで同名識別・絞り込み時の選択維持・部分一覧・取消を確認。通常版とSandbox版を区別する。 |
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（長めのHTML書き出し）](next-native-acceptance.md#r2-long-html) | 未測定 | 未測定 | 末尾の未保存編集と記号の閲覧、上限超過時の非書込み、保存パネル・Finder・作業状態の維持。 |
+| [R2（長めの単一EPUB書き出し）](next-native-acceptance.md#r2-long-epub) | 未測定 | 未測定 | 書誌・保存パネル・閲覧アプリの目次、末尾の未保存編集、上限超過時の非書込み、原本と作業状態の維持。EPUBCheckは別記録。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
 | [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 設定のメニューとショートカット、取消と明示保存、再起動後の復元とシステム設定への追従、IME・VoiceOver・フォーカス、章順・退避の不変、権限検証版との分離。 |
 | [R3（表示設定の初期化）](next-native-acceptance.md#r3-presentation-reset) | 未測定 | フォームだけの変更とEsc取消、明示保存、現ウィンドウのペイン表示・幅、再起動後の三つの初期値、原稿・章順・復旧記録の不変。 |

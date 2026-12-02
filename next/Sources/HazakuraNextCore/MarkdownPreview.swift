@@ -78,6 +78,7 @@ package enum MarkdownPreview {
     private static let byteLimit = 128 * 1_024
     private static let readerByteLimit = 256 * 1_024
     package static let htmlExportByteLimit = 256 * 1_024
+    package static let singleEPUBExportByteLimit = 256 * 1_024
     private static let readerProjection = ReaderProjection()
 
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
@@ -116,6 +117,13 @@ package enum MarkdownPreview {
     @concurrent
     static func renderForHTMLExport(_ source: String) async throws -> Result {
         try projectBounded(source, byteLimit: htmlExportByteLimit, includesReadingAnchors: false,
+                           includesQuoteMarkers: false)
+    }
+
+    /// Single-manuscript EPUB is explicit and independent of the open-tab Book budget.
+    @concurrent
+    static func renderForSingleEPUBExport(_ source: String) async throws -> Result {
+        try projectBounded(source, byteLimit: singleEPUBExportByteLimit, includesReadingAnchors: false,
                            includesQuoteMarkers: false)
     }
 

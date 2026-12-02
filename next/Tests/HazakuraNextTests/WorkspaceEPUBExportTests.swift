@@ -8,15 +8,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceEPUBExportTests {
     @Test func createsOnlyANewEPUBFromTheCommittedSelection() async throws {
-        let resolved = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
-            path.flatMap { Darwin.realpath($0, nil) }
-        }
-        let canonical = try #require(resolved)
-        defer { free(canonical) }
-        let folder = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
-            .appending(path: "hazakura-epub-workspace-\(UUID())", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        let folder = try temporaryExportFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let destination = folder.appending(path: "原稿.EPUB")
         let original = folder.appending(path: "原本.md")
@@ -88,6 +80,83 @@ struct WorkspaceEPUBExportTests {
         #expect(session.tabs.selectedTab?.document.revision == revision)
         #expect(session.tabs.recoveryDrafts.isEmpty)
         #expect(session.canExport)
+    }
+
+    @Test(arguments: [200 * 1_024, 256 * 1_024 + 1])
+    func longSingleManuscriptExportPreservesTheDraft(_ sourceBytes: Int) async throws {
+        let heading = "# 合成の長い原稿\r\n\r\n"
+        let paragraph = String(repeating: "春の庭に光が差し、風に揺れる桜を眺めました。", count: 4)
+        let block = paragraph + "\r\n\r\n"
+        let closing = "\r\n\r\n## 末章\r\n\r\n桜 & 末尾の目印。\r\n"
+        let (repetitions, remainder) = (sourceBytes - heading.utf8.count - closing.utf8.count)
+            .quotientAndRemainder(dividingBy: block.utf8.count)
+        let source = heading + String(repeating: block, count: repetitions) + String(repeating: "x", count: remainder) + closing
+        try #require(source.utf8.count == sourceBytes)
+
+        let folder = try temporaryExportFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = folder.appending(path: "原本.md")
+        let destination = folder.appending(path: "書き出し.epub")
+        let recoveryDirectory = folder.appending(path: "recovery", directoryHint: .isDirectory)
+        let savedBytes = Data("\u{FEFF}# 保存版だけの見出し\r\n".utf8)
+        try savedBytes.write(to: original, options: .withoutOverwriting)
+        try #require(FileManager.default.fileExists(atPath: destination.path) == false)
+
+        let store = DraftRecoveryStore(directory: recoveryDirectory)
+        let recovery = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "# 別のタブの見出し", recovery: recovery)
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(url: original, needsStop: false) }
+        let opened = try #require(session.tabs.selectedTab)
+        let baseline = try #require(opened.originalSaveBaseline)
+        try #require(baseline.originalBytes == savedBytes)
+        let tabIDs = session.tabs.tabs.map(\.id)
+        session.applyCommittedSource(source, to: opened.id)
+        let draft = try #require(session.tabs.recoveryDraft(for: opened.id))
+        await recovery.waitForCurrentWorker()
+        try #require(recovery.hasCheckpointed(draft))
+
+        let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 校正", author: "合成著者", language: .japanese)
+        session.requestExport(.epub)
+        let request = try #require(session.epubMetadataRequestID)
+        try #require(session.confirmEPUBMetadata(request, metadata: metadata))
+        session.startPickingEPUBExport(request)
+        try #require(session.exportDestinationRequest(request) != nil)
+        await session.writeRequestedExport(request, to: destination)
+
+        #expect(session.exportRequest == nil && session.isBusy == false && session.canEditSource)
+        #expect(session.tabs.selectedID == opened.id && session.tabs.tabs.map(\.id) == tabIDs)
+        let after = try #require(session.tabs.selectedTab)
+        #expect(after.document.source.utf8.elementsEqual(source.utf8))
+        #expect(after.document.revision == draft.revision && after.isDirty)
+        #expect(after.originalSaveBaseline?.version == baseline.version)
+        #expect(after.originalSaveBaseline?.originalBytes == savedBytes)
+        #expect(try Data(contentsOf: original) == savedBytes)
+        #expect(session.tabs.recoveryDrafts == [draft])
+        await recovery.waitForCurrentWorker()
+        #expect(try await store.drafts() == [draft])
+
+        let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        let originalEntries = Set([original.lastPathComponent, recoveryDirectory.lastPathComponent])
+        if sourceBytes > 256 * 1_024 {
+            #expect(session.completedExport == nil)
+            #expect(session.fileNotice?.contains("EPUBを書き出せませんでした") == true)
+            #expect(session.fileNotice?.contains("256 KiB") == true)
+            #expect(files == originalEntries)
+        } else {
+            #expect(session.completedExport?.id == request)
+            #expect(files == originalEntries.union([destination.lastPathComponent]))
+            let archive = try Data(contentsOf: destination)
+            #expect(EPUBStoredArchive.hasMimetypePrefix(archive))
+            #expect(archive.range(of: Data("<dc:title>桜 &amp; 校正</dc:title>".utf8)) != nil)
+            #expect(archive.range(of: Data("<dc:creator>合成著者</dc:creator>".utf8)) != nil)
+            #expect(archive.range(of: Data("<dc:language>ja</dc:language>".utf8)) != nil)
+            let contents = String(decoding: archive, as: UTF8.self)
+            #expect(contents.components(separatedBy: "<p>\(paragraph)</p>").count - 1 == repetitions)
+            #expect(contents.contains("<h2>末章</h2>"))
+            #expect(contents.contains("<p>桜 &amp; 末尾の目印。</p>"))
+        }
     }
 
     @Test func aCancelledMetadataRequestCannotAdvanceOrDismissANewerRequest() async throws {
@@ -196,6 +265,19 @@ struct WorkspaceEPUBExportTests {
         #expect(session.exportRequest == nil)
         #expect(session.fileNotice?.contains("原稿の状態が変わったため、EPUBを書き出していません") == true)
         #expect(session.tabs.selectedTab?.document.source == "# 新しい原稿")
+    }
+
+    private func temporaryExportFolder() throws -> URL {
+        let resolved = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let canonical = try #require(resolved)
+        defer { free(canonical) }
+        let folder = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+            .appending(path: "hazakura-epub-workspace-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        return folder
     }
 
     private func requestAndPickEPUB(in session: WorkspaceSession, sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
