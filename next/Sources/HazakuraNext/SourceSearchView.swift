@@ -75,15 +75,15 @@ struct SourceSearchView: View {
             let count = report.results.matches.count
             Text(report.results.hasMore ? "先頭の\(count)件を表示しています。" : "一致：\(count)件")
             if showsReplacement && session.canReplaceSourceSearchMatch {
-                if report.results.hasMore {
-                    Text("全件を置換するには、検索する文字列を絞り込んでください。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                } else if count > 1 {
-                    Button(replacement.isEmpty ? "全\(count)件を削除" : "全\(count)件を置換") {
+                if let total = report.results.allMatches?.count, total > 1 {
+                    Button(replacement.isEmpty ? "全\(total)件を削除" : "全\(total)件を置換") {
                         requestReplacement(reportID: report.id)
                     }
                     .disabled(!SourceSearch.canUseReplacement(replacement))
+                } else if report.results.allMatches == nil {
+                    Text("一括置換は最大\(SourceSearch.replacementLimit)件です。検索する文字列を絞り込んでください。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
             ScrollView {

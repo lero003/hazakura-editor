@@ -1584,7 +1584,7 @@ final class WorkspaceSession {
     }
 
     @concurrent private nonisolated static func scanSource(_ source: String, for query: String) async -> SourceSearch.Results? {
-        SourceSearch.search(query, in: source)
+        SourceSearch.search(query, in: source, collectingForReplacement: true)
     }
 
     func selectSourceSearchMatch(_ id: UUID, reportID: UUID, matchID: Int) -> Bool {
@@ -1697,8 +1697,8 @@ final class WorkspaceSession {
             guard let match = report.results.matches.first(where: { $0.id == matchID }) else { return false }
             matches = [match]
         case .all:
-            guard !report.results.hasMore else { return false }
-            matches = report.results.matches
+            guard let complete = report.results.allMatches else { return false }
+            matches = complete
         }
         guard let edit = Self.makeSourceReplacement(request: request, source: source, matches: matches, text: text) else {
             return false

@@ -283,7 +283,8 @@ struct WorkspaceSourceSearchTests {
     @Test(arguments: ["Moon", ""], [false, true])
     func replacementUsesOneNativeEditAndUndo(_ replacement: String, all: Bool) async throws {
         _ = NSApplication.shared
-        let source = "桜\r\n花と🌸か\u{3099}\r花\n"
+        let prefix = all ? String(repeating: "花。\r\n", count: 63) : ""
+        let source = prefix + "桜\r\n花と🌸か\u{3099}\r花\n"
         let session = WorkspaceSession(source: source)
         let id = try #require(session.tabs.selectedID)
         var commits = 0
@@ -319,7 +320,8 @@ struct WorkspaceSourceSearchTests {
         #expect(!approve())
         session.performSourceReplacement(pending, documentID: id, in: editor)
         let first = all ? replacement : "花"
-        let expected = "桜\r\n\(first)と🌸か\u{3099}\r\(replacement)\n"
+        let expectedPrefix = all ? String(repeating: "\(replacement)。\r\n", count: 63) : ""
+        let expected = expectedPrefix + "桜\r\n\(first)と🌸か\u{3099}\r\(replacement)\n"
         #expect(commits == 1)
         #expect(editor.string.utf8.elementsEqual(expected.utf8))
         #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
@@ -338,7 +340,7 @@ struct WorkspaceSourceSearchTests {
         }
     }
 
-    @Test(arguments: [64, 65])
+    @Test(arguments: [64, 65, 1_024, 1_025])
     func replaceAllRequiresACompleteCurrentReport(_ count: Int) async throws {
         let source = String(repeating: "花 ", count: count)
         let session = WorkspaceSession(source: source)
@@ -347,13 +349,20 @@ struct WorkspaceSourceSearchTests {
         let obsolete = try #require(await session.searchSource(request.id, query: "花"))
         let report = try #require(await session.searchSource(request.id, query: "花"))
         #expect(report.results.matches.count == 64)
+        #expect(report.results.hasMore == (count > 64))
+        #expect(report.results.allMatches?.count == (count <= 1_024 ? count : nil))
         #expect(!session.requestAllSourceReplacements(request.id, reportID: obsolete.id, text: "桜"))
         #expect(!session.requestAllSourceReplacements(request.id, reportID: report.id, text: "花"))
         #expect(!session.requestAllSourceReplacements(request.id, reportID: report.id, text: "\u{2028}"))
         let accepted = session.requestAllSourceReplacements(request.id, reportID: report.id, text: "桜")
-        #expect(accepted == (count == 64))
+        #expect(accepted == (count <= 1_024))
         #expect(session.tabs.selectedTab?.document.source == source)
         #expect((session.readySourceReplacementID != nil) == accepted)
+        if count == 1_025 {
+            #expect(session.sourceSearchRequest?.id == request.id)
+            let first = try #require(report.results.matches.first)
+            #expect(session.requestSourceReplacement(request.id, reportID: report.id, matchID: first.id, text: "桜"))
+        }
     }
 
     @Test func replaceAllRejectsAnOversizedResultWithoutConsumingTheSearch() async throws {

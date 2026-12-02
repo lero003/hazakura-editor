@@ -10,9 +10,12 @@ package enum SourceSearch {
     package struct Results: Sendable, Equatable {
         package let matches: [Match]
         package let hasMore: Bool
+        // Nil means the full set was not collected; a prefix is never valid for Replace All.
+        package let allMatches: [Match]?
     }
 
     private static let matchLimit = 64
+    package static let replacementLimit = 1_024
     private static let cancellationInterval = 4_096
 
     package static func canSearch(_ query: String) -> Bool {
@@ -31,14 +34,17 @@ package enum SourceSearch {
     package enum Direction: Int, Sendable { case previous = -1, next = 1 }
 
     /// Searches a read-only snapshot. Returns nil for invalid input or cancellation.
-    package static func search(_ query: String, in source: String) -> Results? {
+    package static func search(_ query: String, in source: String, collectingForReplacement: Bool = false) -> Results? {
+        let limit = collectingForReplacement ? replacementLimit : matchLimit
         var matches: [Match] = []
         guard let exhausted = visitMatches(query, in: source, visit: { match in
-            if matches.count == matchLimit { return false }
+            if matches.count == limit { return false }
             matches.append(match)
             return true
         }) else { return nil }
-        return Results(matches: matches, hasMore: !exhausted)
+        let listed = matches.count > matchLimit ? Array(matches.prefix(matchLimit)) : matches
+        return Results(matches: listed, hasMore: !exhausted || matches.count > matchLimit,
+                       allMatches: exhausted ? matches : nil)
     }
 
     /// Find a different match on the same snapshot, wrapping only at the actual end.

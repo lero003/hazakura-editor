@@ -82,6 +82,19 @@ struct SourceSearchTests {
         #expect(overflow.hasMore)
     }
 
+    @Test func collectingReplacementMatchesDoesNotWidenTheListOrChangeMatching() throws {
+        let valid = "花👩‍💻\r\n"
+        let source = String(repeating: valid, count: 65) + "花\u{3099}"
+        let standard = try #require(SourceSearch.search("花", in: source))
+        let forReplacement = try #require(SourceSearch.search("花", in: source, collectingForReplacement: true))
+        #expect(standard.matches.count == 64 && standard.hasMore && standard.allMatches == nil)
+        #expect(forReplacement.matches == standard.matches && forReplacement.hasMore)
+        let complete = try #require(forReplacement.allMatches)
+        #expect(complete.count == 65)
+        #expect(complete.last?.range == NSRange(location: 64 * valid.utf16.count, length: 1))
+        #expect(complete.last?.line == 65)
+    }
+
     @Test func adjacentNavigationSharesTheLiteralGraphemeAndNonOverlapRules() throws {
         let prefix = String(repeating: "👩‍💻 aa\r\n", count: 64)
         // The prepend makes the first candidate invalid, without hiding the last valid pair.
