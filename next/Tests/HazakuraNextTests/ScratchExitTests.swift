@@ -231,6 +231,94 @@ struct ScratchExitTests {
         #expect(session.tabs.recoveryDraft(for: second)?.source == (outcome == .saved ? nil : outcome == .cancelled ? "次の原稿\n" : "確認後に修正\n"))
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func saveAllBeforeExitStopsAtOriginalByteConflict(quits: Bool) async throws {
+        let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let resolved = try #require(canonical)
+        defer { free(resolved) }
+        let directory = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+            .appending(path: "hazakura-exit-conflict-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        let originalURL = directory.appending(path: "original.md")
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let originalBytes = bom + Data("原本\r\n".utf8)
+        try originalBytes.write(to: originalURL, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: directory.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate(recovery: queue)
+        let window = WindowPresentationProbe()
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let first = try #require(session.tabs.selectedID)
+        let firstSource = "先に保存する原稿\r\n"
+        session.applyCommittedSource(firstSource, to: first)
+
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open) { _ in SelectedOpenAccess(url: originalURL, needsStop: false) }
+        let original = try #require(session.tabs.selectedID)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        try #require(baseline.originalBytes == originalBytes)
+        let draftSource = "手元の下書き\r\n"
+        session.applyCommittedSource(draftSource, to: original)
+        let draft = try #require(session.tabs.recoveryDraft(for: original))
+        session.newTab()
+        let last = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("後続の原稿\n", to: last)
+        let laterDraft = try #require(session.tabs.recoveryDraft(for: last))
+        try #require(session.tabs.tabs.map(\.id) == [first, original, last])
+
+        if quits {
+            try #require(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+        } else {
+            window.performClose(nil)
+        }
+        let prompt = try #require(probe.prompts.first)
+        #expect(prompt.ticket.destination == (quits ? .application : .window))
+        try #require(prompt.ticket.count == 3)
+        let save = try #require(prompt.save)
+        save()
+        let request = try #require(session.firstSaveRequest)
+        try #require(request.attempt.documentID == first)
+        #expect(probe.replies.isEmpty && window.hideCount == 0)
+
+        // Simulate an external edit while the first draft's destination is still pending.
+        let externalBytes = bom + Data("外部\r\n".utf8)
+        try externalBytes.write(to: originalURL)
+        let firstURL = directory.appending(path: "first.md")
+        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: firstURL, needsStop: false))
+        // The first save starts the original writer in its follow-up, but does not await it.
+        await session.waitForCurrentOriginalSave()
+
+        let firstBytes = Data(firstSource.utf8)
+        #expect(try Data(contentsOf: firstURL) == firstBytes)
+        #expect(session.tabs.tabs.first?.originalSaveBaseline?.originalBytes == firstBytes)
+        #expect(session.tabs.tabs.first?.isDirty == false)
+        #expect(try Data(contentsOf: originalURL) == externalBytes)
+        #expect(session.tabs.tabs.map(\.id) == [first, original, last])
+        #expect(session.tabs.selectedID == original)
+        #expect(session.tabs.selectedTab?.document.source == draftSource)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.selectedOriginalSaveConflict != nil)
+        #expect(session.exitNotice?.hasPrefix("途中まで保存しました。") == true)
+        #expect(session.firstSaveRequest == nil && session.isBusy == false)
+        #expect(probe.prompts.count == 1 && probe.replies == (quits ? [false] : []))
+        #expect(window.hideCount == 0 && delegate.window === window && delegate.session === session)
+
+        #expect(session.tabs.recoveryDrafts == [draft, laterDraft])
+        await queue.waitForCurrentWorker()
+        let persisted = try await store.drafts()
+        #expect(persisted.count == 2 && persisted.contains(draft) && persisted.contains(laterDraft))
+    }
+
     @Test func windowCloseKeepsEditedSessionUntilExplicitDiscard() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()

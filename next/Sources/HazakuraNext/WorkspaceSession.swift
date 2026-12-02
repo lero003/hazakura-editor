@@ -1072,6 +1072,12 @@ final class WorkspaceSession {
         return advance(0, in: self)
     }
 
+    // A first-save completion may synchronously start the next original save in a batch.
+    // Join that attempt (not future attempts) when observing batch completion in tests.
+    func waitForCurrentOriginalSave() async {
+        await originalSaveTask?.value
+    }
+
     func selectTab(_ id: UUID) {
         guard canChangeTab else { return }
         tabs.select(id)
