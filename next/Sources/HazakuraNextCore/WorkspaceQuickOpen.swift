@@ -110,7 +110,10 @@ package struct WorkspaceQuickOpen: Sendable {
         guard query.utf8.prefix(Self.queryByteLimit + 1).count <= Self.queryByteLimit else { return ([], false) }
         let needle = Self.key(query)
         guard !needle.isEmpty else { return ([], false) }
-        var ranks = Array(repeating: [Hit](), count: 4)
+        // A slash keeps the query in literal relative-path matching. Only leaf
+        // names participate in abbreviation matching.
+        let abbreviation = needle.contains("/") ? nil : Array(needle)
+        var ranks = Array(repeating: [Hit](), count: 5)
         var count = 0
         for candidate in candidates {
             let rank: Int
@@ -118,6 +121,7 @@ package struct WorkspaceQuickOpen: Sendable {
             else if candidate.nameKey.hasPrefix(needle) { rank = 1 }
             else if candidate.nameKey.range(of: needle, options: .literal) != nil { rank = 2 }
             else if candidate.pathKey.range(of: needle, options: .literal) != nil { rank = 3 }
+            else if let abbreviation, Self.matchesAbbreviation(abbreviation, in: candidate.nameKey) { rank = 4 }
             else { continue }
             count += 1
             if ranks[rank].count < Self.resultLimit { ranks[rank].append(candidate.hit) }
@@ -139,6 +143,15 @@ package struct WorkspaceQuickOpen: Sendable {
         }
         return try root.readWorkspaceEntry(row.leafID, in: row.trail[...], from: rootURL, byteLimit: byteLimit,
                                            beforePathRevalidation: beforePathRevalidation)
+    }
+
+    private static func matchesAbbreviation(_ needle: [Character], in name: String) -> Bool {
+        var next = 0
+        for character in name where character == needle[next] {
+            next += 1
+            if next == needle.count { return true }
+        }
+        return false
     }
 
     private static func key(_ text: String) -> String {

@@ -39,7 +39,7 @@
 | [W1（前回のワークスペース）](next-native-acceptance.md#w1-recent-workspace) | 未測定 | 未測定 | 再起動と再開、実体が変わったフォルダの再選択、Esc取消、編集中の本文とフォーカスを確認する。別IDの補助確認は現状に記録する。 |
 | [W1（編集用タブの再開）](next-native-acceptance.md#w1-workspace-tabs) | 未測定 | 未測定 | 通常終了とウィンドウを閉じた場合を分け、同名タブの順序と選択、部分失敗、下書きと原稿前後のハッシュを記録。編集位置と復旧は分ける。 |
 | [W1（編集位置の再開）](next-native-acceptance.md#w1-editor-position) | 未測定 | 未測定 | カーソルと選択範囲、表示段落を別々に記録。同じ版・外部更新・未保存・既存タブ・寸法変更、子フォルダを表示中の原本保存を区別する。遅延作成されたタブの初選択と再切替、フォーカス・Undo／Redoも別に記録する。 |
-| [W2（名前で原稿を探す）](next-native-acceptance.md#w2-quick-open) | 未測定 | 未測定 | ⌘P・上下キーとReturn、IME・Esc、同名、差し替え、編集中のタブ、検索範囲の上限、狭幅・VoiceOver・配布版を分けて記録する。 |
+| [W2（名前で原稿を探す）](next-native-acceptance.md#w2-quick-open) | 未測定 | 未測定 | ⌘P・上下キーとReturn、IME・Esc、同名、差し替え、編集中のタブ、検索範囲の上限、狭幅・VoiceOver・配布版を分けて記録する。名前の省略入力・完全な文字列の優先順位・相対パス・入力から候補更新までの応答を両世代で比べる。 |
 | [W3（本文を横断検索する）](next-native-acceptance.md#w3-workspace-source-search) | 未測定 | 未測定 | ⇧⌘Fと⌘Fの区別、件数、最初の一致と同じ行／別行の後続一致、64件超の表示、改行・絵文字、検索中止と再検索、下書き・差し替え、実IME・VoiceOver・配布版を分けて記録する。 |
 | [W4（macOSから原稿を開く）](next-native-acceptance.md#w4-system-document-open) | 未測定 | 未測定 | Finder・Dock・明示指定の `open -a`、初回起動と既存ウィンドウ、複数選択、下書き、読込み中止、IME、開けなかった件数、配布構成を分けて記録する。 |
 | S4 | 未測定 | 未測定 | 第二世代の[復旧記録の全文保存](next-native-acceptance.md#s4-recovery-copy)は別に記録。段落長・行数超過時の復元拒否と、その画面のまま全文を保存できたかを分けて記録。新規 `.txt` の全バイト、取消・同名拒否、原稿タブ・元ファイル・復旧記録の保全を確認する。 |
