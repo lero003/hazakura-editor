@@ -18,6 +18,80 @@ struct WorkspaceQuickOpenSessionTests {
         #expect(delegate.validateMenuItem(item) == false)
     }
 
+    enum ReadOnlyHit: CaseIterable { case name, contents, changedContents, sameContentsOtherFile, comparisonSnapshot }
+
+    @Test(arguments: ReadOnlyHit.allCases)
+    func workspaceSearchReusesOnlyUnchangedReadableTabs(_ scenario: ReadOnlyHit) async throws {
+        _ = NSApplication.shared
+        let resolved = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let canonical = try #require(resolved)
+        defer { free(canonical) }
+        let root = URL(filePath: String(cString: canonical), directoryHint: .isDirectory)
+            .appending(path: "hazakura-search-readonly-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appending(path: "target.md")
+        let source = "🌸\r\n\r\n桜のしおり"
+        let updated = source + "\n外部で追記"
+        try Data(source.utf8).write(to: target)
+        let snapshotURL = scenario == .sameContentsOtherFile ? root.appending(path: "other.md") : target
+        if snapshotURL != target { try Data(source.utf8).write(to: snapshotURL) }
+        let snapshot = try await SelectedTextFile.read(from: snapshotURL)
+        let session = WorkspaceSession(source: "空の原稿")
+        let draftID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("未保存の原稿", to: draftID)
+        let drafts = session.tabs.recoveryDrafts
+        try #require(!drafts.isEmpty && !session.supportsEditableOriginals)
+        let existing = try #require(scenario == .comparisonSnapshot
+            ? session.tabs.openComparisonSnapshot(snapshot) : session.tabs.openReadOnly(snapshot))
+        let shouldReuse = scenario == .name || scenario == .contents
+        if shouldReuse {
+            try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: target.path)
+            let current = try await SelectedTextFile.read(from: target)
+            try #require(current.version != snapshot.version && current.workspaceTabFingerprint == snapshot.workspaceTabFingerprint)
+            for _ in 2..<ScratchTabs.limit { session.newTab() }
+            try #require(session.tabs.tabs.count == ScratchTabs.limit)
+        } else if scenario == .changedContents {
+            try Data(updated.utf8).write(to: target)
+        }
+        session.selectTab(draftID)
+        let count = session.tabs.tabs.count
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 950, height: 560), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        defer { withExtendedLifetime(window) {} }
+        session.window = window
+        session.workspaceDocumentsLayoutChanged(width: 950)
+        session.requestFolderCatalog(in: .sidebar)
+        let folder = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(folder, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: root) }) { nil }
+
+        if scenario == .contents { session.requestWorkspaceSourceSearch() } else { session.requestQuickOpen() }
+        let request = try #require(session.quickOpenRequest)
+        if scenario == .contents {
+            let report = try #require(await session.searchWorkspaceSource(request.id, query: "桜のしおり"))
+            let hit = try #require(report.result.hits.first)
+            try #require(session.chooseWorkspaceSourceHit(request.id, reportID: report.id, hitID: hit.id))
+        } else {
+            await session.scanQuickOpen(request.id)
+            let hit = try #require(session.quickOpenSnapshot?.matches("target.md").hits.first)
+            try #require(session.chooseQuickOpenHit(request.id, hitID: hit.id))
+        }
+        session.quickOpenSheetDidClose()
+        await session.openQuickOpenSelection(try #require(session.readyQuickOpenSelectionID))
+        let selected = try #require(session.tabs.selectedTab)
+        #expect((selected.id == existing) == shouldReuse)
+        #expect(selected.isReadOnly && !selected.isComparisonSnapshot)
+        #expect(session.tabs.tabs.count == count + (shouldReuse ? 0 : 1))
+        #expect(session.tabs.tabs.first(where: { $0.id == existing })?.document.source == source)
+        #expect(selected.document.source == (scenario == .changedContents ? updated : source))
+        #expect(session.tabs.recoveryDrafts == drafts && session.fileNotice == nil)
+        if scenario == .contents {
+            let id = try #require(session.readySourceRevealID)
+            #expect(session.takeSourceReveal(id, documentID: selected.id, editorSource: source) == NSRange(location: 6, length: 5))
+        }
+        #expect(try Data(contentsOf: target) == Data(selected.document.source.utf8))
+    }
+
     @Test(arguments: Choice.allCases)
     func quickOpenActsOnlyOnTheApprovedWorkspaceHit(_ choice: Choice) async throws {
         _ = NSApplication.shared

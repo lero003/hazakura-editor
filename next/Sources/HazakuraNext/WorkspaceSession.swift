@@ -2372,10 +2372,7 @@ final class WorkspaceSession {
                 try await selection.snapshot.read(selection.hitID, from: root.url)
             }
             guard stillCurrent() else { return }
-            // Never reload an existing editable tab, especially one holding a draft.
-            if let existing = tabs.tabs.first(where: { tab in
-                tab.originalSaveBaseline?.workspaceTabFingerprint == result.file.workspaceTabFingerprint
-            }) {
+            if let existing = openTab(matching: result.file) {
                 guard tabs.select(existing.id) else { return }
                 if let match = selection.sourceMatch {
                     revealWorkspaceSourceMatch(match.range, in: existing.id, against: result.file, at: result.url, language: language)
@@ -2420,6 +2417,22 @@ final class WorkspaceSession {
             } else {
                 fileNotice = Self.readFailure(error, language: language)
             }
+        }
+    }
+
+    /// Use only after the selected file has been read and checked by its opening route.
+    private func openTab(matching file: SelectedTextFile) -> ScratchTabs.Tab? {
+        let fingerprint = file.workspaceTabFingerprint
+        return tabs.tabs.first { tab in
+            // Never reload an editable tab, especially one holding a draft.
+            if let baseline = tab.originalSaveBaseline {
+                return baseline.workspaceTabFingerprint == fingerprint
+            }
+            // Metadata can change without changing the text. Never reuse a comparison snapshot
+            // or let a read-only tab stand in for an explicit open-for-editing operation.
+            guard !supportsEditableOriginals, !tab.isComparisonSnapshot, let snapshot = tab.selectedFile else { return false }
+            return snapshot.workspaceTabFingerprint == fingerprint && snapshot.format.encoding == file.format.encoding &&
+                snapshot.originalBytes == file.originalBytes
         }
     }
 
@@ -4566,20 +4579,7 @@ final class WorkspaceSession {
             do {
                 let file = try await read(access.url)
                 guard stillCurrent() else { return }
-                let fingerprint = file.workspaceTabFingerprint
-                let existing = tabs.tabs.first { tab in
-                    if let original = tab.originalSaveBaseline {
-                        return original.workspaceTabFingerprint == fingerprint
-                    }
-                    // LaunchServices can update metadata even when the manuscript is unchanged.
-                    // Reuse only the same read-only content, never a comparison snapshot or a write baseline.
-                    guard !supportsEditableOriginals, !tab.isComparisonSnapshot, let snapshot = tab.selectedFile else {
-                        return false
-                    }
-                    return snapshot.workspaceTabFingerprint == fingerprint && snapshot.format.encoding == file.format.encoding &&
-                        snapshot.originalBytes == file.originalBytes
-                }
-                if let existing {
+                if let existing = openTab(matching: file) {
                     if firstSelected == nil {
                         firstSelected = existing.id
                         if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, access.url.path) {
