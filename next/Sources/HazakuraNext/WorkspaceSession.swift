@@ -3056,7 +3056,11 @@ final class WorkspaceSession {
             if let url = originalURL {
                 // The row is a hint until the parent and selected file have been checked.
                 if let existing = editableTab(forSidebarEntry: opening.entry) {
-                    tabs.select(existing.id)
+                    guard tabs.select(existing.id) else { return }
+                    if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, url.path),
+                       let change = reopenedDiskChange(for: existing, disk: result.file, language: opening.language) {
+                        currentFileNotice = .reopenedDiskChange(change)
+                    }
                     return
                 }
                 if selectedOriginalAccess.values.contains(where: { SourceEquality.matches($0.url.path, url.path) }) {

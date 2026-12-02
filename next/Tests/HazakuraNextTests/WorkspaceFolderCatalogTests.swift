@@ -516,7 +516,7 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
-    enum SidebarReopenCase: CaseIterable { case sameFile, full, replaced }
+    enum SidebarReopenCase: CaseIterable { case sameFile, full, modified, replaced }
 
     @Test(arguments: SidebarReopenCase.allCases)
     func sidebarReturnsToTheExistingDraftWithoutBindingAReplacement(_ scenario: SidebarReopenCase) async throws {
@@ -546,6 +546,13 @@ struct WorkspaceFolderCatalogTests {
                 try expectedDisk.write(to: file, options: .atomic)
                 let replacement = try await SelectedTextFile.read(from: file)
                 try #require(replacement.workspaceTabFingerprint != baseline.workspaceTabFingerprint)
+            } else if scenario == .modified {
+                let addition = Data("外部の追記\n".utf8)
+                let handle = try FileHandle(forWritingTo: file)
+                try handle.seekToEnd()
+                try handle.write(contentsOf: addition)
+                try handle.close()
+                expectedDisk = baseline.originalBytes + addition
             } else {
                 expectedDisk = baseline.originalBytes
             }
@@ -575,8 +582,25 @@ struct WorkspaceFolderCatalogTests {
             #expect(try await store.drafts() == [draft])
             #expect(try Data(contentsOf: file) == expectedDisk)
             #expect(session.sidebarFolderCatalog?.id == report.id)
+            let change = session.reopenedDiskChange
             if scenario == .replaced {
                 #expect(session.fileNotice?.contains("原本の版") == true)
+                #expect(change == nil)
+            } else if scenario == .modified {
+                #expect(session.canSaveOriginal)
+                #expect(session.comparisonRequestID == nil)
+                let notice = try #require(change)
+                session.requestReopenedDiskComparison(notice.id)
+                await session.readOriginalComparison(try #require(session.comparisonRequestID)) { _ in
+                    Issue.record("Returning from the sidebar already read the selected disk version.")
+                    return nil
+                }
+                let comparison = try #require(session.comparisonReport)
+                #expect(comparison.comparison.diskStatus == .modified)
+                #expect(comparison.comparison.disk.originalBytes == expectedDisk)
+                #expect(comparison.comparison.draftSource == "手元の推敲\r\n")
+                #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+                #expect(try Data(contentsOf: file) == expectedDisk)
             } else {
                 #expect(session.fileNotice == nil)
                 #expect(session.canSaveOriginal)
