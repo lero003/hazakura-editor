@@ -41,35 +41,93 @@ struct WorkspaceOriginalSaveTests {
         let lineCount = (limit - marker.utf8.count - 1) / line.utf8.count
         let padding = limit - marker.utf8.count - lineCount * line.utf8.count
         let prefix = String(repeating: line, count: lineCount) + String(repeating: "x", count: padding)
-        let source = prefix + marker
-        try (Data(source.utf8)).write(to: fixture.file, options: .withoutOverwriting)
+        let savedMarker = "合成原稿の改稿"
+        let savedSource: String
+
+        // Scope each session and queue so only the fixture and expected content carry forward.
+        do {
+            let source = prefix + marker
+            try #require(source.utf8.count == limit)
+            try Data(source.utf8).write(to: fixture.file, options: .withoutOverwriting)
+            let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+            let id = try await openForEditing(fixture.file, in: session)
+            try #require(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+
+            session.requestLineJump()
+            let jump = try #require(session.lineJumpRequest)
+            try #require(session.confirmLineJump(jump.id, line: lineCount + 1))
+            #expect(session.takeSourceReveal(jump.id, documentID: id, editorSource: source)
+                    == NSRange(location: line.utf16.count * lineCount, length: 0))
+            session.requestSourceSearch()
+            let search = try #require(session.sourceSearchRequest)
+            let report = try #require(await session.searchSource(search.id, query: marker))
+            #expect(report.results.matches.map(\.range) == [NSRange(location: prefix.utf16.count, length: marker.utf16.count)])
+            session.dismissSourceSearch(search.id)
+
+            savedSource = prefix + savedMarker
+            try #require(savedSource.utf8.count == limit)
+            session.applyCommittedSource(savedSource, to: id)
+            let draft = try #require(session.tabs.recoveryDraft(for: id))
+            await queue.waitForCurrentWorker()
+            try #require(queue.hasCheckpointed(draft))
+            let write = try #require(session.requestOriginalSave())
+            await write.value
+            #expect(try Data(contentsOf: fixture.file) == Data(savedSource.utf8))
+            #expect(session.tabs.selectedTab?.isDirty == false)
+            #expect(try await store.drafts().isEmpty)
+        }
+
+        let unsavedMarker = "合成原稿の続稿"
+        let unsavedSource = prefix + unsavedMarker
+        let checkpoint: RecoveryDraft
+        do {
+            let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "合成原稿", recovery: queue)
+            let id = try await openForEditing(fixture.file, in: session)
+            let reopened = try #require(session.tabs.selectedTab)
+            let savedBytesMatch = reopened.document.source.utf8.elementsEqual(savedSource.utf8)
+            #expect(savedBytesMatch, "Reopening must preserve every saved UTF-8 byte.")
+            #expect(reopened.document.source.hasSuffix(savedMarker))
+            #expect(reopened.isDirty == false)
+            session.requestRecovery()
+            try #require(session.showsRecovery)
+            #expect(try await session.recoveryCandidates().isEmpty)
+            session.showsRecovery = false
+
+            session.applyCommittedSource(unsavedSource, to: id)
+            checkpoint = try #require(session.tabs.recoveryDraft(for: id))
+            await queue.waitForCurrentWorker()
+            try #require(queue.hasCheckpointed(checkpoint))
+        }
+
         let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
         let queue = RecoveryCheckpointQueue(store: store)
         let session = WorkspaceSession(source: "合成原稿", recovery: queue)
-        let id = try await openForEditing(fixture.file, in: session)
-        try #require(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
-
-        session.requestLineJump()
-        let jump = try #require(session.lineJumpRequest)
-        try #require(session.confirmLineJump(jump.id, line: lineCount + 1))
-        #expect(session.takeSourceReveal(jump.id, documentID: id, editorSource: source)
-                == NSRange(location: line.utf16.count * lineCount, length: 0))
-        session.requestSourceSearch()
-        let search = try #require(session.sourceSearchRequest)
-        let report = try #require(await session.searchSource(search.id, query: marker))
-        #expect(report.results.matches.map(\.range) == [NSRange(location: prefix.utf16.count, length: marker.utf16.count)])
-        session.dismissSourceSearch(search.id)
-
-        let edited = prefix + "合成原稿の改稿"
-        session.applyCommittedSource(edited, to: id)
-        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let scratchID = try #require(session.tabs.selectedID)
+        session.requestRecovery()
+        try #require(session.showsRecovery)
+        let candidates = try await session.recoveryCandidates()
+        try #require(candidates.count == 1)
+        let candidate = try #require(candidates.first)
+        let checkpointMatches = candidate == checkpoint
+        #expect(checkpointMatches, "The candidate must match the checkpointed ID, revision, and UTF-8 bytes.")
+        try #require(session.restore(candidate) == .restored)
         await queue.waitForCurrentWorker()
-        try #require(queue.hasCheckpointed(draft))
-        let write = try #require(session.requestOriginalSave())
-        await write.value
-        #expect(try Data(contentsOf: fixture.file) == Data(edited.utf8))
-        #expect(session.tabs.selectedTab?.isDirty == false)
-        #expect(try await store.drafts().isEmpty)
+
+        let restored = try #require(session.tabs.selectedTab)
+        let restoredDraft = try #require(session.tabs.recoveryDraft(for: restored.id))
+        let restoredBytesMatch = restored.document.source.utf8.elementsEqual(unsavedSource.utf8)
+        #expect(restoredBytesMatch, "Restoration must preserve every unsaved UTF-8 byte.")
+        #expect(restored.document.source.hasSuffix(unsavedMarker))
+        #expect(session.tabs.tabs.map(\.id) == [scratchID, restored.id])
+        #expect(restoredDraft.id != candidate.id)
+        #expect(restored.isDirty)
+        #expect(restored.originalSaveBaseline == nil)
+        #expect(session.canSaveOriginal == false)
+        #expect(try Data(contentsOf: fixture.file) == Data(savedSource.utf8))
     }
 
     @Test(arguments: [false, true])
