@@ -524,8 +524,16 @@ public struct SelectedFolderCatalog: Sendable {
         try readEntry(id, from: folder, beforePathRevalidation: {})
     }
 
+    /// Reopen a listed file using its known legacy encoding, without decoder fallback.
+    @concurrent
+    package func readEntry(_ id: Data, from folder: URL,
+                           legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding) async throws -> SelectedTextFile {
+        try readEntry(id, from: folder, legacyEncoding: legacyEncoding, beforePathRevalidation: {})
+    }
+
     // Per-read test seam after parsing, while both descriptors remain pinned.
-    func readEntry(_ id: Data, from folder: URL, beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
+    func readEntry(_ id: Data, from folder: URL, legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil,
+                   beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
         try Task.checkCancellation()
         guard let entry = entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
         return try Self.withFolderPath(folder) { pathname, _ in
@@ -535,7 +543,7 @@ public struct SelectedFolderCatalog: Sendable {
             guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
 
             return try Self.withOpenedFolder(at: pathname, invalid: .selectionChanged) { fd, stream, before in
-                try readEntry(entry, in: fd, stream: stream, before: before,
+                try readEntry(entry, in: fd, stream: stream, before: before, legacyEncoding: legacyEncoding,
                               beforePathRevalidation: beforePathRevalidation) {
                     guard Self.folderMatches(rootVersion, at: pathname, pinned: fd) else { throw ScanError.selectionChanged }
                 }
@@ -544,6 +552,7 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     private func readEntry(_ entry: Entry, in fd: Int32, stream: UnsafeMutablePointer<DIR>, before: stat,
+                           legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil,
                            byteLimit: Int = SelectedTextFile.byteLimit, beforePathRevalidation: () throws -> Void,
                            revalidateFolder: () throws -> Void) throws -> SelectedTextFile {
         guard ObservedVersion(before) == rootVersion,
@@ -554,7 +563,8 @@ public struct SelectedFolderCatalog: Sendable {
         return try leaf.withUnsafeBytes { raw in
             guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
             try revalidateFolder()
-            return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before, byteLimit: byteLimit) { child in
+            return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before, legacyEncoding: legacyEncoding,
+                                            byteLimit: byteLimit) { child in
                 try beforePathRevalidation()
                 try Task.checkCancellation()
                 // A case/normalization-insensitive lookup may still find a renamed inode.
@@ -794,7 +804,7 @@ public struct SelectedFolderCatalog: Sendable {
 
     private static func readPinnedEntry(
         _ entry: Entry, named name: UnsafePointer<CChar>, in root: Int32, parent: stat,
-        byteLimit: Int, revalidate: (Int32) throws -> Void
+        legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?, byteLimit: Int, revalidate: (Int32) throws -> Void
     ) throws -> SelectedTextFile {
         var named = stat()
         guard fstatat(root, name, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
@@ -814,7 +824,7 @@ public struct SelectedFolderCatalog: Sendable {
         guard ObservedVersion(opened) == entry.version else { throw ScanError.selectionChanged }
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ScanError.accessDenied }
         do {
-            return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened,
+            return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened, legacyEncoding: legacyEncoding,
                                                    selectedParentVersion: .init(parent), byteLimit: byteLimit) { _ in
                 try revalidate(fd)
             }

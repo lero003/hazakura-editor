@@ -2836,9 +2836,18 @@ final class WorkspaceSession {
         tabs = resumedTabs
         let skipped = saved.tabs.count - restored.count
         if skipped > 0 {
-            fileNotice = language.title("前回の原稿を\(skipped)件開けませんでした。一覧から確認できます。",
-                                        "Could not reopen \(skipped) previous manuscripts. Check the folder list.",
-                                        "ぜんかいのげんこうを\(skipped)けんひらけませんでした。いちらんからかくにんできます。")
+            let skippedLegacy = saved.tabs.enumerated().contains { index, tab in
+                restored[index] == nil && tab.legacyVersion != nil
+            }
+            let count = language.title("前回の原稿を\(skipped)件開けませんでした。",
+                                       "Could not reopen \(skipped) previous manuscripts.",
+                                       "ぜんかいのげんこうを\(skipped)けんひらけませんでした。")
+            let hint = skippedLegacy
+                ? language.title(" 旧文字コードの原稿は「文字コードを指定して開く」から選び直してください。",
+                                 " For legacy-encoded manuscripts, open them again with an explicit encoding.",
+                                 " きゅうもじこーどのげんこうは「もじこーどをえらんでひらく」からえらびなおしてください。")
+                : language.title("一覧から確認できます。", " Check the folder list.", "いちらんからかくにんできます。")
+            fileNotice = count + hint
         }
         return skipped == 0
     }

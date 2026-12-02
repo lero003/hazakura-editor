@@ -28,9 +28,33 @@ struct RecentWorkspaceStore {
                 let editor: EditorResumePosition
             }
 
+            struct LegacyVersion: Codable, Sendable {
+                enum Encoding: String, Codable, Sendable {
+                    case shiftJIS, eucJP
+
+                    init(_ codec: SelectedTextFile.LegacyJapaneseEncoding) {
+                        switch codec {
+                        case .shiftJIS: self = .shiftJIS
+                        case .eucJP: self = .eucJP
+                        }
+                    }
+
+                    nonisolated var codec: SelectedTextFile.LegacyJapaneseEncoding {
+                        switch self {
+                        case .shiftJIS: .shiftJIS
+                        case .eucJP: .eucJP
+                        }
+                    }
+                }
+
+                let encoding: Encoding
+                let diskFingerprint: Data
+            }
+
             let components: [Data]
             let fingerprint: Data
             let position: Position?
+            let legacyVersion: LegacyVersion?
         }
         let rootFingerprint: Data
         let tabs: [Tab]
@@ -83,7 +107,8 @@ struct RecentWorkspaceStore {
               saved.rootFingerprint == rootFingerprint, saved.tabs.count <= ScratchTabs.limit,
               saved.selectedIndex.map(saved.tabs.indices.contains) != false,
               saved.tabs.allSatisfy({ tab in
-                  tab.fingerprint.count == 32 && (1...WorkspaceSession.sidebarFolderDepthLimit + 1).contains(tab.components.count) &&
+                  tab.fingerprint.count == 32 && tab.legacyVersion.map({ $0.diskFingerprint.count == 32 }) != false &&
+                      (1...WorkspaceSession.sidebarFolderDepthLimit + 1).contains(tab.components.count) &&
                       tab.components.allSatisfy(SelectedFolderCatalog.permitsListedName)
               }) else { return nil }
         return saved
@@ -100,14 +125,22 @@ struct RecentWorkspaceStore {
     static func savedTab(for file: SelectedTextFile, at url: URL, below rootPath: [String],
                          position: EditorResumePosition?) -> SavedTabs.Tab? {
         guard url.isFileURL else { return nil }
-        if case .legacyJapanese = file.format.encoding { return nil } // Catalog reads use UTF-8/UTF-16 only.
         let path = url.pathComponents
         guard path.count > rootPath.count, path.starts(with: rootPath),
               path.count - rootPath.count <= WorkspaceSession.sidebarFolderDepthLimit + 1 else { return nil }
         let components = path.dropFirst(rootPath.count).map { Data($0.utf8) }
         guard components.allSatisfy(SelectedFolderCatalog.permitsListedName) else { return nil }
-        let savedPosition = position.map { SavedTabs.Tab.Position(diskFingerprint: file.workspacePositionFingerprint, editor: $0) }
-        return SavedTabs.Tab(components: components, fingerprint: file.workspaceTabFingerprint, position: savedPosition)
+        let legacyVersion: SavedTabs.Tab.LegacyVersion?
+        if case let .legacyJapanese(encoding) = file.format.encoding {
+            legacyVersion = .init(encoding: .init(encoding), diskFingerprint: file.workspacePositionFingerprint)
+        } else {
+            legacyVersion = nil
+        }
+        let savedPosition = position.map {
+            SavedTabs.Tab.Position(diskFingerprint: legacyVersion?.diskFingerprint ?? file.workspacePositionFingerprint, editor: $0)
+        }
+        return SavedTabs.Tab(components: components, fingerprint: file.workspaceTabFingerprint,
+                             position: savedPosition, legacyVersion: legacyVersion)
     }
 
     /// Walk only the listed components leading to one saved tab, never search below the root.
@@ -126,13 +159,23 @@ struct RecentWorkspaceStore {
               let entry = listing.entries.first(where: { $0.id == leaf }), entry.matchesWorkspaceTab(tab.fingerprint) else {
             throw SelectedFolderCatalog.ScanError.selectionChanged
         }
-        let file = try await listing.readEntry(leaf, from: folder)
+        let file: SelectedTextFile
+        if let legacy = tab.legacyVersion {
+            file = try await listing.readEntry(leaf, from: folder, legacyEncoding: legacy.encoding.codec)
+        } else {
+            file = try await listing.readEntry(leaf, from: folder)
+        }
+        let diskFingerprint = (tab.legacyVersion != nil || tab.position != nil) ? file.workspacePositionFingerprint : nil
+        // A prior explicit decoder choice applies only to the observed version, not to later contents.
+        if let legacy = tab.legacyVersion, legacy.diskFingerprint != diskFingerprint {
+            throw SelectedFolderCatalog.ScanError.selectionChanged
+        }
         guard EditorSourceAdmission.rejection(for: file.source) == nil,
               let url = listing.originalURL(for: leaf, in: folder, reading: file) else {
             throw SelectedFolderCatalog.ScanError.selectionChanged
         }
         let position = tab.position.flatMap { saved in
-            saved.diskFingerprint == file.workspacePositionFingerprint ? saved.editor : nil
+            saved.diskFingerprint == diskFingerprint ? saved.editor : nil
         }
         return (file, url, folder, position)
     }

@@ -498,6 +498,111 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    enum LegacyResumeChange: CaseIterable { case none, diskBytes, diskVersionOnly }
+
+    @Test(arguments: [SelectedTextFile.LegacyJapaneseEncoding.shiftJIS, .eucJP], LegacyResumeChange.allCases)
+    func recentWorkspaceResumesLegacyTabsOnlyForTheRememberedDiskVersion(
+        encoding: SelectedTextFile.LegacyJapaneseEncoding, change: LegacyResumeChange
+    ) async throws {
+        try await withFixture { parent, _ in
+            let workspace = parent.appending(path: "作業", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+            let file = workspace.appending(path: "旧原稿.md")
+            let other = workspace.appending(path: "続き.md")
+            // These legacy fixtures also decode as UTF-8, but with different text.
+            let originalBytes = Data([0xC2, 0xB6, 0x0D, 0x0A])
+            let changedBytes = Data([0xC2, 0xB7, 0x0D, 0x0A])
+            let source = encoding == .shiftJIS ? "ﾂｶ\r\n" : "其\r\n"
+            let otherSource = "続きの保存版\n"
+            try originalBytes.write(to: file, options: .withoutOverwriting)
+            try Data(otherSource.utf8).write(to: other, options: .withoutOverwriting)
+            let suite = "hazakura-next-tests.legacy-workspace.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let recoveryDirectory = parent.appending(path: ".recovery", directoryHint: .isDirectory)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let baseline: SelectedTextFile
+            do {
+                let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+                let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: recoveryDirectory))
+                let session = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+                session.window = window
+                _ = try await selectSidebarRoot(workspace, in: session)
+                session.requestOpenForEditing()
+                await session.openSelectedFileForEditing(try #require(session.openRequest)) { _ in
+                    SelectedOpenAccess(droppedURL: other)
+                }
+                try #require(session.tabs.selectedTab?.document.source == otherSource)
+                session.requestOpenForEditing(legacyEncoding: encoding)
+                await session.openSelectedFileForEditing(try #require(session.openRequest)) { requested in
+                    #expect(requested == encoding)
+                    return SelectedOpenAccess(droppedURL: file)
+                }
+                let tab = try #require(session.tabs.selectedTab)
+                baseline = try #require(tab.originalSaveBaseline)
+                try #require(baseline.format.encoding == .legacyJapanese(encoding))
+                #expect(tab.document.source == source)
+                #expect(baseline.originalBytes == originalBytes)
+                session.rememberWorkspaceTabsOnExit()
+            }
+
+            if change == .diskBytes { try changedBytes.write(to: file) } // Same file, same length.
+            if change != .none {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                                      ofItemAtPath: file.path)
+            }
+            let beforeResume = try await SelectedTextFile.read(from: file, legacyEncoding: encoding)
+            try #require(beforeResume.identity == baseline.identity)
+            try #require((beforeResume.version == baseline.version) == (change == .none))
+            try #require(beforeResume.originalBytes == (change == .diskBytes ? changedBytes : originalBytes))
+
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: recoveryDirectory))
+            let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
+            reopened.window = window
+            #expect(reopened.sidebarFolderCatalog == nil)
+            #expect(reopened.tabs.tabs.map(\.document.source) == [""])
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest), reselectRecentRoot: { _ in
+                Issue.record("Resuming the same workspace must not ask to select it again.")
+                return nil
+            }) { nil }
+            #expect(reopened.sidebarFolderCatalog != nil)
+            let afterResume = try await SelectedTextFile.read(from: file, legacyEncoding: encoding)
+            #expect(afterResume.originalBytes == beforeResume.originalBytes)
+            #expect(afterResume.version == beforeResume.version)
+            #expect(try Data(contentsOf: other) == Data(otherSource.utf8))
+
+            if change != .none {
+                #expect(reopened.tabs.tabs.map(\.document.source) == [otherSource])
+                #expect(reopened.fileNotice?.contains("1件開けませんでした") == true)
+                return
+            }
+
+            #expect(reopened.tabs.tabs.map(\.document.source) == [otherSource, source])
+            let resumed = try #require(reopened.tabs.selectedTab)
+            let resumedBaseline = try #require(resumed.originalSaveBaseline)
+            try #require(resumedBaseline.format.encoding == .legacyJapanese(encoding))
+            #expect(resumedBaseline.originalBytes == originalBytes)
+            #expect(resumedBaseline.version == baseline.version)
+            #expect(resumed.isReadOnly == false)
+            #expect(resumed.isDirty == false)
+
+            reopened.applyCommittedSource(source + "本\r\n", to: resumed.id)
+            #expect(try Data(contentsOf: file) == originalBytes)
+            await (try #require(reopened.requestOriginalSave())).value
+            let appendix = Data(encoding == .shiftJIS ? [0x96, 0x7B, 0x0D, 0x0A] : [0xCB, 0xDC, 0x0D, 0x0A])
+            let expected = originalBytes + appendix
+            #expect(try Data(contentsOf: file) == expected)
+            #expect(reopened.tabs.selectedID == resumed.id)
+            #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.format.encoding == .legacyJapanese(encoding))
+            #expect(reopened.tabs.selectedTab?.originalSaveBaseline?.originalBytes == expected)
+            #expect(reopened.tabs.selectedTab?.isDirty == false)
+            #expect(try Data(contentsOf: other) == Data(otherSource.utf8))
+        }
+    }
+
     @Test func recentWorkspaceDoesNotBindAnAlreadyOpenPathToASecondEditableTab() async throws {
         try await withFixture { parent, _ in
             let folder = parent.appending(path: "作業", directoryHint: .isDirectory)
