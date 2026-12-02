@@ -196,8 +196,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return .terminateCancel
         }
         switch exitGate.request(.application, tabs: session.tabs,
-                                busy: session.isBusy || session.hasNativeMarkedText || window.attachedSheet != nil) {
+                                busy: session.isBusyForApplicationQuit || session.hasNativeMarkedText || window.attachedSheet != nil) {
         case .allow:
+            if let id = session.systemDocumentRequestID { session.cancelSystemDocumentOpen(id) }
             return .terminateNow
         case .blocked:
             return .terminateCancel

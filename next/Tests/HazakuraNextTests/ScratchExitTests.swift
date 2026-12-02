@@ -355,6 +355,93 @@ struct ScratchExitTests {
         }
     }
 
+    @Test func cleanQuitInvalidatesPendingSystemDocumentOpen() throws {
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate()
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).md")
+        delegate.application(.shared, open: [file])
+        let window = delegate.prepareWindow(makeWindow: { WindowPresentationProbe() })
+        defer { window.close() }
+        delegate.finishStartupDocumentDelivery()
+        let session = try #require(delegate.session)
+        try #require(session.systemDocumentRequestID != nil)
+
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
+        #expect(session.systemDocumentRequestID == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func quitDuringSystemDocumentReadPreservesManuscripts(hasUnsavedDraft: Bool) async throws {
+        let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
+        let resolved = try #require(canonical)
+        defer { free(resolved) }
+        let directory = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+            .appending(path: "hazakura-quit-system-open-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        let diskSource = "OSが選択した原稿\r\n"
+        let file = directory.appending(path: "original.md")
+        let diskBytes = Data(diskSource.utf8)
+        try diskBytes.write(to: file)
+        let store = DraftRecoveryStore(directory: directory.appending(path: "recovery", directoryHint: .isDirectory))
+        let recovery = RecoveryCheckpointQueue(store: store)
+        let probe = ExitProbe()
+        let delegate = probe.makeDelegate(recovery: recovery)
+        delegate.application(.shared, open: [file])
+        let window = delegate.prepareWindow(makeWindow: { WindowPresentationProbe() })
+        defer { window.close() }
+        let session = try #require(delegate.session)
+        let initial = try #require(session.tabs.selectedID)
+        let draftSource = "別タブの未保存原稿\r\n"
+        if hasUnsavedDraft {
+            session.applyCommittedSource(draftSource, to: initial)
+            session.newTab()
+        }
+        await recovery.waitForCurrentWorker()
+        let selected = try #require(session.tabs.selectedID)
+        let tabIDs = session.tabs.tabs.map(\.id)
+        let drafts = session.tabs.recoveryDrafts
+        #expect(drafts.map(\.source) == (hasUnsavedDraft ? [draftSource] : []))
+
+        delegate.finishStartupDocumentDelivery()
+        let id = try #require(session.systemDocumentRequestID)
+        if hasUnsavedDraft {
+            #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+            #expect(session.systemDocumentRequestID == id)
+        }
+        var delivered = false
+        await session.readSystemDocuments(id) { url in
+            // Quit while the session is still awaiting the reader's result.
+            #expect(session.isBusy)
+            #expect(delegate.applicationShouldTerminate(.shared) == (hasUnsavedDraft ? .terminateCancel : .terminateNow))
+            #expect(session.systemDocumentRequestID == (hasUnsavedDraft ? id : nil))
+            let result = try await SelectedTextFile.read(from: url)
+            delivered = true
+            return result
+        }
+
+        #expect(delivered)
+        #expect(session.systemDocumentRequestID == nil && session.isBusy == false)
+        #expect(delegate.session === session && probe.prompts.isEmpty && probe.replies.isEmpty)
+        if hasUnsavedDraft {
+            #expect(session.tabs.tabs.dropLast().map(\.id) == tabIDs)
+            #expect(session.tabs.selectedTab?.document.source == diskSource)
+            #expect(session.tabs.tabs.first?.document.source == draftSource)
+        } else {
+            #expect(session.tabs.tabs.map(\.id) == tabIDs && session.tabs.selectedID == selected)
+            #expect(session.tabs.selectedTab?.document.source == "# 原稿")
+        }
+        await recovery.waitForCurrentWorker()
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(try await store.drafts() == drafts)
+        #expect(try Data(contentsOf: file) == diskBytes)
+    }
+
     @Test func pendingPDFExportBlocksNativeWindowAndQuitWithoutDiscarding() throws {
         let probe = ExitProbe()
         let delegate = probe.makeDelegate()

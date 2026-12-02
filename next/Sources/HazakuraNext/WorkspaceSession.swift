@@ -874,9 +874,17 @@ final class WorkspaceSession {
         folderCatalogRequest != nil || activeFolderReadID != nil || folderCatalogReport != nil || folderEntryOpening != nil
     }
     var isBusy: Bool { pendingDiscard != nil || hasExclusiveOperation }
-    private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport }
-    private var hasOperationBesidesComparisonReport: Bool {
-        openRequest != nil || activeOpen != nil || systemDocumentLanguage != nil || hasFolderCatalogOperation || hasQuickOpenOperation || isSavingOriginal ||
+    var isBusyForApplicationQuit: Bool {
+        // A clean session can abandon an OS-initiated read. Dirty tabs must
+        // still wait for the read slot before entering the usual exit confirmation.
+        guard systemDocumentLanguage != nil, !tabs.tabs.contains(where: \.isDirty) else { return isBusy }
+        return pendingDiscard != nil || comparisonReport != nil ||
+            hasOperationBesidesComparisonReport(ignoringSystemDocumentOpen: true)
+    }
+    private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport() }
+    private func hasOperationBesidesComparisonReport(ignoringSystemDocumentOpen: Bool = false) -> Bool {
+        openRequest != nil || activeOpen != nil || (!ignoringSystemDocumentOpen && systemDocumentLanguage != nil) ||
+            hasFolderCatalogOperation || hasQuickOpenOperation || isSavingOriginal ||
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
@@ -2235,7 +2243,7 @@ final class WorkspaceSession {
     func canOpenComparedDisk(_ id: UUID) -> Bool {
         guard let report = comparisonReport, report.id == id,
               report.comparison.diskStatus == .modified, report.diskTabRejection == nil, pendingDiscard == nil,
-              !hasOperationBesidesComparisonReport, tabs.canCreateTab, !hasNativeMarkedText,
+              !hasOperationBesidesComparisonReport(), tabs.canCreateTab, !hasNativeMarkedText,
               let tab = tabs.selectedTab else { return false }
         return tab.id == report.documentID && tab.document.revision == report.revision
     }
