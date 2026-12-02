@@ -1489,7 +1489,7 @@ final class WorkspaceSession {
 
     func confirmWorkspaceBook(_ id: UUID, chapterIDs: [WorkspaceBookChoice.ID]) -> Bool {
         guard let request = workspaceBookRequest, request.id == id, !isLoadingWorkspaceBook,
-              workspaceBookSelection == nil, workspaceBookAccess(for: request) != nil,
+              !workspaceBookHasMarkedText, workspaceBookSelection == nil, workspaceBookAccess(for: request) != nil,
               WorkspaceBookSelection.chapterCount.contains(chapterIDs.count) else { return false }
         let folderIDs = chapterIDs.compactMap { id -> Data? in
             if case .folder(let entryID) = id { entryID } else { nil }
@@ -1548,9 +1548,13 @@ final class WorkspaceSession {
         return true
     }
 
+    var workspaceBookHasMarkedText: Bool {
+        (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
     /// Don't discard the in-progress chapter selection when Escape is for the filter's IME.
     func cancelWorkspaceBook(_ id: UUID) {
-        guard (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
+        guard !workspaceBookHasMarkedText else { return }
         dismissWorkspaceBook(id)
     }
 

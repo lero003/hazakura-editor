@@ -431,39 +431,67 @@ struct WorkspaceBookSessionTests {
             let candidateIDs = try #require(session.workspaceBookWideChoices).map(\.id)
             try #require(candidateIDs.count == 3)
 
-            // Exercise the session boundary, not OS IME or key delivery.
-            let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-            let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
-            sheet.isReleasedWhenClosed = false
-            let input = NSTextView(frame: frame)
-            input.isFieldEditor = true
-            sheet.contentView = input
-            defer {
-                fixture.window.simulatedSheet = nil
-                sheet.close()
+            try withMarkedWorkspaceBookFilter(in: fixture.window) { sheet, input in
+                let markedRange = input.markedRange()
+                session.cancelWorkspaceBook(request.id)
+                #expect(session.workspaceBookRequest?.id == request.id)
+                #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
+                #expect(sheet.firstResponder === input && input.hasMarkedText() && input.markedRange() == markedRange)
+
+                input.unmarkText()
+                try #require(input.hasMarkedText() == false)
+                session.cancelWorkspaceBook(stale.id)
+                #expect(session.workspaceBookRequest?.id == request.id)
+                #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
+
+                session.cancelWorkspaceBook(request.id)
+                #expect(session.workspaceBookRequest == nil)
+                #expect(session.workspaceBookWideChoices == nil)
+                #expect(session.isBusy == false)
             }
-            try #require(sheet.makeFirstResponder(input))
-            fixture.window.simulatedSheet = sheet
-            input.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
-                                replacementRange: NSRange(location: NSNotFound, length: 0))
-            try #require(sheet.firstResponder === input && input.hasMarkedText())
-            let markedRange = input.markedRange()
+        }
+    }
 
-            session.cancelWorkspaceBook(request.id)
-            #expect(session.workspaceBookRequest?.id == request.id)
-            #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
-            #expect(sheet.firstResponder === input && input.hasMarkedText() && input.markedRange() == markedRange)
+    @Test func confirmKeepsWorkspaceBookSelectionUnconfirmedWhileItsSheetHasMarkedText() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            let selectedTab = try #require(session.tabs.selectedID)
+            let source = try #require(session.tabs.selectedTab?.document.source)
+            let childChapter = try #require(fixture.chapters.first)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            defer { session.dismissWorkspaceBook(request.id) }
+            try await session.scanWorkspaceBookCandidates(request.id)
+            let choices = try #require(session.workspaceBookWideChoices)
+            let root = try #require(choices.first { $0.name == "1.md" && $0.parentPath.isEmpty })
+            let child = try #require(choices.first { $0.name == "1.md" && $0.parentPath == "章" })
+            let chapterIDs = [child.id, root.id]
 
-            input.unmarkText()
-            try #require(input.hasMarkedText() == false)
-            session.cancelWorkspaceBook(stale.id)
-            #expect(session.workspaceBookRequest?.id == request.id)
-            #expect(session.workspaceBookWideChoices?.map(\.id) == candidateIDs)
+            try withMarkedWorkspaceBookFilter(in: fixture.window) { sheet, input in
+                let markedRange = input.markedRange()
+                let selectedRange = input.selectedRange()
+                let filterText = input.string
+                try #require(session.confirmWorkspaceBook(request.id, chapterIDs: chapterIDs) == false,
+                             "A valid chapter selection must not be confirmed while the filter has marked text.")
+                #expect(session.workspaceBookRequest?.id == request.id)
+                #expect(session.workspaceBookRequest?.entries.map(\.id) == request.entries.map(\.id))
+                #expect(session.workspaceBookWideChoices?.map(\.id) == choices.map(\.id))
+                #expect(sheet.firstResponder === input && input.hasMarkedText())
+                #expect(input.markedRange() == markedRange)
+                #expect(input.selectedRange() == selectedRange)
+                #expect(input.string == filterText)
+                #expect(session.tabs.selectedID == selectedTab)
+                #expect(session.tabs.selectedTab?.document.source == source)
 
-            session.cancelWorkspaceBook(request.id)
-            #expect(session.workspaceBookRequest == nil)
-            #expect(session.workspaceBookWideChoices == nil)
-            #expect(session.isBusy == false)
+                input.unmarkText()
+                try #require(input.hasMarkedText() == false)
+                try #require(session.confirmWorkspaceBook(request.id, chapterIDs: chapterIDs))
+            }
+
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: child.id), matches: childChapter)
+            let rootContent = try await session.loadWorkspaceBookChapter(request.id, chapterID: root.id)
+            guard case let .rendered(blocks) = rootContent else { Issue.record("Expected a formatted root chapter"); return }
+            #expect(blocks.map { $0.runs.map(\.text).joined() } == ["章フォルダの外"])
         }
     }
 
@@ -539,6 +567,28 @@ struct WorkspaceBookSessionTests {
     private final class SheetStateWindow: NSWindow {
         var simulatedSheet: NSWindow?
         override var attachedSheet: NSWindow? { simulatedSheet ?? super.attachedSheet }
+    }
+
+    private func withMarkedWorkspaceBookFilter(
+        in window: SheetStateWindow, _ run: (NSWindow, NSTextView) throws -> Void
+    ) throws {
+        // Exercise the session boundary, not OS IME or key delivery.
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        sheet.isReleasedWhenClosed = false
+        let input = NSTextView(frame: frame)
+        input.isFieldEditor = true
+        sheet.contentView = input
+        defer {
+            window.simulatedSheet = nil
+            sheet.close()
+        }
+        try #require(sheet.makeFirstResponder(input))
+        window.simulatedSheet = sheet
+        input.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(sheet.firstResponder === input && input.hasMarkedText())
+        try run(sheet, input)
     }
 
     private struct Fixture {

@@ -541,7 +541,8 @@ struct WorkspaceBookReaderView: View {
     }
 
     private func selectFilteredWorkspaceEntries() {
-        guard canChoose, workspaceWide, let candidates = session.workspaceBookWideChoices else { return }
+        guard canChoose, workspaceWide, !session.workspaceBookHasMarkedText,
+              let candidates = session.workspaceBookWideChoices else { return }
         let filter = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !filter.isEmpty else { return }
         let remaining = remainingChoices(in: candidates, filter: filter)
@@ -584,7 +585,8 @@ struct WorkspaceBookReaderView: View {
     }
 
     private func confirmSelection() {
-        guard canChoose, Self.chapterCount.contains(orderedChoices.count) else { return }
+        guard canChoose, !session.workspaceBookHasMarkedText,
+              Self.chapterCount.contains(orderedChoices.count) else { return }
         guard session.confirmWorkspaceBook(request.id, chapterIDs: orderedChoices.map(\.id)) else {
             selectionRejected = true
             return
