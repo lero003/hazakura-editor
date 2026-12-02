@@ -260,6 +260,39 @@ struct DraftRecoveryStoreTests {
         }
     }
 
+    @Test func checkpointPreservesExactVersionOneManifestBytes() async throws {
+        try await withFixture { directory in
+            // Independent v1 fixtures: magic, big-endian version/count, then UUID, revision,
+            // byte count and UTF-8 for each entry, followed by SHA-256 of all preceding bytes.
+            let legacyManifest = try #require(Data(base64Encoded:
+                "SFpEUkFGVAoAAAABAAAAAf7cuph2VDIQq83vASNFZ4kBAgMEBQYHCAAAAA8jIOOB" +
+                "i+OCmQ0K8J+MuA3jFRdl7kfSHxMn/qHQvrGXQ6GAojEckHXFsPHy6hTquA=="))
+            let expectedManifest = try #require(Data(base64Encoded:
+                "SFpEUkFGVAoAAAABAAAAAv7cuph2VDIQq83vASNFZ4kBAgMEBQYHCAAAAA8jIOOB" +
+                "i+OCmQ0K8J+MuA0AESIzRFVmd4iZqrvM3e7///////////8AAAAI77u/57WCDQp6" +
+                "slZPr033TfHrPHYAkwdhB+yQIrR5Cx0x+dtUL2BFZQ=="))
+            let legacy = RecoveryDraft(id: try #require(UUID(uuidString: "FEDCBA98-7654-3210-ABCD-EF0123456789")),
+                                       revision: 0x0102_0304_0506_0708, source: "# か\u{3099}\r\n🌸\r")
+            let addition = RecoveryDraft(id: try #require(UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF")),
+                                         revision: .max, source: "\u{FEFF}終\r\n")
+            let manifest = directory.appending(path: "drafts.manifest")
+            try legacyManifest.write(to: manifest)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifest.path)
+
+            let store = DraftRecoveryStore(directory: directory)
+            let recovered = try await store.drafts()
+            try #require(recovered.count == 1)
+            #expect(recovered[0].id == legacy.id)
+            #expect(recovered[0].revision == legacy.revision)
+            #expect(recovered[0].source.utf8.elementsEqual(legacy.source.utf8))
+
+            try await store.checkpoint(addition)
+            #expect(try Data(contentsOf: manifest) == expectedManifest)
+            #expect(try permissions(of: manifest) == 0o600)
+            #expect(try await DraftRecoveryStore(directory: directory).drafts() == [legacy, addition])
+        }
+    }
+
     @Test func largeUTF16DraftReopensAndExportsAlongsideExistingVersionOneDraft() async throws {
         try await withFixture { directory in
             let manifest = directory.appending(path: "drafts.manifest")
