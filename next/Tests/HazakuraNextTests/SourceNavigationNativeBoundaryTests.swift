@@ -38,6 +38,62 @@ struct SourceNavigationNativeBoundaryTests {
         #expect(session.readySourceRevealID == nil)
     }
 
+    enum SourceSearchField: CaseIterable, Sendable { case query, replacement }
+
+    @Test(arguments: SourceSearchField.allCases)
+    func sourceSearchCancellationWaitsForTheActiveSheetField(_ field: SourceSearchField) throws {
+        _ = NSApplication.shared
+        let source = "一行目\r\n桜の原稿"
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let drafts = session.tabs.recoveryDrafts
+
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let host = SheetStateWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        sheet.isReleasedWhenClosed = false
+        defer { host.simulatedSheet = nil; sheet.close(); host.close() }
+        session.window = host
+        session.requestSourceSearch()
+        let staleID = try #require(session.sourceSearchRequest?.id)
+        session.dismissSourceSearch(staleID)
+        session.requestSourceSearch()
+        let id = try #require(session.sourceSearchRequest?.id)
+        try #require(id != staleID)
+
+        let form = NSView(frame: frame)
+        let query = NSTextView(frame: NSRect(x: 0, y: 100, width: 300, height: 100))
+        let replacement = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        form.addSubview(query)
+        form.addSubview(replacement)
+        sheet.contentView = form
+        let fieldEditor = field == .query ? query : replacement
+        try #require(sheet.makeFirstResponder(fieldEditor) && sheet.firstResponder === fieldEditor)
+        host.simulatedSheet = sheet
+        fieldEditor.setMarkedText("候補", selectedRange: NSRange(location: 2, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(fieldEditor.hasMarkedText() && session.hasNativeMarkedText == false && session.tabs.isComposing == false)
+        let marked = fieldEditor.markedRange()
+        let selection = fieldEditor.selectedRange()
+        session.cancelSourceSearch(id)
+        try #require(session.sourceSearchRequest?.id == id)
+        #expect(sheet.firstResponder === fieldEditor && fieldEditor.hasMarkedText())
+        #expect(fieldEditor.markedRange() == marked && fieldEditor.selectedRange() == selection)
+
+        fieldEditor.unmarkText()
+        try #require(fieldEditor.hasMarkedText() == false)
+        session.cancelSourceSearch(staleID)
+        try #require(session.sourceSearchRequest?.id == id)
+        session.cancelSourceSearch(id)
+        #expect(session.sourceSearchRequest == nil)
+        host.simulatedSheet = nil
+        #expect(session.readySourceRevealID == nil)
+        #expect(session.tabs.selectedID == documentID && session.tabs.selectedTab?.document.source == source)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func headingJumpUsesVerifiedLocationsAndNeverAnEarlierRequest() async throws {
         let source = "# 窓辺 🌸\r\n\r\n```md\r\n# not a heading\r\n```\r\n\r\n## 窓辺 🌸\r\n\r\n結び\r\n----\r\n"
         let session = WorkspaceSession(source: "")

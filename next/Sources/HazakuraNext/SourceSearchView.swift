@@ -19,14 +19,21 @@ struct SourceSearchView: View {
         let query: String
     }
 
+    private var firstMatch: SourceSearch.Match? { showsReplacement ? nil : report?.results.matches.first }
+
+    private var canPerformPrimaryAction: Bool {
+        SourceSearch.canSearch(input) && (submission == nil || report != nil || failed) &&
+            (showsReplacement || report?.results.matches.isEmpty != true)
+    }
+
     var body: some View {
         let submitted = submission
-        let firstMatch = showsReplacement ? nil : report?.results.matches.first
         VStack(alignment: .leading, spacing: 12) {
             Text("原文を検索").font(.headline)
             Text(verbatim: request.title).lineLimit(1).foregroundStyle(.secondary)
             TextField("検索する文字列", text: Binding(get: { input }, set: { updateQuery($0) }))
                 .focused($isSearchFieldFocused)
+                .onSubmit(performPrimaryAction)
             Text("選択中の原稿だけを検索します。CR・LFを含まない文字列（最大512バイト）を入力してください。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -51,23 +58,14 @@ struct SourceSearchView: View {
             }
             HStack {
                 Spacer()
-                Button("閉じる") {
-                    if !session.sourceSearchHasMarkedText { session.dismissSourceSearch(request.id) }
-                }
-                .keyboardShortcut(.cancelAction)
-                Button(firstMatch == nil ? "検索" : "最初の一致へ移動") {
-                    if let report, let firstMatch {
-                        navigateToMatch(reportID: report.id, matchID: firstMatch.id)
-                    } else {
-                        submit()
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!SourceSearch.canSearch(input) || (submitted != nil && report == nil && !failed) ||
-                          (!showsReplacement && report?.results.matches.isEmpty == true))
+                Button("閉じる", action: close)
+                Button(firstMatch == nil ? "検索" : "最初の一致へ移動", action: performPrimaryAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canPerformPrimaryAction)
             }
         }
         .defaultFocus($isSearchFieldFocused, true)
+        .onExitCommand(perform: close)
         .padding(20)
         .frame(width: 420)
         .task(id: submitted?.id) {
@@ -168,9 +166,17 @@ struct SourceSearchView: View {
         replacementFailure = nil
     }
 
-    private func submit() {
-        guard !session.sourceSearchHasMarkedText, SourceSearch.canSearch(input) else { return }
-        resetResults()
-        submission = Submission(query: input)
+    private func performPrimaryAction() {
+        guard canPerformPrimaryAction, !session.sourceSearchHasMarkedText else { return }
+        if let report, let firstMatch {
+            navigateToMatch(reportID: report.id, matchID: firstMatch.id)
+        } else {
+            resetResults()
+            submission = Submission(query: input)
+        }
+    }
+
+    private func close() {
+        session.cancelSourceSearch(request.id)
     }
 }

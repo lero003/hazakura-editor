@@ -1844,6 +1844,12 @@ final class WorkspaceSession {
             tabs.selectedTab?.document.revision == request.revision
     }
 
+    /// Keep Escape with the sheet's field editor while composition is active.
+    func cancelSourceSearch(_ id: UUID) {
+        guard !sourceSearchHasMarkedText else { return }
+        dismissSourceSearch(id)
+    }
+
     func dismissSourceSearch(_ id: UUID) {
         guard sourceSearchRequest?.id == id else { return }
         resetSourceSearch(id)
