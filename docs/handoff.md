@@ -9,6 +9,7 @@ Last reviewed: 2026-11-25（開発レーン切替）
 
 - **2タブの差分** — 比較元は選択タブ、比較先はメニューで選んだ別タブ。未保存の確定本文も表示し、ディスクや復旧を変更しない。同名原稿はタブと同じ親フォルダ名または番号を添える。実画面では[E1](next-native-acceptance.md#e1-same-name-tabs)と[S2](next-native-acceptance.md#s2-tab-comparison)を確認する。保存版の履歴と差分の採用は別。
 - **別名で保存** — ファイルメニューと[競合通知](next-native-acceptance.md#s1-original-save)から同じ操作を使う。新しいファイルを確認した場合だけ、同じタブの `⌘S` の保存先を切り替える。`⇧⌘S` は別名保存（未命名なら初回保存）。コピー保存は独立のメニュー操作。実画面では[S1](next-native-acceptance.md#s1-save-as)の保存先と選択・スクロール・Undoを確認する。
+- **選び直した原本の外部変更** — `⌘O` で同じ実体・文字コードの原本に戻り、バイトが変わっていたら選択時の版との比較を案内する。比較は明示操作で、ピッカーの再表示・再読込み・書込みなし。保存基準と復旧は維持し、以下の保存競合とは別扱い。[S1](next-native-acceptance.md#s1-return-to-open-original)のピッカー・比較画面・実IMEは未測定。
 - **競合後に最新版を編集** — 同じファイルを既存の権限で読み、旧タブを同じID・本文・復旧の下書きとして残し、新タブだけに原本保存を許す。手元の原稿の `⌘S` は初回保存へ。別実体、取消、一覧由来の親不一致は自動確認済み。実機では[S1](next-native-acceptance.md#s1-edit-latest-after-conflict)の保存先・フォーカス・Undoと配布権限を確認する。
 - **閉じる操作** — `⌘W` は選択中のタブ、`⇧⌘W` と赤ボタンはウィンドウ。選択タブの確認には、条件を満たせば「保存して閉じる」が出る。未命名と原本で既存の保存処理を使い、同じ版の確認済み保存後に閉じる。取消・競合・後続入力は自動確認済み。実画面のシートとフォーカスは[E4](next-native-acceptance.md#e4-save-and-close)。[ウィンドウの保存](next-native-acceptance.md#e4-window-save-and-close)は未保存原稿1件に対応し、確認済み保存後にだけ非表示にする。[`⌘Q` で保存して終了](next-native-acceptance.md#e4-save-and-quit)も1件に対応。パネル取消・競合・後続編集では終了せず、終了への応答は1回だけ。[一括保存](next-native-acceptance.md#e4-save-all-before-exit)でも同じ保存経路を順に使い、次の保存前に残りの版を照合する。全件成功時は非表示・終了前に元の選択タブへ戻し、途中停止では成功済みの保存を戻さない。実際の連続シート遷移・終了・Dock再表示後のフォーカスは未測定。未保存変更がないときの[Dock再表示](next-native-acceptance.md#e4-dock-reopen)も同じウィンドウを保持し、終了後のW1とは区別する。
 
