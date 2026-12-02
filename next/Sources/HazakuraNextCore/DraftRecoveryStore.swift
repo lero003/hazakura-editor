@@ -53,19 +53,15 @@ public actor DraftRecoveryStore {
 
     /// Resolves the second-generation development location without creating it or its parent.
     public static func defaultDirectory() throws -> URL {
-        guard let support = try? FileManager.default.url(for: .applicationSupportDirectory,
-                                                        in: .userDomainMask, appropriateFor: nil, create: false) else {
-            throw StoreError.ioFailure
-        }
-        return support.appending(path: "dev.hazakura.editor.next.dev.draft-recovery", directoryHint: .isDirectory)
+        try PrivateManifestFiles.defaultDirectory(named: "dev.hazakura.editor.next.dev.draft-recovery")
     }
 
     /// Claims the cooperating app's session for this recovery directory without touching the manifest.
     /// A competing session causes `StoreError.lockContended` immediately.
     public static func claimApplicationSession(in directory: URL) throws -> ApplicationSession {
-        let fd = try openDirectory(directory)
+        let fd = try PrivateManifestFiles.openDirectory(directory)
         defer { _ = close(fd) }
-        let lockFD = try openLock(in: fd, named: applicationLockName)
+        let lockFD = try PrivateManifestFiles.openLock(in: fd, named: applicationLockName)
         guard flock(lockFD, LOCK_EX | LOCK_NB) == 0 else {
             let error = errno
             _ = close(lockFD)
@@ -145,14 +141,111 @@ private extension DraftRecoveryStore {
     static let lockName = "drafts.lock"
     static let applicationLockName = "application.lock"
     static let stageName = "drafts.pending"
+
+    func withLockedDirectory<Result>(_ body: (Int32) throws -> Result) async throws -> Result {
+        try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, isolation: self, body)
+    }
+
+    static func readManifest(in directoryFD: Int32) throws -> [RecoveryDraft] {
+        guard let file = try PrivateManifestFiles.read(in: directoryFD, named: manifestName,
+                                                       size: Manifest.minimumSize...Manifest.maximumSize) else { return [] }
+        return try Manifest.decode(file.bytes)
+    }
+
+    static func replaceManifest(in directoryFD: Int32, with bytes: Data) throws {
+        try PrivateManifestFiles.replace(in: directoryFD, named: manifestName, stage: stageName, with: bytes)
+    }
+}
+
+/// Bounded, unencrypted local backups of already saved or explicitly captured text.
+/// No original URL or access grant reaches the store. It only opens its own private files.
+package actor SavedVersionHistoryStore {
+    private static let manifestName = "versions.manifest"
+    private static let lockName = "versions.lock"
+    private static let stageName = "versions.pending"
+    private let directory: URL
+
+    /// Use a dedicated leaf under an existing, trusted parent, never a workspace.
+    package init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// Resolves the development-only leaf without creating it or its parent.
+    package static func defaultDirectory() throws -> URL {
+        try PrivateManifestFiles.defaultDirectory(named: "dev.hazakura.editor.next.dev.saved-version-history")
+    }
+
+    package func versions(for key: SavedVersionHistory.DocumentKey) async throws -> [SavedVersionHistory.Entry] {
+        try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
+            let (history, _) = try Self.readHistory(in: fd)
+            return history.versions(for: key)
+        }
+    }
+
+    package func record(_ source: String, for key: SavedVersionHistory.DocumentKey,
+                        at date: Date) async throws -> SavedVersionHistory.Entry {
+        try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
+            var (history, current) = try Self.readHistory(in: fd)
+            let latest = history.versions(for: key).first?.id
+            let entry = try history.record(source, for: key, at: date)
+            if entry.id != latest { try Self.replaceHistory(history, in: fd, current: current) }
+            return entry
+        }
+    }
+
+    /// Removes one explicitly chosen entry, without editing the original or a recovery draft.
+    package func remove(_ id: UUID, for key: SavedVersionHistory.DocumentKey) async throws -> Bool {
+        try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
+            var (history, current) = try Self.readHistory(in: fd)
+            guard history.remove(id, for: key) else { return false }
+            try Self.replaceHistory(history, in: fd, current: current)
+            return true
+        }
+    }
+
+    private static func readHistory(in directoryFD: Int32) throws -> (SavedVersionHistory, SelectedTextFile.Version?) {
+        let size = SavedVersionHistory.minimumEncodedBytes...SavedVersionHistory.maximumEncodedBytes
+        guard let file = try PrivateManifestFiles.read(in: directoryFD, named: manifestName, size: size) else {
+            return (SavedVersionHistory(), nil)
+        }
+        let history = try SavedVersionHistory.decode(file.bytes)
+        try Task.checkCancellation()
+        return (history, file.version)
+    }
+
+    private static func replaceHistory(_ history: SavedVersionHistory, in directoryFD: Int32,
+                                       current: SelectedTextFile.Version?) throws {
+        try PrivateManifestFiles.replace(in: directoryFD, named: manifestName, stage: stageName,
+                                         with: history.encoded(), publication: .ifUnchanged(current))
+    }
+}
+
+// Shared private-file I/O only. Each store owns its names, framing and byte limits.
+private enum PrivateManifestFiles {
+    typealias StoreError = DraftRecoveryStore.StoreError
+
+    enum Publication {
+        case replace
+        case ifUnchanged(SelectedTextFile.Version?)
+    }
+
     static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
     static let fileFlags = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY
 
-    func withLockedDirectory<Result>(_ body: (Int32) throws -> Result) async throws -> Result {
+    static func defaultDirectory(named name: String) throws -> URL {
+        guard let support = try? FileManager.default.url(for: .applicationSupportDirectory,
+                                                        in: .userDomainMask, appropriateFor: nil, create: false) else {
+            throw StoreError.ioFailure
+        }
+        return support.appending(path: name, directoryHint: .isDirectory)
+    }
+
+    static func withLock<Result>(in directory: URL, named lockName: String, localOnly: Bool = false,
+                                 isolation: isolated any Actor, _ body: (Int32) throws -> Result) async throws -> Result {
         try Task.checkCancellation()
-        let fd = try Self.openDirectory(directory)
+        let fd = try openDirectory(directory, localOnly: localOnly)
         defer { _ = close(fd) }
-        let lockFD = try Self.openLock(in: fd)
+        let lockFD = try openLock(in: fd, named: lockName)
         defer { _ = close(lockFD) }
 
         let clock = ContinuousClock()
@@ -161,6 +254,7 @@ private extension DraftRecoveryStore {
             try Task.checkCancellation()
             if flock(lockFD, LOCK_EX | LOCK_NB) == 0 {
                 // No suspension while the lock is held. Closing the descriptor releases it.
+                try Task.checkCancellation()
                 return try body(fd)
             }
             let error = errno
@@ -171,7 +265,7 @@ private extension DraftRecoveryStore {
         }
     }
 
-    static func openLock(in directoryFD: Int32, named name: String = lockName) throws -> Int32 {
+    static func openLock(in directoryFD: Int32, named name: String) throws -> Int32 {
         let fd = try openLockFile(in: directoryFD, named: name)
         do {
             let info = try stat(of: fd)
@@ -185,24 +279,22 @@ private extension DraftRecoveryStore {
         }
     }
 
-    // Both lock inodes are stable across all manifest replacements. Never unlink them.
+    // Lock inodes are stable across all manifest replacements. Never unlink them.
     static func openLockFile(in directoryFD: Int32, named name: String) throws -> Int32 {
-        let flags = O_RDWR | fileFlags
-        let existing = openat(directoryFD, name, flags)
-        if existing >= 0 { return existing }
-        guard errno == ENOENT else { throw openError(errno) }
+        if let existing = try openExisting(in: directoryFD, named: name, access: O_RDWR) { return existing.fd }
 
         // Distinguish a first creation race from any other error. Darwin can return
         // ENOENT when two ordinary O_CREAT opens race to create an absent name.
-        let created = openat(directoryFD, name, flags | O_CREAT | O_EXCL, 0o600)
+        let created = openat(directoryFD, name, O_RDWR | O_CREAT | O_EXCL | fileFlags, 0o600)
         if created >= 0 { return created }
         guard errno == EEXIST else { throw openError(errno) }
-        let raced = openat(directoryFD, name, flags)
-        guard raced >= 0 else { throw openError(errno) }
-        return raced
+        guard let raced = try openExisting(in: directoryFD, named: name, access: O_RDWR) else {
+            throw StoreError.unsafeLocation
+        }
+        return raced.fd
     }
 
-    static func openDirectory(_ directory: URL) throws -> Int32 {
+    static func openDirectory(_ directory: URL, localOnly: Bool = false) throws -> Int32 {
         let host = directory.host(percentEncoded: false) ?? ""
         let path = directory.path(percentEncoded: false)
         let parts = path.split(separator: "/")
@@ -222,10 +314,12 @@ private extension DraftRecoveryStore {
         defer { _ = close(parentFD) }
 
         // Refuse aliased path components before any creation. Only this leaf can be created.
+        if localOnly { try validateLocalVolume(on: parentFD) }
         if mkdirat(parentFD, name, 0o700) != 0, errno != EEXIST { throw Self.openError(errno) }
         let fd = openat(parentFD, name, Self.directoryFlags)
         guard fd >= 0 else { throw Self.openError(errno) }
         do {
+            if localOnly { try validateLocalVolume(on: fd) }
             let info = try Self.stat(of: fd)
             guard info.st_uid == geteuid(), info.st_mode & 0o7777 == 0o700 else {
                 throw StoreError.unsafeLocation
@@ -238,17 +332,12 @@ private extension DraftRecoveryStore {
         }
     }
 
-    static func readManifest(in directoryFD: Int32) throws -> [RecoveryDraft] {
-        let fd = openat(directoryFD, manifestName, O_RDONLY | fileFlags)
-        if fd < 0, errno == ENOENT { return [] }
-        guard fd >= 0 else { throw openError(errno) }
+    static func read(in directoryFD: Int32, named name: String,
+                     size: ClosedRange<Int>) throws -> (bytes: Data, version: SelectedTextFile.Version)? {
+        guard let (fd, info) = try openExisting(in: directoryFD, named: name) else { return nil }
         defer { _ = close(fd) }
-        let info = try stat(of: fd)
-        try validatePrivateFile(info)
         try validateNoACL(on: fd)
-        guard info.st_size >= Manifest.minimumSize, info.st_size <= Manifest.maximumSize else {
-            throw StoreError.corruptManifest
-        }
+        guard size.contains(Int(info.st_size)) else { throw StoreError.corruptManifest }
         var bytes = Data(count: Int(info.st_size))
         try bytes.withUnsafeMutableBytes { buffer in
             var offset = 0
@@ -269,27 +358,47 @@ private extension DraftRecoveryStore {
             if count > 0 { throw StoreError.corruptManifest }
             if errno != EINTR { throw StoreError.ioFailure }
         }
-        return try Manifest.decode(bytes)
+        let version = SelectedTextFile.Version(info)
+        guard version == SelectedTextFile.Version(try stat(of: fd)),
+              try namedVersion(in: directoryFD, named: name) == version else { throw StoreError.unsafeLocation }
+        return (bytes, version)
     }
 
-    static func replaceManifest(in directoryFD: Int32, with bytes: Data) throws {
+    static func replace(in directoryFD: Int32, named name: String, stage stageName: String, with bytes: Data,
+                        publication: Publication = .replace) throws {
         // One fixed staging name bounds leftover disk use even across repeated interruptions.
         // Interrupted staging is not a committed snapshot and is ignored on reads.
-        var orphan = Darwin.stat()
-        if fstatat(directoryFD, stageName, &orphan, AT_SYMLINK_NOFOLLOW) == 0 {
+        if case .ifUnchanged = publication { try Task.checkCancellation() }
+        if let orphan = try namedFile(in: directoryFD, named: stageName) {
             try validatePrivateFile(orphan)
+            if case .ifUnchanged = publication {
+                // The history store must not remove an unsafe, pre-existing staging entry.
+                guard let (fd, info) = try openExisting(in: directoryFD, named: stageName, access: O_EVTONLY) else {
+                    throw StoreError.unsafeLocation
+                }
+                defer { _ = close(fd) }
+                let version = SelectedTextFile.Version(orphan)
+                try validateNoACL(on: fd)
+                guard version == SelectedTextFile.Version(info),
+                      try namedVersion(in: directoryFD, named: stageName) == version else {
+                    throw StoreError.unsafeLocation
+                }
+            }
             try retryOnInterrupt { unlinkat(directoryFD, stageName, 0) }
-        } else if errno != ENOENT {
-            throw openError(errno)
         }
         let fd = openat(directoryFD, stageName, O_WRONLY | O_CREAT | O_EXCL | fileFlags, 0o600)
         guard fd >= 0 else { throw openError(errno) }
+        defer { _ = close(fd) }
+        let stageInfo = try stat(of: fd)
+        let stageVersion = SelectedTextFile.Version(stageInfo)
         var committed = false
         defer {
-            _ = close(fd)
-            if !committed { _ = unlinkat(directoryFD, stageName, 0) }
+            if !committed, let named = try? namedFile(in: directoryFD, named: stageName),
+               stageVersion.identifiesSameObject(as: SelectedTextFile.Version(named)) {
+                _ = unlinkat(directoryFD, stageName, 0)
+            }
         }
-        try validatePrivateFile(stat(of: fd))
+        try validatePrivateFile(stageInfo)
         try validateNoACL(on: fd)
         try bytes.withUnsafeBytes { buffer in
             var offset = 0
@@ -301,10 +410,69 @@ private extension DraftRecoveryStore {
             }
         }
         try retryOnInterrupt { fsync(fd) }
+        var exclusive = false
+        if case .ifUnchanged(let current) = publication {
+            let written = try stat(of: fd)
+            try validatePrivateFile(written)
+            try validateNoACL(on: fd)
+            guard written.st_size == bytes.count,
+                  try namedVersion(in: directoryFD, named: stageName) == SelectedTextFile.Version(written),
+                  try namedVersion(in: directoryFD, named: name) == current else { throw StoreError.unsafeLocation }
+            exclusive = current == nil
+            try Task.checkCancellation()
+        }
         // The manifest is never truncated and the old contents remain until this rename.
         // This is process-crash recovery, not a guarantee of persistence after power loss.
-        guard renameat(directoryFD, stageName, directoryFD, manifestName) == 0 else { throw StoreError.ioFailure }
+        let status = exclusive
+            ? renameatx_np(directoryFD, stageName, directoryFD, name, UInt32(RENAME_EXCL))
+            : renameat(directoryFD, stageName, directoryFD, name)
+        guard status == 0 else { throw StoreError.ioFailure }
         committed = true
+    }
+
+    static func openExisting(in directoryFD: Int32, named name: String,
+                             access: Int32 = O_RDONLY) throws -> (fd: Int32, info: Darwin.stat)? {
+        guard let named = try namedFile(in: directoryFD, named: name) else { return nil }
+        // Check the name before opening it; fstat also covers an exchange between the calls.
+        try validatePrivateFile(named)
+        let fd = openat(directoryFD, name, access | fileFlags)
+        guard fd >= 0 else { throw openError(errno) }
+        do {
+            let opened = try stat(of: fd)
+            try validatePrivateFile(opened)
+            guard SelectedTextFile.Version(opened) == SelectedTextFile.Version(named) else {
+                throw StoreError.unsafeLocation
+            }
+            return (fd, opened)
+        } catch {
+            _ = close(fd)
+            throw error
+        }
+    }
+
+    static func namedFile(in directoryFD: Int32, named name: String) throws -> Darwin.stat? {
+        var info = Darwin.stat()
+        while fstatat(directoryFD, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            let error = errno
+            if error == ENOENT { return nil }
+            if error != EINTR { throw openError(error) }
+        }
+        return info
+    }
+
+    static func namedVersion(in directoryFD: Int32, named name: String) throws -> SelectedTextFile.Version? {
+        guard let info = try namedFile(in: directoryFD, named: name) else { return nil }
+        try validatePrivateFile(info)
+        return SelectedTextFile.Version(info)
+    }
+
+    static func validateLocalVolume(on fd: Int32) throws {
+        var volume = statfs()
+        try retryOnInterrupt { fstatfs(fd, &volume) }
+        let excluded = UInt32(MNT_UNION) | UInt32(MNT_IGNORE_OWNERSHIP)
+        guard volume.f_flags & UInt32(MNT_LOCAL) != 0, volume.f_flags & excluded == 0 else {
+            throw StoreError.unsafeLocation
+        }
     }
 
     static func stat(of fd: Int32) throws -> Darwin.stat {
