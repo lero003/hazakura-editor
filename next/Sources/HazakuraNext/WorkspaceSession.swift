@@ -222,6 +222,18 @@ final class WorkspaceSession {
         }
     }
 
+    struct SourceHeading: Identifiable, Sendable {
+        let id: Int // Verified UTF-16 offset in the request's source snapshot.
+        let line: Int
+        let level: Int
+        let title: String
+    }
+
+    enum SourceHeadings: Sendable {
+        case available([SourceHeading])
+        case unavailable(MarkdownPreview.Limit)
+    }
+
     struct SourceSearchReport: Identifiable {
         let id: UUID
         let results: SourceSearch.Results
@@ -268,6 +280,7 @@ final class WorkspaceSession {
                 recentSourceMatches = nil
                 lastSourceQueryByTab.removeAll()
                 if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
+                if let id = headingJumpRequest?.id { dismissHeadingJump(id) }
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
                 if let id = cancellableOriginalSaveID { cancelOriginalSave(id) }
                 firstSaveWindowGeneration = UUID()
@@ -396,6 +409,9 @@ final class WorkspaceSession {
             // Includes tabs opened/closed through picker, recovery, and other non-tab-button paths.
             if let request = lineJumpRequest, !matchesSourceNavigation(request) {
                 dismissLineJump(request.id)
+            }
+            if let request = headingJumpRequest, !matchesSourceNavigation(request) {
+                dismissHeadingJump(request.id)
             }
             if let request = sourceSearchRequest, !matchesSourceNavigation(request) {
                 dismissSourceSearch(request.id)
@@ -642,6 +658,8 @@ final class WorkspaceSession {
     private var pendingSourceReplacement: SourceReplacement?
     var readySourceReplacementID: UUID? { pendingSourceReplacement?.request.id }
     private(set) var lineJumpRequest: SourceNavigationRequest?
+    private(set) var headingJumpRequest: SourceNavigationRequest?
+    @ObservationIgnored private var sourceHeadings: [SourceHeading] = []
     private(set) var sourceSearchRequest: SourceNavigationRequest?
     @ObservationIgnored private var sourceSearchRunID: UUID?
     @ObservationIgnored private var sourceSearchReport: SourceSearchReport?
@@ -729,7 +747,7 @@ final class WorkspaceSession {
             firstSaveRequest != nil || saveCopyRequest != nil || exportRequest != nil ||
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || markdownPreview != nil || bookPreviewRequest != nil ||
-            assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
+            assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }
@@ -926,7 +944,8 @@ final class WorkspaceSession {
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && !hasQuickOpenOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&
-            assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
+            assistReviewSample == nil && appliedAssistReview == nil && lineJumpRequest == nil && headingJumpRequest == nil &&
+             sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
             coreAIManagementRequest == nil
     }
     private var canStartPresentationAction: Bool {
@@ -1399,7 +1418,8 @@ final class WorkspaceSession {
     }
 
     var readySourceRevealID: UUID? {
-        guard markdownPreview == nil, bookPreviewRequest == nil, lineJumpRequest == nil, sourceSearchRequest == nil else { return nil }
+        guard markdownPreview == nil, bookPreviewRequest == nil, lineJumpRequest == nil,
+              headingJumpRequest == nil, sourceSearchRequest == nil else { return nil }
         return sourceReveal?.id
     }
 
@@ -1466,6 +1486,54 @@ final class WorkspaceSession {
                                     source: tab.document.source, range: NSRange(location: offset, length: 0),
                                     changedNotice: "原稿が変わったため、指定の行に移動していません。")
         lineJumpRequest = nil
+        return true
+    }
+
+    var canRequestHeadingJump: Bool { canOpenSourceNavigation }
+
+    func requestHeadingJump() {
+        guard canRequestHeadingJump, let tab = tabs.selectedTab else { return }
+        sourceReveal = nil
+        headingJumpRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
+                                                     title: Self.title(for: tab))
+    }
+
+    func dismissHeadingJump(_ id: UUID) {
+        guard headingJumpRequest?.id == id else { return }
+        headingJumpRequest = nil
+        sourceHeadings = []
+    }
+
+    func loadSourceHeadings(_ id: UUID) async -> SourceHeadings? {
+        guard let request = headingJumpRequest, request.id == id, matchesSourceNavigation(request),
+              let source = tabs.selectedTab?.document.source else { return nil }
+        guard let headings = try? await Self.projectSourceHeadings(source), !Task.isCancelled,
+              headingJumpRequest?.id == id, matchesSourceNavigation(request) else { return nil }
+        if case .available(let items) = headings { sourceHeadings = items }
+        return headings
+    }
+
+    @concurrent private nonisolated static func projectSourceHeadings(_ source: String) async throws -> SourceHeadings {
+        switch try await MarkdownPreview.render(source) {
+        case .unavailable(let limit): return .unavailable(limit)
+        case .rendered(let blocks):
+            return .available(blocks.compactMap { block in
+                guard case .heading(let level) = block.kind, let location = block.headingLocation else { return nil }
+                return SourceHeading(id: location.utf16Offset, line: location.line, level: level,
+                                     title: block.runs.map(\.text).joined())
+            })
+        }
+    }
+
+    func confirmHeadingJump(_ id: UUID, headingID: Int) -> Bool {
+        guard let request = headingJumpRequest, request.id == id, matchesSourceNavigation(request),
+              let tab = tabs.selectedTab, sourceHeadings.contains(where: { $0.id == headingID }) else { return false }
+        sourceReveal = SourceReveal(id: id, documentID: tab.id, revision: request.revision, source: tab.document.source,
+                                    range: NSRange(location: headingID, length: 0),
+                                    changedNotice: savedMenuLanguage.title("原稿が変わったため、見出しに移動していません。",
+                                        "The draft changed. The cursor was not moved.", "げんこうがかわったため、みだしにいどうしていません。"),
+                                    focusesEditor: true)
+        dismissHeadingJump(id)
         return true
     }
 
@@ -1714,6 +1782,7 @@ final class WorkspaceSession {
         recentSourceMatches = nil
         pendingSourceReplacement = nil
         lineJumpRequest = nil
+        if let id = headingJumpRequest?.id { dismissHeadingJump(id) }
         if let id = sourceSearchRequest?.id { dismissSourceSearch(id) }
         sourceReveal = nil
     }

@@ -311,6 +311,7 @@ struct ScratchWorkspaceView: View {
         let reportID = session.comparisonReport?.id
         let sourceSearchID = session.sourceSearchRequest?.id
         let lineJumpID = session.lineJumpRequest?.id
+        let headingJumpID = session.headingJumpRequest?.id
         let previewID = session.markdownPreview?.id
         let appearanceSettingsID = session.appearanceSettingsRequest?.id
         let bookID = session.bookPreviewRequest?.id
@@ -337,6 +338,12 @@ struct ScratchWorkspaceView: View {
         })) { request in
             SourceLineJumpView(title: request.title, move: { session.confirmLineJump(request.id, line: $0) },
                                cancel: { session.dismissLineJump(request.id) })
+                .hazakuraSheet()
+        }
+        .sheet(item: Binding(get: { session.headingJumpRequest }, set: { request in
+            if request == nil, let headingJumpID { session.dismissHeadingJump(headingJumpID) }
+        })) { request in
+            SourceHeadingJumpView(session: session, request: request)
                 .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.markdownPreview }, set: { preview in

@@ -431,6 +431,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         }
         let view = addMenu(language.title("表示", "View", "ひょうじ"), to: bar)
         addCommand(language.title("原文の行へ移動…", "Go to Source Line…", "げんぶんのぎょうへいどう…"), #selector(jumpToSourceLine(_:)), "l", to: view)
+        addCommand(language.title("原文の見出しへ移動…", "Go to Source Heading…", "げんぶんのみだしへいどう…"), #selector(jumpToSourceHeading(_:)), "", to: view)
         addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
         addCommand(language.title("開いている原稿を続けて読む…", "Read Open Manuscripts Together…", "ひらいているげんこうをつづけてよむ…"), #selector(previewBook(_:)), "", to: view)
         addCommand(language.title("えるモード", "L Mode", "えるもーど"), #selector(toggleLMode(_:)), "", to: view)
@@ -520,6 +521,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func findPreviousSourceMatch(_ sender: Any?) { menuSession?.repeatSourceSearch(.previous) }
     @objc private func searchWorkspaceSource(_ sender: Any?) { menuSession?.requestWorkspaceSourceSearch() }
     @objc private func jumpToSourceLine(_ sender: Any?) { menuSession?.requestLineJump() }
+    @objc private func jumpToSourceHeading(_ sender: Any?) { menuSession?.requestHeadingJump() }
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
     @objc private func previewBook(_ sender: Any?) { menuSession?.requestBookPreview() }
     @objc private func toggleLMode(_ sender: Any?) { menuSession?.toggleLMode() }
@@ -612,6 +614,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(findNextSourceMatch(_:)): menuSession?.canRepeatSourceSearch(.next) == true
         case #selector(findPreviousSourceMatch(_:)): menuSession?.canRepeatSourceSearch(.previous) == true
         case #selector(jumpToSourceLine(_:)): menuSession?.canRequestLineJump == true
+        case #selector(jumpToSourceHeading(_:)): menuSession?.canRequestHeadingJump == true
         case #selector(previewMarkdown(_:)): menuSession?.canPreviewMarkdown == true
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
