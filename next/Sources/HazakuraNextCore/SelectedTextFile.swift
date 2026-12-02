@@ -82,8 +82,12 @@ public struct SelectedTextFile: Sendable {
         /// Hint for matching already-open book chapters, never authority to read a file.
         /// The record may require reconfirmation if the system assigns a different device number.
         var bookChapterFingerprint: Data {
+            identityFingerprint(domain: "hazakura-next/book-chapter/1")
+        }
+
+        func identityFingerprint(domain: String) -> Data {
             var hash = SHA256()
-            hash.update(data: Data("hazakura-next/book-chapter/1".utf8))
+            hash.update(data: Data(domain.utf8))
             func add<T: FixedWidthInteger>(_ value: T) {
                 Swift.withUnsafeBytes(of: value.littleEndian) { hash.update(bufferPointer: $0) }
             }

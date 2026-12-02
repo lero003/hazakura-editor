@@ -104,9 +104,11 @@ struct HazakuraNextApp {
         return (ScratchApplicationDelegate(source: sample, recovery: recovery, windowTitle: sandboxSaveTitle), lease)
     }
 
-    private static func hasSandboxEntitlement() -> Bool {
+    private static func hasSandboxEntitlement() -> Bool { hasEntitlement("com.apple.security.app-sandbox") }
+
+    private static func hasEntitlement(_ name: String) -> Bool {
         guard let task = SecTaskCreateFromSelf(nil),
-              let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) else {
+              let value = SecTaskCopyValueForEntitlement(task, name as CFString, nil) else {
             return false
         }
         return CFGetTypeID(value) == CFBooleanGetTypeID() && (value as? Bool) == true
@@ -162,6 +164,8 @@ struct HazakuraNextApp {
             source: isStore ? "" : sample, recovery: recovery,
             bookCompositionStore: BookCompositionStore(suiteName: domain + ".book-composition"),
             appearanceStore: AppearancePreferenceStore(suiteName: domain + ".presentation"),
+            recentWorkspaceStore: hasEntitlement("com.apple.security.files.bookmarks.app-scope")
+                ? RecentWorkspaceStore(suiteName: domain + ".recent-workspace", scope: .appScoped) : nil,
             assistSystemCoordinator: assist,
             windowTitle: title, applicationName: "Hazakura Editor"
         )
@@ -177,12 +181,14 @@ struct HazakuraNextApp {
             let isNormalBundle = Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID
             let bookStore = isNormalBundle ? BookCompositionStore.development() : nil
             let appearanceStore = isNormalBundle ? AppearancePreferenceStore.development() : nil
+            let recentWorkspaceStore = isNormalBundle && !hasSandboxEntitlement()
+                ? RecentWorkspaceStore(suiteName: "dev.hazakura.editor.next.dev.recent-workspace", scope: .local) : nil
             let assistCoordinator = makeDevelopmentAssistCoordinator(bundleID: Bundle.main.bundleIdentifier) {
                 CoreAIHostConfiguration.endpointForRunningHost()
             }
             withExtendedLifetime(lease) {
                 run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,
-                    assistSystemCoordinator: assistCoordinator,
+                    recentWorkspaceStore: recentWorkspaceStore, assistSystemCoordinator: assistCoordinator,
                     coreAIManagementAccess: assistCoordinator?.hasCoreAI == true ? .live : nil)
             }
         } catch DraftRecoveryStore.StoreError.lockContended {
@@ -205,12 +211,12 @@ struct HazakuraNextApp {
     @MainActor private static func run(
         source: String, recovery: RecoveryCheckpointQueue?, recoveryUnavailable: Bool = false,
         bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
-        assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+        recentWorkspaceStore: RecentWorkspaceStore? = nil, assistSystemCoordinator: AssistGenerationCoordinator? = nil,
         coreAIManagementAccess: CoreAIModelManagement.Access? = nil
     ) {
         run(delegate: ScratchApplicationDelegate(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                                  bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
-                                                 assistSystemCoordinator: assistSystemCoordinator,
+                                                 recentWorkspaceStore: recentWorkspaceStore, assistSystemCoordinator: assistSystemCoordinator,
                                                  coreAIManagementAccess: coreAIManagementAccess))
     }
 

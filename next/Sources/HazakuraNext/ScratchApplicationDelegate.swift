@@ -18,6 +18,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let recoveryUnavailable: Bool
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
+    private let recentWorkspaceStore: RecentWorkspaceStore?
     private let assistSystemCoordinator: AssistGenerationCoordinator?
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private var supportsCoreAIManagement: Bool {
@@ -36,6 +37,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         recoveryUnavailable: Bool = false,
         bookCompositionStore: BookCompositionStore? = nil,
         appearanceStore: AppearancePreferenceStore? = nil,
+        recentWorkspaceStore: RecentWorkspaceStore? = nil,
         assistSystemCoordinator: AssistGenerationCoordinator? = nil,
         coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
@@ -48,6 +50,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.recoveryUnavailable = recoveryUnavailable
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        self.recentWorkspaceStore = recentWorkspaceStore
         self.assistSystemCoordinator = assistSystemCoordinator
         self.coreAIManagementAccess = coreAIManagementAccess
         self.windowTitle = windowTitle
@@ -79,6 +82,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         if let window { return window }
         let session = WorkspaceSession(source: source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
                                        bookCompositionStore: bookCompositionStore, appearanceStore: appearanceStore,
+                                       recentWorkspaceStore: recentWorkspaceStore,
                                        assistSystemCoordinator: assistSystemCoordinator,
                                        coreAIManagementAccess: supportsCoreAIManagement ? coreAIManagementAccess : nil,
                                        onMenuLanguageChange: { [weak self] in self?.installMenus() })
@@ -264,6 +268,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
         addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
         addCommand(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…", "わーくすぺーすふぉるだをひらく…"), #selector(openWorkspaceFolder(_:)), "O", to: file)
+        if recentWorkspaceStore != nil {
+            addCommand(language.recentWorkspaceTitle(name: nil), #selector(openRecentWorkspace(_:)), "", to: file)
+        }
         addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
         addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
         if supportsEditableOriginals {
@@ -383,6 +390,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func reopenEUCJP(_ sender: Any?) { menuSession?.requestReopenSelectedFile(legacyEncoding: .eucJP) }
     @objc private func showFolderCatalog(_ sender: Any?) { menuSession?.requestFolderCatalog() }
     @objc private func openWorkspaceFolder(_ sender: Any?) { menuSession?.requestFolderCatalog(in: .sidebar) }
+    @objc private func openRecentWorkspace(_ sender: Any?) { menuSession?.requestRecentWorkspace() }
     @objc private func makeEditableCopy(_ sender: Any?) { menuSession?.makeEditableCopy() }
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
@@ -462,6 +470,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             }
             item.state = session.appearance == choice ? .on : .off
             return menuSession === session && session.canSetAppearance
+        }
+        if item.action == #selector(openRecentWorkspace(_:)), let session {
+            item.title = session.savedMenuLanguage.recentWorkspaceTitle(name: session.recentWorkspace?.name)
+            return menuSession === session && session.canRequestRecentWorkspace
         }
         return switch item.action {
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true

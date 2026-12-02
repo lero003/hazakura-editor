@@ -144,6 +144,8 @@ struct ScratchWorkspaceView: View {
                 } else {
                     await session.readFolderCatalog(folderID, chooseSidebarRoot: {
                         try await chooseSidebarRoot(folderID)
+                    }, reselectRecentRoot: { reason in
+                        try await chooseSidebarRoot(folderID, reselecting: reason)
                     }) {
                         try await pickFolderCatalog(folderID)
                     }
@@ -680,11 +682,36 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func chooseSidebarRoot(_ id: UUID) async throws -> SelectedOpenAccess? {
+    private func chooseSidebarRoot(_ id: UUID, reselecting reason: RecentWorkspaceStore.OpenError? = nil)
+        async throws -> SelectedOpenAccess? {
         guard let language = session.folderCatalogLanguage(for: id) else { return nil }
-        return try await chooseOpenAccess(Self.makeInitialFolderPanel(language: language, sidebar: true), isCurrent: {
-            guard case .sidebar? = session.folderCatalogPresentation(for: id) else { return false }
-            return session.folderInputIsCommitted
+        let panel = Self.makeInitialFolderPanel(language: language, sidebar: true)
+        if let reason {
+            panel.title = language.title("ワークスペースを選び直す", "Choose the Workspace Again", "わーくすぺーすをえらびなおす")
+            panel.message = switch reason {
+            case .changed:
+                language.title("前回のフォルダが移動したか、別のフォルダに変わりました。作業するフォルダを選んでください。",
+                               "The last folder moved or was replaced. Select the folder you want to work in.",
+                               "ぜんかいのふぉるだがいどうしたか、べつのふぉるだにかわりました。さぎょうするふぉるだをえらんでください。")
+            case .expired:
+                language.title("前回のフォルダが移動したか、記録を使えなくなりました。作業するフォルダを選んでください。",
+                               "The last folder may have moved, or its saved reference is no longer usable. Select the folder you want to work in.",
+                               "ぜんかいのふぉるだがいどうしたか、きろくをつかえなくなりました。さぎょうするふぉるだをえらんでください。")
+            case .accessDenied:
+                language.title("前回のフォルダにアクセスできません。作業するフォルダを選んでください。",
+                               "The last folder cannot be accessed. Select the folder you want to work in.",
+                               "ぜんかいのふぉるだをよめません。さぎょうするふぉるだをえらんでください。")
+            }
+        } else if session.remembersWorkspace {
+            panel.message = language.title("最近のワークスペースとして、このフォルダを記憶します。原稿の本文は、原稿を開いたときに読み込みます。",
+                                           "Remember this folder as the last workspace. File contents are read when you open a manuscript.",
+                                           "さいきんのわーくすぺーすとして、このふぉるだをおぼえます。ほんぶんは、げんこうをひらいたときによみこみます。")
+        }
+        return try await chooseOpenAccess(panel, isCurrent: {
+            switch session.folderCatalogPresentation(for: id) {
+            case .sidebar? where reason == nil, .sidebarRecent? where reason != nil: session.folderInputIsCommitted
+            default: false
+            }
         })
     }
 
@@ -748,7 +775,7 @@ struct ScratchWorkspaceView: View {
             return nil
         case .sheet:
             panel = Self.makeInitialFolderPanel(language: language, sidebar: false)
-        case .sidebar:
+        case .sidebar, .sidebarRecent:
             return nil // The session takes ownership of this selection separately.
         }
         return try await withChosenOpenURL(panel, isCurrent: {
@@ -759,7 +786,7 @@ struct ScratchWorkspaceView: View {
             case let .sidebarRootRefresh(root): try await root.catalog.refresh(from: url)
             case let .sidebarChildRefresh(parent, child): try await parent.catalog.refreshSubfolder(child.catalog, from: url)
             case let .sidebarChild(parent, child): try await parent.catalog.readSubfolder(child.id, from: url)
-            case .sidebar, .sidebarCreate, .sidebarRename, .sidebarTrash: throw CancellationError()
+            case .sidebar, .sidebarRecent, .sidebarCreate, .sidebarRename, .sidebarTrash: throw CancellationError()
             }
         }
     }
@@ -1258,6 +1285,10 @@ struct ScratchWorkspaceView: View {
                 session.requestFolderCatalog(in: .sidebar)
             }
             .disabled(!session.canRequestFolderCatalog)
+            if let recent = session.recentWorkspace {
+                Button(language.recentWorkspaceTitle(name: recent.name), action: session.requestRecentWorkspace)
+                    .disabled(!session.canRequestRecentWorkspace)
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "folder")

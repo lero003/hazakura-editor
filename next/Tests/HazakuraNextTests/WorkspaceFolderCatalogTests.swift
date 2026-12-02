@@ -67,6 +67,131 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func recentWorkspaceReopensAfterRelaunchWithoutPickingOrChangingTheDraft() async throws {
+        try await withFixture { parent, _ in
+            let folder = parent.appending(path: "合成ワークスペース", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let panelPath = try #require(folder.path(percentEncoded: false).precomposedStringWithCanonicalMapping
+                .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed))
+            let panelURL = try #require(URL(string: "file://" + panelPath))
+            let suite = "hazakura-next-tests.recent-workspace.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let firstStore = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let child = folder.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+
+            let firstSession = WorkspaceSession(source: "", recentWorkspaceStore: firstStore)
+            let window = makeWindow()
+            firstSession.window = window
+            firstSession.requestFolderCatalog(in: .sidebar)
+            let selection = try #require(firstSession.folderCatalogRequest)
+            await firstSession.readFolderCatalog(selection, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: panelURL) }) { nil }
+            #expect(firstSession.recentWorkspace?.name == folder.lastPathComponent)
+            firstSession.window = nil
+
+            try Data("# 新しい章".utf8).write(to: folder.appending(path: "新しい章.md"))
+            let secondStore = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let secondSession = WorkspaceSession(source: "", recentWorkspaceStore: secondStore)
+            secondSession.window = window
+            let draftID = try #require(secondSession.tabs.selectedID)
+            secondSession.applyCommittedSource("未保存の原稿", to: draftID)
+            secondSession.requestRecentWorkspace()
+            let resume = try #require(secondSession.folderCatalogRequest)
+            await secondSession.readFolderCatalog(resume, reselectRecentRoot: { _ in
+                Issue.record("A valid recent folder must not open a picker.")
+                return nil
+            }) { nil }
+            let root = try #require(secondSession.sidebarFolderCatalog)
+            #expect(root.catalog.names.contains("新しい章.md"))
+            #expect(root.catalog.subfolders.map(\.name) == ["章"])
+            #expect(secondSession.canReuseSidebarRootAccess)
+            #expect(secondSession.tabs.selectedID == draftID)
+            #expect(secondSession.tabs.selectedTab?.document.source == "未保存の原稿")
+            #expect(secondSession.tabs.tabs.count == 1)
+            withExtendedLifetime(window) {}
+        }
+    }
+
+    @Test func movedOrReplacedRecentWorkspaceRequiresASelectionAndCancelKeepsTheDraft() async throws {
+        try await withFixture { parent, _ in
+            let original = parent.appending(path: "前回の原稿", directoryHint: .isDirectory)
+            let moved = parent.appending(path: "移動した原稿", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+            let suite = "hazakura-next-tests.recent-workspace.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let store = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let session = WorkspaceSession(source: "", recentWorkspaceStore: store)
+            let window = makeWindow()
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            session.applyCommittedSource("残しておく原稿", to: draftID)
+            session.requestFolderCatalog(in: .sidebar)
+            let selection = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(selection, chooseSidebarRoot: { SelectedOpenAccess(droppedURL: original) }) { nil }
+            let previous = try #require(session.sidebarFolderCatalog)
+            try FileManager.default.moveItem(at: original, to: moved)
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+            try Data("別の原稿".utf8).write(to: original.appending(path: "別物.md"))
+            try Data("移動前の原稿".utf8).write(to: moved.appending(path: "原稿.md"))
+
+            session.requestRecentWorkspace()
+            let cancelled = try #require(session.folderCatalogRequest)
+            var failure: RecentWorkspaceStore.OpenError?
+            await session.readFolderCatalog(cancelled, reselectRecentRoot: {
+                failure = $0
+                return nil
+            }) { nil }
+            // Foundation can report an unusable bookmark without locating its moved target.
+            #expect(failure == .changed || failure == .expired)
+            #expect(session.sidebarFolderCatalog?.id == previous.id)
+            #expect(store.load()?.name == "前回の原稿")
+            #expect(session.tabs.selectedTab?.document.source == "残しておく原稿")
+            #expect(session.isBusy == false)
+
+            session.requestRecentWorkspace()
+            let reauthorized = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(reauthorized, reselectRecentRoot: { reason in
+                #expect(reason == .changed || reason == .expired)
+                return SelectedOpenAccess(droppedURL: moved)
+            }) { nil }
+            #expect(session.sidebarFolderCatalog?.catalog.names == ["原稿.md"])
+            #expect(store.load()?.name == "移動した原稿")
+            #expect(session.tabs.selectedID == draftID)
+            #expect(session.tabs.selectedTab?.document.source == "残しておく原稿")
+            withExtendedLifetime(window) {}
+        }
+    }
+
+    @Test func recentWorkspaceDoesNotListAReplacementAtTheOriginalPath() async throws {
+        try await withFixture { parent, _ in
+            let original = parent.appending(path: "作業場", directoryHint: .isDirectory)
+            let moved = parent.appending(path: "移動先", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+            let remembered = try await SelectedFolderCatalog.read(from: original)
+            try FileManager.default.moveItem(at: original, to: moved)
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await SelectedFolderCatalog.readRecentWorkspace(from: original, matching: remembered.workspaceRootFingerprint)
+            }
+        }
+    }
+
+    @Test func recentWorkspaceCannotListAnInaccessibleFolder() async throws {
+        try await withFixture { folder, catalog in
+            let suite = "hazakura-next-tests.recent-workspace.\(UUID())"
+            let store = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let record = try await RecentWorkspaceStore.makeRecord(for: folder, catalog: catalog, scope: .local)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+
+            await #expect(throws: RecentWorkspaceStore.OpenError.accessDenied) {
+                _ = try await store.read(record)
+            }
+        }
+    }
+
     @Test func sidebarKeepsItsCatalogAndDraftWhenAFileExceedsTheLineCount() async throws {
         try await withFixture { folder, _ in
             let url = folder.appending(path: "many-lines")

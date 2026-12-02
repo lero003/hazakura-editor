@@ -1,7 +1,7 @@
 import Foundation
 
-/// Owns an explicit system selection/native file drop or keeps a selection alive
-/// for a single validated descendant. It does not create a bookmark or new scope.
+/// Owns an explicit system selection, native drop, or resumed workspace.
+/// A validated descendant borrows the scope of its retained selection.
 final class SelectedOpenAccess {
     let url: URL
     private let needsStop: Bool
@@ -12,9 +12,10 @@ final class SelectedOpenAccess {
     var listedParentURL: URL? { folderSelection?.url }
 
     /// NSOpenPanel has already started the implicit scope for its accepted URL.
-    init(url: URL) {
+    /// A resumed workspace supplies whether it explicitly started a scope.
+    init(url: URL, needsStop: Bool = true) {
         self.url = url
-        needsStop = true
+        self.needsStop = needsStop
         folderSelection = nil
     }
 

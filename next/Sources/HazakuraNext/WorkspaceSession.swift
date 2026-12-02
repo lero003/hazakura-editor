@@ -109,6 +109,7 @@ final class WorkspaceSession {
 
     enum FolderCatalogPresentation {
         case sheet, sidebar
+        case sidebarRecent(RecentWorkspaceStore.Record)
         case sidebarChild(parent: FolderCatalogReport, child: SelectedFolderCatalog.Subfolder)
         case sidebarRootRefresh(FolderCatalogReport)
         case sidebarChildRefresh(parent: FolderCatalogReport, child: FolderCatalogReport)
@@ -403,6 +404,7 @@ final class WorkspaceSession {
     private var activeOpen: (phase: OpenPhase, language: WorkspaceMenuLanguage)?
     var openOperationLanguage: WorkspaceMenuLanguage? { pendingOpen?.language ?? activeOpen?.language }
     private var pendingFolderCatalog: FolderCatalogRequest?
+    private(set) var recentWorkspace: RecentWorkspaceStore.Record?
     var folderCatalogRequest: UUID? { pendingFolderCatalog?.id }
     // A retained sidebar report contains metadata, not a scope or an operation.
     private var sidebarFolderTrail: [FolderCatalogReport] = [] {
@@ -543,10 +545,12 @@ final class WorkspaceSession {
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
+    private let recentWorkspaceStore: RecentWorkspaceStore?
     private let onMenuLanguageChange: @MainActor () -> Void
 
     init(source: String, recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
          bookCompositionStore: BookCompositionStore? = nil, appearanceStore: AppearancePreferenceStore? = nil,
+         recentWorkspaceStore: RecentWorkspaceStore? = nil,
          assistSystemCoordinator: AssistGenerationCoordinator? = nil,
          coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
          onMenuLanguageChange: @escaping @MainActor () -> Void = {}) {
@@ -557,6 +561,8 @@ final class WorkspaceSession {
         self.coreAIManagementAccess = coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        self.recentWorkspaceStore = recentWorkspaceStore
+        recentWorkspace = recentWorkspaceStore?.load()
         self.onMenuLanguageChange = onMenuLanguageChange
         hiddenSidePanes = appearanceStore?.loadHiddenSidePanes() ?? []
     }
@@ -1554,11 +1560,19 @@ final class WorkspaceSession {
     var canOpenFolderEntry: Bool { folderInputIsCommitted && tabs.canCreateTab }
     var canRequestFolderCatalog: Bool { !isBusy && folderInputIsCommitted && window?.attachedSheet == nil }
 
+    var remembersWorkspace: Bool { recentWorkspaceStore != nil }
+    var canRequestRecentWorkspace: Bool { recentWorkspace != nil && canRequestFolderCatalog && !isZenMode }
+
+    func requestRecentWorkspace() {
+        guard canRequestRecentWorkspace, let recentWorkspace else { return }
+        enqueueFolderCatalog(.sidebarRecent(recentWorkspace))
+    }
+
     func requestFolderCatalog(in presentation: FolderCatalogPresentation = .sheet) {
         guard canRequestFolderCatalog else { return }
         switch presentation {
         case .sheet, .sidebar: enqueueFolderCatalog(presentation)
-        case .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarCreate, .sidebarRename, .sidebarTrash:
+        case .sidebarRecent, .sidebarChild, .sidebarRootRefresh, .sidebarChildRefresh, .sidebarCreate, .sidebarRename, .sidebarTrash:
             break // Must originate in the current report.
         }
     }
@@ -1678,7 +1692,7 @@ final class WorkspaceSession {
         case let .sidebarChildRefresh(parent, child):
             guard sidebarFolderCatalog?.id == child.id,
                   sidebarFolderTrail.dropLast().last?.id == parent.id else { return nil }
-        case .sheet, .sidebar: break
+        case .sheet, .sidebar, .sidebarRecent: break
         }
         return request.presentation
     }
@@ -2142,6 +2156,7 @@ final class WorkspaceSession {
     /// Only a successfully listed sidebar root keeps its explicit selection.
     func readFolderCatalog(
         _ id: UUID, chooseSidebarRoot: (@MainActor () async throws -> SelectedOpenAccess?)? = nil,
+        reselectRecentRoot: (@MainActor (RecentWorkspaceStore.OpenError) async throws -> SelectedOpenAccess?)? = nil,
         using read: @MainActor () async throws -> SelectedFolderCatalog?
     ) async {
         guard let request = pendingFolderCatalog, request.id == id, activeFolderReadID == nil else { return }
@@ -2158,6 +2173,7 @@ final class WorkspaceSession {
         do {
             var snapshot: SelectedFolderCatalog?
             var newRootAccess: SelectedOpenAccess?
+            var pickedRoot = false
             var appendedFolderURL: URL?
             var refreshedChildURL: URL?
             switch request.presentation {
@@ -2167,7 +2183,21 @@ final class WorkspaceSession {
                       !Task.isCancelled, folderInputIsCommitted,
                       folderCatalogPresentation(for: id) != nil else { return }
                 newRootAccess = access
+                pickedRoot = true
                 snapshot = try await SelectedFolderCatalog.read(from: access.url, includingSubfolders: true)
+            case let .sidebarRecent(record):
+                guard let store = recentWorkspaceStore, let owner = window, owner.attachedSheet == nil else { return }
+                do {
+                    (newRootAccess, snapshot) = try await store.read(record)
+                } catch let reason as RecentWorkspaceStore.OpenError {
+                    guard let reselectRecentRoot, window === owner, !Task.isCancelled, folderInputIsCommitted,
+                          folderCatalogPresentation(for: id) != nil,
+                          let access = try await reselectRecentRoot(reason), window === owner, !Task.isCancelled,
+                          folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
+                    newRootAccess = access
+                    pickedRoot = true
+                    snapshot = try await SelectedFolderCatalog.read(from: access.url, includingSubfolders: true)
+                }
             case let .sidebarRootRefresh(root) where sidebarRootAccess != nil:
                 guard let access = sidebarRootAccess, let window, window.attachedSheet == nil else { return }
                 defer { withExtendedLifetime(access) {} }
@@ -2214,10 +2244,22 @@ final class WorkspaceSession {
             }
             guard let snapshot, !Task.isCancelled, folderInputIsCommitted,
                   folderCatalogPresentation(for: id) != nil else { return }
+            if pickedRoot, let store = recentWorkspaceStore, let access = newRootAccess {
+                let record = try? await RecentWorkspaceStore.makeRecord(for: access.url, catalog: snapshot, scope: store.scope)
+                guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
+                store.save(record)
+                recentWorkspace = record
+                if record == nil {
+                    fileNotice = request.language.title("フォルダを開きました。次回はフォルダを選び直してください。",
+                                                        "Folder opened. Select it again next time.",
+                                                        "ふぉるだをひらきました。つぎはふぉるだをえらびなおしてください。")
+                }
+            }
             let report = FolderCatalogReport(id: id, catalog: snapshot, language: request.language)
             switch request.presentation {
             case .sheet: folderCatalogReport = report
-            case .sidebar:
+            case .sidebar, .sidebarRecent:
+                if case .sidebarRecent = request.presentation { hiddenSidePanes.remove(.documents) }
                 sidebarRootAccess = newRootAccess
                 sidebarFolderTrail = [report]
                 sidebarFolderURLs = newRootAccess.map { [$0.url] } ?? []

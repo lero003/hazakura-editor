@@ -11,6 +11,13 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
     var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 
+    func recentWorkspaceTitle(name: String?) -> String {
+        if let name, !name.isEmpty {
+            return title("「\(name)」を再開", "Reopen “\(name)”", "「\(name)」をさいかい")
+        }
+        return title("前回のワークスペースを再開", "Reopen Last Workspace", "ぜんかいのわーくすぺーすをさいかい")
+    }
+
     func folderLabel(for name: String?) -> String {
         name ?? title("選択したフォルダ", "Selected folder", "えらんだふぉるだ")
     }

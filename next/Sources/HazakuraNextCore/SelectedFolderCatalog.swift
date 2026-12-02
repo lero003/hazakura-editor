@@ -41,6 +41,8 @@ public struct SelectedFolderCatalog: Sendable {
     public var names: [String] { entries.map(\.name) }
     public static let entryLimit = 512
 
+    package var workspaceRootFingerprint: Data { rootVersion.workspaceRootFingerprint }
+
     private let rootVersion: ObservedVersion
     private let rootVolume: RealVolume?
     // Present only when a pinned parent and its listed leaf were both checked.
@@ -54,6 +56,13 @@ public struct SelectedFolderCatalog: Sendable {
     @concurrent
     public static func read(from url: URL, includingSubfolders: Bool = false) async throws -> Self {
         try read(from: url, includingSubfolders: includingSubfolders, beforePathRevalidation: {})
+    }
+
+    /// Recheck the remembered directory identity before walking its entries.
+    @concurrent
+    package static func readRecentWorkspace(from url: URL, matching fingerprint: Data) async throws -> Self {
+        try scanSelection(from: url, includingSubfolders: true, replacing: nil,
+                          expectedFingerprint: fingerprint, beforePathRevalidation: {})
     }
 
     // Per-scan test seam. The directory descriptor remains pinned through both revalidation checks.
@@ -76,14 +85,18 @@ public struct SelectedFolderCatalog: Sendable {
     }
 
     private static func scanSelection(from url: URL, includingSubfolders: Bool, replacing previous: Self?,
+                                      expectedFingerprint: Data? = nil,
                                       beforePathRevalidation: () throws -> Void) throws -> Self {
         try Task.checkCancellation()
         return try withFolderPath(url) { pathname, leaf in
             let folderName = leaf.flatMap { String(validating: $0, as: UTF8.self) }
                 .flatMap { isSafeDisplayName($0) ? $0 : nil }
-            return try withOpenedFolder(at: pathname, invalid: previous == nil ? .invalidLocation : .selectionChanged) {
-                fd, stream, before in
+            let missing: ScanError = previous == nil && expectedFingerprint == nil ? .invalidLocation : .selectionChanged
+            return try withOpenedFolder(at: pathname, invalid: missing) { fd, stream, before in
                 let version = ObservedVersion(before)
+                if let expectedFingerprint, version.workspaceRootFingerprint != expectedFingerprint {
+                    throw ScanError.selectionChanged
+                }
                 if let previous {
                     guard version.identifiesSameObject(as: previous.rootVersion),
                           previous.listedLeafID.map({ leaf?.elementsEqual($0) == true && before.st_flags & UInt32(UF_HIDDEN) == 0 }) != false,
@@ -883,6 +896,10 @@ public struct SelectedFolderCatalog: Sendable {
 
         func identifiesSameObject(as other: SelectedTextFile.Version) -> Bool {
             version.identifiesSameObject(as: other)
+        }
+
+        var workspaceRootFingerprint: Data {
+            version.identityFingerprint(domain: "hazakura-next/workspace-root/1")
         }
 
         func matches(_ other: SelectedTextFile.Version) -> Bool { version == other }
