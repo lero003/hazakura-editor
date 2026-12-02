@@ -127,14 +127,16 @@ struct WorkspaceTabNavigationTests {
         #expect(session.tabs.selectedID == second)
     }
 
-    @Test func zeroOrOneTabCannotCycle() throws {
+    @Test func zeroOrOneTabCannotCycleOrReorder() throws {
         let session = WorkspaceSession(source: "原稿")
         let first = try #require(session.tabs.selectedID)
         #expect(!session.canCycleTabs)
+        #expect(session.canReorderTabs == false)
         session.cycleTab(.next)
         #expect(session.tabs.selectedID == first)
         try #require(session.tabs.requestCloseSelected() == .closed)
         #expect(!session.canCycleTabs)
+        #expect(session.canReorderTabs == false)
         session.cycleTab(.previous)
         #expect(session.tabs.selectedID == nil)
     }
@@ -784,6 +786,57 @@ struct WorkspaceTabNavigationTests {
         #expect(session.tabs.selectedID == last)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func movingATabToTheOppositeEndKeepsSelectionAndDrafts(after: Bool, movingSelected: Bool) throws {
+        let session = WorkspaceSession(source: "一番目")
+        for _ in 0..<3 { session.newTab() }
+        let ids = session.tabs.tabs.map(\.id)
+        try #require(ids.count == 4)
+        let first = ids[0], last = ids[3]
+        session.applyCommittedSource("未保存 か\u{3099}\r\n🌸", to: first)
+        session.applyCommittedSource("末尾の追記\n", to: last)
+        let before = session.tabs.tabs
+        let drafts = ids.map { session.tabs.recoveryDraft(for: $0) }
+        try #require(drafts[0] != nil && drafts[3] != nil)
+
+        let source = after ? first : last
+        let target = after ? last : first
+        let selection = movingSelected ? source : ids[1]
+        session.selectTab(selection)
+        try #require(session.tabs.selectedID == selection)
+        #expect(session.canReorderTabs)
+
+        session.moveTab(source, relativeTo: target, after: after)
+
+        let expected = after ? [ids[1], ids[2], last, first] : [last, first, ids[1], ids[2]]
+        #expect(session.tabs.tabs.map(\.id) == expected)
+        #expect(session.tabs.selectedID == selection)
+        #expect(ids.map { session.tabs.recoveryDraft(for: $0) } == drafts)
+        for tab in before {
+            let current = try #require(session.tabs.tabs.first { $0.id == tab.id })
+            #expect(current.document.revision == tab.document.revision)
+            #expect(current.document.source.utf8.elementsEqual(tab.document.source.utf8))
+        }
+    }
+
+    @Test func movingATabIgnoresSelfAndClosedTabIDs() throws {
+        let session = WorkspaceSession(source: "一番目")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.newTab()
+        let closed = try #require(session.tabs.selectedID)
+        try #require(session.tabs.requestCloseSelected() == .closed)
+        try #require(session.tabs.tabs.map(\.id) == [first, second])
+        try #require(session.tabs.selectedID == second && session.canReorderTabs)
+
+        for (source, target) in [(first, first), (first, closed), (closed, first)] {
+            session.moveTab(source, relativeTo: target, after: true)
+            #expect(session.tabs.tabs.map(\.id) == [first, second])
+            #expect(session.tabs.selectedID == second)
+        }
+    }
+
     @Test func nativeMenuBindsBothCommandsButCannotSwitchAnOffscreenWindow() throws {
         let delegate = ScratchApplicationDelegate(source: "一番目")
         let window = delegate.prepareWindow()
@@ -913,6 +966,9 @@ struct WorkspaceTabNavigationTests {
 
     private func expectBlocked(_ session: WorkspaceSession, current: UUID, target: UUID) {
         let ids = session.tabs.tabs.map(\.id)
+        #expect(session.canReorderTabs == false)
+        session.moveTab(target, relativeTo: current, after: true)
+        #expect(session.tabs.tabs.map(\.id) == ids)
         #expect(!session.canCycleTabs)
         #expect(!session.canRequestTabClose)
         #expect(!session.canMoveSelectedTab(.previous) && !session.canMoveSelectedTab(.next))

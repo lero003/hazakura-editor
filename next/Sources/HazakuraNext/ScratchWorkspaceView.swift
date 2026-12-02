@@ -1891,31 +1891,96 @@ struct ScratchWorkspaceView: View {
 
     // MARK: - Tab strip
 
-    private struct TabStripReveal: Equatable {
-        let selectedID: UUID?
-        let orderedIDs: [UUID]
+    private struct ScrollingTabStrip<TabButton: View, NewTabButton: View>: View {
+        let session: WorkspaceSession
+        let accent: Color
+        let tabButton: (ScratchTabs.Tab) -> TabButton
+        let newTabButton: NewTabButton
+
+        @Namespace private var viewportSpace
+        @State private var viewport: CGSize = .zero
+        @State private var tabFrames: [UUID: CGRect] = [:]
+        @GestureState private var drag: TabDrag?
+
+        private struct TabDrag {
+            let id: UUID
+            let location: CGPoint
+        }
+
+        private struct Reveal: Equatable {
+            let selectedID: UUID?
+            let orderedIDs: [UUID]
+        }
+
+        var body: some View {
+            let tabs = session.tabs.tabs
+            let reveal = Reveal(selectedID: session.tabs.selectedID, orderedIDs: tabs.map(\.id))
+            let canReorder = session.canReorderTabs
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 2) {
+                        ForEach(tabs) { tab in
+                            tabButton(tab)
+                                .highPriorityGesture(reorderGesture(for: tab.id), isEnabled: canReorder)
+                                .onGeometryChange(for: CGRect.self) { [viewportSpace] in
+                                    $0.frame(in: .named(viewportSpace))
+                                } action: {
+                                    tabFrames[tab.id] = $0
+                                }
+                                .id(tab.id)
+                        }
+                        newTabButton
+                    }
+                    .padding(.trailing, 6)
+                }
+                .scrollIndicators(.hidden)
+                .coordinateSpace(.named(viewportSpace))
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
+                .overlay {
+                    if canReorder, let drag, let target = dropTarget(for: drag) {
+                        Capsule()
+                            .fill(accent)
+                            .frame(width: 2, height: target.frame.height - 6)
+                            .position(x: min(max(target.after ? target.frame.maxX : target.frame.minX, 1), viewport.width - 1),
+                                      y: target.frame.midY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .onChange(of: reveal, initial: true) { _, current in
+                    tabFrames = tabFrames.filter { current.orderedIDs.contains($0.key) }
+                    // Reveal only as far as necessary without moving editor focus or scroll.
+                    if let id = current.selectedID { proxy.scrollTo(id) }
+                }
+            }
+        }
+
+        private func reorderGesture(for id: UUID) -> some Gesture {
+            DragGesture(minimumDistance: 8, coordinateSpace: .named(viewportSpace))
+                .updating($drag) { value, drag, _ in
+                    drag = TabDrag(id: id, location: value.location)
+                }
+                .onEnded { value in
+                    guard session.canReorderTabs, session.window?.isKeyWindow == true,
+                          let target = dropTarget(for: TabDrag(id: id, location: value.location)) else { return }
+                    session.moveTab(id, relativeTo: target.id, after: target.after)
+                }
+        }
+
+        private func dropTarget(for drag: TabDrag) -> (id: UUID, frame: CGRect, after: Bool)? {
+            // Frames may extend outside a horizontally scrolled viewport.
+            guard CGRect(origin: .zero, size: viewport).contains(drag.location) else { return nil }
+            for tab in session.tabs.tabs where tab.id != drag.id {
+                if let frame = tabFrames[tab.id], frame.contains(drag.location) {
+                    return (tab.id, frame, drag.location.x >= frame.midX)
+                }
+            }
+            return nil
+        }
     }
 
     private var scrollingTabStrip: some View {
-        let target = TabStripReveal(selectedID: session.tabs.selectedID, orderedIDs: session.tabs.tabs.map(\.id))
-        return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    ForEach(session.tabs.tabs) { tab in
-                        tabButton(for: tab)
-                            .id(tab.id)
-                    }
-                    newTabButton
-                }
-                .padding(.trailing, 6)
-            }
-            .scrollIndicators(.hidden)
-            .onChange(of: target, initial: true) { _, current in
-                // With no anchor, move only far enough to show the current tab.
-                // Keep focus and the editor's scroll position outside this operation.
-                if let id = current.selectedID { proxy.scrollTo(id) }
-            }
-        }
+        ScrollingTabStrip(session: session, accent: theme.accent, tabButton: tabButton(for:), newTabButton: newTabButton)
     }
 
     private func tabBar(showsTabs: Bool) -> some View {

@@ -1099,6 +1099,13 @@ final class WorkspaceSession {
         tabs.moveSelected(by: direction.rawValue)
     }
 
+    var canReorderTabs: Bool { tabs.tabs.count > 1 && canChangeTab }
+
+    func moveTab(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
+        guard canReorderTabs else { return }
+        tabs.move(id, relativeTo: targetID, after: after)
+    }
+
     var canEditSource: Bool {
         !isDiscarding && !hasFolderCatalogOperation && !hasQuickOpenOperation && saveCopyRequest == nil && exportRequest == nil && comparisonRequest == nil &&
             readingComparison == nil && comparisonReport == nil && markdownPreview == nil && bookPreviewRequest == nil &&

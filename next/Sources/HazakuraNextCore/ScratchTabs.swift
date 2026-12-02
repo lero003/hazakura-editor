@@ -283,6 +283,17 @@ public struct ScratchTabs {
         tabs.swapAt(index, index + step)
     }
 
+    /// Moves a tab without selecting it or replacing its document or recovery association.
+    package mutating func move(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
+        guard !isComposing, id != targetID,
+              let source = tabs.firstIndex(where: { $0.id == id }),
+              let target = tabs.firstIndex(where: { $0.id == targetID }) else { return }
+        let insertion = target + (after ? 1 : 0) - (source < target ? 1 : 0)
+        guard insertion != source else { return }
+        let tab = tabs.remove(at: source)
+        tabs.insert(tab, at: insertion)
+    }
+
     /// Accepts only the final buffer from TextKit's committed-source callback, never marked text.
     /// AppKit can report that commit before its composition-end notification.
     @discardableResult
