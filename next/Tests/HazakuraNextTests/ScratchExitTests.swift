@@ -71,8 +71,17 @@ struct ScratchExitTests {
         #expect(probe.prompts.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func windowSaveAndCloseRequiresTheConfirmedDraftAndKeepsTabsForReopen(changesAfterConsent: Bool) async throws {
+    enum SaveOutcome: Sendable { case saved, laterEdit, cancelled }
+
+    @Test(arguments: [false, true], [SaveOutcome.saved, .laterEdit, .cancelled])
+    func saveAndExitRequiresTheConfirmedDraftAndRepliesAtMostOnce(quits: Bool, outcome: SaveOutcome) async throws {
+        func requestExit(_ delegate: ScratchApplicationDelegate, window: NSWindow) {
+            if quits {
+                #expect(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+            } else {
+                #expect(!delegate.windowShouldClose(window))
+            }
+        }
         let canonical = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
         let resolved = try #require(canonical)
         defer { free(resolved) }
@@ -96,13 +105,14 @@ struct ScratchExitTests {
         session.applyCommittedSource("明示保存する原稿", to: dirty)
         session.newTab()
         let clean = try #require(session.tabs.selectedID)
-        #expect(!delegate.windowShouldClose(window))
+        requestExit(delegate, window: window)
         let initial = try #require(probe.prompts.last?.save)
         session.applyCommittedSource("確認後に変わった原稿", to: dirty)
         initial()
         #expect(session.firstSaveRequest == nil && window.hideCount == 0 && session.tabs.selectedID == clean)
+        #expect(probe.replies == (quits ? [false] : []))
         session.applyCommittedSource("明示保存する原稿", to: dirty)
-        #expect(!delegate.windowShouldClose(window))
+        requestExit(delegate, window: window)
         let prompt = try #require(probe.prompts.last)
         let save = try #require(prompt.save)
         initial() // This old confirmation cannot start a save during the new one.
@@ -112,15 +122,31 @@ struct ScratchExitTests {
         #expect(session.tabs.selectedID == dirty)
         #expect(window.hideCount == 0)
         save() // Replaying consent cannot start another save.
+        prompt.finish(true) // Old discard reply cannot overtake a save in progress.
         #expect(session.firstSaveRequest?.id == request.id)
-        if changesAfterConsent { session.applyCommittedSource("別タブの後続入力", to: clean) }
+        if quits {
+            #expect(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+            #expect(probe.prompts.count == 2 && probe.replies == [false])
+        }
+        if outcome == .laterEdit { session.applyCommittedSource("別タブの後続入力", to: clean) }
         let file = directory.appending(path: "draft.md")
-        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: file, needsStop: false))
-        #expect(try Data(contentsOf: file) == Data("明示保存する原稿".utf8))
-        #expect(window.hideCount == (changesAfterConsent ? 0 : 1))
+        if outcome == .cancelled {
+            session.cancelFirstSave(request.id)
+            session.cancelFirstSave(request.id)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        } else {
+            await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: file, needsStop: false))
+            #expect(try Data(contentsOf: file) == Data("明示保存する原稿".utf8))
+        }
+        #expect(window.hideCount == (!quits && outcome == .saved ? 1 : 0))
         #expect(delegate.session === session && session.tabs.tabs.map(\.id) == [dirty, clean])
-        #expect(session.tabs.recoveryDrafts.map(\.source) == (changesAfterConsent ? ["別タブの後続入力"] : []))
-        #expect(probe.replies.isEmpty)
+        let remaining: [String] = switch outcome {
+        case .saved: []
+        case .laterEdit: ["別タブの後続入力"]
+        case .cancelled: ["明示保存する原稿"]
+        }
+        #expect(session.tabs.recoveryDrafts.map(\.source) == remaining)
+        #expect(probe.replies == (quits ? [false, outcome == .saved] : []))
     }
 
     @Test func windowCloseKeepsEditedSessionUntilExplicitDiscard() throws {

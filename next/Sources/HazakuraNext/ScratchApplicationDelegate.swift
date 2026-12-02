@@ -14,6 +14,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private(set) var session: WorkspaceSession?
     private var exitGate = WindowExitGate()
     private var presentedExit: WindowExitGate.Ticket?
+    private var isSavingBeforeExit = false
     private var startupDocuments: SystemDocumentSelection? = SystemDocumentSelection()
     private(set) var exitCleanupTask: Task<Void, Never>?
     private let recovery: RecoveryCheckpointQueue?
@@ -218,34 +219,44 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private func confirm(_ ticket: WindowExitGate.Ticket, in window: NSWindow, finish: @escaping (Bool) -> Void) {
         presentedExit = ticket
         let save: SaveBeforeClose?
-        if ticket.destination == .window, let target = session?.singleWindowCloseSaveTarget {
+        if let target = session?.singleExitSaveTarget {
             save = { [weak self, weak window] in
-                guard let self, self.presentedExit == ticket, self.exitCleanupTask == nil else { return }
+                guard let self, self.presentedExit == ticket, self.exitCleanupTask == nil, !self.isSavingBeforeExit else { return }
                 guard let window, window === self.window, let session = self.session else {
                     self.presentedExit = nil
                     self.exitGate = WindowExitGate()
+                    finish(false)
                     return
                 }
-                let stillSaveable = session.singleWindowCloseSaveTarget == target && window.attachedSheet == nil
-                let approved = self.exitGate.approveSaveBeforeWindowClose(ticket, tabs: session.tabs, busy: !stillSaveable)
-                self.presentedExit = nil
-                guard approved else {
+                let stillSaveable = session.singleExitSaveTarget == target && window.attachedSheet == nil
+                guard self.exitGate.approveSaveBeforeExit(ticket, tabs: session.tabs, busy: !stillSaveable) else {
+                    self.presentedExit = nil
                     let language = session.savedMenuLanguage
                     session.exitNotice = language.title("状態が変わったため、保存せずにウィンドウを残しました。",
                         "The state changed. Nothing was saved, and the window is still open.",
                         "じょうたいがかわったため、ほぞんせずにうぃんどうをのこしました。")
+                    finish(false)
                     return
                 }
-                session.saveSingleDraftBeforeWindowClose(target) { [weak self, weak window, weak session] in
-                    guard let self, let window, let session, self.window === window, self.session === session else { return }
-                    self.hideWorkspaceWindow(window)
+                // Keep the deferred quit reserved while the writer or save panel owns the request.
+                self.isSavingBeforeExit = true
+                session.saveSingleDraftBeforeExit(target) { [weak self, weak window, weak session] ready in
+                    guard let self, self.presentedExit == ticket, self.isSavingBeforeExit else { return }
+                    self.isSavingBeforeExit = false
+                    self.presentedExit = nil
+                    let ownsWindow = window != nil && session != nil && self.window === window && self.session === session
+                    if ticket.destination == .application {
+                        finish(ready && ownsWindow)
+                    } else if ready, ownsWindow, let window {
+                        self.hideWorkspaceWindow(window)
+                    }
                 }
             }
         } else {
             save = nil
         }
         presentExit(window, ticket, save) { [weak self, weak window] discard in
-            guard let self, presentedExit == ticket, exitCleanupTask == nil else { return }
+            guard let self, presentedExit == ticket, exitCleanupTask == nil, !isSavingBeforeExit else { return }
             guard let window, window === self.window, let session else {
                 presentedExit = nil
                 exitGate = WindowExitGate()

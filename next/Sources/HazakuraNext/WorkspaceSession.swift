@@ -569,7 +569,11 @@ final class WorkspaceSession {
     private(set) var folderCatalogReport: FolderCatalogReport?
     private(set) var folderEntryOpening: FolderEntryOpening?
     enum SaveFollowUp {
-        case none, closeTab, hideWindow(@MainActor () -> Void)
+        case none, closeTab, finishExit(@MainActor (Bool) -> Void)
+
+        @MainActor func resolveExit(_ ready: Bool) {
+            if case let .finishExit(reply) = self { reply(ready) }
+        }
     }
 
     struct FirstSaveRequest {
@@ -809,7 +813,7 @@ final class WorkspaceSession {
         return requestOriginalSave(followUp: .closeTab, write: writeOriginal)
     }
 
-    var singleWindowCloseSaveTarget: UUID? {
+    var singleExitSaveTarget: UUID? {
         guard supportsEditableOriginals, !isBusy, !hasUnconfirmedAssistEdit,
               !tabs.isComposing, !hasNativeMarkedText else { return nil }
         let dirtyTabs = tabs.tabs.filter(\.isDirty)
@@ -821,14 +825,19 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func saveSingleDraftBeforeWindowClose(_ id: UUID, hide: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
-        guard window?.attachedSheet == nil, singleWindowCloseSaveTarget == id, tabs.select(id) else { return nil }
-        let followUp = SaveFollowUp.hideWindow(hide)
-        if tabs.selectedTab?.originalSaveBaseline == nil {
-            requestFirstSave(followUp: followUp)
+    func saveSingleDraftBeforeExit(_ id: UUID, reply: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never>? {
+        guard window?.attachedSheet == nil, singleExitSaveTarget == id, tabs.select(id) else {
+            reply(false)
             return nil
         }
-        return requestOriginalSave(followUp: followUp)
+        let followUp = SaveFollowUp.finishExit(reply)
+        if tabs.selectedTab?.originalSaveBaseline == nil {
+            if requestFirstSave(followUp: followUp) == nil { reply(false) }
+            return nil
+        }
+        let task = requestOriginalSave(followUp: followUp)
+        if task == nil { reply(false) }
+        return task
     }
 
     func selectTab(_ id: UUID) {
@@ -3105,8 +3114,9 @@ final class WorkspaceSession {
     }
 
     func cancelFirstSave(_ id: UUID) {
-        guard firstSaveRequest?.id == id, !isWritingFirstSave else { return }
+        guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave else { return }
         firstSaveRequest = nil
+        request.followUp.resolveExit(false)
     }
 
     func reportFirstSaveSheetDidNotDetach(_ id: UUID) {
@@ -3137,9 +3147,11 @@ final class WorkspaceSession {
         let priorAccess = selectedOriginalAccess[attempt.documentID]
         let language = request.language
         isWritingFirstSave = true
+        var readyToExit = false
         defer {
             isWritingFirstSave = false
             firstSaveRequest = nil
+            request.followUp.resolveExit(readyToExit)
         }
         func requireCurrentTarget() throws {
             try Task.checkCancellation()
@@ -3225,8 +3237,8 @@ final class WorkspaceSession {
                                           " A recovery copy of the saved version may remain.",
                                           " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
             }
-            finishDocumentSave(tab: tab, savedRevision: attempt.revision, followUp: request.followUp,
-                               cleanupFailed: cleanupFailed, message: message, language: language)
+            readyToExit = finishDocumentSave(tab: tab, savedRevision: attempt.revision, followUp: request.followUp,
+                                             cleanupFailed: cleanupFailed, message: message, language: language)
         } catch is CancellationError {
             // Cancellation from the writer is only a pre-publication result.
         } catch {
@@ -3237,7 +3249,7 @@ final class WorkspaceSession {
     }
 
     private func finishDocumentSave(tab: ScratchTabs.Tab, savedRevision: UInt64, followUp: SaveFollowUp,
-                                    cleanupFailed: Bool, message: String, language: WorkspaceMenuLanguage) {
+                                    cleanupFailed: Bool, message: String, language: WorkspaceMenuLanguage) -> Bool {
         // The writer and recovery cleanup both suspend. A receipt for an older
         // revision cannot authorize closing, even if that revision was saved.
         let mayClose = !cleanupFailed && !Task.isCancelled && window?.attachedSheet == nil &&
@@ -3250,18 +3262,18 @@ final class WorkspaceSession {
         case .closeTab:
             if mayClose, case .closed = tabs.requestCloseSelected() {
                 fileNotice = language.title("保存してタブを閉じました。", "Saved and closed the tab.", "ほぞんしてたぶをとじました。")
-                return
+                return false
             }
             notice = message + language.title(" タブは開いたままです。", " The tab is still open.", " たぶはひらいたままです。")
-        case .hideWindow(let hide):
+        case .finishExit:
             if mayClose, !tabs.tabs.contains(where: \.isDirty) {
                 currentFileNotice = .originalSaved(documentID: tab.id, revision: tab.document.revision, message: message)
-                hide()
-                return
+                return true
             }
             notice = message + language.title(" ウィンドウは開いたままです。", " The window is still open.", " うぃんどうはひらいたままです。")
         }
         currentFileNotice = .originalSaved(documentID: tab.id, revision: tab.document.revision, message: notice)
+        return false
     }
 
     /// A replacement changes the listed directory's version too. Refresh only the
@@ -3306,10 +3318,12 @@ final class WorkspaceSession {
         fileNotice = nil
         exitNotice = nil
         let task = Task {
+            var readyToExit = false
             defer {
                 originalSaveTask = nil
                 canCancelOriginalSave = false
                 originalSaveAttemptID = nil
+                followUp.resolveExit(readyToExit)
             }
             @MainActor func requireCurrentTarget() throws {
                 try Task.checkCancellation()
@@ -3394,8 +3408,8 @@ final class WorkspaceSession {
                                                       " The folder list could not be refreshed. Refresh it in the sidebar.",
                                                       " いちらんをこうしんできませんでした。ひだりがわでいちらんをこうしんしてください。")
                         }
-                        finishDocumentSave(tab: tab, savedRevision: attempt.draft.revision, followUp: followUp,
-                                           cleanupFailed: cleanupFailed, message: message, language: language)
+                        readyToExit = finishDocumentSave(tab: tab, savedRevision: attempt.draft.revision, followUp: followUp,
+                                                         cleanupFailed: cleanupFailed, message: message, language: language)
                     }
                 case .conflict:
                     originalSaveConflicts[id] = OriginalSaveConflict(id: attempt.id, language: language)

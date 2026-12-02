@@ -839,7 +839,7 @@ struct WorkspaceOriginalSaveTests {
     }
 
     @Test(arguments: [false, true])
-    func windowCloseSaveHidesOnlyAfterOriginalSaveIsVerified(conflict: Bool) async throws {
+    func saveBeforeExitRepliesOnlyAfterOriginalSaveIsVerified(conflict: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -851,10 +851,11 @@ struct WorkspaceOriginalSaveTests {
         session.applyCommittedSource(edited, to: id)
         let draft = try #require(session.tabs.recoveryDraft(for: id))
         if conflict { try external.write(to: fixture.file) }
-        var hideCount = 0
-        let task = try #require(session.saveSingleDraftBeforeWindowClose(id) { hideCount += 1 })
+        var replies: [Bool] = []
+        let task = try #require(session.saveSingleDraftBeforeExit(id) { replies.append($0) })
+        #expect(replies.isEmpty)
         await task.value
-        #expect(hideCount == (conflict ? 0 : 1))
+        #expect(replies == [!conflict])
         #expect(session.tabs.selectedID == id && session.tabs.tabs.count == 2)
         #expect(session.tabs.selectedTab?.document.source == edited)
         #expect((session.selectedOriginalSaveConflict != nil) == conflict)
