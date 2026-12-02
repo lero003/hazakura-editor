@@ -1,4 +1,6 @@
 import AppKit
+import Darwin
+import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
 @testable import HazakuraNextEditor
@@ -430,6 +432,97 @@ struct AssistNativeReviewTests {
         await recovery.waitForCurrentWorker()
         #expect(await recorder.writes == [applied, undone])
         #expect(recovery.hasCheckpointed(undone))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func undoingAReviewedReplacementKeepsRecoveryUntilExplicitFirstSave() async throws {
+        let files = FileManager.default
+        let resolvedTempPath = Darwin.realpath(files.temporaryDirectory.path, nil)
+        let tempPath = try #require(resolvedTempPath)
+        defer { free(tempPath) }
+        let directory = URL(filePath: String(cString: tempPath), directoryHint: .isDirectory)
+            .appending(path: "hazakura-assist-first-save-\(UUID())", directoryHint: .isDirectory)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer {
+            let resolved = directory.resolvingSymlinksInPath()
+            if resolved.path == directory.path { try? files.removeItem(at: resolved) }
+        }
+        let destination = directory.appending(path: "synthetic.md")
+        let store = DraftRecoveryStore(directory: directory.appending(path: "recovery", directoryHint: .isDirectory))
+        let recovery = RecoveryCheckpointQueue(store: store)
+        let unrelated = RecoveryDraft(id: UUID(), revision: 1, source: "別の合成原稿\n")
+        try await store.checkpoint(unrelated)
+        func orderedDrafts(_ drafts: [RecoveryDraft]) -> [RecoveryDraft] {
+            drafts.sorted { $0.id.uuidString < $1.id.uuidString }
+        }
+
+        let prefix = "# 冒頭 👩‍💻 か\u{3099}\r\n"
+        let original = "古い本文\n続き"
+        let suffix = "\r\n末尾\r"
+        let source = prefix + original + suffix
+        let originalBytes = Data(source.utf8)
+        let candidate = "書き直した本文"
+        let expected = prefix + candidate + suffix
+        let fixture = try Fixture(source: source, recovery: recovery)
+        defer { fixture.window.contentView = nil }
+        let session = fixture.session
+        let untitled = try #require(session.tabs.selectedTab)
+        let undo = try #require(fixture.editor.undoManager)
+        try #require(untitled.originalSaveBaseline == nil && untitled.isDirty == false && undo.canUndo == false)
+        let selection = NSRange(location: prefix.utf16.count, length: original.utf16.count)
+        let review = try await fixture.presentReplacement(candidate, in: selection)
+        // Moving the caret after review must not retarget approval's pinned range.
+        fixture.editor.setSelectedRange(NSRange(location: 0, length: 0))
+
+        // The candidate is synthetic; approval uses the recovery-enabled workspace path.
+        let receipt = try AssistNativeReview.approve(reviewID: review.id, flow: fixture.flow, session: session,
+                                                     origin: .workspace, expectedEditor: fixture.editor)
+        await recovery.waitForCurrentWorker()
+        #expect(receipt.confirmation == .nativeCallback)
+        #expect(receipt.documentID == untitled.id && receipt.selection == selection)
+        #expect(fixture.editor.string.utf8.elementsEqual(expected.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(expected.utf8) == true)
+        #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try files.contentsOfDirectory(atPath: directory.path) == ["recovery"])
+        let draftID = try #require(session.tabs.recoveryDraft(for: untitled.id)?.id)
+        let adopted = RecoveryDraft(id: draftID, revision: untitled.document.revision + 1, source: expected)
+        #expect(orderedDrafts(try await store.drafts()) == orderedDrafts([unrelated, adopted]))
+
+        try #require(fixture.editor.undoManager === undo && undo.canUndo)
+        undo.undo()
+        await recovery.waitForCurrentWorker()
+        #expect(fixture.editor.string.utf8.elementsEqual(source.utf8))
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(undo.canUndo == false && undo.canRedo)
+        #expect(session.tabs.selectedTab?.isDirty == true, "Matching the initial bytes is not an implicit save.")
+        let undone = RecoveryDraft(id: draftID, revision: adopted.revision + 1, source: source)
+        let protectedDrafts = orderedDrafts([unrelated, undone])
+        #expect(session.tabs.recoveryDraft(for: untitled.id) == undone)
+        #expect(orderedDrafts(try await store.drafts()) == protectedDrafts)
+        #expect(session.firstSaveRequest == nil)
+        #expect(files.fileExists(atPath: destination.path) == false)
+
+        session.requestDocumentSave()
+        let request = try #require(session.firstSaveRequest)
+        #expect(request.attempt.documentID == untitled.id)
+        #expect(request.attempt.encoding == .utf8 && request.attempt.draft == undone)
+        let access = SelectedOpenAccess(url: destination, needsStop: false)
+        await session.writeRequestedFirstSave(request.id, to: access) { attempt, url in
+            #expect(orderedDrafts(try await store.drafts()) == protectedDrafts)
+            let saveReceipt = try await SelectedTextCopyWriter.writeFirstSave(attempt, to: url)
+            #expect(orderedDrafts(try await store.drafts()) == protectedDrafts, "Keep recovery until the save receipt is accepted.")
+            return saveReceipt
+        }
+
+        #expect(try Data(contentsOf: destination) == originalBytes)
+        let saved = try #require(session.tabs.selectedTab)
+        #expect(saved.id == untitled.id && saved.document.revision == undone.revision)
+        let baseline = try #require(saved.originalSaveBaseline)
+        #expect(baseline.name == destination.lastPathComponent && baseline.format.encoding == .utf8)
+        #expect(baseline.originalBytes == originalBytes)
+        #expect(saved.isDirty == false)
+        #expect(session.tabs.recoveryDraft(for: untitled.id) == nil)
+        #expect(try await store.drafts() == [unrelated])
     }
 
     @Test func workspaceApprovalOverTheParagraphLimitDoesNotChangeTheDraft() async throws {

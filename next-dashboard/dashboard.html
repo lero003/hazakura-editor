@@ -5362,7 +5362,7 @@ details[open] > summary::after { content: "−"; }
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "通常版には未接続（別Bundle IDの採用デモと表示サンプルのみ）。通常版復旧記録との整合・実機シート終了確認（A1）が未了。",
+        "missingParts": "復旧が使える通常開発版では、Systemの候補を確認して選択範囲へ明示採用できる。採用デモは別Bundle IDの固定候補。実モデル・実際のシート終了とフォーカス・Undo後の保存パネル・両世代比較（A1）は未確認。",
         "evidence": [
           {
             "label": "AssistReviewDemoDelegate.swift",
@@ -5384,7 +5384,7 @@ details[open] > summary::after { content: "−"; }
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
         "deviceAcceptanceStatus": "未着手",
-        "missingParts": "エディタ非接続の単独CLI（HazakuraNextModelProbe）で単発疎通のみ。MLX Swiftとの品質/メモリ比較・エディタ統合が未着手。",
+        "missingParts": "通常開発版はSystemのオンデバイス推論を編集面の選択範囲に接続済み。別CLI（HazakuraNextModelProbe）は固定合成入力の可用性・時間を確認する。通常版の実操作・実モデル品質・メモリ比較は未測定。",
         "evidence": [
           {
             "label": "AssistModelProbeCommand.swift",
@@ -5610,12 +5610,12 @@ details[open] > summary::after { content: "−"; }
       {
         "id": "safe-ai-explicit-apply",
         "domain": "AI提案の明示採用",
-        "contract": "選択範囲固定・別シート確認・シート完全終了と元TextKitフォーカス復帰の二重照合・1 Undo単位の置換（performReviewedReplacement）。推論は完全分離CLI（固定合成文・30秒タイムアウト）に留め、通常エディタへのAI推論接続や自動保存・クラウド送信なし。",
+        "contract": "選択範囲と版を固定し、別シートで提示する。利用者の承認後、シートの終了と元のTextKit編集面へのフォーカスを確認してから、Undo 1回分の編集として反映する。原稿を自動保存せず、通常開発版Systemはオンデバイス処理で、クラウド推論への切替はない。",
         "implementationStatus": "試作実装",
         "verificationStatus": "自動検証済み",
-        "autoVerification": "自動検証済み（AssistProposalFlowTests 8件, AssistReviewHandoffTests 7件, AssistNativeReviewTests 9件, ModelProbeTests 16件）",
-        "guiVerification": "未確認（採用デモでのシート終了→フォーカス復帰→Esc/Undo、推論CLI実機 A1 が未実施）",
-        "bundleScope": "通常版＝読取専用サンプルのみ、採用デモ＝別Bundle IDでメモリ内固定候補採用のみ、ModelProbe＝別CLIバイナリ。",
+        "autoVerification": "提案照合とシートからの引継ぎを合成試験で確認。合成候補を明示採用してUndoした後、明示した初回保存で元の本文だけを書き出し、保存確認までは退避を維持することも確認。",
+        "guiVerification": "通常開発版の実モデル、採用時のシート終了・フォーカス・Undoと保存パネル、両世代比較（A1）は未確認。",
+        "bundleScope": "通常開発版のSystemは復旧が使える編集面のみ。採用デモは別Bundle IDでメモリ内の固定候補を使う。ModelProbeは別CLI。",
         "evidence": [
           {
             "label": "AssistReviewHandoff.swift",
