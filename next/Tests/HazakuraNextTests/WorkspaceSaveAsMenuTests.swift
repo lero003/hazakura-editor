@@ -29,6 +29,32 @@ struct WorkspaceSaveAsMenuTests {
         #expect(delegate.validateMenuItem(saveAs) == false)
     }
 
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func encodedCopyMenuNamesItsEffectAndRoutesToCopy(_ language: WorkspaceMenuLanguage) throws {
+        let domain = "WorkspaceSaveAsMenuTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        store.saveMenuLanguage(language)
+        let delegate = ScratchApplicationDelegate(source: "合成原稿", recovery: makeRecovery(), appearanceStore: store)
+        let window = MenuWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        _ = delegate.prepareWindow(makeWindow: { window })
+        defer { window.close() }
+        window.contentViewController = nil
+        let file = try #require(delegate.makeMainMenu().item(withTitle: language.fileMenu)?.submenu)
+        let submenu = try #require(file.item(withTitle: language.title("文字コードを指定してコピーを保存",
+            "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"))?.submenu)
+        let name = language.title("コピーをUTF-8（BOMなし）で保存…", "Save a Copy as UTF-8 (No BOM)…",
+                                  "こぴーをUTF-8（BOMなし）でほぞん…")
+        let item = try #require(submenu.item(withTitle: name))
+        let action = try #require(item.action)
+        let session = try #require(delegate.session)
+        try #require(delegate.validateMenuItem(item))
+        _ = delegate.perform(action, with: item)
+        #expect(session.saveCopyRequest != nil)
+        #expect(session.firstSaveRequest == nil)
+    }
+
     @Test func saveAsTargetsTheCurrentOriginalAndRequiresTheActiveWorkspace() async throws {
         let resolvedPath = Darwin.realpath(FileManager.default.temporaryDirectory.path, nil)
         let path = try #require(resolvedPath)

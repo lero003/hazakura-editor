@@ -317,7 +317,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
             let name = encoding.displayName(in: language)
-            let title = language.title("\(name)で保存…", "Save as \(name)…", "\(name)でほぞん…")
+            let title = language.title("コピーを\(name)で保存…", "Save a Copy as \(name)…", "こぴーを\(name)でほぞん…")
             let item = copyEncodings.addItem(withTitle: title, action: #selector(saveEncodedCopy(_:)), keyEquivalent: "")
             item.tag = index
             item.target = self
