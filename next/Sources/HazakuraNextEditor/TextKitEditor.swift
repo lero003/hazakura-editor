@@ -724,10 +724,27 @@ public struct TextKitEditor: NSViewRepresentable {
     /// Look only in the session's native view tree: inactive tabs retain their own presentation.
     @MainActor
     package static func captureResumePosition(in window: NSWindow, documentID: UUID, source: String) -> EditorResumePosition? {
-        func capture(_ view: NSView) -> EditorResumePosition? {
+        capturePosition(in: window, documentID: documentID) { EditorResumePosition.capture(in: $0, source: source) }
+    }
+
+    /// Capture the start of one stable selection without measuring or changing the viewport.
+    @MainActor
+    package static func captureSelectionStart(in window: NSWindow, documentID: UUID, source: String) -> Int? {
+        capturePosition(in: window, documentID: documentID) { editor in
+            guard editor.selectedRanges.count == 1 else { return nil }
+            let selection = editor.selectedRange()
+            guard Range(selection, in: source) != nil, SourceEquality.matches(editor.string, source) else { return nil }
+            return selection.location
+        }
+    }
+
+    @MainActor
+    private static func capturePosition<Position>(in window: NSWindow, documentID: UUID,
+                                                  _ position: (NSTextView) -> Position?) -> Position? {
+        func capture(_ view: NSView) -> Position? {
             if let editor = view as? MarkdownTextView {
                 guard editor.matchesPositionCapture(for: documentID, in: window) else { return nil }
-                return EditorResumePosition.capture(in: editor, source: source)
+                return position(editor)
             }
             for child in view.subviews {
                 if let position = capture(child) { return position }

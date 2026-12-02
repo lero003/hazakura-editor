@@ -6,6 +6,7 @@ struct SourceHeadingJumpView: View {
     let request: WorkspaceSession.SourceNavigationRequest
     @State private var result: WorkspaceSession.SourceHeadings?
     @State private var selectedID: Int?
+    @State private var pendingInitialScrollID: Int?
     @State private var loading = true
     @State private var rejected = false
     @FocusState private var isListFocused: Bool
@@ -59,30 +60,44 @@ struct SourceHeadingJumpView: View {
         .task(id: request.id) {
             let headings = await session.loadSourceHeadings(request.id)
             guard !Task.isCancelled, session.headingJumpRequest?.id == request.id else { return }
+            if case .available(let items) = headings {
+                let initialID = session.initialSourceHeadingID(request.id)
+                selectedID = initialID ?? items.first?.id
+                pendingInitialScrollID = initialID
+            }
             result = headings
-            if case .available(let items) = headings { selectedID = items.first?.id }
             loading = false
         }
     }
 
     private func headingList(_ headings: [WorkspaceSession.SourceHeading]) -> some View {
-        List(headings, selection: $selectedID) { heading in
-            let rowLabel = language.title("\(heading.line)行目、見出しレベル\(heading.level)：\(heading.title)",
-                                          "Line \(heading.line), heading level \(heading.level): \(heading.title)",
-                                          "\(heading.line)ぎょうめ、みだしれべる\(heading.level)：\(heading.title)")
-            HStack(spacing: 8) {
-                Text(verbatim: String(heading.line)).monospacedDigit().foregroundStyle(.secondary)
-                Text(verbatim: heading.title).lineLimit(1).padding(.leading, CGFloat(heading.level - 1) * 8)
+        ScrollViewReader { proxy in
+            List(headings, selection: $selectedID) { heading in
+                let rowLabel = language.title("\(heading.line)行目、見出しレベル\(heading.level)：\(heading.title)",
+                                              "Line \(heading.line), heading level \(heading.level): \(heading.title)",
+                                              "\(heading.line)ぎょうめ、みだしれべる\(heading.level)：\(heading.title)")
+                HStack(spacing: 8) {
+                    Text(verbatim: String(heading.line)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(verbatim: heading.title).lineLimit(1).padding(.leading, CGFloat(heading.level - 1) * 8)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: rowLabel))
+                .id(heading.id)
+                .tag(heading.id)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: rowLabel))
+            .contextMenu(forSelectionType: Int.self) { _ in } primaryAction: { ids in
+                if let id = ids.first { move(to: id) }
+            }
+            .listStyle(.plain)
+            .focused($isListFocused)
+            .onAppear {
+                isListFocused = true
+                if let initialID = pendingInitialScrollID {
+                    pendingInitialScrollID = nil
+                    proxy.scrollTo(initialID)
+                }
+            }
         }
-        .contextMenu(forSelectionType: Int.self) { _ in } primaryAction: { ids in
-            if let id = ids.first { move(to: id) }
-        }
-        .listStyle(.plain)
-        .focused($isListFocused)
-        .onAppear { isListFocused = true }
         .frame(height: 220)
     }
 

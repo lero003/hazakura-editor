@@ -267,14 +267,16 @@ final class WorkspaceSession {
         let title: String
         let initialQuery: String
         let language: WorkspaceMenuLanguage
+        fileprivate let initialHeadingOffset: Int?
 
         fileprivate init(documentID: UUID, revision: UInt64, title: String, initialQuery: String = "",
-                         language: WorkspaceMenuLanguage = .japanese) {
+                         language: WorkspaceMenuLanguage = .japanese, initialHeadingOffset: Int? = nil) {
             self.documentID = documentID
             self.revision = revision
             self.title = title
             self.initialQuery = initialQuery
             self.language = language
+            self.initialHeadingOffset = initialHeadingOffset
         }
     }
 
@@ -1800,8 +1802,15 @@ final class WorkspaceSession {
     func requestHeadingJump() {
         guard canRequestHeadingJump, let tab = tabs.selectedTab else { return }
         sourceReveal = nil
+        let source = tab.document.source
+        let offset: Int?
+        if let window, source.utf8.prefix(MarkdownPreview.standardInputByteLimit + 1).count <= MarkdownPreview.standardInputByteLimit {
+            offset = TextKitEditor.captureSelectionStart(in: window, documentID: tab.id, source: source)
+        } else {
+            offset = nil
+        }
         headingJumpRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
-                                                     title: Self.title(for: tab))
+                                                     title: Self.title(for: tab), initialHeadingOffset: offset)
     }
 
     func dismissHeadingJump(_ id: UUID) {
@@ -1829,6 +1838,15 @@ final class WorkspaceSession {
                                      title: block.runs.map(\.text).joined())
             })
         }
+    }
+
+    func initialSourceHeadingID(_ id: UUID) -> Int? {
+        guard let request = headingJumpRequest, request.id == id, matchesSourceNavigation(request) else { return nil }
+        if let offset = request.initialHeadingOffset,
+           let current = sourceHeadings.last(where: { $0.id <= offset }) {
+            return current.id
+        }
+        return sourceHeadings.first?.id
     }
 
     func confirmHeadingJump(_ id: UUID, headingID: Int) -> Bool {

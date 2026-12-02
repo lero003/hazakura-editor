@@ -1,5 +1,6 @@
 import AppKit
 @testable import HazakuraNext
+import HazakuraNextEditor
 import Testing
 
 @MainActor
@@ -126,6 +127,62 @@ struct SourceNavigationNativeBoundaryTests {
         session.applyCommittedSource("追記\n" + source, to: documentID)
         #expect(session.headingJumpRequest == nil && session.readySourceRevealID == nil)
         #expect(await session.loadSourceHeadings(newRequest.id) == nil)
+    }
+
+    enum HeadingSelection: CaseIterable, Sendable { case afterSecond, beforeFirst, differentSource }
+
+    @Test(arguments: HeadingSelection.allCases)
+    func headingJumpPreselectsFromTheNativeEditorWithoutMovingIt(_ scenario: HeadingSelection) async throws {
+        _ = NSApplication.shared
+        let throughSecond = "前書き 🌸\r\n\r\n# 第一章\r\n\r\n本文 🌙\r\n\r\n## 第二章\r\n\r\n続きの本文。"
+        let throughThird = throughSecond + "\r\n\r\n# 第三章\r\n\r\n"
+        let source = throughThird + "結び"
+        let nativeSource = scenario == .differentSource ? throughThird + "付記" : source
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
+        let drafts = session.tabs.recoveryDrafts
+        try #require(drafts.isEmpty == false)
+
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let scroll = TextKitEditor.makeScrollView(initialText: nativeSource, documentID: documentID, coordinator: nil)
+        let editor = try #require(scroll.documentView as? NSTextView)
+        window.contentView = scroll
+        session.window = window
+        try #require(window.makeFirstResponder(editor))
+        let selection = NSRange(location: scenario == .beforeFirst ? 0 : throughSecond.utf16.count, length: 0)
+        editor.setSelectedRange(selection)
+        try #require(editor.selectedRange() == selection)
+
+        func expectUnchanged() {
+            #expect(editor.selectedRange() == selection)
+            #expect(editor.string.utf8.elementsEqual(nativeSource.utf8))
+            #expect(session.tabs.selectedID == documentID)
+            #expect(session.tabs.selectedTab?.document.revision == revision)
+            #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+            #expect(session.tabs.recoveryDrafts == drafts)
+            #expect(session.readySourceRevealID == nil)
+        }
+
+        session.requestHeadingJump()
+        let id = try #require(session.headingJumpRequest?.id)
+        guard case .available(let headings) = try #require(await session.loadSourceHeadings(id)) else {
+            Issue.record("Expected verified source headings")
+            return
+        }
+        try #require(headings.map(\.title) == ["第一章", "第二章", "第三章"])
+        let expectedHeading = headings[scenario == .afterSecond ? 1 : 0]
+        #expect(session.initialSourceHeadingID(id) == expectedHeading.id)
+        expectUnchanged()
+
+        session.dismissHeadingJump(id)
+        #expect(session.headingJumpRequest == nil)
+        #expect(session.initialSourceHeadingID(id) == nil)
+        expectUnchanged()
     }
 
     enum HeadingJumpAction: CaseIterable, Sendable { case confirm, cancel }
