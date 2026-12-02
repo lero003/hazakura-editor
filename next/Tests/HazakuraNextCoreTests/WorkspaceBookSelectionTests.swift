@@ -176,6 +176,141 @@ struct WorkspaceBookSelectionTests {
         }
     }
 
+    @Test func rendersSameNamedChaptersByTheirDistinctWorkspaceHits() async throws {
+        try await withFixture { root in
+            let fixtures = [("前編", "# 前編の本文\n"), ("後編/節", "# 後編の本文\n")]
+            for (path, source) in fixtures {
+                let folder = root.appending(path: path, directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(source.utf8).write(to: folder.appending(path: "第一章.md"))
+            }
+            let snapshot = try await scanBookCandidates(in: root)
+            #expect(snapshot.bookHits.map(\.name) == ["第一章.md", "第一章.md"])
+            #expect(snapshot.bookHits.map(\.parentPath) == fixtures.map { $0.0 })
+            #expect(Set(snapshot.bookHits.map(\.id)).count == 2)
+
+            for (path, source) in fixtures {
+                let hit = try #require(snapshot.bookHits.first { $0.parentPath == path })
+                let expected = try await MarkdownPreview.render(source)
+                #expect(try await snapshot.renderBookChapter(hit.id, fromRoot: root) == expected)
+            }
+        }
+    }
+
+    @Test func bookCandidatesKeepScanOrderBeyondTheNameSearchCapButNotBeyondScanDepth() async throws {
+        try await withFixture { root in
+            let names = (0...64).map { String(format: "%02d.md", $0) }
+            for name in names.reversed() {
+                try Data("# \(name)\n".utf8).write(to: root.appending(path: name))
+            }
+            var folder = root
+            for depth in 1...9 {
+                folder = folder.appending(path: "節", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                if depth >= 8 {
+                    try Data().write(to: folder.appending(path: "depth-\(depth).md"))
+                }
+            }
+            let snapshot = try await scanBookCandidates(in: root)
+            let quickOpen = snapshot.matches("")
+            #expect(quickOpen.hasMore)
+            #expect(snapshot.isPartial)
+            #expect(snapshot.bookHits.map(\.name) == names + ["depth-8.md"])
+            #expect(snapshot.bookHits.prefix(64).map(\.id) == quickOpen.hits.map(\.id))
+
+            let lastRootHit = try #require(snapshot.bookHits.first { $0.name == "64.md" })
+            let expected = try await MarkdownPreview.render("# 64.md\n")
+            #expect(try await snapshot.renderBookChapter(lastRootHit.id, fromRoot: root) == expected)
+        }
+    }
+
+    @Test func rejectsUnknownAndEarlierSnapshotChapterIDs() async throws {
+        try await withFixture { root in
+            _ = try writeChapters(in: root)
+            let previous = try await scanBookCandidates(in: root)
+            let oldHit = try #require(previous.bookHits.first)
+            let snapshot = try await scanBookCandidates(in: root)
+            try #require(snapshot.bookHits.contains { $0.name == oldHit.name })
+
+            for unlistedID in [UUID(), oldHit.id] {
+                await #expect(throws: SelectedFolderCatalog.ScanError.entryNotListed) {
+                    try await snapshot.renderBookChapter(unlistedID, fromRoot: root)
+                }
+            }
+        }
+    }
+
+    @Test func listsUnreadableBodiesAndRejectsRewritesToTheListedChapter() async throws {
+        try await withFixture { root in
+            let folder = root.appending(path: "章/節", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "original.md")
+            try Data("# 原文\n".utf8).write(to: file)
+            try Data([0xFF, 0x41]).write(to: folder.appending(path: "invalid.md"))
+            let snapshot = try await scanBookCandidates(in: root)
+            let valid = try #require(snapshot.bookHits.first { $0.name == "original.md" })
+            let invalid = try #require(snapshot.bookHits.first { $0.name == "invalid.md" })
+            let expected = try await MarkdownPreview.render("# 原文\n")
+            #expect(try await snapshot.renderBookChapter(valid.id, fromRoot: root) == expected)
+            await #expect(throws: SelectedTextFile.ReadError.invalidUTF8) {
+                try await snapshot.renderBookChapter(invalid.id, fromRoot: root)
+            }
+
+            try Data("# 外部で更新した同じ原稿\n".utf8).write(to: file)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await snapshot.renderBookChapter(valid.id, fromRoot: root)
+            }
+        }
+    }
+
+    @Test func crossFolderChaptersShareTheDirectBookByteLimits() async throws {
+        try await withFixture { root in
+            let folder = root.appending(path: "章", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let limit = WorkspaceBookSelection.chapterByteLimit
+            #expect(limit == 128 * 1_024)
+            let onDisk = Data(repeating: 0x61, count: limit)
+            try onDisk.write(to: folder.appending(path: "at-limit.md"))
+            try (onDisk + Data([0x61])).write(to: folder.appending(path: "above-limit.md"))
+            let largerAfterDecoding = String(repeating: "桜", count: (limit - 2) / 2)
+            let utf16 = try #require(largerAfterDecoding.data(using: .utf16LittleEndian))
+            try (Data([0xFF, 0xFE]) + utf16).write(to: folder.appending(path: "decoded-limit.md"))
+            let snapshot = try await scanBookCandidates(in: root)
+            let atLimit = try #require(snapshot.bookHits.first { $0.name == "at-limit.md" })
+            let aboveLimit = try #require(snapshot.bookHits.first { $0.name == "above-limit.md" })
+            let decodedLimit = try #require(snapshot.bookHits.first { $0.name == "decoded-limit.md" })
+
+            let result = try await snapshot.renderBookChapter(atLimit.id, fromRoot: root)
+            guard case .rendered(let blocks) = result else {
+                Issue.record("Expected Markdown at the inclusive on-disk limit to render")
+                return
+            }
+            #expect(blocks.first?.runs.first?.text.utf8.count == limit)
+            await #expect(throws: SelectedTextFile.ReadError.tooLarge) {
+                try await snapshot.renderBookChapter(aboveLimit.id, fromRoot: root)
+            }
+            #expect(try await snapshot.renderBookChapter(decodedLimit.id, fromRoot: root) == .unavailable(.inputTooLarge))
+        }
+    }
+
+    @Test func cancelledWorkspaceChapterReadDoesNotReturnAProjection() async throws {
+        try await withFixture { root in
+            _ = try writeChapters(in: root)
+            let snapshot = try await scanBookCandidates(in: root)
+            let hit = try #require(snapshot.bookHits.first)
+            await withThrowingTaskGroup(of: MarkdownPreview.Result.self) { group in
+                group.cancelAll()
+                group.addTask { try await snapshot.renderBookChapter(hit.id, fromRoot: root) }
+                await #expect(throws: CancellationError.self) { try await group.next() }
+            }
+        }
+    }
+
+    private func scanBookCandidates(in root: URL) async throws -> WorkspaceQuickOpen {
+        let catalog = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
+        return try await WorkspaceQuickOpen.scan(root: catalog, at: root)
+    }
+
     private func id(_ name: String) -> Data { Data(name.utf8) }
 
     private func writeChapters(in folder: URL) throws -> [Data] {

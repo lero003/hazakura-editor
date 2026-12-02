@@ -73,6 +73,7 @@
 | [R1（本文の文字サイズ）](next-native-acceptance.md#r1-reader-text-size) | 未測定 | 単一・複数原稿、スクロール・ページ・見開きでの本文位置、見出し・表・コード、TabとVoiceOver、右ペイン・編集・出力の不変。既定値の保存・取消・再起動・解除と、読書中の一時変更、権限検証版との分離。 |
 | [R1・R2（複数原稿の章順）](next-native-acceptance.md#r2-book-order) | 未測定 | キーボード・VoiceOverでの並べ替え、読書・検索・EPUBの順序の一致、元のタブ順と原稿の不変。 |
 | [R1（フォルダの100章Reader）](next-native-acceptance.md#r1-workspace-book) | 未測定 | 未測定 | 8タブ保持、100章の一括選択・順序・復帰・101件の扱い、外部変更の章だけ失敗、原稿・下書き・復旧の不変。キー操作、VoiceOverと両世代比較は別に記録。 |
+| [R1（ワークスペース内の複数フォルダReader）](next-native-acceptance.md#r1-workspace-book) | 未測定 | 未測定 | 直下を初期表示とし、明示切替・相対フォルダで同名識別・絞り込み時の選択維持・部分一覧・取消を確認。通常版とSandbox版を区別する。 |
 | [R1（章順の保存と読込み）](next-native-acceptance.md#r1-book-order-persistence) | 未測定 | 再起動後の明示読込み、章不足・重複で選択不変、置き換えの取消・確定、原文とタブ順の不変。 |
 | [R2（生成中の書き出し中止）](next-native-acceptance.md#r2-export-render-cancel) | 未測定 | 中止の受付、終了待ち、宛先のファイルの有無、原稿・原本の不変、再試行。 |
 | [R3（外観の保存と解除）](next-native-acceptance.md#r3-appearance-persistence) | 未測定 | 設定のメニューとショートカット、取消と明示保存、再起動後の復元とシステム設定への追従、IME・VoiceOver・フォーカス、章順・退避の不変、権限検証版との分離。 |

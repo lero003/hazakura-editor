@@ -205,6 +205,17 @@ final class WorkspaceSession {
         let language: WorkspaceMenuLanguage
     }
 
+    struct WorkspaceBookChoice: Identifiable {
+        enum ID: Hashable {
+            case folder(Data)
+            case workspace(UUID)
+        }
+
+        let id: ID
+        let name: String
+        let parentPath: String
+    }
+
     struct WorkspaceBookRequest: Identifiable {
         let id = UUID()
         let folderName: String
@@ -673,7 +684,14 @@ final class WorkspaceSession {
     private(set) var markdownPreview: MarkdownPreviewSnapshot?
     private(set) var bookPreviewRequest: BookPreviewRequest?
     private(set) var workspaceBookRequest: WorkspaceBookRequest?
-    private var workspaceBookSelection: WorkspaceBookSelection?
+    private enum WorkspaceBookSelectionState {
+        case folder(WorkspaceBookSelection)
+        case workspace(Set<UUID>)
+    }
+    private var workspaceBookSelection: WorkspaceBookSelectionState?
+    private var workspaceBookWideCatalog: WorkspaceQuickOpen?
+    private(set) var workspaceBookWideChoices: [WorkspaceBookChoice]?
+    var workspaceBookWideIsPartial: Bool { workspaceBookWideCatalog?.isPartial == true }
     // A closed sheet cannot free the read slot while a descriptor or parser is still in use.
     private var isLoadingWorkspaceBook = false
     private(set) var appearanceSettingsRequest: AppearanceSettingsRequest?
@@ -1358,9 +1376,9 @@ final class WorkspaceSession {
     var canPreviewWorkspaceBook: Bool {
         canStartPresentationAction && window != nil && sidebarRootAccess != nil && !hasUnconfirmedAssistEdit &&
             workspaceDocumentsPresentationID.map(isCurrentDocumentsPresentation) == true &&
-            sidebarFolderCatalog.map {
-                $0.catalog.entries.count >= WorkspaceBookSelection.chapterCount.lowerBound &&
-                    !sidebarMutationNeedsRefresh.contains($0.id)
+            sidebarFolderCatalog.map { !sidebarMutationNeedsRefresh.contains($0.id) } == true &&
+            sidebarFolderTrail.first.map {
+                $0.catalog.entries.count >= WorkspaceBookSelection.chapterCount.lowerBound || !$0.catalog.subfolders.isEmpty
             } == true
     }
 
@@ -1381,24 +1399,71 @@ final class WorkspaceSession {
         return sidebarRootAccess
     }
 
-    func confirmWorkspaceBook(_ id: UUID, orderedEntryIDs: [Data]) -> Bool {
-        guard let request = workspaceBookRequest, request.id == id, workspaceBookSelection == nil,
-              workspaceBookAccess(for: request) != nil,
-              let selection = WorkspaceBookSelection(catalogs: sidebarFolderTrail.map(\.catalog),
-                                                     orderedEntryIDs: orderedEntryIDs) else { return false }
-        workspaceBookSelection = selection
-        return true
-    }
-
-    func loadWorkspaceBookChapter(_ requestID: UUID, entryID: Data) async throws -> MarkdownPreview.Result {
+    func scanWorkspaceBookCandidates(_ id: UUID) async throws {
         try Task.checkCancellation()
-        guard !isLoadingWorkspaceBook, let request = workspaceBookRequest, request.id == requestID,
-              let selection = workspaceBookSelection, selection.orderedEntryIDs.contains(entryID),
-              let owner = window, let access = workspaceBookAccess(for: request) else { throw CancellationError() }
+        guard !isLoadingWorkspaceBook, workspaceBookSelection == nil,
+              let request = workspaceBookRequest, request.id == id,
+              let root = sidebarFolderTrail.first, let owner = window,
+              let access = workspaceBookAccess(for: request) else { throw CancellationError() }
+        if workspaceBookWideCatalog != nil { return }
         isLoadingWorkspaceBook = true
         defer { isLoadingWorkspaceBook = false; withExtendedLifetime(access) {} }
         do {
-            let result = try await selection.renderChapter(entryID, fromRoot: access.url)
+            let catalog = try await WorkspaceQuickOpen.scan(root: root.catalog, at: access.url)
+            try Task.checkCancellation()
+            guard window === owner, workspaceBookAccess(for: request) === access else { throw CancellationError() }
+            workspaceBookWideCatalog = catalog
+            workspaceBookWideChoices = catalog.bookHits.map {
+                WorkspaceBookChoice(id: .workspace($0.id), name: $0.name, parentPath: $0.parentPath)
+            }
+        } catch {
+            try Task.checkCancellation()
+            guard window === owner, workspaceBookAccess(for: request) === access else { throw CancellationError() }
+            throw error
+        }
+    }
+
+    func confirmWorkspaceBook(_ id: UUID, chapterIDs: [WorkspaceBookChoice.ID]) -> Bool {
+        guard let request = workspaceBookRequest, request.id == id, !isLoadingWorkspaceBook,
+              workspaceBookSelection == nil, workspaceBookAccess(for: request) != nil,
+              WorkspaceBookSelection.chapterCount.contains(chapterIDs.count) else { return false }
+        let folderIDs = chapterIDs.compactMap { id -> Data? in
+            if case .folder(let entryID) = id { entryID } else { nil }
+        }
+        if folderIDs.count == chapterIDs.count {
+            guard let selection = WorkspaceBookSelection(catalogs: sidebarFolderTrail.map(\.catalog),
+                                                         orderedEntryIDs: folderIDs) else { return false }
+            workspaceBookSelection = .folder(selection)
+        } else {
+            guard folderIDs.isEmpty, let choices = workspaceBookWideChoices else { return false }
+            let chosen = Set(chapterIDs)
+            guard chosen.count == chapterIDs.count, chosen.isSubset(of: Set(choices.map(\.id))) else { return false }
+            let ids = chosen.compactMap { id -> UUID? in
+                if case .workspace(let hitID) = id { hitID } else { nil }
+            }
+            workspaceBookSelection = .workspace(Set(ids))
+        }
+        return true
+    }
+
+    func loadWorkspaceBookChapter(_ requestID: UUID, chapterID: WorkspaceBookChoice.ID) async throws -> MarkdownPreview.Result {
+        try Task.checkCancellation()
+        guard !isLoadingWorkspaceBook, let request = workspaceBookRequest, request.id == requestID,
+              let selection = workspaceBookSelection, let owner = window,
+              let access = workspaceBookAccess(for: request) else { throw CancellationError() }
+        isLoadingWorkspaceBook = true
+        defer { isLoadingWorkspaceBook = false; withExtendedLifetime(access) {} }
+        do {
+            let result: MarkdownPreview.Result
+            switch (selection, chapterID) {
+            case (.folder(let folder), .folder(let entryID)) where folder.orderedEntryIDs.contains(entryID):
+                result = try await folder.renderChapter(entryID, fromRoot: access.url)
+            case (.workspace(let ids), .workspace(let hitID)) where ids.contains(hitID):
+                guard let catalog = workspaceBookWideCatalog else { throw CancellationError() }
+                result = try await catalog.renderBookChapter(hitID, fromRoot: access.url)
+            default:
+                throw CancellationError()
+            }
             try Task.checkCancellation()
             guard window === owner, workspaceBookAccess(for: request) === access else { throw CancellationError() }
             return result
@@ -1413,6 +1478,8 @@ final class WorkspaceSession {
         guard workspaceBookRequest?.id == id else { return }
         workspaceBookRequest = nil
         workspaceBookSelection = nil
+        workspaceBookWideCatalog = nil
+        workspaceBookWideChoices = nil
     }
 
     enum BookCompositionActionError: Error, Equatable {

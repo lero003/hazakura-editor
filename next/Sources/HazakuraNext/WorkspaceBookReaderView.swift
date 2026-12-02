@@ -2,14 +2,20 @@ import Foundation
 import HazakuraNextCore
 import SwiftUI
 
-/// Reads selected disk chapters from the folder represented by the session's request.
+/// Reads explicitly selected disk chapters without changing the workspace's visible folder.
 struct WorkspaceBookReaderView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.WorkspaceBookRequest
     let initialTextSize: MarkdownReaderTextSize
 
+    private typealias Choice = WorkspaceSession.WorkspaceBookChoice
+
     @Environment(\.hazakuraTheme) private var theme
-    @State private var orderedEntries: [SelectedFolderCatalog.Entry] = []
+    @State private var orderedChoices: [Choice] = []
+    @State private var workspaceWide = false
+    @State private var scanAttemptID: UUID?
+    @State private var scanFailed = false
+    @State private var query = ""
     @State private var selectionRejected = false
     @State private var chapter: Chapter?
 
@@ -39,9 +45,16 @@ struct WorkspaceBookReaderView: View {
 
     private var language: WorkspaceMenuLanguage { request.language }
     private var isCurrent: Bool { session.workspaceBookRequest?.id == request.id }
-    private var canChoose: Bool { isCurrent && chapter == nil }
+    private var isScanning: Bool { scanAttemptID != nil }
+    private var canChoose: Bool {
+        isCurrent && chapter == nil && !isScanning && (!workspaceWide || session.workspaceBookWideChoices != nil)
+    }
+    private var canSwitchScope: Bool {
+        isCurrent && chapter == nil && orderedChoices.isEmpty && !isScanning
+    }
 
     var body: some View {
+        let scanID = scanAttemptID
         VStack(alignment: .leading, spacing: 12) {
             header
             Group {
@@ -59,22 +72,30 @@ struct WorkspaceBookReaderView: View {
         }
         .padding(20)
         .frame(width: 620, height: 520)
+        .task(id: scanID, priority: .userInitiated) {
+            if let scanID { await scanWorkspace(attemptID: scanID) }
+        }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(language.title("フォルダの原稿を続けて読む", "Read Manuscripts from This Folder", "ふぉるだのげんこうをつづけてよむ"))
+        let scopeName = workspaceWide
+            ? language.title("ワークスペース全体", "Entire Workspace", "わーくすぺーすぜんたい")
+            : request.folderName
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(workspaceWide
+                 ? language.title("原稿を続けて読む", "Read Manuscripts in Order", "げんこうをつづけてよむ")
+                 : language.title("フォルダの原稿を続けて読む", "Read Manuscripts from This Folder", "ふぉるだのげんこうをつづけてよむ"))
                 .font(.title2)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 12) {
                 Label {
-                    Text(verbatim: request.folderName)
+                    Text(verbatim: scopeName)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 } icon: {
                     Image(systemName: "folder")
                 }
-                .help(request.folderName)
+                .help(scopeName)
                 Spacer(minLength: 0)
                 Text(language.title("保存版のみ・読み取り専用", "Saved versions only · Read-only", "ほぞんしたばんだけ・よみとりせんよう"))
                     .fixedSize()
@@ -86,30 +107,98 @@ struct WorkspaceBookReaderView: View {
 
     private var chapterSelection: some View {
         let range = Self.chapterCount
-        let remainingEntries = Self.unselectedEntries(in: request.entries, excluding: orderedEntries)
+        let lower = range.lowerBound
+        let upper = range.upperBound
         return VStack(alignment: .leading, spacing: 8) {
             Text(language.title(
-                "このフォルダの原稿を\(range.lowerBound)〜\(range.upperBound)件選んでください。選んだ原稿は一覧の先頭に並び、上下ボタンで読む順番を変えられます。未保存の編集は含みません。",
-                "Choose \(range.lowerBound)–\(range.upperBound) manuscripts from this folder. Selected manuscripts appear at the top in reading order; use the up and down buttons to reorder. Unsaved edits aren’t included.",
-                "このふぉるだのげんこうを\(range.lowerBound)〜\(range.upperBound)けんえらんでください。えらんだげんこうはいちらんのせんとうにならび、うえとしたのぼたんでよむじゅんばんをかえられます。ほぞんしていないへんしゅうはふくみません。"
+                "原稿を\(lower)〜\(upper)件選んでください。選んだ原稿は一覧の先頭に並び、上下ボタンで読む順番を変えられます。未保存の編集は含みません。",
+                "Choose \(lower)–\(upper) manuscripts. Selected manuscripts appear at the top in reading order; use the up and down buttons to reorder. Unsaved edits aren’t included.",
+                "げんこうを\(lower)〜\(upper)けんえらんでください。えらんだげんこうはいちらんのせんとうにならび、うえとしたのぼたんでよむじゅんばんをかえられます。ほぞんしていないへんしゅうはふくみません。"
             ))
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
-            bulkSelectionControl(hasRemainingEntries: !remainingEntries.isEmpty)
-            List(orderedEntries + remainingEntries) { entry in
-                selectionRow(entry)
+            scopeControl
+            if workspaceWide {
+                workspaceCandidates
+            } else {
+                bulkSelectionControl(hasRemainingEntries: orderedChoices.count < request.entries.count)
+                candidateList(request.entries.map(folderChoice), filter: "")
+            }
+            if selectionRejected {
+                selectionNotice(language.title(
+                    "選んだ原稿を確認できませんでした。画面を閉じ、原稿一覧を確認してから開き直してください。",
+                    "Could not verify the selection. Close this view, check the manuscript listing, and open it again.",
+                    "えらんだげんこうをかくにんできませんでした。がめんをとじ、げんこういちらんをかくにんしてからひらきなおしてください。"
+                ))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scopeControl: some View {
+        if canSwitchScope {
+            if workspaceWide {
+                Button(language.title("このフォルダの直下に戻る", "Back to This Folder", "このふぉるだのちょっかにもどる"),
+                       action: returnToFolder)
+            } else {
+                Button(language.title("ワークスペース全体から選ぶ", "Choose from Entire Workspace", "わーくすぺーすぜんたいからえらぶ"),
+                       action: chooseFromWorkspace)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workspaceCandidates: some View {
+        if isScanning {
+            ProgressView(language.title("ワークスペース内の原稿を探しています…", "Finding Manuscripts in the Workspace…", "わーくすぺーすないのげんこうをさがしています…"))
+                .controlSize(.small)
+        } else if let candidates = session.workspaceBookWideChoices {
+            if session.workspaceBookWideIsPartial {
+                selectionNotice(language.title("ワークスペース内の原稿のうち、一部だけを表示しています。",
+                                                "Only some manuscripts in the workspace are listed.",
+                                                "わーくすぺーすないのげんこうのうち、いちぶだけをひょうじしています。"))
+            }
+            if !candidates.isEmpty {
+                TextField(language.title("原稿名や親フォルダで絞り込む", "Filter by name or parent folder", "げんこうめいやおやふぉるだでしぼりこむ"),
+                          text: $query)
+            }
+            candidateList(candidates, filter: query.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else if scanFailed {
+            selectionNotice(language.title("ワークスペース内の原稿を一覧にできませんでした。",
+                                            "Could not list manuscripts in the workspace.",
+                                            "わーくすぺーすないのげんこうをいちらんにできませんでした。"))
+            Button(language.title("もう一度探す", "Try Again", "もういちどさがす"), action: chooseFromWorkspace)
+        }
+    }
+
+    private func selectionNotice(_ message: String) -> some View {
+        Label(message, systemImage: "info.circle")
+            .font(.callout)
+            .foregroundStyle(theme.mutedText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func candidateList(_ candidates: [Choice], filter: String) -> some View {
+        // A filter never hides selected chapters or changes their reading order.
+        let selectedIDs = Set(orderedChoices.map(\.id))
+        let remaining = candidates.filter { choice in
+            !selectedIDs.contains(choice.id) && (filter.isEmpty || choice.name.localizedStandardContains(filter) ||
+                                                  parentLabel(for: choice).localizedStandardContains(filter))
+        }
+        let visible = orderedChoices + remaining
+        if visible.isEmpty {
+            Text(filter.isEmpty
+                 ? language.title("選べる原稿がありません。", "There are no manuscripts to choose from.", "えらべるげんこうがありません。")
+                 : language.title("絞り込みに一致する原稿がありません。", "No manuscripts match the filter.", "しぼりこみにいっちするげんこうがありません。"))
+                .font(.callout)
+                .foregroundStyle(theme.mutedText)
+        } else {
+            List(visible) { choice in
+                selectionRow(choice)
             }
             .listStyle(.inset)
             .disabled(!canChoose)
-            if selectionRejected {
-                Label(language.title(
-                    "選んだ原稿を確認できませんでした。画面を閉じ、フォルダの一覧を確認してから開き直してください。",
-                    "Could not verify the selection. Close this view, check the folder listing, and open it again.",
-                    "えらんだげんこうをかくにんできませんでした。がめんをとじ、ふぉるだのいちらんをかくにんしてからひらきなおしてください。"
-                ), systemImage: "info.circle")
-                .font(.callout)
-                .foregroundStyle(theme.mutedText)
-            }
         }
     }
 
@@ -127,7 +216,7 @@ struct WorkspaceBookReaderView: View {
             .foregroundStyle(theme.mutedText)
             .fixedSize(horizontal: false, vertical: true)
         } else {
-            Button(orderedEntries.isEmpty
+            Button(orderedChoices.isEmpty
                    ? language.title("すべて選ぶ", "Select All", "すべてえらぶ")
                    : language.title("残りをまとめて選ぶ", "Select Remaining", "のこりをまとめてえらぶ"),
                    action: selectRemainingEntries)
@@ -135,32 +224,51 @@ struct WorkspaceBookReaderView: View {
         }
     }
 
-    private func selectionRow(_ entry: SelectedFolderCatalog.Entry) -> some View {
-        let index = orderIndex(of: entry.id)
+    private func parentLabel(for choice: Choice) -> String {
+        choice.parentPath.isEmpty ? language.title("直下", "Top level", "ちょっか") : choice.parentPath + "/"
+    }
+
+    private func choiceLabel(_ choice: Choice) -> String {
+        workspaceWide ? "\(choice.name) — \(parentLabel(for: choice))" : choice.name
+    }
+
+    private func selectionRow(_ choice: Choice) -> some View {
+        let index = orderIndex(of: choice.id)
+        let label = choiceLabel(choice)
         return HStack(spacing: 8) {
             Toggle(isOn: Binding(
-                get: { orderIndex(of: entry.id) != nil },
-                set: { include in setIncluded(include, entry: entry) }
+                get: { orderIndex(of: choice.id) != nil },
+                set: { include in setIncluded(include, choice: choice) }
             )) {
-                Text(verbatim: entry.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: choice.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if workspaceWide {
+                        Text(verbatim: parentLabel(for: choice))
+                            .font(.caption)
+                            .foregroundStyle(theme.mutedText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
             }
             .toggleStyle(.checkbox)
-            .disabled(index == nil && orderedEntries.count == Self.chapterCount.upperBound)
-            .help(entry.name)
+            .disabled(index == nil && orderedChoices.count == Self.chapterCount.upperBound)
+            .accessibilityLabel(label)
+            .help(label)
             Spacer(minLength: 4)
             if let index {
                 Text(verbatim: "\(index + 1)")
                     .monospacedDigit()
                     .foregroundStyle(theme.mutedText)
                     .accessibilityLabel(orderLabel(index))
-                let earlier = language.title("\(entry.name)を前へ", "Move \(entry.name) earlier", "\(entry.name)をまえへ")
-                let later = language.title("\(entry.name)を後ろへ", "Move \(entry.name) later", "\(entry.name)をうしろへ")
-                smallButton(earlier, icon: "chevron.up") { reorder(entry.id, by: -1) }
+                let earlier = language.title("\(label)を前へ", "Move \(label) earlier", "\(label)をまえへ")
+                let later = language.title("\(label)を後ろへ", "Move \(label) later", "\(label)をうしろへ")
+                smallButton(earlier, icon: "chevron.up") { reorder(choice.id, by: -1) }
                     .disabled(index == 0)
-                smallButton(later, icon: "chevron.down") { reorder(entry.id, by: 1) }
-                    .disabled(index == orderedEntries.count - 1)
+                smallButton(later, icon: "chevron.down") { reorder(choice.id, by: 1) }
+                    .disabled(index == orderedChoices.count - 1)
             }
         }
     }
@@ -168,7 +276,7 @@ struct WorkspaceBookReaderView: View {
     private var footer: some View {
         HStack {
             if chapter == nil {
-                let count = orderedEntries.count
+                let count = orderedChoices.count
                 let maxCount = Self.chapterCount.upperBound
                 Text(language.title("選択：\(count) / \(maxCount) 件", "Selected: \(count) of \(maxCount)", "えらんだかず：\(count) / \(maxCount) けん"))
                     .font(.callout)
@@ -180,36 +288,45 @@ struct WorkspaceBookReaderView: View {
                 .keyboardShortcut(.cancelAction)
             if chapter == nil {
                 Button(language.title("選んだ原稿を読む", "Read Selected Manuscripts", "えらんだげんこうをよむ"), action: confirmSelection)
-                    .disabled(!canChoose || !Self.chapterCount.contains(orderedEntries.count))
+                    .disabled(!canChoose || !Self.chapterCount.contains(orderedChoices.count))
             }
         }
     }
 
     private func reader(_ displayed: Chapter) -> some View {
-        let entry = orderedEntries[displayed.index]
-        let chapterID = displayed.id
-        let entryID = entry.id
+        let choice = orderedChoices[displayed.index]
+        let viewportID = displayed.id
         return VStack(alignment: .leading, spacing: 10) {
             navigation(for: displayed)
-            Text(verbatim: entry.name)
-                .font(.headline)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .help(entry.name)
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: choice.name)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                if workspaceWide {
+                    Text(verbatim: parentLabel(for: choice))
+                        .font(.caption)
+                        .foregroundStyle(theme.mutedText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .help(choiceLabel(choice))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             chapterPane(displayed.content)
-                .id(chapterID)
+                .id(viewportID)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(theme.paper, in: .rect(cornerRadius: 6))
                 .clipShape(.rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border).allowsHitTesting(false) }
         }
-        .task(id: chapterID, priority: .userInitiated) { await loadChapter(id: chapterID, entryID: entryID) }
+        .task(id: viewportID, priority: .userInitiated) { await loadChapter(viewportID: viewportID, chapterID: choice.id) }
     }
 
     private func navigation(for displayed: Chapter) -> some View {
         let index = displayed.index
-        let count = orderedEntries.count
+        let count = orderedChoices.count
         let chapterID = displayed.id
         let pickerLabel = language.title("章を選ぶ", "Choose Chapter", "しょうをえらぶ")
         return HStack(spacing: 8) {
@@ -228,9 +345,9 @@ struct WorkspaceBookReaderView: View {
             .disabled(index + 1 == count)
             Spacer(minLength: 12)
             Picker(selection: Binding(get: { chapter?.index ?? index }, set: { showChapter($0, from: chapterID) })) {
-                ForEach(Array(orderedEntries.enumerated()), id: \.element.id) { offset, entry in
-                    Text(verbatim: "\(offset + 1). \(menuName(entry.name))")
-                        .accessibilityLabel(Text(verbatim: "\(orderLabel(offset)) \(entry.name)"))
+                ForEach(Array(orderedChoices.enumerated()), id: \.element.id) { offset, choice in
+                    Text(verbatim: "\(offset + 1). \(menuTitle(choice))")
+                        .accessibilityLabel(Text(verbatim: "\(orderLabel(offset)) \(choiceLabel(choice))"))
                         .tag(offset)
                 }
             } label: {
@@ -290,6 +407,11 @@ struct WorkspaceBookReaderView: View {
         .help(label)
     }
 
+    private func menuTitle(_ choice: Choice) -> String {
+        let name = menuName(choice.name)
+        return workspaceWide ? "\(name) — \(menuName(parentLabel(for: choice)))" : name
+    }
+
     private func menuName(_ name: String) -> String {
         guard name.count > 30 else { return name }
         return "\(name.prefix(17))…\(name.suffix(12))"
@@ -325,57 +447,100 @@ struct WorkspaceBookReaderView: View {
         return selection + unselectedEntries(in: candidates, excluding: selection)
     }
 
-    private func selectRemainingEntries() {
-        guard canChoose,
-              let selection = Self.selectionIncludingAll(orderedEntries, candidates: request.entries),
-              selection.count > orderedEntries.count else { return }
-        orderedEntries = selection
+    private func folderChoice(_ entry: SelectedFolderCatalog.Entry) -> Choice {
+        Choice(id: .folder(entry.id), name: entry.name, parentPath: "")
+    }
+
+    private func chooseFromWorkspace() {
+        guard canSwitchScope else { return }
+        workspaceWide = true
+        scanFailed = false
+        selectionRejected = false
+        if session.workspaceBookWideChoices == nil { scanAttemptID = UUID() }
+    }
+
+    private func returnToFolder() {
+        guard canSwitchScope, workspaceWide else { return }
+        workspaceWide = false
+        query = ""
+        scanFailed = false
         selectionRejected = false
     }
 
-    private func orderIndex(of id: Data) -> Int? {
-        orderedEntries.firstIndex { $0.id == id }
+    private func scanWorkspace(attemptID: UUID) async {
+        guard !Task.isCancelled, isCurrent, workspaceWide, scanAttemptID == attemptID else { return }
+        do {
+            try await session.scanWorkspaceBookCandidates(request.id)
+        } catch {
+            guard !Task.isCancelled, isCurrent, scanAttemptID == attemptID else { return }
+            scanFailed = true
+        }
+        guard !Task.isCancelled, isCurrent, scanAttemptID == attemptID else { return }
+        scanAttemptID = nil
     }
 
-    private func setIncluded(_ include: Bool, entry: SelectedFolderCatalog.Entry) {
+    private func selectRemainingEntries() {
+        guard canChoose, !workspaceWide else { return }
+        let candidates = request.entries
+        let entriesByID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        let selected = orderedChoices.compactMap { choice -> SelectedFolderCatalog.Entry? in
+            guard case .folder(let id) = choice.id else { return nil }
+            return entriesByID[id]
+        }
+        guard selected.count == orderedChoices.count,
+              let selection = Self.selectionIncludingAll(selected, candidates: candidates),
+              selection.count > selected.count else { return }
+        orderedChoices = selection.map(folderChoice)
+        selectionRejected = false
+    }
+
+    private func orderIndex(of id: Choice.ID) -> Int? {
+        orderedChoices.firstIndex { $0.id == id }
+    }
+
+    private func setIncluded(_ include: Bool, choice: Choice) {
         guard canChoose else { return }
-        let index = orderIndex(of: entry.id)
+        switch (workspaceWide, choice.id) {
+        case (true, .workspace), (false, .folder): break
+        default: return
+        }
+        let index = orderIndex(of: choice.id)
         if include {
-            guard index == nil, orderedEntries.count < Self.chapterCount.upperBound else { return }
-            orderedEntries.append(entry)
+            guard index == nil, orderedChoices.count < Self.chapterCount.upperBound else { return }
+            orderedChoices.append(choice)
         } else if let index {
-            orderedEntries.remove(at: index)
+            orderedChoices.remove(at: index)
         }
         selectionRejected = false
     }
 
-    private func reorder(_ id: Data, by step: Int) {
-        guard canChoose, let index = orderIndex(of: id), orderedEntries.indices.contains(index + step) else { return }
-        orderedEntries.swapAt(index, index + step)
+    private func reorder(_ id: Choice.ID, by step: Int) {
+        guard canChoose, let index = orderIndex(of: id), orderedChoices.indices.contains(index + step) else { return }
+        orderedChoices.swapAt(index, index + step)
         selectionRejected = false
     }
 
     private func confirmSelection() {
-        guard canChoose, Self.chapterCount.contains(orderedEntries.count) else { return }
-        guard session.confirmWorkspaceBook(request.id, orderedEntryIDs: orderedEntries.map(\.id)) else {
+        guard canChoose, Self.chapterCount.contains(orderedChoices.count) else { return }
+        guard session.confirmWorkspaceBook(request.id, chapterIDs: orderedChoices.map(\.id)) else {
             selectionRejected = true
             return
         }
         chapter = Chapter(index: 0)
     }
 
-    private func showChapter(_ index: Int, from chapterID: UUID) {
-        guard isCurrent, let current = chapter, current.id == chapterID, !current.isLoading,
-              index != current.index, orderedEntries.indices.contains(index) else { return }
+    private func showChapter(_ index: Int, from viewportID: UUID) {
+        guard isCurrent, let current = chapter, current.id == viewportID, !current.isLoading,
+              index != current.index, orderedChoices.indices.contains(index) else { return }
         // Replace the old result with .loading before the next task starts.
         chapter = Chapter(index: index)
     }
 
-    private func loadChapter(id: UUID, entryID: Data) async {
-        guard !Task.isCancelled, isCurrent, chapter?.id == id, chapter?.isLoading == true else { return }
+    private func loadChapter(viewportID: UUID, chapterID: Choice.ID) async {
+        guard !Task.isCancelled, isCurrent, chapter?.id == viewportID, chapter?.isLoading == true else { return }
         let content: Chapter.Content
         do {
-            switch try await session.loadWorkspaceBookChapter(request.id, entryID: entryID) {
+            switch try await session.loadWorkspaceBookChapter(request.id, chapterID: chapterID) {
             case .rendered(let blocks): content = .ready(blocks)
             case .unavailable(let limit): content = .failed(.limit(limit))
             }
@@ -385,7 +550,7 @@ struct WorkspaceBookReaderView: View {
             content = .failed(.read)
         }
         // Cancellation is cooperative. A late success or failure cannot populate a closed or replaced viewport.
-        guard !Task.isCancelled, isCurrent, var current = chapter, current.id == id, current.isLoading else { return }
+        guard !Task.isCancelled, isCurrent, var current = chapter, current.id == viewportID, current.isLoading else { return }
         current.content = content
         chapter = current
     }

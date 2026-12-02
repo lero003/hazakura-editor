@@ -53,9 +53,9 @@ struct WorkspaceBookSessionTests {
             // Follow the reader's explicit order, not the order in the folder listing.
             let last = try #require(fixture.chapters.last)
             let orderedChapters = Array(fixture.chapters.dropLast().reversed()) + [last]
-            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: orderedChapters.map(\.entryID)))
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: orderedChapters.map(\.folderID)))
             for chapter in orderedChapters {
-                let result = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+                let result = try await session.loadWorkspaceBookChapter(request.id, chapterID: chapter.folderID)
                 expectSavedChapter(result, matches: chapter)
                 #expect(session.tabs.selectedID == chapterTab.id)
             }
@@ -90,7 +90,7 @@ struct WorkspaceBookSessionTests {
             let request = try #require(session.workspaceBookRequest)
             defer { session.dismissWorkspaceBook(request.id) }
             #expect(request.entries.count == 101)
-            #expect(!session.confirmWorkspaceBook(request.id, orderedEntryIDs: fixture.chapters.map(\.entryID)))
+            #expect(!session.confirmWorkspaceBook(request.id, chapterIDs: fixture.chapters.map(\.folderID)))
 
             // Change the version of an unvisited chapter without invalidating the directory listing.
             do {
@@ -99,14 +99,14 @@ struct WorkspaceBookSessionTests {
                 _ = try writer.seekToEnd()
                 try writer.write(contentsOf: Data("外部の追記".utf8))
             }
-            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: ordered.map(\.entryID)))
-            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: last.entryID)
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: ordered.map(\.folderID)))
+            let result = try await session.loadWorkspaceBookChapter(request.id, chapterID: last.folderID)
             expectSavedChapter(result, matches: last)
             await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
-                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: unvisited.entryID)
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: unvisited.folderID)
             }
             let first = try #require(ordered.first)
-            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, entryID: first.entryID), matches: first)
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: first.folderID), matches: first)
             #expect(session.tabs.tabs.map(\.id) == [selectedTab])
             #expect(session.tabs.selectedID == selectedTab)
         }
@@ -138,35 +138,35 @@ struct WorkspaceBookSessionTests {
             let chosen = Array(fixture.chapters.prefix(2))
             let first = try #require(chosen.first)
             let excluded = try #require(fixture.chapters.last)
-            let selectedIDs = chosen.map(\.entryID)
+            let selectedIDs = chosen.map(\.folderID)
 
             session.requestWorkspaceBook()
             let old = try #require(session.workspaceBookRequest)
             try #require(old.entries.contains { $0.id == excluded.entryID })
             await #expect(throws: (any Error).self, "Reading before confirmation must fail.") {
-                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: first.entryID)
+                _ = try await session.loadWorkspaceBookChapter(old.id, chapterID: first.folderID)
             }
-            try #require(session.confirmWorkspaceBook(old.id, orderedEntryIDs: selectedIDs))
+            try #require(session.confirmWorkspaceBook(old.id, chapterIDs: selectedIDs))
             await #expect(throws: (any Error).self, "A listed but unselected chapter must not load.") {
-                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: excluded.entryID)
+                _ = try await session.loadWorkspaceBookChapter(old.id, chapterID: excluded.folderID)
             }
             session.dismissWorkspaceBook(old.id)
 
             session.requestWorkspaceBook()
             let current = try #require(session.workspaceBookRequest)
             try #require(current.id != old.id)
-            #expect(session.confirmWorkspaceBook(old.id, orderedEntryIDs: selectedIDs) == false)
-            try #require(session.confirmWorkspaceBook(current.id, orderedEntryIDs: selectedIDs))
+            #expect(session.confirmWorkspaceBook(old.id, chapterIDs: selectedIDs) == false)
+            try #require(session.confirmWorkspaceBook(current.id, chapterIDs: selectedIDs))
             session.dismissWorkspaceBook(old.id)
             #expect(session.workspaceBookRequest?.id == current.id)
             await #expect(throws: (any Error).self, "A stale request cannot borrow the current chapter selection.") {
-                _ = try await session.loadWorkspaceBookChapter(old.id, entryID: first.entryID)
+                _ = try await session.loadWorkspaceBookChapter(old.id, chapterID: first.folderID)
             }
-            let result = try await session.loadWorkspaceBookChapter(current.id, entryID: first.entryID)
+            let result = try await session.loadWorkspaceBookChapter(current.id, chapterID: first.folderID)
             expectSavedChapter(result, matches: first)
             session.dismissWorkspaceBook(current.id)
             await #expect(throws: (any Error).self, "A dismissed request must not read again.") {
-                _ = try await session.loadWorkspaceBookChapter(current.id, entryID: first.entryID)
+                _ = try await session.loadWorkspaceBookChapter(current.id, chapterID: first.folderID)
             }
         }
     }
@@ -175,11 +175,11 @@ struct WorkspaceBookSessionTests {
         try await withVisibleChapterFolder(chapterCount: 2) { fixture in
             let session = fixture.session
             let chapter = try #require(fixture.chapters.first)
-            let selectedIDs = fixture.chapters.map(\.entryID)
+            let selectedIDs = fixture.chapters.map(\.folderID)
             session.requestWorkspaceBook()
             let request = try #require(session.workspaceBookRequest)
-            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: selectedIDs))
-            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: selectedIDs))
+            let result = try await session.loadWorkspaceBookChapter(request.id, chapterID: chapter.folderID)
             expectSavedChapter(result, matches: chapter)
 
             session.workspaceDocumentsLayoutChanged(width: nil)
@@ -188,7 +188,7 @@ struct WorkspaceBookSessionTests {
             session.requestWorkspaceBook()
             #expect(session.workspaceBookRequest == nil)
             await #expect(throws: (any Error).self) {
-                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: chapter.entryID)
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: chapter.folderID)
             }
 
             session.workspaceDocumentsLayoutChanged(width: 950)
@@ -196,8 +196,8 @@ struct WorkspaceBookSessionTests {
             let fresh = try #require(session.workspaceBookRequest)
             try #require(fresh.id != request.id)
             defer { session.dismissWorkspaceBook(fresh.id) }
-            try #require(session.confirmWorkspaceBook(fresh.id, orderedEntryIDs: selectedIDs))
-            let reopened = try await session.loadWorkspaceBookChapter(fresh.id, entryID: chapter.entryID)
+            try #require(session.confirmWorkspaceBook(fresh.id, chapterIDs: selectedIDs))
+            let reopened = try await session.loadWorkspaceBookChapter(fresh.id, chapterID: chapter.folderID)
             expectSavedChapter(reopened, matches: chapter)
         }
     }
@@ -210,7 +210,7 @@ struct WorkspaceBookSessionTests {
             session.requestWorkspaceBook()
             let request = try #require(session.workspaceBookRequest)
             defer { session.dismissWorkspaceBook(request.id) }
-            try #require(session.confirmWorkspaceBook(request.id, orderedEntryIDs: fixture.chapters.map(\.entryID)))
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: fixture.chapters.map(\.folderID)))
 
             // Modify only this file's version; replacing its directory entry would also change the parent.
             let appended = Data("\r\n外部編集で追記".utf8)
@@ -221,13 +221,78 @@ struct WorkspaceBookSessionTests {
                 try writer.write(contentsOf: appended)
             }
             await #expect(throws: (any Error).self, "A chapter changed after confirmation must fail to load.") {
-                _ = try await session.loadWorkspaceBookChapter(request.id, entryID: changed.entryID)
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: changed.folderID)
             }
             #expect(session.workspaceBookRequest?.id == request.id)
-            let result = try await session.loadWorkspaceBookChapter(request.id, entryID: unchanged.entryID)
+            let result = try await session.loadWorkspaceBookChapter(request.id, chapterID: unchanged.folderID)
             expectSavedChapter(result, matches: unchanged)
             #expect(try Data(contentsOf: changed.url) == changed.bytes + appended)
             #expect(try Data(contentsOf: unchanged.url) == unchanged.bytes)
+        }
+    }
+
+    @Test func workspaceScanIsExplicitAndDistinguishesSameNamedSavedChapters() async throws {
+        try await withVisibleChapterFolder(chapterCount: 2) { fixture in
+            let session = fixture.session
+            let selectedTab = try #require(session.tabs.selectedID)
+            let child = try #require(fixture.chapters.first)
+            session.applyCommittedSource("保存しない本文", to: selectedTab)
+            await fixture.recovery.waitForCurrentWorker()
+            let savedDrafts = try await fixture.store.drafts()
+            try #require(savedDrafts.count == 1)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            #expect(session.workspaceBookWideChoices == nil)
+            try await session.scanWorkspaceBookCandidates(request.id)
+            let choices = try #require(session.workspaceBookWideChoices)
+            let rootChoice = try #require(choices.first { $0.name == "1.md" && $0.parentPath.isEmpty })
+            let childChoice = try #require(choices.first { $0.name == "1.md" && $0.parentPath == "章" })
+            let excluded = try #require(choices.first { $0.name == "2.md" })
+            #expect(rootChoice.id != childChoice.id)
+            #expect(!session.workspaceBookWideIsPartial)
+            #expect(!session.confirmWorkspaceBook(request.id, chapterIDs: [rootChoice.id, .workspace(UUID())]))
+            #expect(!session.confirmWorkspaceBook(request.id, chapterIDs: [rootChoice.id, .folder(child.entryID)]))
+            #expect(!session.confirmWorkspaceBook(request.id, chapterIDs: [rootChoice.id, rootChoice.id]))
+            try #require(session.confirmWorkspaceBook(request.id, chapterIDs: [rootChoice.id, childChoice.id]))
+            await #expect(throws: CancellationError.self) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: excluded.id)
+            }
+            let rootContent = try await session.loadWorkspaceBookChapter(request.id, chapterID: rootChoice.id)
+            #expect(rootContent == (try await MarkdownPreview.render("# 章フォルダの外")))
+            expectSavedChapter(try await session.loadWorkspaceBookChapter(request.id, chapterID: childChoice.id), matches: child)
+            session.dismissWorkspaceBook(request.id)
+            #expect(session.workspaceBookWideChoices == nil)
+            #expect(session.tabs.tabs.map(\.id) == [selectedTab])
+            #expect(session.tabs.selectedTab?.document.source == "保存しない本文")
+            #expect(try await fixture.store.drafts() == savedDrafts)
+            for chapter in fixture.chapters { #expect(try Data(contentsOf: chapter.url) == chapter.bytes) }
+        }
+    }
+
+    @Test func aNarrowedPaneDiscardsCrossFolderIDsEvenAfterReopening() async throws {
+        try await withVisibleChapterFolder(chapterCount: 1) { fixture in
+            let session = fixture.session
+            // A current folder with only one file can still pick chapters across the workspace.
+            try #require(session.canPreviewWorkspaceBook)
+            session.requestWorkspaceBook()
+            let request = try #require(session.workspaceBookRequest)
+            try await session.scanWorkspaceBookCandidates(request.id)
+            let ids = try #require(session.workspaceBookWideChoices).map(\.id)
+            try #require(ids.count == 2)
+            session.workspaceDocumentsLayoutChanged(width: nil)
+            #expect(session.workspaceBookRequest == nil)
+            #expect(session.workspaceBookWideChoices == nil)
+            await #expect(throws: CancellationError.self) { try await session.scanWorkspaceBookCandidates(request.id) }
+            session.workspaceDocumentsLayoutChanged(width: 950)
+            session.requestWorkspaceBook()
+            let fresh = try #require(session.workspaceBookRequest)
+            try await session.scanWorkspaceBookCandidates(fresh.id)
+            #expect(!session.confirmWorkspaceBook(fresh.id, chapterIDs: ids))
+            let freshIDs = try #require(session.workspaceBookWideChoices).map(\.id)
+            try #require(session.confirmWorkspaceBook(fresh.id, chapterIDs: freshIDs))
+            await #expect(throws: CancellationError.self) {
+                _ = try await session.loadWorkspaceBookChapter(request.id, chapterID: freshIDs[0])
+            }
         }
     }
 
@@ -235,6 +300,7 @@ struct WorkspaceBookSessionTests {
         let number: Int
         let url: URL
         var entryID: Data { Data(url.lastPathComponent.utf8) }
+        var folderID: WorkspaceSession.WorkspaceBookChoice.ID { .folder(entryID) }
         var heading: String { "第\(number)章" }
         var body: String { "保存版の本文 \(number)" }
         var bytes: Data { Data("# \(heading)\r\n\r\n\(body)\r\n".utf8) }

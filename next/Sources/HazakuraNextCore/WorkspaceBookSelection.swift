@@ -4,7 +4,7 @@ import Foundation
 /// source text, absolute paths, or filesystem access.
 package struct WorkspaceBookSelection: Sendable {
     package static let chapterCount = 2...100
-    private static let chapterByteLimit = 128 * 1_024
+    package static let chapterByteLimit = 128 * 1_024
 
     package let orderedEntryIDs: [Data]
     private let root: SelectedFolderCatalog

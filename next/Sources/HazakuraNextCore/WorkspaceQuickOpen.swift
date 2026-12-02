@@ -36,9 +36,11 @@ package struct WorkspaceQuickOpen: Sendable {
     private let root: SelectedFolderCatalog
     private let candidates: [Candidate]
 
-    // Only the source-search worker needs the full, bounded snapshot rather than
-    // the display-limited name-search results. It still reads by opaque ID.
+    // Source search also needs the observed byte counts for budgeting.
     var sourceCandidates: [Candidate] { candidates }
+
+    /// All names from the bounded scan, in scan order, without the name-search display cap.
+    package var bookHits: [Hit] { candidates.map(\.hit) }
 
     func checkRoot(at url: URL) throws {
         try root.checkWorkspaceRoot(from: url)
@@ -132,6 +134,16 @@ package struct WorkspaceQuickOpen: Sendable {
     @concurrent
     package func read(_ id: UUID, from rootURL: URL) async throws -> (file: SelectedTextFile, url: URL, parent: URL) {
         try read(id, from: rootURL, beforePathRevalidation: {})
+    }
+
+    /// The caller must hold the original workspace root grant for this read.
+    @concurrent
+    package func renderBookChapter(_ id: UUID, fromRoot rootURL: URL) async throws -> MarkdownPreview.Result {
+        let source = try read(id, from: rootURL, byteLimit: WorkspaceBookSelection.chapterByteLimit,
+                              beforePathRevalidation: {}).file.source
+        let projection = try await MarkdownPreview.render(source)
+        try Task.checkCancellation()
+        return projection
     }
 
     // Test seam at the same post-read, descriptor-pinned boundary as the catalog.
