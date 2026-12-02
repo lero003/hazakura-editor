@@ -8,7 +8,19 @@ import Testing
 
 @MainActor
 struct WorkspaceMarkdownFormattingTests {
-    @Test func boldKeepsExactSelectedTextAndAnIndependentUndoBeforeExplicitSave() async throws {
+    enum Style: CaseIterable, Sendable {
+        case bold, italic, code
+
+        var decoration: MarkdownSelectionDecoration {
+            switch self { case .bold: .bold; case .italic: .italic; case .code: .inlineCode }
+        }
+        var delimiter: String {
+            switch self { case .bold: "**"; case .italic: "*"; case .code: "``" }
+        }
+    }
+
+    @Test(arguments: Style.allCases)
+    func decorationKeepsTheExactSelectionAndOneUndoBeforeExplicitSave(_ style: Style) async throws {
         let parent = try #require(Self.canonicalPath(FileManager.default.temporaryDirectory))
         let fixture = URL(filePath: parent, directoryHint: .isDirectory)
             .appending(path: "hazakura-bold-\(UUID())", directoryHint: .isDirectory)
@@ -19,10 +31,10 @@ struct WorkspaceMarkdownFormattingTests {
         let store = DraftRecoveryStore(directory: fixture.appending(path: "recovery", directoryHint: .isDirectory))
         let queue = RecoveryCheckpointQueue(store: store)
         let before = "前🌸\r\n"
-        let chosen = "か\u{3099} e\u{301} 🧑🏽‍💻"
+        let chosen = style == .code ? "か\u{3099} `e\u{301}` 🧑🏽‍💻" : "か\u{3099} e\u{301} 🧑🏽‍💻"
         let after = "\r\n後"
         let source = before + chosen + after
-        let formatted = before + "**" + chosen + "**" + after
+        let formatted = before + style.delimiter + chosen + style.delimiter + after
         try Data(source.utf8).write(to: file, options: .withoutOverwriting)
         let session = WorkspaceSession(source: "", recovery: queue)
         let window = Self.makeWindow()
@@ -36,9 +48,10 @@ struct WorkspaceMarkdownFormattingTests {
         defer { editor.detach() }
         let selection = NSRange(location: before.utf16.count, length: chosen.utf16.count)
         editor.view.setSelectedRange(selection)
-        try #require(session.canBoldSelectedMarkdown)
-        session.boldSelectedMarkdown()
-        #expect(editor.view.selectedRange() == NSRange(location: selection.location + 2, length: selection.length))
+        try #require(session.canDecorateSelectedMarkdown)
+        session.decorateSelectedMarkdown(style.decoration)
+        #expect(editor.view.selectedRange() == NSRange(location: selection.location + style.delimiter.utf16.count,
+                                                       length: selection.length))
         try await expectState(editor, text: formatted, queue: queue, store: store)
         #expect(try Data(contentsOf: file) == Data(source.utf8))
         try #require(editor.undo.canUndo)
@@ -76,8 +89,8 @@ struct WorkspaceMarkdownFormattingTests {
         editor.view.setSelectedRange(selection)
         if scenario == .composing { session.tabs.setComposing(true, in: tab.id) }
         if scenario == .noFocus { _ = window.makeFirstResponder(nil) }
-        if scenario == .empty || scenario == .composing || scenario == .noFocus { #expect(!session.canBoldSelectedMarkdown) }
-        session.boldSelectedMarkdown()
+        if scenario == .empty || scenario == .composing || scenario == .noFocus { #expect(!session.canDecorateSelectedMarkdown) }
+        session.decorateSelectedMarkdown(.bold)
         #expect(Data(editor.view.string.utf8) == Data(source.utf8))
         #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
         #expect(!editor.undo.canUndo)

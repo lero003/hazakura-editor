@@ -28,7 +28,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
     private let recentWorkspaceStore: RecentWorkspaceStore?
-    private let savedVersionHistoryStore: SavedVersionHistoryStore?
+    let savedVersionHistoryStore: SavedVersionHistoryStore?
     private let assistSystemCoordinator: AssistGenerationCoordinator?
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private var supportsCoreAIManagement: Bool {
@@ -48,6 +48,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         bookCompositionStore: BookCompositionStore? = nil,
         appearanceStore: AppearancePreferenceStore? = nil,
         recentWorkspaceStore: RecentWorkspaceStore? = nil,
+        savedVersionHistoryStore: SavedVersionHistoryStore? = nil,
         assistSystemCoordinator: AssistGenerationCoordinator? = nil,
         coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
@@ -61,11 +62,14 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         self.recentWorkspaceStore = recentWorkspaceStore
-        // Only the normal development bundle may resolve this development-only archive.
-        // Resolving the URL and constructing the store do not create or open it.
-        if Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID,
-           recovery != nil, !recoveryUnavailable,
-           let directory = try? SavedVersionHistoryStore.defaultDirectory() {
+        if recovery == nil || recoveryUnavailable {
+            self.savedVersionHistoryStore = nil
+        } else if let savedVersionHistoryStore {
+            // Candidates inject a store from their validated sandbox home.
+            self.savedVersionHistoryStore = savedVersionHistoryStore
+        } else if Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID,
+                  let directory = try? SavedVersionHistoryStore.defaultDirectory() {
+            // Only the normal development bundle may resolve the development archive.
             self.savedVersionHistoryStore = SavedVersionHistoryStore(directory: directory)
         } else {
             self.savedVersionHistoryStore = nil
@@ -436,6 +440,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         addCommand(language.title("選択範囲を太字にする（Markdown）", "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）"),
                    #selector(boldSelectedMarkdown(_:)), "", to: edit)
+        addCommand(language.title("選択範囲を斜体にする（Markdown）", "Italicize Selection (Markdown)", "えらんだぶんをしゃたいにする（Markdown）"),
+                   #selector(italicizeSelectedMarkdown(_:)), "", to: edit)
+        addCommand(language.title("選択範囲をインラインコードにする（Markdown）", "Make Selection Inline Code (Markdown)",
+                                  "えらんだぶんをいんらいんこーどにする（Markdown）"),
+                   #selector(makeSelectedMarkdownInlineCode(_:)), "", to: edit)
         addCommand(language.title("画像参照を挿入…", "Insert Image Reference…", "がぞうさんしょうをいれる…"),
                    #selector(insertImageReference(_:)), "", to: edit)
         edit.addItem(.separator())
@@ -559,7 +568,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func editEUCJP(_ sender: Any?) { menuSession?.requestOpenForEditing(legacyEncoding: .eucJP) }
     @objc private func openFile(_ sender: Any?) { menuSession?.requestOpen() }
     @objc private func openImagePreview(_ sender: Any?) { menuSession?.requestImagePreview() }
-    @objc private func boldSelectedMarkdown(_ sender: Any?) { menuSession?.boldSelectedMarkdown() }
+    @objc private func boldSelectedMarkdown(_ sender: Any?) { menuSession?.decorateSelectedMarkdown(.bold) }
+    @objc private func italicizeSelectedMarkdown(_ sender: Any?) { menuSession?.decorateSelectedMarkdown(.italic) }
+    @objc private func makeSelectedMarkdownInlineCode(_ sender: Any?) { menuSession?.decorateSelectedMarkdown(.inlineCode) }
     @objc private func insertImageReference(_ sender: Any?) { menuSession?.requestImageInsertion() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
@@ -665,7 +676,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
-        case #selector(boldSelectedMarkdown(_:)): menuSession?.canBoldSelectedMarkdown == true
+        case #selector(boldSelectedMarkdown(_:)), #selector(italicizeSelectedMarkdown(_:)), #selector(makeSelectedMarkdownInlineCode(_:)):
+            menuSession?.canDecorateSelectedMarkdown == true
         case #selector(insertImageReference(_:)): menuSession?.canRequestImageInsertion == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true

@@ -140,8 +140,8 @@ struct HazakuraNextApp {
     @MainActor private static func runCandidate(isStore: Bool) {
         let title = isStore ? "Hazakura Editor" : "Hazakura Editor — 実機確認用"
         do {
-            let home = try candidateSandboxHome(NSHomeDirectory(), hasSandboxEntitlement(), isStore)
-            let launch = try makeCandidate(in: home, isStore: isStore, title: title)
+            let launch = try makeCandidate(home: NSHomeDirectory(), hasSandboxEntitlement: hasSandboxEntitlement(),
+                                           isStore: isStore, title: title)
             withExtendedLifetime(launch.lease) { run(delegate: launch.delegate) }
         } catch DraftRecoveryStore.StoreError.lockContended {
             return
@@ -150,14 +150,18 @@ struct HazakuraNextApp {
         }
     }
 
-    @MainActor static func makeCandidate(in home: URL, isStore: Bool, title: String)
+    @MainActor static func makeCandidate(home runtimeHome: String, hasSandboxEntitlement: Bool, isStore: Bool, title: String)
         throws -> (delegate: ScratchApplicationDelegate, lease: DraftRecoveryStore.ApplicationSession) {
         // The published product keeps its Bundle ID. The candidate never reads the previous
         // generation's defaults, recovery, or app group, even in a previously used container.
+        let home = try candidateSandboxHome(runtimeHome, hasSandboxEntitlement, isStore)
         let bundleID = isStore ? storeBundleID : deviceQABundleID
         let directory = home.appending(path: "HazakuraSecondGenerationV5Recovery", directoryHint: .isDirectory)
         let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)
         let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: directory))
+        // A separate sibling in this lane's validated home. Initialization does not touch the archive.
+        let history = SavedVersionHistoryStore(directory: home.appending(
+            path: "HazakuraSecondGenerationV5SavedVersionHistory", directoryHint: .isDirectory))
         let domain = bundleID + ".second-generation.v5"
         let assist = AssistGenerationCoordinator(backends: .init(system: { await AssistSystemBackend.generate($0) }))
         let delegate = ScratchApplicationDelegate(
@@ -166,6 +170,7 @@ struct HazakuraNextApp {
             appearanceStore: AppearancePreferenceStore(suiteName: domain + ".presentation"),
             recentWorkspaceStore: hasEntitlement("com.apple.security.files.bookmarks.app-scope")
                 ? RecentWorkspaceStore(suiteName: domain + ".recent-workspace", scope: .appScoped) : nil,
+            savedVersionHistoryStore: history,
             assistSystemCoordinator: assist,
             windowTitle: title, applicationName: "Hazakura Editor"
         )

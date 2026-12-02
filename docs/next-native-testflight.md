@@ -36,7 +36,7 @@ open "$qa_app"
 1. 内蔵サンプルで日本語IME、Undo、タブ切替・狭幅・フォーカスを確認。
 2. 合成原稿を `⌘S` で新規保存し、追記、再保存、再オープン。ファイル単体選択と親フォルダ選択は別の合成原稿で試す。外部変更時は原本を上書きせず、比較・別名保存できることを確認。
 3. 退避済みになった確定原文を強制終了後に復元。原本バイトと、元の第一世代データに変更がないことを確認。
-4. Readerから原文に戻る、HTML/PDF/EPUBを閲覧アプリで開く、VoiceOverで主要操作・警告を確認。
+4. [W8の保存版を記録・比較・復元](next-native-acceptance.md#w8-saved-version-history)し、Undoと明示保存の前後を確認。Readerから原文に戻り、HTML/PDF/EPUBを閲覧アプリで開く。VoiceOverで主要操作・警告を確認。
 5. 対応Macで合成原稿を選択し、編集メニューのSystem推敲を試す。差分・破棄・採用・1回のUndo・中止後の遅延結果の破棄を確認。利用不可なら推敲は未確認とし、編集・保存が使えることを確認。
 
 **判定:** Apple Silicon/macOS 27.2.1で別IDのアプリを起動し、ネイティブウィンドウが生成されることを確認した。上の実操作、最小対応OS、対象パッケージのTestFlight受け入れは未実施。
@@ -70,4 +70,4 @@ bash next/scripts/build-testflight.sh --build-number "$BUILD_NUMBER" --output-di
 
 ## 4. UIブラッシュアップとの統合
 
-TestFlight再ビルドは `next-native-editor` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。通常開発版の保存版履歴はいまのところ開発用IDに限定されている。v5でも試す場合は、既存コンテナ内の第二世代専用領域を使う経路と試験を追加する。ワークスペースの永続再開に必要なブックマーク権限とCore AIの実モデルは、現行の限定テスト構成には含まれない。
+TestFlight再ビルドは `next-native-editor` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。v5候補とDevice QAは、検証した各レーンのサンドボックスホームに、クラッシュ復旧とは別の `HazakuraSecondGenerationV5SavedVersionHistory` を使う。履歴の初期化だけでは領域を書き込まず、第一世代や通常開発版の履歴は参照しない。配布用のエンタイトルメントは変更しない。合成試験では別々の領域と原本・復旧の不変を照合し、[W8](next-native-acceptance.md#w8-saved-version-history)の実ピッカー・記録・比較・復元は別ID QAと配信された候補を区別して記録する。ワークスペースの永続再開に必要なブックマーク権限とCore AIの実モデルは、現行の限定テスト構成には含まれない。

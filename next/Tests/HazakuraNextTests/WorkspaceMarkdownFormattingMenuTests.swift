@@ -6,8 +6,28 @@ import Testing
 
 @MainActor
 struct WorkspaceMarkdownFormattingMenuTests {
+    private enum Command: CaseIterable, Sendable {
+        case bold, italic, code
+
+        func title(_ language: WorkspaceMenuLanguage) -> String {
+            switch self {
+            case .bold:
+                language.title("選択範囲を太字にする（Markdown）", "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）")
+            case .italic:
+                language.title("選択範囲を斜体にする（Markdown）", "Italicize Selection (Markdown)", "えらんだぶんをしゃたいにする（Markdown）")
+            case .code:
+                language.title("選択範囲をインラインコードにする（Markdown）", "Make Selection Inline Code (Markdown)",
+                               "えらんだぶんをいんらいんこーどにする（Markdown）")
+            }
+        }
+
+        var expected: String {
+            switch self { case .bold: "前 **さくら** 後"; case .italic: "前 *さくら* 後"; case .code: "前 `さくら` 後" }
+        }
+    }
+
     @Test(arguments: WorkspaceMenuLanguage.allCases)
-    func editMenuNamesMarkdownBoldWithoutAShortcut(_ language: WorkspaceMenuLanguage) throws {
+    func editMenuNamesAllMarkdownDecorationsWithoutAShortcut(_ language: WorkspaceMenuLanguage) throws {
         let domain = "WorkspaceMarkdownFormattingMenuTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -15,16 +35,17 @@ struct WorkspaceMarkdownFormattingMenuTests {
         store.saveMenuLanguage(language)
         let delegate = ScratchApplicationDelegate(source: "合成原稿", appearanceStore: store)
         let menu = try #require(delegate.makeMainMenu().item(withTitle: language.title("編集", "Edit", "へんしゅう"))?.submenu)
-        let item = try #require(menu.item(withTitle: language.title("選択範囲を太字にする（Markdown）",
-            "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）")))
-
-        #expect(item.target === delegate)
-        #expect(item.action != nil)
-        #expect(item.keyEquivalent.isEmpty)
-        #expect(delegate.validateMenuItem(item) == false)
+        for command in Command.allCases {
+            let item = try #require(menu.item(withTitle: command.title(language)))
+            #expect(item.target === delegate)
+            #expect(item.action != nil)
+            #expect(item.keyEquivalent.isEmpty)
+            #expect(delegate.validateMenuItem(item) == false)
+        }
     }
 
-    @Test func boldMenuEditsOnlyTheCurrentSelectionInTheKeyWorkspace() throws {
+    @Test(arguments: Command.allCases)
+    private func decorationMenuEditsOnlyTheCurrentSelectionInTheKeyWorkspace(_ command: Command) throws {
         let source = "前 さくら 後"
         let delegate = ScratchApplicationDelegate(source: source)
         let window = MenuWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
@@ -46,7 +67,7 @@ struct WorkspaceMarkdownFormattingMenuTests {
         window.contentView = scroll
         try #require(window.makeFirstResponder(editor) && window.firstResponder === editor)
         let menu = try #require(delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
-        let item = try #require(menu.item(withTitle: "選択範囲を太字にする（Markdown）"))
+        let item = try #require(menu.item(withTitle: command.title(.japanese)))
         let action = try #require(item.action)
 
         editor.setSelectedRange(NSRange(location: 2, length: 0))
@@ -64,8 +85,8 @@ struct WorkspaceMarkdownFormattingMenuTests {
 
         window.reportsKey = true
         _ = delegate.perform(action, with: item)
-        #expect(editor.string == "前 **さくら** 後")
-        #expect(session.tabs.selectedTab?.document.source == "前 **さくら** 後")
+        #expect(editor.string == command.expected)
+        #expect(session.tabs.selectedTab?.document.source == command.expected)
     }
 
     private final class MenuWindow: NSWindow {

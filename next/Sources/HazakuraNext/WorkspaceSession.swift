@@ -5161,7 +5161,7 @@ final class WorkspaceSession {
         imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage)
     }
 
-    var canBoldSelectedMarkdown: Bool {
+    var canDecorateSelectedMarkdown: Bool {
         guard canChangeTab, canEditSource, !hasUnconfirmedAssistEdit,
               let window, window.isVisible, window.isKeyWindow,
               let tab = tabs.selectedTab, !tab.isReadOnly else { return false }
@@ -5169,28 +5169,24 @@ final class WorkspaceSession {
     }
 
     /// An explicit source edit in the current native buffer. Never saves or requires a file grant.
-    func boldSelectedMarkdown() {
-        guard canBoldSelectedMarkdown, let window, let tab = tabs.selectedTab,
+    func decorateSelectedMarkdown(_ decoration: MarkdownSelectionDecoration) {
+        guard canDecorateSelectedMarkdown, let window, let tab = tabs.selectedTab,
               let target = TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id),
               SourceEquality.matches(target.source, tab.document.source),
               let range = Range(target.range, in: target.source), !range.isEmpty else { return }
-        let selection = target.source[range]
-        let following = target.source[range.upperBound...].first
-        let preceding = target.source[..<range.lowerBound].last
-        // The first slice wraps a single line; do not insert a partial marker beside an existing one.
-        guard let first = selection.first, let last = selection.last, !first.isWhitespace, !last.isWhitespace,
-              first != "*", last != "*", following != "*", preceding != "*", preceding != "\\",
-              !selection.contains(where: \.isNewline) else {
-            let language = savedMenuLanguage
-            fileNotice = language.title("空白や既存の太字記号を端に含まない、1行の本文を選んでください。",
-                                        "Select text on one line, without whitespace or existing bold markers at the edges.",
-                                        "くうはくやふとじのきごうをはしにふくまない、1ぎょうのほんぶんをえらんでください。")
+        guard let edit = decoration.make(replacing: target.source[range],
+                                         precededBy: target.source[..<range.lowerBound].last,
+                                         followedBy: target.source[range.upperBound...].first) else {
+            fileNotice = savedMenuLanguage.title(
+                "この選択には装飾を追加できません。1行の本文を、端の空白や隣接する装飾記号を避けて選んでください。",
+                "Cannot format this selection. Select text on one line, avoiding edge whitespace and adjacent formatting markers.",
+                "このせんたくにはそうしょくをつけられません。1ぎょうのほんぶんを、はしのくうはくやとなりのきごうをさけてえらんでください。"
+            )
             return
         }
-        let replacement = "**" + selection + "**"
-        let inside = NSRange(location: 2, length: target.range.length)
-        _ = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: replacement,
-                                           selectionInReplacement: inside,
+        fileNotice = nil
+        _ = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: edit.replacement,
+                                           selectionInReplacement: edit.selectionInReplacement,
                                            onLimitExceeded: { self.reportNativeEditLimit($0, for: tab.id) },
                                            stillCurrent: {
             // Do not recapture here: TextKit calls this while its edit transaction is active.
