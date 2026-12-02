@@ -516,6 +516,74 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    enum SidebarReopenCase: CaseIterable { case sameFile, full, replaced }
+
+    @Test(arguments: SidebarReopenCase.allCases)
+    func sidebarReturnsToTheExistingDraftWithoutBindingAReplacement(_ scenario: SidebarReopenCase) async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "原稿.md")
+            let other = folder.appending(path: "別の原稿.md")
+            try Data("別の原稿".utf8).write(to: other, options: .withoutOverwriting)
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery", directoryHint: .isDirectory))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "初稿", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let initial = try #require(session.tabs.selectedID)
+            session.requestOpenForEditing()
+            await session.openSelectedFileForEditing(try #require(session.openRequest)) { _ in
+                SelectedOpenAccess(droppedURL: file)
+            }
+            let tab = try #require(session.tabs.selectedTab)
+            let baseline = try #require(tab.originalSaveBaseline)
+            session.applyCommittedSource("手元の推敲\r\n", to: tab.id)
+            await queue.waitForCurrentWorker()
+            let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+            let expectedDisk: Data
+            if scenario == .replaced {
+                expectedDisk = Data("差し替えられた合成原稿\n".utf8)
+                try expectedDisk.write(to: file, options: .atomic)
+                let replacement = try await SelectedTextFile.read(from: file)
+                try #require(replacement.workspaceTabFingerprint != baseline.workspaceTabFingerprint)
+            } else {
+                expectedDisk = baseline.originalBytes
+            }
+            if scenario == .full {
+                for _ in session.tabs.tabs.count..<ScratchTabs.limit { session.newTab() }
+            }
+            session.selectTab(initial)
+            let ids = session.tabs.tabs.map(\.id)
+            let report = try await selectSidebarRoot(folder, in: session)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            let entry = try #require(report.catalog.entries.first { $0.name == file.lastPathComponent })
+            #expect(session.canOfferSidebarFolderEntry(entry))
+            if scenario == .full {
+                let newEntry = try #require(report.catalog.entries.first { $0.name == other.lastPathComponent })
+                #expect(!session.canOfferSidebarFolderEntry(newEntry))
+                #expect(!session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: newEntry.id))
+            }
+            try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: entry.id))
+            await session.readPreparedFolderEntry(try #require(session.folderEntryOpening?.id)) { _ in
+                Issue.record("An existing sidebar folder must not require a second picker.")
+                return nil
+            }
+            #expect(session.tabs.selectedID == (scenario == .replaced ? initial : tab.id))
+            #expect(session.tabs.tabs.map(\.id) == ids)
+            #expect(session.tabs.tabs.first(where: { $0.id == tab.id })?.originalSaveBaseline?.version == baseline.version)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+            #expect(try await store.drafts() == [draft])
+            #expect(try Data(contentsOf: file) == expectedDisk)
+            #expect(session.sidebarFolderCatalog?.id == report.id)
+            if scenario == .replaced {
+                #expect(session.fileNotice?.contains("原本の版") == true)
+            } else {
+                #expect(session.fileNotice == nil)
+                #expect(session.canSaveOriginal)
+            }
+        }
+    }
+
     @Test func sidebarRootOpensTextForEditingAndSavesAfterTheListCloses() async throws {
         try await withFixture { folder, _ in
             let file = folder.appending(path: "設定.unknown")

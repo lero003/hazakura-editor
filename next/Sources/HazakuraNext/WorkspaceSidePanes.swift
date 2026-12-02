@@ -406,7 +406,7 @@ struct WorkspaceOpenDocumentsPane: View {
         .buttonStyle(.plain)
         .help(entry.name)
         .accessibilityHint(Text(folderEntryHint(language: language)))
-        .disabled(!session.tabs.canCreateTab)
+        .disabled(!session.canOfferSidebarFolderEntry(entry))
     }
 
     private func folderEntryHint(language: WorkspaceMenuLanguage) -> String {

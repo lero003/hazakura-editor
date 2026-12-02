@@ -1538,7 +1538,7 @@ struct ScratchWorkspaceView: View {
             if !folderOpening.hasStarted {
                 HazakuraInlineAction(title: language.title("同じフォルダを選び直す…", "Choose the Same Folder Again…",
                                                            "おなじふぉるだをえらびなおす…"),
-                                     isDisabled: !session.canOpenFolderEntry) {
+                                     isDisabled: !session.canStartPreparedFolderEntry(folderOpening.id)) {
                     guard let window = session.window, window.isVisible, window.isKeyWindow,
                           window.attachedSheet == nil else { return }
                     session.startOpeningFolderEntry(folderOpening.id)

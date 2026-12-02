@@ -2140,6 +2140,22 @@ final class WorkspaceSession {
 
     var folderInputIsCommitted: Bool { !tabs.isComposing && !hasNativeMarkedText }
     var canOpenFolderEntry: Bool { folderInputIsCommitted && tabs.canCreateTab }
+
+    func canOfferSidebarFolderEntry(_ entry: SelectedFolderCatalog.Entry) -> Bool {
+        tabs.canCreateTab || (supportsEditableOriginals && editableTab(forSidebarEntry: entry) != nil)
+    }
+
+    private func editableTab(forSidebarEntry entry: SelectedFolderCatalog.Entry) -> ScratchTabs.Tab? {
+        tabs.tabs.first { tab in
+            guard selectedOriginalAccess[tab.id] != nil, let baseline = tab.originalSaveBaseline else { return false }
+            return entry.identifiesSameFile(as: baseline)
+        }
+    }
+
+    private func canOpenFolderEntry(_ entry: SelectedFolderCatalog.Entry, fromSidebar: Bool) -> Bool {
+        folderInputIsCommitted && (fromSidebar ? canOfferSidebarFolderEntry(entry) : tabs.canCreateTab)
+    }
+
     var canRequestFolderCatalog: Bool { !isBusy && folderInputIsCommitted && window?.attachedSheet == nil }
 
     private var hasQuickOpenOperation: Bool {
@@ -2959,9 +2975,9 @@ final class WorkspaceSession {
 
     private func stageFolderEntry(in report: FolderCatalogReport?, reportID: UUID, entryID: Data,
                                   sidebarPresentationID: UUID?) -> Bool {
-        guard let report, report.id == reportID,
-              folderEntryOpening == nil, activeFolderReadID == nil, canOpenFolderEntry,
-              let entry = report.catalog.entries.first(where: { $0.id == entryID }) else { return false }
+        guard let report, report.id == reportID, folderEntryOpening == nil, activeFolderReadID == nil,
+              let entry = report.catalog.entries.first(where: { $0.id == entryID }),
+              canOpenFolderEntry(entry, fromSidebar: sidebarPresentationID != nil) else { return false }
         // A modal list and its reselection are one flow. Sidebar rows can outlive a settings change.
         let language = sidebarPresentationID == nil ? report.language : savedMenuLanguage
         folderEntryOpening = FolderEntryOpening(catalog: report.catalog, entry: entry,
@@ -2972,9 +2988,14 @@ final class WorkspaceSession {
         return true
     }
 
+    func canStartPreparedFolderEntry(_ id: UUID) -> Bool {
+        guard let opening = folderEntryOpening, opening.id == id, !opening.hasStarted,
+              activeFolderReadID == nil else { return false }
+        return canOpenFolderEntry(opening.entry, fromSidebar: opening.isFromSidebar)
+    }
+
     func startOpeningFolderEntry(_ id: UUID) {
-        guard folderEntryOpening?.id == id, folderEntryOpening?.hasStarted == false,
-              activeFolderReadID == nil, canOpenFolderEntry else { return }
+        guard canStartPreparedFolderEntry(id) else { return }
         folderEntryOpening?.hasStarted = true
     }
 
@@ -2984,8 +3005,8 @@ final class WorkspaceSession {
     }
 
     func canReadFolderEntry(_ id: UUID) -> Bool {
-        guard canOpenFolderEntry, let opening = folderEntryOpening,
-              opening.id == id, opening.hasStarted else { return false }
+        guard let opening = folderEntryOpening, opening.id == id, opening.hasStarted,
+              canOpenFolderEntry(opening.entry, fromSidebar: opening.isFromSidebar) else { return false }
         if let presentationID = opening.sidebarPresentationID {
             guard isCurrentDocumentsPresentation(presentationID) else { return false }
         }
@@ -3019,11 +3040,34 @@ final class WorkspaceSession {
             } else {
                 result = try await read(opening)
             }
-            guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id),
-                  admitSourceToEditor(result.file.source, language: opening.language) else { return }
-            if opening.forEditing, supportsEditableOriginals, owner != nil,
-               let folderAccess = result.folderAccess,
-               let url = opening.catalog.originalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file) {
+            guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id) else { return }
+            let originalURL: URL?
+            if opening.forEditing, supportsEditableOriginals, owner != nil, let folderAccess = result.folderAccess {
+                originalURL = opening.catalog.originalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file)
+            } else {
+                originalURL = nil
+            }
+            if let url = originalURL {
+                // The row is a hint until the parent and selected file have been checked.
+                if let existing = editableTab(forSidebarEntry: opening.entry) {
+                    tabs.select(existing.id)
+                    return
+                }
+                if selectedOriginalAccess.values.contains(where: { SourceEquality.matches($0.url.path, url.path) }) {
+                    fileNotice = opening.language.title("同じ場所の原稿が開いています。原本の版を比較してください。",
+                        "A manuscript at the same path is already open. Compare versions from its tab.",
+                        "おなじばしょのげんこうがひらいています。もとのはんをくらべてください。")
+                    return
+                }
+            }
+            guard tabs.canCreateTab else {
+                fileNotice = opening.language.title("既存のタブを確認できませんでした。別のタブを閉じてから開き直してください。",
+                    "The existing tab could not be verified. Close another tab before opening this file.",
+                    "ひらいているたぶをかくにんできませんでした。べつのたぶをとじてからひらきなおしてください。")
+                return
+            }
+            guard admitSourceToEditor(result.file.source, language: opening.language) else { return }
+            if let url = originalURL, let folderAccess = result.folderAccess {
                 openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: url, retaining: folderAccess),
                                      language: opening.language)
             } else if tabs.openReadOnly(result.file) != nil, opening.forEditing {
