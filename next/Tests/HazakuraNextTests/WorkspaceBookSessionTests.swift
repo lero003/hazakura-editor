@@ -172,6 +172,44 @@ struct WorkspaceBookSessionTests {
         }
     }
 
+    @Test func filteredBulkSelectionAppendsOnlyUnselectedNameAndParentMatchesInCandidateOrder() {
+        let firstPrior = workspaceBookChoice("Later.md", in: "Notes")
+        let secondPrior = workspaceBookChoice("Earlier.md", in: "Notes")
+        let chosenMatch = workspaceBookChoice("Zulu.md", in: "Draft/Reviewed")
+        let parentMatch = workspaceBookChoice("Zulu.md", in: "Draft")
+        let nameMatch = workspaceBookChoice("Draft.md", in: "Notes")
+        let rootNonmatch = workspaceBookChoice("Unrelated.md")
+        let candidates = [secondPrior, chosenMatch, parentMatch, rootNonmatch, nameMatch, firstPrior]
+        let chosen = [firstPrior, secondPrior, chosenMatch]
+        let selectedIDs = Set(chosen.map(\.id))
+        let topLevelLabel = "Top level"
+
+        let remaining = WorkspaceBookReaderView.remainingChoices(
+            in: candidates, excluding: selectedIDs, filter: "Draft", topLevelLabel: topLevelLabel
+        )
+        #expect(remaining.map(\.id) == [parentMatch.id, nameMatch.id])
+        let extended = WorkspaceBookReaderView.selectionIncludingRemaining(chosen, remaining: remaining)
+        #expect(extended?.map(\.id) == [firstPrior.id, secondPrior.id, chosenMatch.id, parentMatch.id, nameMatch.id])
+
+        let rootMatches = WorkspaceBookReaderView.remainingChoices(
+            in: candidates, excluding: selectedIDs, filter: topLevelLabel, topLevelLabel: topLevelLabel
+        )
+        #expect(rootMatches.map(\.id) == [rootNonmatch.id])
+    }
+
+    @Test func bulkSelectionAcceptsExactlyOneHundredChaptersAndDoesNotTruncateOverflow() {
+        let chosen = [workspaceBookChoice("Later.md"), workspaceBookChoice("Earlier.md")]
+        let matches = (1...99).map { workspaceBookChoice("Draft \($0).md") }
+        let fittingMatches = Array(matches.dropLast())
+        let atLimit = WorkspaceBookReaderView.selectionIncludingRemaining(chosen, remaining: fittingMatches)
+        #expect(atLimit?.map(\.id) == (chosen + fittingMatches).map(\.id))
+        #expect(WorkspaceBookReaderView.selectionIncludingRemaining(chosen, remaining: matches) == nil)
+    }
+
+    private func workspaceBookChoice(_ name: String, in parentPath: String = "") -> WorkspaceSession.WorkspaceBookChoice {
+        .init(id: .workspace(UUID()), name: name, parentPath: parentPath)
+    }
+
     @Test func onlyConfirmedChaptersOfTheCurrentRequestCanLoad() async throws {
         try await withVisibleChapterFolder(chapterCount: 3) { fixture in
             let session = fixture.session

@@ -9,7 +9,7 @@ struct WorkspaceBookReaderView: View {
     let request: WorkspaceSession.WorkspaceBookRequest
     let initialTextSize: MarkdownReaderTextSize
 
-    private typealias Choice = WorkspaceSession.WorkspaceBookChoice
+    typealias Choice = WorkspaceSession.WorkspaceBookChoice
 
     @Environment(\.hazakuraTheme) private var theme
     @State private var orderedChoices: [Choice] = []
@@ -119,7 +119,7 @@ struct WorkspaceBookReaderView: View {
                 workspaceCandidates
             } else {
                 bulkSelectionControl(hasRemainingEntries: orderedChoices.count < request.entries.count)
-                candidateList(request.entries.map(folderChoice), filter: "")
+                candidateList(remainingChoices(in: request.entries.map(folderChoice), filter: ""), filter: "")
             }
             if selectionRejected {
                 selectionNotice(language.title(
@@ -159,7 +159,24 @@ struct WorkspaceBookReaderView: View {
                 TextField(language.title("原稿名や親フォルダで絞り込む", "Filter by name or parent folder", "げんこうめいやおやふぉるだでしぼりこむ"),
                           text: $query)
             }
-            candidateList(candidates, filter: query.trimmingCharacters(in: .whitespacesAndNewlines))
+            let filter = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let remaining = remainingChoices(in: candidates, filter: filter)
+            if !filter.isEmpty, !remaining.isEmpty {
+                let count = remaining.count
+                if orderedChoices.count + count <= Self.chapterCount.upperBound {
+                    Button(language.title("一致する未選択の\(count)件を追加", "Add \(count) Matching Manuscripts",
+                                          "いっちした、まだえらんでいない\(count)けんをくわえる"),
+                           action: selectFilteredWorkspaceEntries)
+                        .disabled(!canChoose)
+                } else {
+                    selectionNotice(language.title(
+                        "一括追加では上限を超えます。さらに絞り込むか、個別に選んでください。",
+                        "Adding all matches would exceed the chapter limit. Refine the filter or select individually.",
+                        "まとめてくわえるとじょうげんをこえます。さらにしぼるか、ひとつずつえらんでください。"
+                    ))
+                }
+            }
+            candidateList(remaining, filter: filter)
         } else if scanFailed {
             selectionNotice(language.title("ワークスペース内の原稿を一覧にできませんでした。",
                                             "Could not list manuscripts in the workspace.",
@@ -175,14 +192,22 @@ struct WorkspaceBookReaderView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder
-    private func candidateList(_ candidates: [Choice], filter: String) -> some View {
-        // A filter never hides selected chapters or changes their reading order.
-        let selectedIDs = Set(orderedChoices.map(\.id))
-        let remaining = candidates.filter { choice in
+    private func remainingChoices(in candidates: [Choice], filter: String) -> [Choice] {
+        Self.remainingChoices(in: candidates, excluding: Set(orderedChoices.map(\.id)), filter: filter,
+                              topLevelLabel: language.title("直下", "Top level", "ちょっか"))
+    }
+
+    nonisolated static func remainingChoices(in candidates: [Choice], excluding selectedIDs: Set<Choice.ID>,
+                                             filter: String, topLevelLabel: String) -> [Choice] {
+        candidates.filter { choice in
             !selectedIDs.contains(choice.id) && (filter.isEmpty || choice.name.localizedStandardContains(filter) ||
-                                                  parentLabel(for: choice).localizedStandardContains(filter))
+                (choice.parentPath.isEmpty ? topLevelLabel : choice.parentPath + "/").localizedStandardContains(filter))
         }
+    }
+
+    @ViewBuilder
+    private func candidateList(_ remaining: [Choice], filter: String) -> some View {
+        // A filter never hides selected chapters or changes their reading order.
         let visible = orderedChoices + remaining
         if visible.isEmpty {
             Text(filter.isEmpty
@@ -509,6 +534,23 @@ struct WorkspaceBookReaderView: View {
               selection.count > selected.count else { return }
         orderedChoices = selection.map(folderChoice)
         selectionRejected = false
+    }
+
+    private func selectFilteredWorkspaceEntries() {
+        guard canChoose, workspaceWide, let candidates = session.workspaceBookWideChoices else { return }
+        let filter = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !filter.isEmpty else { return }
+        let remaining = remainingChoices(in: candidates, filter: filter)
+        guard !remaining.isEmpty,
+              let selection = Self.selectionIncludingRemaining(orderedChoices, remaining: remaining) else { return }
+        orderedChoices = selection
+        selectionRejected = false
+    }
+
+    /// The caller passes the displayed, unselected candidates in catalog order.
+    nonisolated static func selectionIncludingRemaining(_ selection: [Choice], remaining: [Choice]) -> [Choice]? {
+        guard selection.count + remaining.count <= chapterCount.upperBound else { return nil }
+        return selection + remaining
     }
 
     private func orderIndex(of id: Choice.ID) -> Int? {
