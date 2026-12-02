@@ -1828,7 +1828,7 @@ struct ScratchWorkspaceView: View {
         let file = tab.selectedFile ?? tab.originalSaveBaseline
         let encoding = file?.format.encoding ?? tab.copyOrigin?.format.encoding
         let encodingName = encoding.map(shortEncodingName) ?? "UTF-8"
-        guard let lineEndings = file?.format.lineEndings ?? detectedEndings() else { return encodingName }
+        guard let lineEndings = Self.statusLineEndings(for: tab, detectedEndings: detectedEndings()) else { return encodingName }
         let endingName: String = switch lineEndings {
         case .lf: "LF"
         case .crlf: "CRLF"
@@ -1837,6 +1837,15 @@ struct ScratchWorkspaceView: View {
         case .none: "改行なし"
         }
         return "\(endingName) · \(encodingName)"
+    }
+
+    static func statusLineEndings(
+        for tab: ScratchTabs.Tab, detectedEndings: @autoclosure () -> SelectedTextFile.LineEndings?
+    ) -> SelectedTextFile.LineEndings? {
+        // The on-disk format is still the save baseline, not the draft's current line endings.
+        if let snapshot = tab.selectedFile { return snapshot.format.lineEndings }
+        if !tab.isDirty, let baseline = tab.originalSaveBaseline { return baseline.format.lineEndings }
+        return detectedEndings()
     }
 
     private func shortEncodingName(_ encoding: SelectedTextFile.Encoding) -> String {
