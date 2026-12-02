@@ -18,9 +18,9 @@ struct SourceLineJumpView: View {
                       text: $input, prompt: Text(language.title("例：25", "e.g. 25", "れい：25")))
                 .focused($isLineFieldFocused)
                 .onChange(of: input) { rejected = false }
-            Text(language.title("行番号は1以上の半角数字で入力してください。",
-                                "Enter a line number of 1 or greater using digits 0–9.",
-                                "ぎょうばんごうは1いじょうのはんかくすうじでにゅうりょくしてください。"))
+            Text(language.title("行番号は1以上の数字で入力してください（半角・全角）。",
+                                "Enter a line number of 1 or greater. Both 25 and ２５ work.",
+                                "ぎょうばんごうは1いじょうのすうじでにゅうりょくしてください（はんかく・ぜんかく）。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if rejected {
@@ -47,9 +47,20 @@ struct SourceLineJumpView: View {
         .frame(width: 380)
     }
 
-    private var line: Int? {
-        guard (1...10).contains(input.utf8.count), input.utf8.allSatisfy({ (48...57).contains($0) }),
-              let number = Int(input), number > 0 else { return nil }
-        return number
+    private var line: Int? { Self.lineNumber(from: input) }
+
+    nonisolated static func lineNumber(from input: String) -> Int? {
+        var number = 0
+        for (index, scalar) in input.unicodeScalars.enumerated() {
+            guard index < 10 else { return nil }
+            let digit: UInt32
+            switch scalar.value {
+            case 0x0030...0x0039: digit = scalar.value - 0x0030
+            case 0xFF10...0xFF19: digit = scalar.value - 0xFF10
+            default: return nil
+            }
+            number = number * 10 + Int(digit)
+        }
+        return number > 0 ? number : nil
     }
 }

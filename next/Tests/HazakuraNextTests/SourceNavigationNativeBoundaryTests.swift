@@ -210,6 +210,51 @@ struct SourceNavigationNativeBoundaryTests {
         #expect(session.tabs.selectedTab?.document.source == source && session.tabs.recoveryDrafts == drafts)
     }
 
+    @Test func lineJumpAcceptsFullWidthDigits() {
+        #expect(SourceLineJumpView.lineNumber(from: "２") == 2)
+    }
+
+    @Test(arguments: [
+        ("1", 1), ("1234567890", 1_234_567_890), ("１２３４５６７８９０", 1_234_567_890),
+        ("９8７6５4３2１0", 9_876_543_210), ("０00000000１", 1),
+    ])
+    func lineJumpParsesUpToTenHalfWidthFullWidthOrMixedDigits(_ input: String, expected: Int) {
+        #expect(SourceLineJumpView.lineNumber(from: input) == expected)
+    }
+
+    @Test(arguments: [
+        "", "0", "０", "0０", "00000000001", "００００００００００１", "０000000000１",
+        " 2", "２ ", "１ 2", "\t2", "２\r\n", "１\n2", "２\u{3000}",
+        "+2", "-2", "＋２", "－２", "１,2", "２．０", "#２",
+        "٢", "²", "②", "𝟚", "2️⃣", "二",
+    ])
+    func lineJumpRejectsInvalidNumbers(_ input: String) {
+        #expect(SourceLineJumpView.lineNumber(from: input) == nil)
+    }
+
+    @Test func fullWidthLineJumpRevealsTheUTF16LineStartWithoutChangingTheDraft() throws {
+        let prefix = "一行目 🌸\r\n\r\n"
+        let source = prefix + "三行目 ０か\u{3099}"
+        let session = WorkspaceSession(source: "初稿")
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(source, to: documentID)
+        let revision = try #require(session.tabs.selectedTab?.document.revision)
+        let drafts = session.tabs.recoveryDrafts
+        try #require(drafts.isEmpty == false)
+
+        let line = try #require(SourceLineJumpView.lineNumber(from: "３"))
+        session.requestLineJump()
+        let id = try #require(session.lineJumpRequest?.id)
+        try #require(session.confirmLineJump(id, line: line))
+        #expect(session.sourceRevealNeedsFocus(id, documentID: documentID))
+        #expect(session.takeSourceReveal(id, documentID: documentID, editorSource: source) ==
+                NSRange(location: prefix.utf16.count, length: 0))
+        #expect(session.tabs.selectedID == documentID)
+        #expect(session.tabs.selectedTab?.document.revision == revision)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func lineJumpWaitsForTheFieldEditorAndRequestsFocusAfterConfirmation() throws {
         let prefix = "一行目 🌸\r\n"
         let source = prefix + "第二行"
