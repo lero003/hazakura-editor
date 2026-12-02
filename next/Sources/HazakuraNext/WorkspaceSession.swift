@@ -836,6 +836,7 @@ final class WorkspaceSession {
     func saveDraftsBeforeExit(_ targets: [ExitSaveTarget], reply: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never>? {
         guard !targets.isEmpty else { reply(false); return nil }
         let generation = firstSaveWindowGeneration
+        let selectedBeforeSaving = tabs.selectedID
         let language = savedMenuLanguage
         // Each writer releases its request before calling back. Revalidate all
         // remaining IDs and revisions before opening a new panel or writing again.
@@ -861,7 +862,13 @@ final class WorkspaceSession {
                 stop(after: completed, in: candidate)
                 return nil
             }
-            if completed == targets.count { reply(true); return nil }
+            if completed == targets.count {
+                // The save steps temporarily select each target. Restore the working
+                // tab before hiding the window or recording the workspace on quit.
+                if let selectedBeforeSaving { workspace.tabs.select(selectedBeforeSaving) }
+                reply(true)
+                return nil
+            }
             guard let target = current.first, workspace.tabs.select(target.id) else {
                 stop(after: completed, in: workspace)
                 return nil

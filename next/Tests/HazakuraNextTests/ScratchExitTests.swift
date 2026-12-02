@@ -176,6 +176,8 @@ struct ScratchExitTests {
         session.newTab()
         let second = try #require(session.tabs.selectedID)
         session.applyCommittedSource("次の原稿\n", to: second)
+        session.newTab()
+        let previouslySelected = try #require(session.tabs.selectedID)
 
         if quits {
             #expect(delegate.applicationShouldTerminate(.shared) == .terminateLater)
@@ -212,7 +214,17 @@ struct ScratchExitTests {
         #expect(probe.replies == (quits ? [outcome == .saved] : []))
         #expect(!session.isBusy && delegate.session === session)
         #expect(window.hideCount == (!quits && outcome == .saved ? 1 : 0))
-        #expect(session.tabs.tabs.map(\.id) == [first, second])
+        #expect(session.tabs.tabs.map(\.id) == [first, second, previouslySelected])
+        if outcome == .saved {
+            #expect(session.tabs.selectedID == previouslySelected)
+            if !quits {
+                _ = delegate.applicationShouldHandleReopen(.shared, hasVisibleWindows: false)
+                #expect(window.showCount == 1 && delegate.session === session)
+                #expect(session.tabs.selectedID == previouslySelected)
+            }
+        } else if outcome == .cancelled {
+            #expect(session.tabs.selectedID == second)
+        }
         #expect(FileManager.default.fileExists(atPath: secondURL.path) == (outcome == .saved))
         await queue.waitForCurrentWorker()
         #expect(try await store.drafts() == session.tabs.recoveryDrafts)
