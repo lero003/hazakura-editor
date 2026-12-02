@@ -4439,11 +4439,18 @@ final class WorkspaceSession {
             do {
                 let file = try await read(access.url)
                 guard stillCurrent() else { return }
+                let fingerprint = file.workspaceTabFingerprint
                 let existing = tabs.tabs.first { tab in
                     if let original = tab.originalSaveBaseline {
-                        return original.workspaceTabFingerprint == file.workspaceTabFingerprint
+                        return original.workspaceTabFingerprint == fingerprint
                     }
-                    return !supportsEditableOriginals && !tab.isComparisonSnapshot && tab.selectedFile?.version == file.version
+                    // LaunchServices can update metadata even when the manuscript is unchanged.
+                    // Reuse only the same read-only content, never a comparison snapshot or a write baseline.
+                    guard !supportsEditableOriginals, !tab.isComparisonSnapshot, let snapshot = tab.selectedFile else {
+                        return false
+                    }
+                    return snapshot.workspaceTabFingerprint == fingerprint && snapshot.format.encoding == file.format.encoding &&
+                        snapshot.originalBytes == file.originalBytes
                 }
                 if let existing {
                     firstSelected = firstSelected ?? existing.id
