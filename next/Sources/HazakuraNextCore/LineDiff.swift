@@ -27,6 +27,11 @@ package enum LineDiff {
         }
     }
 
+    /// Display projection only. Keep the comparison's row identities and source line numbers.
+    package static func changedRows(in rows: [Row]) -> [Row] {
+        rows.filter { $0.kind != .unchanged }
+    }
+
     // Input limits apply to both sources combined, even if they are identical.
     private static let byteLimit = 4 * 1_024 * 1_024
     private static let lineLimit = 12_000

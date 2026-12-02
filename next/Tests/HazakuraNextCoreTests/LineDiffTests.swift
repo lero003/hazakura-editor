@@ -70,6 +70,21 @@ struct LineDiffTests {
         expectReconstruction(rows, before: before, after: after)
     }
 
+    @Test func changedLinesKeepOriginalNumbersAndIncludeLineEndingOnlyChanges() async throws {
+        let before = "頭\n同じ\r\n中間\n古い\n末尾"
+        let after = "頭\n同じ\n中間\n新しい\n末尾"
+        let rows = try requireRows(await LineDiff.compare(before: before, after: after))
+        let changes = LineDiff.changedRows(in: rows)
+
+        #expect(changes.map(\.id) == [1, 2, 4, 5])
+        #expect(changes.map(\.kind) == [.removed, .added, .removed, .added])
+        #expect(changes.map(\.beforeLine) == [2, nil, 4, nil])
+        #expect(changes.map(\.afterLine) == [nil, 2, nil, 4])
+        #expect(changes.map(\.text) == ["同じ", "同じ", "古い", "新しい"])
+        #expect(changes.map(\.ending) == [.crlf, .lf, .lf, .lf])
+        expectReconstruction(rows, before: before, after: after)
+    }
+
     @Test func totalUTF8ByteBudgetCountsBothInputs() async throws {
         let source = String(repeating: "é", count: 1_048_576) // 2 MiB in UTF-8
         #expect(try await LineDiff.compare(before: source, after: source) == .identical)

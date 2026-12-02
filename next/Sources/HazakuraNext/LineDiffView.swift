@@ -7,6 +7,7 @@ struct LineDiffView: View {
     let language: WorkspaceMenuLanguage
     var showsReadByVersionHint = true
     @Environment(\.hazakuraTheme) private var theme
+    @State private var showsChangedLinesOnly = false
 
     var body: some View {
         switch result {
@@ -21,14 +22,15 @@ struct LineDiffView: View {
                 "ひかくの じょうげんを こえたため、ぎょうの ちがいを ひょうじできません。"
             ))
         case .rows(let rows):
+            let visibleRows = !compact && showsChangedLinesOnly ? LineDiff.changedRows(in: rows) : rows
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
-                        ForEach(rows) { row in
+                        ForEach(visibleRows) { row in
                             DiffRow(row: row, compact: compact, language: language)
                         }
                     } header: {
-                        if !compact { columnHeaders }
+                        if !compact { diffHeader }
                     }
                 }
             }
@@ -57,6 +59,22 @@ struct LineDiffView: View {
         .padding(12)
     }
 
+    private var diffHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Toggle(
+                language.title("変更行のみ", "Changed Lines Only", "へんこうした ぎょうだけ"),
+                isOn: $showsChangedLinesOnly
+            )
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+            .padding(.horizontal, Columns.inset)
+            .padding(.top, 6)
+
+            columnHeaders
+        }
+        .background(theme.navigation)
+    }
+
     private var columnHeaders: some View {
         HStack(spacing: Columns.spacing) {
             Text(language.title("差", "±", "さ")).frame(width: Columns.marker)
@@ -69,7 +87,6 @@ struct LineDiffView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, Columns.inset)
         .padding(.vertical, 6)
-        .background(theme.navigation)
         .overlay(alignment: .bottom) { Rectangle().fill(theme.border).frame(height: 1) }
         .accessibilityHidden(true)
     }
