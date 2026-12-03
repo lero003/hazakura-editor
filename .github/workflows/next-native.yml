@@ -21,6 +21,7 @@ jobs:
       # Match through () without an end anchor: runtime test IDs can carry a suffix.
       RECOVERY_STORE_LOCK_TEST: '^HazakuraNextCoreTests\.DraftRecoveryStoreTests/manifestLockContentionIsBoundedAndAllowsReacquisition\(\)'
       WORKSPACE_RECOVERY_LOCK_TEST: '^HazakuraNextTests\.WorkspaceRecoveryTests/retryAfterRecoveryLockContentionPreservesBothDraftsUntilTheNewRevisionIsWritten\(\)'
+      RECOVERY_STORE_CONCURRENCY_TEST: '^HazakuraNextCoreTests\.DraftRecoveryStoreTests/concurrentStoresDoNotLoseUpdatesOrOverwriteNewerRevisions\(\)'
       SAVED_HISTORY_CONCURRENCY_TEST: '^HazakuraNextCoreTests\.SavedVersionHistoryStoreTests/concurrentInstancesPreserveEveryCommittedVersion\(\)'
       # These suites use real anonymous XPC endpoints in-process (no models or signed services).
       XPC_TEST_SUITES: 'AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
@@ -90,6 +91,7 @@ jobs:
             $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
             $0 ~ ENVIRON["RECOVERY_STORE_LOCK_TEST"] { recoveryStoreLock++ }
             $0 ~ ENVIRON["WORKSPACE_RECOVERY_LOCK_TEST"] { workspaceRecoveryLock++ }
+            $0 ~ ENVIRON["RECOVERY_STORE_CONCURRENCY_TEST"] { recoveryStoreConcurrency++ }
             $0 ~ ENVIRON["SAVED_HISTORY_CONCURRENCY_TEST"] { savedHistoryConcurrency++ }
             $0 ~ ENVIRON["ASSIST_XPC_EXECUTION_TEST_SUITE"] { assistXPCExecution = 1 }
             $0 ~ ENVIRON["ASSIST_REVIEW_HANDOFF_TEST_SUITE"] { assistReviewHandoff = 1 }
@@ -107,8 +109,8 @@ jobs:
               if (!assistXPCExecution) print "No Assist Core AI XPC execution tests discovered." > "/dev/stderr"
               if (!assistReviewHandoff) print "No Assist review handoff tests discovered." > "/dev/stderr"
               if (!coreAIWorkerSupervisor) print "No Core AI worker supervisor tests discovered." > "/dev/stderr"
-              if (recoveryStoreLock != 1 || workspaceRecoveryLock != 1) {
-                printf "Expected one test per recovery lock filter; found %d store and %d workspace.\n", recoveryStoreLock, workspaceRecoveryLock > "/dev/stderr"
+              if (recoveryStoreLock != 1 || workspaceRecoveryLock != 1 || recoveryStoreConcurrency != 1) {
+                printf "Expected one test per recovery lock filter; found %d store lock, %d workspace lock and %d concurrent store.\n", recoveryStoreLock, workspaceRecoveryLock, recoveryStoreConcurrency > "/dev/stderr"
                 exit 1
               }
               if (savedHistoryConcurrency != 1) {
@@ -153,14 +155,14 @@ jobs:
       # Preserve each lock watchdog without unrelated AppKit and recovery I/O load.
       - name: Run recovery lock contention tests sequentially in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --no-parallel --filter "$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST"
+        run: swift test --package-path next --skip-build --no-parallel --filter "$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST|$RECOVERY_STORE_CONCURRENCY_TEST"
       # Keep concurrent history writes off the parallel test path.
       - name: Run the saved version history concurrency test in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --no-parallel --filter "$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$CORE_AI_WORKER_SUPERVISOR_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$CORE_AI_WORKER_SUPERVISOR_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST|$RECOVERY_STORE_CONCURRENCY_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
