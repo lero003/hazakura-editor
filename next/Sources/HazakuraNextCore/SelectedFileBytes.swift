@@ -73,14 +73,16 @@ package enum SelectedFileBytes {
         guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ReadError.invalidLocation }
     }
 
+    // The synchronous per-read hook runs after the pathname checks, immediately before open.
     static func withSelectedDescriptor<Result>(
-        from url: URL, _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
+        from url: URL, beforeOpen: () throws -> Void = {},
+        _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
     ) throws -> Result {
         try Task.checkCancellation()
         guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
 
-        let fd = try url.withUnsafeFileSystemRepresentation { pathname in
-            guard let pathname else { return -1 as Int32 }
+        let (fd, named) = try url.withUnsafeFileSystemRepresentation { pathname -> (Int32, stat) in
+            guard let pathname else { throw ReadError.accessDenied }
             var named = stat()
             guard fstatat(AT_FDCWD, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
                 throw ReadError.accessDenied
@@ -88,15 +90,21 @@ package enum SelectedFileBytes {
             guard named.st_mode & S_IFMT != S_IFLNK else { throw ReadError.accessDenied }
             guard named.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
             try requireDownloaded(named)
+            try beforeOpen()
             try Task.checkCancellation()
-            // Recheck the pinned descriptor. NONBLOCK avoids waiting on a raced FIFO.
-            return Darwin.open(pathname, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+            // NONBLOCK avoids waiting on a raced FIFO.
+            return (Darwin.open(pathname, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC), named)
         }
         guard fd >= 0 else { throw ReadError.accessDenied }
         defer { _ = Darwin.close(fd) }
 
         var before = stat()
         guard fstat(fd, &before) == 0 else { throw ReadError.accessDenied }
+        guard before.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
+        // The name must still select the same object. Its opened version is the read baseline.
+        guard Version(named).identifiesSameObject(as: Version(before)) else { throw ReadError.changedWhileReading }
+        try requireDownloaded(before)
+        try Task.checkCancellation()
         return try body(fd, before) { version in
             try Task.checkCancellation()
             // A pinned descriptor alone cannot tell if the selected name was removed or redirected.
