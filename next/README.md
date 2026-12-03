@@ -75,7 +75,7 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 ### CIと同じ順序でSwiftテストを実行する
 
-CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。匿名XPCの6スイートは並列実行も無効にします。署名済みサービスや実モデルは使いません。復旧ストア満杯時の初回保存を調べる1試験は、ケースごとに復旧記録32件を書き込むため、全ケースを専用プロセスで直列実行します。保存版履歴の並行記録試験も専用プロセスで実行します。Swift Testingの他試験との並列だけを止め、試験内の2ストア・8書込みの並行性と製品のロック期限は維持します。それぞれのスイートの他の試験は残りの試験群に含めます。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイート、満杯時の初回保存試験、並行記録試験を個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。
+CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。匿名XPCの6スイートは並列実行も無効にします。続けて、AssistのXPC実行（`AssistCoreAIXPCExecutionTests`）と候補レビューへの引継ぎ（`AssistReviewHandoffTests`）を、それぞれ専用プロセスで直列実行します。署名済みサービスや実モデルは使いません。復旧ストア満杯時の初回保存を調べる1試験は、ケースごとに復旧記録32件を書き込むため、全ケースを専用プロセスで直列実行します。保存版履歴の並行記録試験も専用プロセスで実行します。Swift Testingの他試験との並列だけを止め、試験内の2ストア・8書込みの並行性と製品のロック期限は維持します。初回保存・並行記録の各スイートの他の試験は残りの試験群に含めます。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイート、Assistの2スイート、満杯時の初回保存試験、並行記録試験を個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。
 
 ```bash
 (
@@ -86,6 +86,8 @@ CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実
   # Match through () without an end anchor: runtime test IDs can carry a suffix.
   export SAVED_HISTORY_CONCURRENCY_TEST='^HazakuraNextCoreTests\.SavedVersionHistoryStoreTests/concurrentInstancesPreserveEveryCommittedVersion\(\)'
   export XPC_TEST_SUITES='AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
+  export ASSIST_XPC_EXECUTION_TEST_SUITE='^HazakuraNextCoreTests\.AssistCoreAIXPCExecutionTests/'
+  export ASSIST_REVIEW_HANDOFF_TEST_SUITE='^HazakuraNextTests\.AssistReviewHandoffTests/'
   swift test --package-path next list | awk '
     BEGIN { xpcCount = split(ENVIRON["XPC_TEST_SUITES"], xpcSuites, " ") }
     $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
@@ -93,6 +95,8 @@ CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実
     $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
     $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
     $0 ~ ENVIRON["SAVED_HISTORY_CONCURRENCY_TEST"] { savedHistoryConcurrency++ }
+    $0 ~ ENVIRON["ASSIST_XPC_EXECUTION_TEST_SUITE"] { assistXPCExecution = 1 }
+    $0 ~ ENVIRON["ASSIST_REVIEW_HANDOFF_TEST_SUITE"] { assistReviewHandoff = 1 }
     {
       for (i = 1; i <= xpcCount; i++) {
         if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
@@ -103,6 +107,8 @@ CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実
       if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
       if (!command) print "No model probe command tests discovered." > "/dev/stderr"
       if (!fullRecoveryFirstSave) print "No first save test from a full recovery store discovered." > "/dev/stderr"
+      if (!assistXPCExecution) print "No Assist Core AI XPC execution tests discovered." > "/dev/stderr"
+      if (!assistReviewHandoff) print "No Assist review handoff tests discovered." > "/dev/stderr"
       if (savedHistoryConcurrency != 1) {
         printf "Expected exactly one saved version history concurrency test; found %d.\n", savedHistoryConcurrency > "/dev/stderr"
       }
@@ -112,16 +118,19 @@ CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実
           missingXPC = 1
         }
       }
-      if (!pdf || !deadline || !command || !fullRecoveryFirstSave || savedHistoryConcurrency != 1 || !xpcCount || missingXPC) exit 1
+      if (!pdf || !deadline || !command || !fullRecoveryFirstSave || savedHistoryConcurrency != 1 || !xpcCount || missingXPC ||
+          !assistXPCExecution || !assistReviewHandoff) exit 1
     }
   '
   XPC_TEST_FILTER="^HazakuraNextCoreTests\.(${XPC_TEST_SUITES// /|})/"
   swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
   swift test --package-path next --skip-build --filter "$PROBE_TEST_FILTER"
   swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
+  swift test --package-path next --skip-build --no-parallel --filter "$ASSIST_XPC_EXECUTION_TEST_SUITE"
+  swift test --package-path next --skip-build --no-parallel --filter "$ASSIST_REVIEW_HANDOFF_TEST_SUITE"
   swift test --package-path next --skip-build --no-parallel --filter "$FULL_RECOVERY_FIRST_SAVE_TEST"
   swift test --package-path next --skip-build --no-parallel --filter "$SAVED_HISTORY_CONCURRENCY_TEST"
-  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
+  swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
 )
 ```
 

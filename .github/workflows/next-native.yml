@@ -22,6 +22,8 @@ jobs:
       SAVED_HISTORY_CONCURRENCY_TEST: '^HazakuraNextCoreTests\.SavedVersionHistoryStoreTests/concurrentInstancesPreserveEveryCommittedVersion\(\)'
       # These suites use real anonymous XPC endpoints in-process (no models or signed services).
       XPC_TEST_SUITES: 'AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
+      ASSIST_XPC_EXECUTION_TEST_SUITE: '^HazakuraNextCoreTests\.AssistCoreAIXPCExecutionTests/'
+      ASSIST_REVIEW_HANDOFF_TEST_SUITE: '^HazakuraNextTests\.AssistReviewHandoffTests/'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -84,6 +86,8 @@ jobs:
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
             $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
             $0 ~ ENVIRON["SAVED_HISTORY_CONCURRENCY_TEST"] { savedHistoryConcurrency++ }
+            $0 ~ ENVIRON["ASSIST_XPC_EXECUTION_TEST_SUITE"] { assistXPCExecution = 1 }
+            $0 ~ ENVIRON["ASSIST_REVIEW_HANDOFF_TEST_SUITE"] { assistReviewHandoff = 1 }
             {
               for (i = 1; i <= xpcCount; i++) {
                 if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
@@ -94,6 +98,8 @@ jobs:
               if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
               if (!command) print "No model probe command tests discovered." > "/dev/stderr"
               if (!fullRecoveryFirstSave) print "No first save test from a full recovery store discovered." > "/dev/stderr"
+              if (!assistXPCExecution) print "No Assist Core AI XPC execution tests discovered." > "/dev/stderr"
+              if (!assistReviewHandoff) print "No Assist review handoff tests discovered." > "/dev/stderr"
               if (savedHistoryConcurrency != 1) {
                 printf "Expected exactly one saved version history concurrency test; found %d.\n", savedHistoryConcurrency > "/dev/stderr"
               }
@@ -103,7 +109,8 @@ jobs:
                   missingXPC = 1
                 }
               }
-              if (!pdf || !deadline || !command || !fullRecoveryFirstSave || savedHistoryConcurrency != 1 || !xpcCount || missingXPC) exit 1
+              if (!pdf || !deadline || !command || !fullRecoveryFirstSave || savedHistoryConcurrency != 1 || !xpcCount || missingXPC ||
+                  !assistXPCExecution || !assistReviewHandoff) exit 1
             }
           '
           printf 'XPC_TEST_FILTER=^HazakuraNextCoreTests\\.(%s)/\n' "${XPC_TEST_SUITES// /|}" >> "$GITHUB_ENV"
@@ -117,6 +124,13 @@ jobs:
       - name: Run anonymous XPC peer tests sequentially in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --no-parallel --filter "$XPC_TEST_FILTER"
+      # Keep Assist execution deadlines and AppKit sheet handoffs off the parallel test path.
+      - name: Run Assist Core AI XPC execution tests sequentially in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$ASSIST_XPC_EXECUTION_TEST_SUITE"
+      - name: Run Assist review handoff tests sequentially in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$ASSIST_REVIEW_HANDOFF_TEST_SUITE"
       # Keep the full recovery store's repeated checkpoints off the parallel test path.
       - name: Run the full recovery store first-save test sequentially in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
@@ -127,7 +141,7 @@ jobs:
         run: swift test --package-path next --skip-build --no-parallel --filter "$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
