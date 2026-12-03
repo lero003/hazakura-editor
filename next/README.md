@@ -220,6 +220,12 @@ bash next/scripts/test-core-ai-xpc-host-bundle.sh "$host"
 
 macOS 26.0 対象の親と、macOS 27.2 対象のサービス・固定ワーカーを区別して、識別子、リンク、署名、宣言権限を照合します。専用サービスは1個のみです。通常の開発用 `.app`・確認用プローブ・単体サービスは変更しません。この組立品は通常開発版と同じ Bundle ID で、通常版のデータ領域から分離されないため**起動しないでください**。サービスは未構成のままで、実署名の相互認証や推論は検証しません。
 
+Core AIのダウンローダー拡張だけを、macOS 27.2以降のSDK・Apple Swift 6.4.2以降のarm64ツールチェーンで隔離して組み立てられます。リポジトリのルートで、`PACK_VERSION` にApple側のアセットパック版（正の整数）、`HOST_RELEASE_VERSION` と `HOST_BUILD_VERSION` に同梱を予定するホストと完全に一致するリリース版・ビルド番号を明示します。`next/.build/` に出る未署名の `.appex` は組立の再現用で、インストールには使えません。ホストへの同梱・署名・インストールやApple側の操作は行わず、プロビジョニングや `onDemand` 配信は検証しません。実署名・配信は限定v5とは別のレーンで確認します。
+
+```bash
+bash next/scripts/build-core-ai-managed-downloader.sh "$PACK_VERSION" "$HOST_RELEASE_VERSION" "$HOST_BUILD_VERSION"
+```
+
 ### Core AI ワーカーが継承する Sandbox の範囲（合成試験）
 
 ```bash
