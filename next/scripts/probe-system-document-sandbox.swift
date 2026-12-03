@@ -28,9 +28,17 @@ import Foundation
 }
 
 private struct Fixtures {
+    static let selectedName = "原稿 # 50% %2F.md"
+    static let source = "# 保存検証\r\nCafe\u{0301} と原稿 🌸\r\n"
+
+    static func bytes(for source: String) -> Data {
+        Data([0xEF, 0xBB, 0xBF]) + Data(source.utf8)
+    }
+
     let parentPath: String
     let selectedPath: String
     let unselectedPath: String
+    let sameNamePath: String
     let outsidePath: String
 
     init(folderFixtures: Bool) {
@@ -52,9 +60,13 @@ private struct Fixtures {
               }) else { fail(.layoutMismatch) }
 
         let parent = root.appending(path: folderFixtures ? "folder-files" : "files", directoryHint: .isDirectory)
-        parentPath = parent.path(percentEncoded: false)
-        selectedPath = parent.appending(path: "selected.md", directoryHint: .notDirectory).path(percentEncoded: false)
-        unselectedPath = parent.appending(path: "unselected.md", directoryHint: .notDirectory).path(percentEncoded: false)
+        let path = parent.path(percentEncoded: false)
+        parentPath = path
+        // Use literal filesystem names for the expected path; %2F is not a separator.
+        let childPrefix = path.hasSuffix("/") ? path : path + "/"
+        selectedPath = childPrefix + Self.selectedName
+        unselectedPath = childPrefix + "unselected.md"
+        sameNamePath = childPrefix + "章 # 50%/" + Self.selectedName
         outsidePath = root.appending(path: "outside.md", directoryHint: .notDirectory).path(percentEncoded: false)
     }
 }
@@ -90,6 +102,8 @@ private struct Fixtures {
         } else {
             requireDeniedOpen(fixtures.unselectedPath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
                               opened: .unselectedOpened, inconclusive: .unselectedInconclusive)
+            requireDeniedOpen(fixtures.sameNamePath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
+                              opened: .sameNameOpened, inconclusive: .sameNameInconclusive)
         }
 
         // No truncation or write. Even this control open can change ctime, so take the baseline afterward.
@@ -103,7 +117,10 @@ private struct Fixtures {
         } catch {
             fail(.selectedReadFailed)
         }
-        guard baseline.originalBytes == Data("# Synthetic\n".utf8), baseline.format.encoding == .utf8 else {
+        guard baseline.name.utf8.elementsEqual(Fixtures.selectedName.utf8) else { fail(.unexpectedSelectedName) }
+        guard baseline.originalBytes == Fixtures.bytes(for: Fixtures.source),
+              baseline.source.utf8.elementsEqual(Fixtures.source.utf8),
+              baseline.format.encoding == .utf8BOM, baseline.format.lineEndings == .crlf else {
             fail(.unexpectedSelectedBytes)
         }
         guard baseline.hasObservedParent else { fail(.parentNotObserved) }
@@ -114,7 +131,7 @@ private struct Fixtures {
                               opened: .parentOpened, inconclusive: .parentInconclusive)
         }
 
-        let edited = "# Synthetic edited\n"
+        let edited = Fixtures.source + "追記\r\n"
         var tabs = ScratchTabs(source: "")
         guard let documentID = tabs.openEditable(baseline),
               let draft = tabs.applyCommittedSource(edited, to: documentID), draft.source.utf8.elementsEqual(edited.utf8),
@@ -128,10 +145,12 @@ private struct Fixtures {
                       !tabs.selectedTabIsDirty, tabs.selectedTab?.originalSaveBaseline?.version == saved.version else {
                     fail(.saveReceiptNotApplied)
                 }
-                let editedBytes = Data(edited.utf8)
+                let editedBytes = Fixtures.bytes(for: edited)
                 guard saved.originalBytes == editedBytes, !saved.version.identifiesSameObject(as: baseline.version),
                       let afterSave = try? await SelectedTextFile.readForEditing(from: url),
-                      afterSave.version.identifiesSameObject(as: saved.version), afterSave.originalBytes == editedBytes else {
+                      afterSave.version.identifiesSameObject(as: saved.version), afterSave.originalBytes == editedBytes,
+                      afterSave.name.utf8.elementsEqual(Fixtures.selectedName.utf8),
+                      afterSave.format.encoding == .utf8BOM, afterSave.format.lineEndings == .crlf else {
                     fail(.savedBytesNotVerified)
                 }
                 succeed("System parent folder sandbox probe passed.\n")
@@ -180,7 +199,8 @@ private func requireDeniedOpen(_ path: String, flags: Int32, opened: ProbeFailur
 private enum ProbeFailure: String, Sendable {
     case identityMismatch, layoutMismatch, unexpectedDocumentCount, unexpectedDocumentURL
     case controlOpened, controlInconclusive, unselectedOpened, unselectedInconclusive, outsideOpened, outsideInconclusive
-    case selectedReadFailed, unexpectedSelectedBytes, selectedReadWriteOpenFailed
+    case sameNameOpened, sameNameInconclusive
+    case selectedReadFailed, unexpectedSelectedName, unexpectedSelectedBytes, selectedReadWriteOpenFailed
     case parentNotObserved, parentOpened, parentInconclusive, parentControlOpenFailed
     case editFailed, draftChanged, selectedChangedAfterRefusal, saveReceiptNotApplied, savedBytesNotVerified
     case writerSaved, writerUnchanged, writerConflict, writerUnverified, writerParentDenied

@@ -116,10 +116,10 @@
 | 対象 | 確認したこと | 含まないこと |
 |---|---|---|
 | [コンテナ内の合成原稿](../next/scripts/test-original-save-sandbox.sh) | 別IDの実App Sandboxで原本を2回連続保存。外部変更・既存名・親で作成できない場合は拒否し、別の場所への救出コピー・復旧を確認。 | ピッカーで選んだ原稿の権限、GUI・実IME。 |
-| [実OSからの原稿／親の配送](../next/scripts/test-system-document-sandbox.sh) | 別IDの実App Sandboxで `open -a`。ファイル単独なら読み書き用に開けても親を開けず `S06` 相当。別プロセスに親を渡すと原本保存できた。対象外の合成原稿は変更なし。 | `NSOpenPanel`、Finder／Dockでの操作、親の再選択による再許可。 |
+| [実OSからの原稿／親の配送](../next/scripts/test-system-document-sandbox.sh) | 別IDの実App Sandboxで `open -a`。ファイル単独なら読み書き用に開けても親を開けず `S06` 相当。別プロセスに親を渡すと原本保存できた。空白・`#`・`%`・リテラルの `%2F` を含む名前、BOM・CRLF・分解形アクセントのバイトを照合し、子フォルダの同名原稿と対象外の原稿は変更なし。 | `NSOpenPanel`、Finder／Dockでの操作、親の再選択による再許可。 |
 | [実マウントした合成APFSイメージ](../next/scripts/test-local-image-file-access.sh) | 読取り専用／所有権無視では本文を読めても原本・初回保存を拒否。書込み可・所有権有効では両方成功。 | 物理外付け、exFAT、SMB、配布版の権限。 |
 
-**実機の残件：** S6aの2経路、日本語IME、Google Drive／iCloud Driveの取得・オフライン・原本保存、物理外付け、共有、実際の権限失効。ローカルのSwift合成試験（1,665件）・静的バンドル検査とは別判定。報告時は版・入口・取得状態・通知コードを記し、実原稿名・パス・本文は不要。
+**実機の残件：** S6aの2経路、日本語IME、Google Drive／iCloud Driveの取得・オフライン・原本保存、物理外付け、共有、実際の権限失効。ローカルのSwift合成試験（1,666件）・静的バンドル検査とは別判定。[実機確認票](next-native-p0-owner-check.md)に版・入口・取得状態・通知コードを記し、実原稿名・パス・本文は不要。
 
 <a name="a1-workspace-system-record"></a>
 

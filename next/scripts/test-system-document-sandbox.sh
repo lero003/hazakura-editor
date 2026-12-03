@@ -39,12 +39,6 @@ PLIST
 /usr/bin/codesign --verify --strict -R="identifier \"$id\"" "$app"
 /usr/bin/codesign --display --entitlements :- "$app" > "$work/signed-entitlements.plist" 2>/dev/null
 
-# Each mode gets fresh files; a document event can itself touch metadata.
-for folder in files folder-files; do
-    printf '# Synthetic\n' > "$work/$folder/selected.md"
-    printf '# Never selected\n' > "$work/$folder/unselected.md"
-done
-printf '# Outside the delivered folder\n' > "$work/outside.md"
 /usr/bin/python3 -I -B -S - "$work" "$app" <<'PY'
 from pathlib import Path
 import plistlib
@@ -54,24 +48,54 @@ import subprocess
 import sys
 
 work, app = map(Path, sys.argv[1:])
-selected = work / 'files' / 'selected.md'
+selected_name = '原稿 # 50% %2F.md'  # %2F is literal, not a path separator.
+nested_name = '章 # 50%'
+selected = work / 'files' / selected_name
 folder_parent = work / 'folder-files'
 stdout, stderr = work / 'stdout', work / 'stderr'
 assert plistlib.loads((work / 'signed-entitlements.plist').read_bytes()) == {
     'com.apple.security.app-sandbox': True, 'com.apple.security.files.user-selected.read-write': True,
 }
 
-def observations(parent=selected.parent, selected_bytes=b'# Synthetic\n'):
-    assert sorted(p.name for p in parent.iterdir()) == ['selected.md', 'unselected.md']
-    assert stat.S_IMODE(parent.stat().st_mode) == 0o700
-    result = []
-    for item, expected in [(parent / 'selected.md', selected_bytes), (parent / 'unselected.md', b'# Never selected\n'),
-                           (work / 'outside.md', b'# Outside the delivered folder\n')]:
-        info = item.lstat()
-        assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
-        assert item.read_bytes() == expected
-        result.append((info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns))
-    return result
+# Each mode gets fresh files; a document event can itself touch metadata.
+baseline_bytes = b'\xef\xbb\xbf' + '# 保存検証\r\nCafe\u0301 と原稿 🌸\r\n'.encode('utf-8')
+edited_bytes = baseline_bytes + '追記\r\n'.encode('utf-8')
+unselected_bytes = b'# Never selected\n'
+nested_bytes = b'# Never selected same name\n'
+outside_bytes = b'# Outside the delivered folder\n'
+try:
+    for parent in (selected.parent, folder_parent):
+        nested = parent / nested_name
+        nested.mkdir(mode=0o700)
+        (parent / selected_name).write_bytes(baseline_bytes)
+        (parent / 'unselected.md').write_bytes(unselected_bytes)
+        (nested / selected_name).write_bytes(nested_bytes)
+    (work / 'outside.md').write_bytes(outside_bytes)
+except OSError:
+    sys.exit('System document sandbox probe could not create synthetic fixtures.')
+
+def observations(parent=selected.parent, selected_bytes=baseline_bytes):
+    try:
+        nested = parent / nested_name
+        for directory in (parent, nested):
+            mode = directory.lstat().st_mode
+            assert stat.S_ISDIR(mode) and stat.S_IMODE(mode) == 0o700
+        # Retain the top-level check for leftovers; touch only the fixed path below it.
+        assert {p.name for p in parent.iterdir()} == {selected_name, 'unselected.md', nested_name}
+        result = []
+        for item, expected in [(parent / selected_name, selected_bytes), (parent / 'unselected.md', unselected_bytes),
+                               (nested / selected_name, nested_bytes), (work / 'outside.md', outside_bytes)]:
+            info = item.lstat()
+            assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
+            assert info.st_size == len(expected)
+            with item.open('rb') as source:
+                actual_bytes = source.read(len(expected) + 1)
+            assert actual_bytes == expected
+            # Identity first; ctime last so document-only delivery can ignore just that field.
+            result.append((info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, actual_bytes, info.st_ctime_ns))
+        return result
+    except (AssertionError, OSError):
+        sys.exit('System document sandbox probe changed a synthetic file or its metadata.')
 
 def require_denied_without_delivery(mode='--deny-control'):
     try:
@@ -94,9 +118,9 @@ try:
 except subprocess.TimeoutExpired:
     sys.exit('System document sandbox probe timed out.')
 after = observations()
-# OS delivery can touch the selected file's ctime. Require stable identity,
-# modification time, and bytes for it, and all fields for the unselected sibling.
-if before[0][:2] != after[0][:2] or before[0][3] != after[0][3] or before[1:] != after[1:]:
+# OS delivery can touch the selected file's ctime. Require every other field
+# for it and every field for both unselected files and the outside control.
+if before[0][:-1] != after[0][:-1] or before[1:] != after[1:]:
     sys.exit('System document sandbox probe changed a synthetic file or its metadata.')
 expected = b'System document sandbox probe passed.\n'
 if run.returncode != 0 or not stdout.is_file() or stdout.read_bytes() != expected:
@@ -123,7 +147,7 @@ if run.returncode != 0 or not folder_stdout.is_file() or folder_stdout.read_byte
     if re.fullmatch(rb'System document sandbox probe failed: [a-zA-Z0-9-]{1,40}\.\n', reason):
         sys.exit(reason.decode().strip())
     sys.exit('System parent folder sandbox probe did not verify an original save.')
-final = observations(folder_parent, b'# Synthetic edited\n')
+final = observations(folder_parent, edited_bytes)
 if final[0][:2] == folder_before[0][:2] or final[1:] != folder_before[1:] or observations() != after:
     sys.exit('System parent folder sandbox probe did not isolate the replacement.')
 # A fresh direct launch still has no access merely because the prior process saved.
