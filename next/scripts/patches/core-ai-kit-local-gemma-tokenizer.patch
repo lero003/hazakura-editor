@@ -1,0 +1,50 @@
+diff --git a/Sources/CoreAIKit/Gemma/GemmaRuntime.swift b/Sources/CoreAIKit/Gemma/GemmaRuntime.swift
+--- a/Sources/CoreAIKit/Gemma/GemmaRuntime.swift
++++ b/Sources/CoreAIKit/Gemma/GemmaRuntime.swift
+@@ -24,6 +24,7 @@
+     case noMetalDevice
+     case bufferAllocationFailed(String)
+     case missingTableFile(String)
++    case missingEmbeddedTokenizer
+
+     public var errorDescription: String? {
+         switch self {
+@@ -33,6 +34,8 @@
+             return "Could not allocate the Gemma static-input buffer for '\(file)'."
+         case .missingTableFile(let file):
+             return "Gemma PLE table file '\(file)' is missing from the tables directory."
++        case .missingEmbeddedTokenizer:
++            return "The local Gemma model has no embedded tokenizer."
+         }
+     }
+ }
+@@ -155,6 +158,12 @@
+         engineVariant: EngineVariant = .pipelined,
+         pleMode: GemmaPLEMode = .staticInputs
+     ) async throws {
++        let bundle = try LanguageBundle(at: decoderURL)
++        // This isolated build must never fall back to Hugging Face.
++        guard let tokenizerPath = bundle.tokenizerPath else {
++            throw KitGemmaError.missingEmbeddedTokenizer
++        }
++        let localTokenizer = try await AutoTokenizer.from(modelFolder: tokenizerPath)
+         // The `…_tbl` graph is S=1 (input_ids is static [1,1]); chunked prefill feeds a
+         // multi-token query the S=1 graph rejects, so chunking must stay off.
+         if getenv("COREAI_CHUNK_THRESHOLD") == nil {
+@@ -225,7 +234,6 @@
+         self.tableBuffers = buffers
+         self.providerTable = providerTable
+
+-        let bundle = try LanguageBundle(at: decoderURL)
+         if let providerTable, providerTable.vocabCount != bundle.vocabSize {
+             throw KitGemmaError.bufferAllocationFailed("meta.json")
+         }
+@@ -251,7 +259,7 @@
+                 perTokenInputProvider: provider,
+                 staticInputBuffers: buffers))
+
+-        self.tokenizer = try await bundle.loadTokenizer()
++        self.tokenizer = localTokenizer
+     }
+
+     // MARK: - Warmup

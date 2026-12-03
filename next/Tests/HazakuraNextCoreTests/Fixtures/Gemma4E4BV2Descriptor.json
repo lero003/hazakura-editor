@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "modelId": "apple:core-ai:gemma-4-e4b-it-int4-provider-v2",
+  "catalogVersion": "2026.09.22.1",
+  "displayName": "Gemma 4 E4B",
+  "runtimeKind": "coreai-kit-gemma4-ple-provider",
+  "sourceModel": "google/gemma-4-E4B-it-qat-q4_0-unquantized",
+  "sourceModelRevision": "476025a01dbf99361c062bbeca3d6a76bb4c4566",
+  "convertedRepository": "john-rocky/coreai-model-zoo",
+  "convertedRevision": "347393ede35fd25e9e59203dba562e5ee4d268bb",
+  "quantization": "Core AI symmetric int4lin from the official QAT checkpoint with per-token PLE provider",
+  "licensing": {
+    "sourceModelLicense": "Apache-2.0",
+    "sourceModelLicenseUrl": "https://ai.google.dev/gemma/docs/gemma_4_license",
+    "convertedArtifactStatement": "Hazakura re-exported this candidate from the pinned source checkpoint using the pinned coreai-model-zoo conversion code; it is not a prebuilt third-party artifact.",
+    "reviewStatus": "manual-review-required",
+    "licenseFiles": [
+      "LICENSE-APACHE-2.0.txt"
+    ]
+  },
+  "conversion": {
+    "recipe": "gemma-4-e4b symmetric int4 decode with per-token PLE provider",
+    "commands": [
+      "python3 conversion/export_gemma4_decode_pipelined.py int4lin --hf-id google/gemma-4-E4B-it-qat-q4_0-unquantized --revision 476025a01dbf99361c062bbeca3d6a76bb4c4566 --local-files-only --lin-sym --max-ctx 4096 --out-dir <exports-dir>",
+      "npm run coreai:e4b-v2:reexport -- --execute"
+    ],
+    "hazakuraReexported": true
+  },
+  "runtimeRequirements": {
+    "engine": "coreai-pipelined with Gemma PLE per-token provider",
+    "environment": {
+      "COREAI_CHUNK_THRESHOLD": "1"
+    }
+  },
+  "contextTokens": 4096,
+  "minimumMacOS": "27.0",
+  "acceptanceMemoryGB": 16,
+  "releaseEligible": false,
+  "releaseBlockers": [
+    "Mac AOT artifact has not been produced with coreai-build.",
+    "Japanese writing quality and memory have not been accepted on a 16 GB Mac.",
+    "Apple-hosted download and materialization have not passed TestFlight acceptance on the 16 GB target."
+  ],
+  "layout": {
+    "decoder": "decoder",
+    "tables": "tables"
+  }
+}

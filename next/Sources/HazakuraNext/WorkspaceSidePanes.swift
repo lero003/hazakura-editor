@@ -1,0 +1,1221 @@
+import HazakuraNextCore
+import SwiftUI
+
+struct WorkspacePaneLayout {
+    static let dividerWidth: CGFloat = 8
+    private static let minimumEditorWidth: CGFloat = 360
+    private static let twoPaneMinimumWidth: CGFloat = 640
+    private static let threePaneMinimumWidth: CGFloat = 800
+    private static let documentsBounds: ClosedRange<CGFloat> = 144...320
+    private static let previewBounds: ClosedRange<CGFloat> = 220...1200
+
+    let sidebarWidth: CGFloat?
+    /// Whether the preview fits regardless of its visibility preference.
+    let canShowPreview: Bool
+    let previewWidth: CGFloat?
+    let editorWidth: CGFloat
+    private let documentsMaximum: CGFloat
+    private let previewMaximum: CGFloat
+
+    init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true,
+         preferredWidths: [WorkspaceSession.SidePane: CGFloat] = [:]) {
+        let width = width.isFinite ? max(0, width) : 0
+        // Give the document list priority when both panes are requested. If it
+        // is closed, the preview can use the same space as a single side pane.
+        let showsDocuments = !isFocused && showsDocuments && width >= Self.twoPaneMinimumWidth
+        let previewMinimum = showsDocuments ? Self.threePaneMinimumWidth : Self.twoPaneMinimumWidth
+        canShowPreview = !isFocused && width >= previewMinimum
+        let showsPreview = canShowPreview && showsPreview
+        let documents = showsDocuments
+            ? Self.clamp(preferredWidths[.documents] ?? min(256, width * 0.20), to: Self.documentsBounds) : 0
+        let preview = showsPreview
+            ? Self.clamp(preferredWidths[.preview] ?? min(480, width * 0.375), to: Self.previewBounds) : 0
+        let documentsMin = showsDocuments ? Self.documentsBounds.lowerBound : 0
+        let previewMin = showsPreview ? Self.previewBounds.lowerBound : 0
+        let dividers = (showsDocuments ? Self.dividerWidth : 0) + (showsPreview ? Self.dividerWidth : 0)
+        let extra = max(0, width - dividers - Self.minimumEditorWidth - documentsMin - previewMin)
+        let documentsCapacity = showsDocuments ? Self.documentsBounds.upperBound - documentsMin : 0
+        let previewCapacity = showsPreview ? Self.previewBounds.upperBound - previewMin : 0
+        // Split the flexible space so dragging one divider cannot move the other
+        // pane's width. Redistribute any share above the other pane's hard cap.
+        documentsMaximum = documentsMin + min(documentsCapacity, max(extra / 2, extra - previewCapacity))
+        previewMaximum = previewMin + min(previewCapacity, max(extra / 2, extra - documentsCapacity))
+        let actualDocuments = min(documents, documentsMaximum)
+        let actualPreview = min(preview, previewMaximum)
+        sidebarWidth = showsDocuments ? actualDocuments : nil
+        previewWidth = showsPreview ? actualPreview : nil
+        editorWidth = width - dividers - actualDocuments - actualPreview
+    }
+
+    func width(for pane: WorkspaceSession.SidePane) -> CGFloat? {
+        pane == .documents ? sidebarWidth : previewWidth
+    }
+
+    /// Adjust just one visible pane, using the room left by the current layout.
+    func resizedWidth(for pane: WorkspaceSession.SidePane, proposed: CGFloat) -> CGFloat? {
+        guard proposed.isFinite, width(for: pane) != nil else { return nil }
+        let bounds = pane == .documents ? Self.documentsBounds : Self.previewBounds
+        let maximum = pane == .documents ? documentsMaximum : previewMaximum
+        return Self.clamp(proposed, to: bounds.lowerBound...maximum)
+    }
+
+    private static func clamp(_ width: CGFloat, to bounds: ClosedRange<CGFloat>) -> CGFloat {
+        min(bounds.upperBound, max(bounds.lowerBound, width))
+    }
+}
+
+struct WorkspacePaneDivider: View {
+    let pane: WorkspaceSession.SidePane
+    let width: CGFloat
+    let workspaceWidth: CGFloat
+    let session: WorkspaceSession
+    @Environment(\.hazakuraTheme) private var theme
+    @FocusState private var isFocused: Bool
+    @GestureState private var isDragging = false
+    @State private var dragOrigin: DragOrigin?
+
+    private enum DragOrigin {
+        case active(width: CGFloat, workspaceWidth: CGFloat)
+        case refused
+    }
+
+    private var direction: CGFloat { pane == .documents ? 1 : -1 }
+    var body: some View {
+        let language = session.savedMenuLanguage
+        let label = pane == .documents
+            ? language.title("原稿一覧の幅", "Manuscript List Width", "げんこういちらんのはば")
+            : language.title("プレビューの幅", "Preview Width", "ぷれびゅーのはば")
+        let help = pane == .documents
+            ? language.title("ドラッグまたは左右キーで\(label)を調整",
+                             "Drag or use the Left and Right Arrow keys to adjust the manuscript list width.",
+                             "どらっぐするか、ひだり・みぎきーでげんこういちらんのはばをかえます。")
+            : language.title("ドラッグまたは左右キーで\(label)を調整",
+                             "Drag or use the Left and Right Arrow keys to adjust the preview width.",
+                             "どらっぐするか、ひだり・みぎきーでぷれびゅーのはばをかえます。")
+        let points = Int(width.rounded())
+        Rectangle()
+            .fill(Color.clear)
+            .overlay {
+                Rectangle()
+                    .fill(isFocused ? theme.accent : theme.border)
+                    .frame(width: isFocused ? 3 : 1)
+            }
+            .overlay {
+                Capsule().fill(theme.mutedText.opacity(0.65)).frame(width: 3, height: 28)
+            }
+            .frame(width: WorkspacePaneLayout.dividerWidth)
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .updating($isDragging) { _, active, _ in active = true }
+                    .onChanged { resizeByDragging($0.translation.width) }
+                    .onEnded { _ in dragOrigin = nil }
+            )
+            .onChange(of: isDragging) { if !isDragging { dragOrigin = nil } }
+            .focusable(interactions: .edit)
+            .focused($isFocused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                let movement: CGFloat = press.key == .leftArrow ? -16 : 16
+                adjustWidth(by: direction * movement)
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(language.title("\(points) ポイント", "\(points) points", "\(points) ぽいんと"))
+            .accessibilityAdjustableAction { adjustment in
+                switch adjustment {
+                case .increment: adjustWidth(by: 16)
+                case .decrement: adjustWidth(by: -16)
+                @unknown default: break
+                }
+            }
+            .help(help)
+            .disabled(!session.canOfferTabBarActions)
+    }
+
+    private func adjustWidth(by delta: CGFloat) {
+        guard let current = session.workspacePaneLayout(width: workspaceWidth).width(for: pane) else { return }
+        session.resizeSidePane(pane, to: current + delta, workspaceWidth: workspaceWidth)
+    }
+
+    private func resizeByDragging(_ offset: CGFloat) {
+        if dragOrigin == nil { dragOrigin = .active(width: width, workspaceWidth: workspaceWidth) }
+        guard case let .active(start, viewport) = dragOrigin else { return }
+        guard viewport == workspaceWidth,
+              session.resizeSidePane(pane, to: start + direction * offset, workspaceWidth: viewport) else {
+            dragOrigin = .refused
+            return
+        }
+    }
+}
+
+struct WorkspaceOpenDocumentsPane: View {
+    let session: WorkspaceSession
+    let points: CGFloat
+    @Environment(\.hazakuraTheme) private var theme
+
+    var body: some View {
+        let language = session.savedMenuLanguage
+        let workspaceTitle = language.title("ワークスペース", "Workspace", "わーくすぺーす")
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 9) {
+                HazakuraSectionLabel(title: workspaceTitle, points: points - 1)
+                Button {
+                    session.requestFolderCatalog(in: .sidebar)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.system(size: points - 2, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text(language.title("フォルダを選ぶ…", "Choose Folder…", "ふぉるだをえらぶ…"))
+                            .font(.system(size: points - 1, weight: .medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 3)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: points * 0.7, weight: .semibold))
+                            .foregroundStyle(theme.faintText)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(theme.mutedText)
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: max(28, points + 14))
+                    .workspaceToolSurface(radius: 10)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(language.title(
+                    "選んだフォルダの直下の項目名を表示する。ファイルの内容は開くときに確認します。",
+                    "List items directly in the selected folder. File contents are checked when you open a file.",
+                    "えらんだふぉるだのすぐしたにあるなまえをひょうじします。ふぁいるのないようは、ひらくときにたしかめます。"
+                ))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 3) {
+                    HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
+                        .padding(.horizontal, 6)
+                        .padding(.top, 8)
+                        .padding(.bottom, 3)
+                    if session.tabs.tabs.isEmpty {
+                        Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
+                            .font(.system(size: points - 1))
+                            .foregroundStyle(theme.faintText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                    }
+                    ForEach(session.tabs.tabs) { tab in
+                        documentButton(for: tab, language: language)
+                    }
+                    if let report = session.sidebarFolderCatalog {
+                        Rectangle()
+                            .fill(theme.border)
+                            .frame(height: 1)
+                            .padding(.vertical, 8)
+                        folderHeader(report, language: language)
+                        if !session.canReuseSidebarFolderAccess {
+                            Button(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")) {
+                                session.requestSidebarRefresh(reportID: report.id)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(folderRefreshHint(language: language))
+                        }
+                        if session.canReturnToSidebarParent {
+                            Button {
+                                session.returnToSidebarParent(from: report.id)
+                            } label: {
+                                Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
+                                      systemImage: "arrow.up")
+                                    .font(.system(size: points - 1, weight: .medium))
+                                    .foregroundStyle(theme.mutedText)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if let presentationID = session.workspaceDocumentsPresentationID {
+                            SidebarMarkdownCreation(session: session, reportID: report.id, presentationID: presentationID)
+                                .id([report.id, presentationID])
+                        }
+                        if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
+                            Text(language.title(
+                                "ここより深い階層を見るには、フォルダを選び直してください。",
+                                "To go deeper, choose a folder again.",
+                                "これよりふかいばしょをみるには、ふぉるだをえらびなおしてください。"
+                            ))
+                            .font(.system(size: points - 2))
+                            .foregroundStyle(theme.faintText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(report.catalog.subfolders) { child in
+                            subfolderButton(child, reportID: report.id, language: language)
+                        }
+                        if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
+                            Text(language.title(
+                                "直下に原稿や子フォルダの候補がありません。",
+                                "No eligible manuscripts or subfolders directly in this folder.",
+                                "このふぉるだのすぐしたに、げんこうやこふぉるだのこうほがありません。"
+                            ))
+                            .font(.system(size: points - 2))
+                            .foregroundStyle(theme.faintText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let presentationID = session.workspaceDocumentsPresentationID {
+                            ForEach(report.catalog.entries) { entry in
+                                let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
+                                    .contextMenu {
+                                        CopyFilePathAction(path: session.sidebarPath(named: entry.name, reportID: report.id), language: language)
+                                        if session.canOfferSidebarTrash(reportID: report.id, presentationID: presentationID, entry: entry) {
+                                            Button(language.title("ゴミ箱に移動…", "Move to Trash…", "ごみばこにいどう…"), role: .destructive) {
+                                                guard let window = session.window, window.isVisible, window.isKeyWindow,
+                                                      window.attachedSheet == nil else { return }
+                                                session.requestSidebarTrash(reportID: report.id, presentationID: presentationID,
+                                                                            entryID: entry.id)
+                                            }
+                                        }
+                                    }
+                                if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
+                                    SidebarRenameRow(session: session, entry: entry, reportID: report.id,
+                                                     presentationID: presentationID, language: language, row: row)
+                                        .id(SidebarRenameRowIdentity(reportID: report.id, presentationID: presentationID,
+                                                                     entryID: entry.id))
+                                } else {
+                                    row
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .font(.system(size: points))
+        .background(theme.navigation.opacity(0.07))
+        .disabled(!session.canOfferTabBarActions)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(workspaceTitle))
+        .task(id: [session.sidebarFolderCatalog?.id, session.workspaceDocumentsPresentationID]) {
+            guard let id = session.sidebarFolderCatalog?.id, let presentation = session.workspaceDocumentsPresentationID,
+                  session.canReuseSidebarFolderAccess else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                await session.refreshVisibleSidebarIfChanged(reportID: id, presentationID: presentation)
+            }
+        }
+    }
+
+    private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
+        let folderLabel = language.folderLabel(for: report.catalog.folderName)
+        return HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: folderLabel)
+                .font(.system(size: points, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+                .help(folderLabel)
+            Spacer(minLength: 4)
+            if session.canReuseSidebarFolderAccess {
+                HazakuraIconButton(systemImage: "arrow.clockwise",
+                                   label: language.title("一覧を再読み込み", "Reload List", "いちらんをよみなおす"),
+                                   help: language.title("このフォルダの一覧は自動更新されます。クリックして今すぐ再読み込みします。",
+                                                        "This folder updates automatically. Click to reload now.",
+                                                        "いちらんはじどうでかわります。くりっくするといまよみなおします。")) {
+                    session.requestSidebarRefresh(reportID: report.id)
+                }
+            }
+            Button {
+                session.dismissSidebarFolderCatalog(report.id)
+            } label: {
+                Label(language.title("フォルダの一覧を閉じる", "Close Folder List", "ふぉるだのいちらんをとじる"),
+                      systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .help(language.title(
+                "フォルダの一覧を閉じる（原稿は閉じません）",
+                "Close the folder list without closing any manuscripts.",
+                "ふぉるだのいちらんをとじます。げんこうはとじません。"
+            ))
+        }
+    }
+
+    private func subfolderButton(_ child: SelectedFolderCatalog.Subfolder, reportID: UUID,
+                                 language: WorkspaceMenuLanguage) -> some View {
+        Button {
+            session.requestSidebarSubfolder(reportID: reportID, childID: child.id)
+        } label: {
+            Label {
+                Text(verbatim: child.name).lineLimit(1).truncationMode(.middle)
+            } icon: {
+                Image(systemName: "folder").accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { CopyFilePathAction(path: session.sidebarPath(named: child.name, reportID: reportID), language: language) }
+        .help(child.name)
+        .accessibilityHint(Text(session.canReuseSidebarFolderAccess
+            ? language.title("このフォルダ内の一覧を表示します。",
+                             "Lists the contents of this folder.",
+                             "このふぉるだのないようのいちらんをひょうじします。")
+            : language.title("一覧を表示するには、続けて親フォルダを選び直します。",
+                             "Choose the parent folder again to list this subfolder’s contents.",
+                             "いちらんをみるには、つづけておやのふぉるだをえらびなおします。")))
+        .disabled(session.sidebarFolderDepthLimitReached)
+    }
+
+    private func folderRefreshHint(language: WorkspaceMenuLanguage) -> String {
+        if session.canReuseSidebarFolderAccess {
+            return language.title("選択中のフォルダの直下だけを更新します。本文は読み込みません。",
+                                  "Refresh only the items directly in the selected folder. No file contents will be read.",
+                                  "えらんでいるふぉるだのすぐしただけをこうしんします。ほんぶんはよみこみません。")
+        }
+        if session.canReturnToSidebarParent {
+            return language.title("親フォルダを選び直し、表示中の一覧だけを更新します。",
+                                  "Choose the parent folder again to refresh only this list.",
+                                  "おやのふぉるだをえらびなおし、ひょうじちゅうのいちらんだけをこうしんします。")
+        }
+        return language.title("同じフォルダを選び直し、直下の一覧だけを更新します。",
+                              "Choose the same folder again to refresh only the items directly in it.",
+                              "おなじふぉるだをえらびなおし、すぐしたのいちらんだけをこうしんします。")
+    }
+
+    private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID,
+                                   language: WorkspaceMenuLanguage) -> some View {
+        Button {
+            session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: points * 0.84, weight: .regular))
+                    .foregroundStyle(theme.faintText)
+                    .accessibilityHidden(true)
+                Text(verbatim: entry.name)
+                    .font(.system(size: points))
+                    .foregroundStyle(theme.mutedText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 7)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(entry.name)
+        .accessibilityHint(Text(folderEntryHint(language: language)))
+        .disabled(!session.canOfferSidebarFolderEntry(entry))
+    }
+
+    private func folderEntryHint(language: WorkspaceMenuLanguage) -> String {
+        let open = session.supportsEditableOriginals
+            ? language.title("対応するテキストを編集用に開きます。", "Opens supported text for editing.",
+                             "よめるてきすとをへんしゅうようにひらきます。")
+            : language.title("対応するテキストを読み取り専用で開きます。", "Opens supported text read-only.",
+                             "よめるてきすとをよみとりせんようでひらきます。")
+        guard !session.canReuseSidebarFolderAccess else { return open }
+        return language.title("同じフォルダを選び直してください。", "Choose the same folder again. ",
+                              "おなじふぉるだをえらびなおしてください。") + open
+    }
+
+    private func documentButton(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage) -> some View {
+        let selected = session.tabs.selectedID == tab.id
+        let title = session.tabDisplayTitle(for: tab, in: language)
+        return Button {
+            session.selectTab(tab.id)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
+                    .font(.system(size: points * 0.84, weight: .regular))
+                    .foregroundStyle(selected ? theme.accent : theme.faintText)
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(.system(size: points, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? theme.text : theme.mutedText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+                if tab.isDirty {
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 4.5, height: 4.5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 7)
+            .background {
+                if selected {
+                    Color.clear.workspaceToolSurface(radius: 8, selected: true)
+                }
+            }
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(theme.accent).frame(width: 2, height: 14).padding(.leading, 1)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { CopyFilePathAction(path: session.fullPath(for: tab.id), language: language) }
+        .help(title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
+    }
+}
+
+// Reset rename input when the list changes without giving sibling rows the same identity.
+private struct SidebarRenameRowIdentity: Hashable {
+    let reportID: UUID
+    let presentationID: UUID
+    let entryID: Data
+}
+
+private struct SidebarRenameRow<Row: View>: View {
+    let session: WorkspaceSession
+    let entry: SelectedFolderCatalog.Entry
+    let reportID: UUID
+    let presentationID: UUID
+    let language: WorkspaceMenuLanguage
+    let row: Row
+    @State private var newName: String?
+    @FocusState private var nameIsFocused: Bool
+
+    var body: some View {
+        let available = session.canOfferSidebarRename(reportID: reportID, presentationID: presentationID, entry: entry)
+        let title = language.title("名前を変更…", "Rename…", "なまえをかえる…")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                row
+                Button {
+                    guard session.canRequestFolderCatalog, available else { return }
+                    newName = entry.name
+                } label: {
+                    Image(systemName: "pencil")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(language.title("「\(entry.name)」の名前を変更", "Rename “\(entry.name)”",
+                                                        "「\(entry.name)」のなまえをかえる")))
+                .help(title)
+                .disabled(!available || newName != nil)
+            }
+            if let name = newName {
+                TextField(language.title("新しい名前", "New Name", "あたらしいなまえ"), text: Binding(
+                    get: { newName ?? "" }, set: { if newName != nil { newName = $0 } }
+                ))
+                .focused($nameIsFocused)
+                .onAppear { nameIsFocused = true }
+                .onExitCommand {
+                    guard nameIsFocused, session.folderInputIsCommitted else { return }
+                    closeNameField()
+                }
+                Button(language.title("変更する", "Rename", "なまえをかえる")) {
+                    guard let currentName = newName,
+                          session.requestSidebarRename(reportID: reportID, presentationID: presentationID,
+                                                       entryID: entry.id, name: currentName) else { return }
+                    closeNameField()
+                }
+                .disabled(!available || !entry.acceptsRename(to: name) || entry.id.elementsEqual(name.utf8))
+                Button(language.title("キャンセル", "Cancel", "とりけす"), action: closeNameField)
+            }
+        }
+    }
+
+    private func closeNameField() {
+        nameIsFocused = false
+        newName = nil
+    }
+}
+
+private struct SidebarMarkdownCreation: View {
+    let session: WorkspaceSession
+    let reportID: UUID
+    let presentationID: UUID
+    @State private var isNaming = false
+    @State private var name = ""
+    @FocusState private var nameIsFocused: Bool
+
+    var body: some View {
+        let language = session.savedMenuLanguage
+        if isNaming {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField(language.title("ファイル名（例：原稿.md）", "Name (e.g. draft.md)", "ふぁいるめい（れい：げんこう.md）"),
+                          text: $name)
+                    .accessibilityLabel(Text(language.title("作成するMarkdownのファイル名", "New Markdown File Name",
+                                                           "つくる Markdown のふぁいるめい")))
+                    .focused($nameIsFocused)
+                    .onExitCommand {
+                        guard nameIsFocused, !session.hasNativeMarkedText else { return }
+                        closeNameField()
+                    }
+                Button(language.title("作成先を確認…", "Confirm Folder…", "つくるばしょをかくにん…")) {
+                    guard session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: name) else { return }
+                    closeNameField()
+                }
+                .disabled(!SelectedFolderCatalog.isValidNewMarkdownName(name))
+                Button(language.title("キャンセル", "Cancel", "とりけす"), action: closeNameField)
+            }
+            .onAppear { nameIsFocused = true }
+        } else {
+            Button {
+                guard session.canRequestFolderCatalog else { return }
+                isNaming = true
+            } label: {
+                Label(language.title("空の原稿を作成…", "Create Empty Manuscript…", "からのげんこうをつくる…"),
+                      systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(.plain)
+            .help(language.title(
+                "このフォルダに空のMarkdownファイルを作成する",
+                "Create an empty Markdown file in this folder.",
+                "このふぉるだに、からの Markdown ふぁいるをつくります。"
+            ))
+        }
+    }
+
+    private func closeNameField() {
+        nameIsFocused = false
+        name = ""
+        isNaming = false
+    }
+}
+
+@MainActor
+struct WorkspaceMarkdownPaneState {
+    private var captured: (snapshot: WorkspaceSession.MarkdownPreviewSnapshot, revision: WorkspaceSession.MarkdownPreviewRevision)?
+    private(set) var needsRefresh = false
+
+    var snapshot: WorkspaceSession.MarkdownPreviewSnapshot? { captured?.snapshot }
+
+    func currentSnapshot(in session: WorkspaceSession) -> WorkspaceSession.MarkdownPreviewSnapshot? {
+        guard let captured, session.markdownPreviewRevision == captured.revision else { return nil }
+        return captured.snapshot
+    }
+
+    mutating func refresh(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) {
+        guard currentSnapshot(in: session) == nil,
+              let snapshot = session.captureManualMarkdownPanePreview(for: revision) else { return }
+        captured = (snapshot, revision)
+        needsRefresh = false
+    }
+
+    func outdatedSnapshotID(in session: WorkspaceSession) -> UUID? {
+        currentSnapshot(in: session) == nil ? snapshot?.id : nil
+    }
+
+    mutating func removeOutdatedSnapshot(in session: WorkspaceSession) {
+        guard outdatedSnapshotID(in: session) != nil else { return }
+        captured = nil
+        needsRefresh = true
+    }
+}
+
+struct WorkspaceMarkdownPane: View {
+    let session: WorkspaceSession
+    @Environment(\.hazakuraTheme) private var theme
+    let previewTextSize: CGFloat
+    @State private var state = WorkspaceMarkdownPaneState()
+    private var followsEdits: Bool { session.writingOptions.livePreview }
+    @State private var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
+
+    var body: some View {
+        let report = session.paneComparisonReport
+        let language = report?.language ?? session.savedMenuLanguage
+        Group {
+            if let report {
+                WorkspaceOriginalComparisonPane(report: report, session: session)
+                    .id(report.id)
+            } else {
+                preview(language: language)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.paper)
+        .onChange(of: followsEdits) {
+            session.discardWorkspaceImage()
+            refreshInitialPreviewIfNeeded()
+        }
+        .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
+        .onChange(of: report?.id) { _, id in
+            if id != nil { readerPosition = nil }
+        }
+        .onChange(of: session.tabs.selectedID) { _, selectedID in
+            if readerPosition?.revision.documentID != selectedID { readerPosition = nil }
+        }
+        // Show the selected manuscript as soon as the pane can render it. Live following
+        // remains an explicit choice; this only fills the first/selected-document view.
+        .task(id: session.tabs.selectedID) {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            refreshInitialPreviewIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
+            if note.object as? NSWindow === session.window { refreshInitialPreviewIfNeeded() }
+        }
+        .onChange(of: session.canOfferTabBarActions) { _, isAvailable in
+            if isAvailable { refreshInitialPreviewIfNeeded() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(language.title("右ペイン", "Right Pane", "みぎのぺいん"))
+    }
+
+    private func preview(language: WorkspaceMenuLanguage) -> some View {
+        let current = state.currentSnapshot(in: session)
+        let revision = session.markdownPreviewRevision
+        let canOfferAction = revision.map { session.canOfferMarkdownPaneAction(for: $0) } ?? false
+        let documentTitle = session.tabs.selectedTab.map { WorkspaceSession.title(for: $0, language: language) }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: documentTitle ?? "")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.faintText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .opacity(documentTitle == nil ? 0 : 1)
+                }
+                Spacer(minLength: 4)
+                if !followsEdits {
+                    HazakuraIconButton(systemImage: "arrow.clockwise", label: language.title("更新", "Refresh", "こうしん"),
+                                       help: language.title("選択中の確定原稿を表示します", "Show the selected manuscript’s committed text.",
+                                                            "えらんだげんこうのかくていしたほんぶんをひょうじします。"),
+                                       isDisabled: current != nil || !canOfferAction) {
+                        if let revision { state.refresh(for: revision, in: session) }
+                    }
+                }
+                HazakuraIconButton(systemImage: "arrow.left.arrow.right",
+                                   label: language.compareOriginal,
+                                   help: language.title("原本と手元の本文の行差分を、このペインに表示します",
+                                                        "Show line differences between the original and your draft here.",
+                                                        "もとのげんこうとてもとのほんぶんのぎょうのちがいを、ここにひょうじします。"),
+                                   isDisabled: revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true) {
+                    if let revision { session.requestOriginalComparison(fromPane: revision) }
+                }
+                HazakuraToolbarButton(title: language.title("読書", "Reader", "どくしょ"), systemImage: "book",
+                                   isDisabled: !canOfferAction) {
+                    if let revision { session.requestMarkdownPreview(fromPane: revision, position: readerPosition) }
+                }
+                .help(language.openInReaderTitle)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+
+            Rectangle().fill(theme.border).frame(height: 1)
+
+            if followsEdits, let revision = session.markdownPreviewRevision {
+                WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language,
+                                          textSize: previewTextSize, readerPosition: $readerPosition)
+                    .id(WorkspaceLiveMarkdownPreview.presentationID(for: revision))
+            } else if followsEdits {
+                previewPlaceholder(language: language, text: language.title(
+                    "表示する原稿がありません。", "No manuscript to show.", "ひょうじするげんこうがありません。"
+                ), canRefresh: false)
+            } else if let snapshot = current, let revision {
+                WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session, language: language,
+                                          textSize: previewTextSize, readerPosition: $readerPosition)
+                    .id(snapshot.id)
+            } else {
+                let emptyText = state.needsRefresh || state.snapshot != nil
+                    ? language.title("原稿が変わりました。「更新」で確定原稿を表示します。",
+                                     "The manuscript changed. Choose Refresh to preview the committed text.",
+                                     "げんこうがかわりました。「こうしん」でかくていしたげんこうをひょうじします。")
+                    : language.title("「更新」で選択中の確定原稿を表示します。",
+                                     "Choose Refresh to preview the selected manuscript’s committed text.",
+                                     "「こうしん」で、えらんだげんこうのかくていしたほんぶんをひょうじします。")
+                previewPlaceholder(language: language, text: emptyText, canRefresh: canOfferAction)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(language.title("Markdownプレビュー", "Markdown Preview", "Markdownぷれびゅー"))
+    }
+
+    private func refreshInitialPreviewIfNeeded() {
+        guard !followsEdits, session.paneComparisonReport == nil,
+              let revision = session.markdownPreviewRevision,
+              state.currentSnapshot(in: session) == nil,
+              session.canOfferMarkdownPaneAction(for: revision) else { return }
+        state.refresh(for: revision, in: session)
+    }
+
+    private func previewPlaceholder(language: WorkspaceMenuLanguage, text: String, canRefresh: Bool) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(theme.accent.opacity(0.7))
+                .accessibilityHidden(true)
+            Text("Markdown")
+                .font(.system(size: 14, weight: .semibold, design: .serif))
+                .foregroundStyle(theme.text)
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.mutedText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 260)
+                .fixedSize(horizontal: false, vertical: true)
+            if canRefresh, let revision = session.markdownPreviewRevision {
+                HazakuraToolbarButton(title: language.title("更新", "Refresh", "こうしん"), systemImage: "arrow.clockwise") {
+                    state.refresh(for: revision, in: session)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.paper)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct WorkspaceOriginalComparisonPane: View {
+    let report: WorkspaceSession.ComparisonReport
+    let session: WorkspaceSession
+    @Environment(\.hazakuraTheme) private var theme
+    @State private var mode: Mode = .lines
+
+    private enum Mode: Hashable { case lines, summary }
+
+    var body: some View {
+        let language = report.language
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(language.originalComparisonHeading)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(language.title("比較時点の読み取り専用表示", "Read-only comparison snapshot",
+                                        "くらべたときのよみとりせんようひょうじ"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.faintText)
+                }
+                Spacer(minLength: 4)
+                HazakuraIconButton(systemImage: "xmark", label: language.title("比較を閉じる", "Close Comparison",
+                                                                                "くらべるがめんをとじる"),
+                                   help: language.title("比較を閉じてMarkdownプレビューに戻る",
+                                                        "Close the comparison and return to Markdown preview.",
+                                                        "くらべるがめんをとじて、Markdown のぷれびゅーにもどります。"),
+                                   isDisabled: !session.canOfferTabBarActions) {
+                    session.dismissPaneComparison(report.id)
+                }
+            }
+            if report.comparison.diskStatus == .differentIdentity {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.warning)
+                        .accessibilityHidden(true)
+                    Text(language.title("選んだファイルは原本と識別情報が異なります。",
+                                        "The selected file has a different identity from the original.",
+                                        "えらんだふぁいるは、もとのふぁいるとしきべつじょうほうがちがいます。"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Picker(language.title("比較の表示方法", "Comparison View", "くらべかた"), selection: $mode) {
+                Text(language.title("行の差分", "Line Diff", "ぎょうのちがい")).tag(Mode.lines)
+                Text(language.title("バイト比較", "Bytes", "ばいとのちがい")).tag(Mode.summary)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Rectangle().fill(theme.border).frame(height: 1)
+            switch mode {
+            case .lines:
+                ComparisonLineDiffPane(comparison: report.comparison, compact: true,
+                                       initialPair: report.initialPaneDiffPair, language: language)
+            case .summary:
+                ScrollView { OriginalComparisonSummary(comparison: report.comparison, language: language) }
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+@MainActor
+struct WorkspaceLiveMarkdownPreview {
+    struct PresentationID: Hashable {
+        let pane: UUID
+        let document: UUID
+    }
+
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let result: MarkdownPreview.Result
+
+    static func presentationID(for revision: WorkspaceSession.MarkdownPreviewRevision) -> PresentationID {
+        PresentationID(pane: revision.presentationID, document: revision.documentID)
+    }
+
+    static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
+        await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) }, render: { source in
+            try await MarkdownPreview.renderForWorkspacePreview(source)
+        })
+    }
+
+    static func load(
+        for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession,
+        wait: @MainActor () async throws -> Void,
+        render: @MainActor (String) async throws -> MarkdownPreview.Result
+    ) async -> Self? {
+        guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
+        let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
+        do {
+            try await wait()
+            guard !Task.isCancelled, let captured = session.captureLiveMarkdownPreview(for: revision) else { return nil }
+            snapshot = captured
+        } catch {
+            return nil
+        }
+        let result: MarkdownPreview.Result
+        do {
+            result = try await render(snapshot.source)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            result = .unavailable(.parseFailed)
+        }
+        guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
+        return Self(revision: revision, result: result)
+    }
+}
+
+private struct WorkspaceLiveMarkdownPane: View {
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
+    let textSize: CGFloat
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
+    @Environment(\.hazakuraTheme) private var theme
+    @State private var output: WorkspaceLiveMarkdownPreview?
+
+    private struct RenderKey: Equatable {
+        let revision: WorkspaceSession.MarkdownPreviewRevision
+        let mayRender: Bool
+    }
+
+    var body: some View {
+        let mayRender = session.canOfferMarkdownPaneAction(for: revision)
+        let isCurrent = output?.revision == revision && session.markdownPreviewRevision == revision
+        ZStack {
+            if let output {
+                // Keep the last typeset page visible while its replacement is prepared.
+                WorkspaceMarkdownResultView(result: output.result, revision: output.revision, session: session,
+                                            language: language, textSize: textSize, readerPosition: $readerPosition)
+                    .disabled(!isCurrent)
+                    .allowsHitTesting(isCurrent)
+                    .accessibilityHidden(!isCurrent)
+            }
+            if output == nil {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(language.title("確定した原稿のプレビューを待っています…",
+                                        "Waiting to preview the committed text…",
+                                        "かくていしたげんこうのぷれびゅーをまっています…"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.faintText)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: RenderKey(revision: revision, mayRender: mayRender), priority: .userInitiated) {
+            guard mayRender, output?.revision != revision else { return }
+            // A marked-text composition or a temporary AppKit lock can clear between the
+            // view update and the load. Retry a few times instead of leaving the pane
+            // waiting until some unrelated state changes.
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    do { try await Task.sleep(for: .milliseconds(200 * attempt)) } catch { return }
+                }
+                guard !Task.isCancelled, output?.revision != revision,
+                      session.canRenderLiveMarkdownPreview(for: revision) else { continue }
+                if let rendered = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session) {
+                    guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return }
+                    output = rendered
+                    return
+                }
+            }
+        }
+    }
+}
+
+private struct WorkspaceMarkdownPaneBody: View {
+    let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
+    let textSize: CGFloat
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
+    @State private var result: MarkdownPreview.Result?
+
+    var body: some View {
+        Group {
+            if let result {
+                WorkspaceMarkdownResultView(result: result, revision: revision, session: session,
+                                            language: language, textSize: textSize, readerPosition: $readerPosition)
+            } else {
+                ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
+            }
+        }
+        .task(priority: .userInitiated) {
+            do {
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
+                let rendered = try await MarkdownPreview.renderForWorkspacePreview(snapshot.source)
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
+                result = rendered
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
+                result = .unavailable(.parseFailed)
+            }
+        }
+    }
+}
+
+private extension WorkspaceMenuLanguage {
+    var openInReaderTitle: String {
+        title("読書表示で開く", "Open in Reader", "どくしょひょうじでひらく")
+    }
+}
+
+private struct WorkspaceMarkdownResultView: View {
+    let result: MarkdownPreview.Result
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
+    let textSize: CGFloat
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
+    @Environment(\.hazakuraTheme) private var theme
+    @State private var visibleBlock: Int?
+
+    var body: some View {
+        switch result {
+        case .rendered(let blocks) where blocks.isEmpty:
+            previewMessage(language.title("表示する本文がありません。", "There is no text to display.",
+                                          "ひょうじするほんぶんがありません。"),
+                           symbol: "doc.text")
+        case .rendered(let blocks):
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(blocks.indices, id: \.self) { index in
+                        WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
+                                                  session: session, language: language, textSize: textSize)
+                    }
+                }
+                .scrollTargetLayout()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 26)
+                .padding(.top, 22)
+                .padding(.bottom, 40)
+                .textSelection(.enabled)
+            }
+            .scrollPosition(id: $visibleBlock, anchor: .top)
+            .onChange(of: readingPosition(in: blocks.indices), initial: true) { _, position in
+                guard session.markdownPreviewRevision == revision, session.paneComparisonReport == nil else { return }
+                readerPosition = position
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if session.hasWorkspaceFigureForExport(for: revision) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        figureExportButton(.html)
+                        figureExportButton(.pdf)
+                        figureExportButton(.epub)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.paper)
+                    .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
+                }
+            }
+        case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
+            previewMessage(language.title(
+                "このペインのプレビュー上限を超えています。原文は編集ペインでも確認できます。",
+                "This manuscript exceeds the side preview limit. You can still read the source in the editor.",
+                "このぺいんのぷれびゅーのじょうげんをこえています。げんぶんはへんしゅうぺいんでもかくにんできます。"
+            ), symbol: "exclamationmark.triangle", offersReader: true)
+        case .unavailable(.parseFailed):
+            previewMessage(language.title(
+                "Markdownを読み取れませんでした。原文は編集ペインで確認できます。",
+                "Could not parse the Markdown. You can still read the source in the editor.",
+                "Markdownをよみとれませんでした。げんぶんはへんしゅうぺいんでかくにんできます。"
+            ), symbol: "exclamationmark.triangle")
+        }
+    }
+
+    private func readingPosition(in indices: Range<Int>) -> WorkspaceSession.MarkdownPaneReadingPosition? {
+        // At the top (or before layout), preserve the Reader's existing resume point.
+        guard let visibleBlock, visibleBlock > 0, indices.contains(visibleBlock) else { return nil }
+        return .init(revision: revision, blockIndex: visibleBlock)
+    }
+
+    private func figureExportButton(_ format: WorkspaceSession.ExportFormat) -> some View {
+        Button {
+            session.requestWorkspaceFigureExport(format, for: revision)
+        } label: {
+            Text(language.title("図版を含めて\(format.name)を書き出す…", "Export \(format.name) with Figure…",
+                                "ずはんをふくめて\(format.name)をかきだす…"))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(!session.canExportWorkspaceFigure(for: revision))
+    }
+
+    private func previewMessage(_ text: String, symbol: String, offersReader: Bool = false) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(theme.faintText)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.mutedText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 280)
+                .fixedSize(horizontal: false, vertical: true)
+            if offersReader {
+                Button(language.openInReaderTitle) {
+                    session.requestMarkdownPreview(fromPane: revision)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!session.canOfferMarkdownPaneAction(for: revision))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+}
+
+private struct WorkspaceMarkdownBlockRow: View {
+    let block: MarkdownPreview.Block
+    let blockIndex: Int
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let session: WorkspaceSession
+    let language: WorkspaceMenuLanguage
+    let textSize: CGFloat
+
+    var body: some View {
+        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, language: language)
+        if let run = block.runs.first, let destination = run.imageDestination,
+           let reference = ManuscriptImages.Reference(destination, manuscript: session.mediaBase(for: revision.documentID)),
+           run.siblingImage == nil || reference.permits(session.imageOptions(for: reference, document: revision.documentID)) {
+            ManuscriptImageRow(session: session, revision: revision, reference: reference, alt: run.imageAlt ?? "")
+                .id(reference)
+                .id(revision.documentID)
+        } else if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
+            let image = session.workspaceImage(for: revision, blockIndex: blockIndex, leaf: leaf)
+            let caption = Text(verbatim: run.text)
+            let canReuseImage = session.canReuseInsertedWorkspaceImage(leaf, for: revision)
+            let buttonTitle = canReuseImage
+                ? language.title("確認済みの画像を表示", "Show Confirmed Image", "たしかめた がぞうを ひょうじ")
+                : language.title("画像を選んで表示…", "Choose Image to Show…", "がぞうをえらんでひょうじ…")
+            let buttonHint = canReuseImage
+                ? language.title(
+                    "画像を選び直さずに表示します。",
+                    "Show the image without choosing it again.",
+                    "がぞうを えらびなおさずに ひょうじします。"
+                )
+                : language.title(
+                    "原稿と同じフォルダにある参照先の画像を選びます。",
+                    "Choose the referenced image in the same folder as the manuscript.",
+                    "げんこうとおなじふぉるだにある、さんしょうさきのがぞうをえらびます。"
+                )
+            VStack(alignment: .leading, spacing: 6) {
+                if let image {
+                    Image(image, scale: 1, label: caption)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 320)
+                }
+                fallback.accessibilityHidden(image != nil)
+                Button(buttonTitle) {
+                    session.requestWorkspaceImage(leaf, blockIndex: blockIndex, for: revision)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!session.canOfferWorkspaceImage(for: revision))
+                .accessibilityValue(caption)
+                .accessibilityHint(Text(buttonHint))
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            fallback
+        }
+    }
+}
+
+private struct ManuscriptImageRow: View {
+    let session: WorkspaceSession
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let reference: ManuscriptImages.Reference
+    let alt: String
+    @State private var image: CGImage?
+    @State private var failed = false
+    @State private var selection = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let image {
+                Image(image, scale: 1, label: Text(verbatim: alt)).resizable().scaledToFit().frame(maxHeight: 320)
+            } else {
+                Label(alt.isEmpty ? "画像" : alt, systemImage: "photo").foregroundStyle(.secondary)
+                if case .local = reference {
+                    Button("画像を選んで表示…") { selection = true }
+                        .disabled(selection || !session.canOfferMarkdownPaneAction(for: revision))
+                }
+                if failed { Text("画像を読み込めませんでした。").font(.caption) }
+            }
+        }
+        .task(id: reference.permits(session.imageOptions(for: reference, document: revision.documentID))) {
+            image = nil
+            failed = false
+            do {
+                let result = try await session.manuscriptImages.read(reference, for: revision.documentID, options: session.imageOptions(for: reference, document: revision.documentID))
+                if !Task.isCancelled { image = result }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+        .task(id: selection) {
+            guard selection, let window = session.window else { return }
+            defer { selection = false }
+            do {
+                let result = try await session.manuscriptImages.choose(reference, for: revision.documentID, in: window)
+                if !Task.isCancelled, let result { image = result; failed = false }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
+struct CopyFilePathAction: View {
+    let path: String?
+    let language: WorkspaceMenuLanguage
+
+    var body: some View {
+        if let path {
+            Button(language.title("フルパスをコピー", "Copy Full Path", "ふるぱすをこぴー"), systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+            }
+        }
+    }
+}

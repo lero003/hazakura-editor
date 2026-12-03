@@ -1,9 +1,57 @@
 # Current Work
 
 Status: Operational
-Scope: v3.4.1江戸彼岸の情景候補、v3.4テーマ演出ブラッシュアップ（S0〜S10）、v3.3提出報告、過去の記録
-Authority: High
-Last reviewed: 2026-10-22
+Scope: 現行の作業キューと、候補・検証の記録
+Authority: High（着手順。実装・公開状態は current-status）
+Last reviewed: 2026-12-01（第二世代の比較基準と着手順）
+
+## Active Queue
+
+**目標は、日常の主要操作が一通り成立し、UI/UXを横断レビューできる通常の統合開発 `.app`。** [統合ビルドの完了条件](next-native-candidate-plan.md#integrated-development-build)で区切る。第一世代との全機能一致は求めない。通常操作を止める制限は、権限・実体と版の照合・外部競合・原稿と復旧・IMEを維持したまま、操作が成立する経路に置き換える。確認は、上書き先の意図が曖昧な場合や競合など、利用者の判断が必要なときに限る。
+
+| 優先 | 統合開発版で通す主要操作 |
+|---|---|
+| 1 | 原稿を開く → 編集 → 同じ原本に `⌘S` → 必要なら別名保存・比較・復旧。ローカルと実クラウドを分けて確認する。 |
+| 2 | 通常の編集面からLocal Assist／Core AIへ明示依頼 → 差分確認 → 採用・破棄・Undo。構成に必要な署名・モデルの照合は維持する。 |
+| 3 | 画像参照を入れてプレビューし、Markdownの基本操作を同じ編集面で使う。 |
+| 4 | 保存版をバックアップとして残す → Non-Git Diffで比較 → 必要なら未保存の編集として戻す。L ModeとReaderで読み返し、編集へ戻る。 |
+| 横断 | 試作由来の選択範囲・上限・確認を、日常操作を阻むものから見直す。重大な阻害がない特殊ケース・追加性能調整・補助試験・資料精緻化は後工程。 |
+
+[ファイルアクセスP0](next-native-file-access-p0.md)の合成検証はこれ以上の前提にせず、[実機確認票](next-native-p0-owner-check.md)のローカル2経路とGoogle Driveを先に観測する。iCloud Drive、実ピッカー・IME・媒体・実モデルも実機項目として記録し、結果を待つ間に通常版の統合を進める。ただしデータ喪失・意図しない上書き・復旧不能は先に直す。macOS TestFlight 5.0.0の正式受け入れ、署名・Apple送信・配信・公開・移行は別判断。作業は[ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71)の `next-native-editor` に集約し、第一世代レーンと `main` は変更しない。
+
+**次の作業:** 通常開発版でローカルの `⌘O` → 編集 → 同じ原本への `⌘S` 2回 → 開き直しを通す。別ID版の検証で代用しない。Core AIは、ホストで検証した固定パックの読み取り専用FDを送り、専用サービスで再照合してワーカーへ渡す送受信経路を準備した。[サービス起動口](../next/Sources/HazakuraNextCoreAIService/CoreAIServiceMain.swift)は署名・同一チーム・両バンドルの設定と専用作業領域を照合した場合だけ受信へ進む。ホストは構成済みマネージャーを受け取れば明示管理と転送を同じ実行枠で扱う。次はApple側を含む対応構成を確かめ、管理マネージャーを安全に供給する経路を決める。ステージ容量と期限は実モデルの受け入れで確認する。未構成版はCore AIを利用不可のままにし、通常の編集・保存と対応MacでのSystemは切り離す。
+
+### これまでの統合準備と証拠（着手順ではない）
+
+1. **ビルド・CIを回復する。** PRと対象SHAを照合し、失敗・取消・待機を区別する。横断本文検索画面のIR生成停止は、`2b596d77` の[ホストNext Native](https://github.com/lero003/hazakura-editor/actions/runs/46973979063)で既存の全試験・静的バンドル検証まで通過した。その後 `4866df30` の[ホストNext Native](https://github.com/lero003/hazakura-editor/actions/runs/46977246086)で、合成モデル比較が残りのAppKit試験と同時にタイムアウトした。プローブ全体を独立プロセスに分離し、`0121e80a` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46981079628)は全段成功した。同じSHAの[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46981093089)で合成XPCの期限ケースがピアでの受信を観測できず失敗した。匿名接続を使う6スイートを別プロセスで直列化し、全件通過をローカルで確認した。`bc837127` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46986521557)で、匿名XPC分離を含む全段のホスト成功を確認した。PRジョブは別判定。`9b0ea375` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47004562164)で保存版履歴の並行記録試験が `.lockContended`。同じコードの `310cce18` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47005368772)は成功。保存版履歴の並行記録1試験だけを残りの試験群から分離する。製品のロック期限、2ストア・8書込みの試験内並行、照合条件、別の実ロック競合試験は維持する。ローカルでは対象の実行が1回で、分割の合計1,609件に欠落がないことを確認した。`108d9319` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47007158981)は分割後に成功。`f415fef8` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47010426224)では、残りの試験群でAssistのシート待機と実行期限判定が失敗した。製品の期限を変更する前に試験負荷と時計を切り分ける。ローカルとホスト、pushとPRの結果を分けて記録する。
+
+   `1b0b6523` では [PRのNext Native](https://github.com/lero003/hazakura-editor/actions/runs/47034118163)は成功し、同じSHAの [pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47034111360)は残りのSwift試験で失敗した。`AssistCoreAIXPCExecutionTests` の切断が中断ではなくタイムアウトになり、`AssistReviewHandoffTests` はシートの待機が期限を超えた。再現した2スイートをそれぞれ別プロセスで直列実行し、残りから同じフィルタで除く。試験の期限・判定・製品は変更しない。ローカルでは各4件と28件が通過し、分割後の全体1,665件を確認した。ホストでの分離後の結果は別判定。
+   `6ccb14b5` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47065580029)では、残りの並行試験中にCore AIワーカーの停止試験2ケースが返信後の子プロセスのPIDを観測できなかった。[同一SHAのPRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47065587685)は成功。原因は断定せず、実際に子プロセスを使う同スイートを別プロセスで直列実行する。既存の締切・再回収の照合・製品コードは変更しない。
+
+2. **大きな機能差を埋め、通常アプリへ接続する。** [第一世代との監査](../ui-review/first-gen-parity.md)を見て、明示選択したローカル画像の閲覧は、ファイルメニューから読み取り専用表示へ接続。[W5](next-native-acceptance.md#w5-local-image-preview)で実ピッカーを別途確認する。通常版の「画像参照を挿入…」で同じ親フォルダの画像への相対参照を適用できる。[W6](next-native-acceptance.md#w6-local-image-insertion)で実ピッカー、Undo・IME・明示保存を確認する。右プレビューでは独立した画像段落から、利用者が選び直した同じ親・同じ名前の画像1枚だけを表示する。[W7](next-native-acceptance.md#w7-workspace-image-preview)で実ピッカーを確認する。原稿の表示や解析だけでファイルは読まない。右プレビューから開いた単一原稿Readerでは、スクロールとページ／見開きの同じ箇所だけに表示済みの図版1枚を引き継ぐ。[W10](next-native-acceptance.md#w10-reader-workspace-image)で実操作を確認する。右プレビューで「図版を含めてHTMLを書き出す…」を選んだ場合だけ、表示済みの1枚を新しいHTMLに埋め込む。[W11](next-native-acceptance.md#w11-html-workspace-figure)でオフライン表示と失効を確認する。「図版を含めてPDFを書き出す…」は、同じ図版をページ内に収め、[W12](next-native-acceptance.md#w12-pdf-workspace-figure)で確認する。「図版を含めてEPUBを書き出す…」は、単一原稿の該当箇所だけに図版1枚を入れ、表紙とは独立して扱う。[W13](next-native-acceptance.md#w13-epub-workspace-figure)で閲覧アプリを確認する。Bookと直接開くReaderの図版は引き続き代替テキスト。通常版の「保存版履歴…」で確認済みの保存版を記録し、現在の確定本文と読み取り専用で比較する。引継ぎできなかった版は、利用者が確認して同じ選択場所の別実体として探せる。[W8](next-native-acceptance.md#w8-saved-version-history)で実操作を確認する。同じ原稿の変更を比較した場合だけ、確認して保存版を未保存の編集として反映し、Undoで戻せる。履歴の自動記録・削除は別作業。Markdownの基本編集支援では、通常の編集メニューから1行の選択を太字・斜体・インラインコードにできる。「リストを続ける（Markdown）」は単純な項目行の末尾への明示挿入に限定し、Returnは変えない。[W9](next-native-acceptance.md#w9-markdown-bold)で実操作を確認する。リストの字下げはカーソル行の半角スペース2つ単位を明示変更する。TabやReturn、自動の入れ子判定は変更しない。外部変更は「ファイル」→「原本の変更を確認」で、開いている原本1件を再選択なしで確認し、その時点の版と比較できる。[S1](next-native-acceptance.md#s1-check-original-disk)で実操作を確認する。自動再読込は行わない。比較からの再開と、Readerから書き出しまでの繋がりも優先する。Local Assistは通常版でSystemの自然な推敲と短縮プリセットを同じ差分・採用経路に接続。自由指示は、入力シートを開く前に対象を固定し、確定指示と元編集面を照合して生成する。前案への追加指示は別作業。Core AIはサービスの明示取得直前の再照会を追加し、実接続・配布・実モデルの前提を欠く箇所は条件を緩めずに記録する。
+3. **統合確認とv5準備を並行する。** 開発・回帰試験・パッケージ確認は変更先を分け、同じSHAへ統合して判断する。[v5内部テストのゲート](next-native-testflight.md#v5-内部テストへ進む条件)に沿って、資格情報なしで組立・拒否経路を検証し、別IDの実機QAを先に行う。既存アプリ枠・未使用ビルド番号・原稿と旧環境の保全を確かめるまで配布用署名やアップロードに進まない。 保存／復旧・外部変更／比較、画像を含む執筆→読書→出力、生成→確認→採用→Undoを通常アプリで確認する。[オーナー用レビュー版 `ea9abb2a`](next-native-candidate-plan.md#integrated-review-build-ea9abb2a)に通常版・別ID QA版と[専用の合成原稿](next-native-acceptance.md#integrated-review-fixtures)を用意した。対応するホストCIと、通常版／別ID QAの実操作は別に記録する。データ喪失・無断上書き・IME破損・復旧不能・権限の問題は即時対応し、細かなフォーカス、表示、追加最適化は後のUI/UX工程で扱う。
+
+### 実装・予備確認の記録（現行の着手順ではない）
+
+> **2026-12-02 の進捗** — 通常開発版で前回のフォルダ・編集用タブと同じディスク版の位置を再開し、選択したワークスペースでは⌘Pの名前検索に加え、⇧⌘Fで保存版を横断検索して、原稿ごとに最大64件の一致から移動先を選べる。以前の別IDでの画面確認はフォルダ再開のみ。タブ・位置・名前検索・本文検索のGUI、両世代の実機比較と配布構成は未測定。[実装と検証](current-status.md#第二世代--macosネイティブ再構築)・[W1の手順](next-native-acceptance.md#w1-recent-workspace)。直下の走査2,048項目と表示512件は分離済み。[非表示項目の多い合成フォルダ](next-native-acceptance.md#w1-folder-list-budgets)で一覧と上限案内を実機で確認する。[W3](next-native-acceptance.md#w3-workspace-source-search)では最初の抜粋で同名原稿を、件数メニューの抜粋で同じ行の離れた一致を見分けられるか確認する。10 MiB原稿単体の末尾一致と、複数長編で総読取り予算32 MiBに達する場合は別に記録する。[コアの補助計測](next-native-candidate-plan.md#long-workspace-search-measurement)では4件中3件が結果になり、残る1件は部分結果として除外された。次は両世代の実画面で表示と本文移動を測る。
+
+1. **第二世代：統合後の比較基準を固定し、日常操作を回復する。** 開発対象は `next-native-editor` / [ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71) の `next/` のみ。正式実機受け入れや配信の完了とは区別する。
+   - **長編を分割せず扱う（追加優先）:** 短段落の10 MiB原稿で、保存後の再読込と、保存しなかった次の版を別セッションで復旧する経路まで自動確認。実機比較には世代ごとに分けた[長編セット](next-native-acceptance.md#long-manuscript-fixtures)を使用する。単一Readerは整形上限時に原文を切らずに読む。[10 MiBの改行・段落結合](next-native-candidate-plan.md#long-structural-input-measurement)は事前判定部分のみ計測済み。次は[長編実機手順](next-native-acceptance.md#s1-long-manuscript)で、通常開発版のIME・改行入力・末尾への移動と複数の長編を開いた場合の応答・メモリ・保存待ちを測る。整形は自動追随（128 KiB）と明示Reader（256 KiB）を分けた。位置復帰・取消・組版は実画面で確認し、Bookは表示中のフォルダを初期範囲に、明示切替で同じワークスペース内の別フォルダからも最大100章を選んで1章ずつ読める。各章はファイル10 MiBまで、整形上限後は条件内なら読み取り専用の原文に切り替わる。[長い章から別の章へ移動する手順](next-native-acceptance.md#r1-long-workspace-chapter)と[実機手順](next-native-acceptance.md#r1-workspace-book)で直下の一括選択・並べ替え・末尾への移動とは分け、複数フォルダでは同名章・選択を残す絞り込み・一致候補の一括追加（100章と101章）・部分一覧・失敗からの復帰を確認する。絞り込みの未確定入力中は一括追加・読書開始を行わず、変換後の操作と分けて受け入れる。読書中の「章の選択に戻る」は、選択順と絞り込みが残り、新しい順番で読み直せることを実画面で確認する。HTML単体・単一原稿のEPUBはそれぞれ入力256 KiBまで。[HTML](next-native-acceptance.md#r2-long-html)と[EPUB](next-native-acceptance.md#r2-long-epub)で末尾、上限超過時の非書込み、各閲覧アプリを分けて確認する。単一原稿のPDFは入力128 KiB・最大24ページ。[長めのPDF](next-native-acceptance.md#r2-long-pdf)で17ページ目以降の読み順・余白と超過時の非書込みを確認する。複数原稿のEPUBは別予算。[形式ごとの入力超過](next-native-acceptance.md#r2-export-admission)では事前の案内とパネルが出ないことを確認する。
+   1. **先に予備確認。** 両世代の版・ビルド／SHAとレーンを固定し、隔離アカウントの合成原稿で、IME・原本保存・競合・復旧・子孫フォルダの権限を[実機手順](next-native-acceptance.md)から確認する。データ保全の不合格を先に直す。別IDのSandbox Previewでは起動・初期描画に加え、[W4](next-native-acceptance.md#w4-system-document-open)の `open -a` による複数オープンと部分失敗を補助確認済み。10 MiBと1バイト超過を混ぜた起動は、[長編の補助確認](next-native-acceptance.md#w4-long-document-preview-smoke)として容量案内・後続タブ・読書表示への入口を画面で確認した。通常開発版の編集・保存・復旧とは別記録。基本の比較用8ファイルと、同名原稿・旧文字コードを含む[再開用8ファイル](next-native-acceptance.md#workspace-resume-fixtures)は生成時の照合を済ませた。隔離アカウントで両アプリを操作する予備確認は未実施。[同名原稿の再開→名前検索→保存→競合比較](next-native-acceptance.md#daily-resume-save-conflict)を最初の横断確認の一つにする。90255の再署名・Apple受理・配信後の実機結果は[別手順](next-native-testflight.md)に残し、アップロードは別承認。
+   2. **日常の再開を続ける。** [W1](next-native-acceptance.md#w1-recent-workspace)の再開、[W2](next-native-acceptance.md#w2-quick-open)の名前検索（省略入力・通常一致の優先順位、既存タブに戻った際の外部変更の案内と比較を含む）、[W3](next-native-acceptance.md#w3-workspace-source-search)の本文検索と移動を別々に確認する。W3で同じ原本に外部変更があり、編集中の本文と違って移動できない場合は、選択時のディスク版との比較へ進む。読み取り専用で開く検証版では、W2/W3の既存タブへの再選択と、W3の一致位置を8タブで確認する。[W4](next-native-acceptance.md#w4-system-document-open)の補助確認では別IDのSandbox Previewで `open -a` の複数読込みと既存の読み取り専用タブへの復帰を確認した。次は通常開発版のFinder／Dock／`open -a` で、起動前後・複数選択・編集中タブの維持を確認する。同じ実体に外部変更があり、最初に開けたタブへ戻る場合は、既存のディスク版比較へ再選択なしで進める。複数選択の部分失敗では失敗案内を優先する。[同名タブの補足表示](next-native-acceptance.md#e1-same-name-tabs)は、別IDのSandbox Save Previewで上のタブ列と左ペインの親名表示を画面確認した。[選択タブの表示](next-native-acceptance.md#e1-tab-strip-visibility)も同じ検証版で8タブの再選択を両方向で画面確認した。通常開発版で狭幅・集中表示・VoiceOverと実キーを確認する。[タブ数・原稿容量の補助計測](next-native-candidate-plan.md#tab-load-baseline)では、開き済み編集面の切替より一括初期化と保持に負荷があった。一括再開時に未選択の編集面を初回選択まで作らない方式を実装した。[8タブの非表示比較](next-native-candidate-plan.md#tab-resume-comparison)では、初回の負荷が未訪問タブの初選択へ移った。実画面では再開直後・初選択・再切替を分け、フォーカス・選択・スクロール・Undo・未保存本文を確認する。並べ替えた同名タブは[W1の編集用タブ再開](next-native-acceptance.md#w1-workspace-tabs)で、順序と選択に加え、再開後に片方だけ保存されることを確認する。8タブ上限は据え置く。文字コードを指定したShift-JIS／EUC-JPの編集用タブは、同じディスク版に限りその指定で再開する。外部更新された旧文字コード原稿は件数を案内し、再指定で開ける。タブの空きがなく読んでいない原稿は別の理由として案内し、空きを作って再開を選び直せる。[W1](next-native-acceptance.md#w1-workspace-tabs)で実際の終了・再開・満杯からの再試行・保存を分けて確認する。別IDのSandbox Previewで[10 MiB原稿を1件・2件渡した起動時のRSS](next-native-candidate-plan.md#long-pair-preview-rss)を補助計測した。通常開発版での複数タブの編集・切替・保存待ちは別に測る。[S3](next-native-acceptance.md#s3-sidebar-return-to-draft)では左ペインの原稿行から同じ編集用タブへ戻る操作、満杯時の行の選択可否、外部追記を読んだ版との比較、差し替えの保護を確認する。編集中の原本を `⌘O` で選び直した場合、同じファイルなら満杯でも元のタブへ戻る。[S1](next-native-acceptance.md#s1-return-to-open-original)で既存の編集面の選択・Undo・フォーカスと、別実体・新規ファイルの案内を確認する。[中央の編集面へのドロップ](next-native-acceptance.md#s1-generic-text)でも、満杯時の既存原本への復帰と未オープン原稿の案内を分ける。同じ実体に外部変更があれば、選択時に読み取った版を使うので、比較のための再選択は不要。
+   3. **保存と閉じる操作をつなぐ。** 選択中の未保存タブの「保存して閉じる」を実装。[E4の追加確認](next-native-acceptance.md#e4-save-and-close)で通常保存と同じ版照合、取消・外部更新・後続入力、閉じた後のフォーカスを確認する。既存のコピー保存と分けて[別名で保存](next-native-acceptance.md#s1-save-as)を追加した。[原本保存の競合通知](next-native-acceptance.md#s1-original-save)からも同じ別名保存に進める。同じ原本は通知から再選択なしで比較できる。実機では別実体を明示選択する場合と分ける。実機では次の `⌘S` の保存先と、選択・スクロール・Undoの維持を確認する。未保存変更がないときの赤ボタン・`⇧⌘W` とDockからの再表示は[別のE4手順](next-native-acceptance.md#e4-dock-reopen)で確認する。未保存原稿が1件なら[ウィンドウを保存して閉じる](next-native-acceptance.md#e4-window-save-and-close)と[`⌘Q` で保存して終了](next-native-acceptance.md#e4-save-and-quit)に対応した。[複数原稿の一括保存](next-native-acceptance.md#e4-save-all-before-exit)も実装した。途中の取消・競合や後続編集では作業を閉じず、確認済みの保存と残りの復旧を保つ。先行の新規保存後、後続原本の外部変更で競合した回を合成確認済み。全件成功時は保存前のタブ選択へ戻す。次は隔離アカウントの合成原稿で、先行の保存パネルから競合タブへ戻る操作と、成功時の終了・Dockからの復帰を第一世代と比較し、タブ選択と本文のフォーカス・位置を分けて記録する。
+      - **次の実装は操作の意味を揃える。** `⇧⌘S` は第一世代と同じ「別名で保存」に割り当てた。コピー保存は別操作のまま。初回保存・別名保存とも、外部移動で空いた別の編集タブの保存先には書き込まない。[S1の保存先の重複確認](next-native-acceptance.md#s1-held-save-destination)は実機未測定。`⌘W` は選択タブ、`⇧⌘W` はウィンドウに割り当てた。保存先と閉じる対象・取消・IME・復旧を実機で確認する。競合後に同じファイルの最新版を別タブで編集する導線を追加した。手元の原稿と復旧を維持し、比較で開く読み取り専用版とは分ける。[S1の追加確認](next-native-acceptance.md#s1-edit-latest-after-conflict)で両タブの保存先、IME、フォーカス、原本が置換された場合を確認する。
+   4. **Non-Git Diffの比較対象を広げる。** 原本の3版比較とは別に、開いている2タブの読み取り専用比較を追加した。「ファイル」とツールバーの「その他の操作」の両方から選べる。[S2の手順](next-native-acceptance.md#s2-tab-comparison)で方向・同名・未保存本文・取消・VoiceOverを確認する。10 MiBの同一本文は行差分を作れなくても一致を判定する。異なる長編の行差分予算は据え置き、実画面で一致と上限の案内を区別する。バックアップ履歴と差分の採用・復元は別の設計とする。
+   5. **原文の検索結果を続けて見る。** 同じ版の結果を `⌘G`／`⇧⌘G` で移動できるようにした。1件でも同じ位置へ戻れる。検索シートから結果を選んだ場合は本文へフォーカスを戻すが、前後移動ではフォーカスを奪わない。一覧は先頭64件のまま、前後移動は65件目以降にも進み、実際の最初・最後で折り返す。[10 MiBの追加検索](next-native-candidate-plan.md#long-repeat-find-measurement)では離れた一致への処理を短縮した。実画面では検索・移動・0件の応答を分けて確認する。編集後に同じタブで `⌘F` を開き直すと前回の検索語だけを再利用できる。同じ版で別の語の検索を完了せずに閉じたときは、直前の一致から前後移動を続けられる。別のタブを見て同じ版に戻った場合も、最後に一致を選んだ原稿だけで前後移動を再開できる。タブ切替前に始めた追加検索は取り消す。[E3の追加確認](next-native-acceptance.md#e3-repeat-find)で、シートの開き直しなしに選択範囲とフォーカスを保てるかを確認する。原文検索のReturnは検索欄だけで扱う。置換を表示していなければ、検索後に検索欄のReturnで最初の一致へ戻れる。検索欄・置換欄・結果ボタンからの実際のReturn／Esc、フォーカス、IME入力はE3で確認する。一覧は64件のまま、編集用タブでは全件を確認できた場合に1,024件まで一括置換できる。[E3a](next-native-acceptance.md#e3a-replacement-limits)で総件数の表示・上限超過時の案内・Undoを確認する。検索シートの結果・置換／削除・失敗案内は日／英／かなに対応し、同名の原稿名にはタブと同じ補足を使う。[E3](next-native-acceptance.md#e3-repeat-find)で表示と読み上げを確認する。インライン化と検索条件の追加は別判断。
+   6. **編集画面で見出しをたどる。** 「表示」メニューから原文の見出しへ直接移動できる。一覧は現在の節を初期選択し、移動を確定するまでは本文の位置を変えない。[E2](next-native-acceptance.md#e2-source-heading-jump)で初期行の表示・キー操作・フォーカスを確認する。128 KiBや解析の複雑さの上限に達する回は、行移動・原文検索で作業を続けられるかも記録する。[行移動](next-native-acceptance.md#e2-line-jump-focus)では、行番号欄に未確定入力がある間は移動・取消を行わず、移動を確定した場合だけ本文のフォーカスを要求する。Returnは行番号欄の送信、Escはレスポンダーの取消として扱う。[10 MiB原稿の位置計算](next-native-candidate-plan.md#long-line-jump-measurement)は `NSString` 由来の合成本文で短縮を確認した。実キー・IME、末尾／範囲外の操作応答、クリックなしの入力再開は未測定。常設Outlineと階層変更は、この導線の受け入れに支障があるかを見て別に判断する。[R1の読書画面からの原文復帰](next-native-acceptance.md#r1-reader-source-focus)では同じタブ／別タブとも本文へフォーカスを戻す。変換中の拒否は合成確認済み。クリックなしの入力再開と実IMEは通常開発版で確認する。
+   7. **書き出したファイルを見つける。** 成功通知のファイル名と「Finderで表示」を追加した。各出力形式での明示選択・取消・既存名の拒否を[R2](next-native-acceptance.md#r2-show-in-finder)で確認する。[EPUBの書誌](next-native-acceptance.md#r2-epub-metadata)では変換中と変換後のEsc／Return、表紙の維持、出力先の表示を分ける。複数原稿のPDFとは分ける。
+   8. **復元・救出・削除を選んだ言語で区別する。** 復旧の入口と復元画面を日／英／かなに揃えた。[S4・S5](next-native-acceptance.md#s4-recovery-language)で、記録がない回・全文保存・削除の取消・VoiceOverを分けて確認する。[タブ満杯時](next-native-acceptance.md#s4-recovery-copy)は「別のタブに開く」が無効になる理由と、原稿を閉じずに全文を保存できることを案内する。上限と復旧・削除の条件は変更していない。[復旧ストアが満杯のときの初回保存](next-native-acceptance.md#s4-full-recovery-first-save)では、元記録を照合できた未編集の復元原稿と、編集後に新しい版を退避できない場合を分けて確認する。
+   9. 以後は[第二世代ロードマップ](roadmap.md#日常利用から世代交代まで)を参照し、[製品候補の必須条件](next-native-candidate-plan.md)を満たしてから候補を固定する。正式実機受け入れ、署名・配布・世代交代はオーナーが別々に判断する。
+2. **第一世代：テーマ候補の受け入れ（別レーン、変更なし）。** 既存の実機確認を継続する。候補の状態は[現状](current-status.md)、手順は[実機スモーク](smoke-checklist.md)を参照。候補作成・出荷判定は別扱い。
+
+[比較監査](../ui-review/first-gen-parity.md)の全項目を統合ビルドの必須実装にはしない。正式受け入れでは、同じ合成原稿・同じ目的で比較し、保存・競合・復旧・日本語IME・権限の失敗と、安全に回避できない日常操作の詰まりを切り分ける。境界に届く回は、表示／移動／書込みを分け、操作数・待ち時間・作業状態の維持・代替手段を記録してから修正範囲を決める。合成テストや別IDの補助GUIを両世代の実機結果に数えない。ダッシュボードはまとまった機能の区切りと候補固定時に現状に合わせる。
+
+書き出し・終了時保護・Reader位置の段階的リファクタは第二世代の作業キューから外す。旧 `second-generation-design` ブランチ、[ドラフトPR #70](https://github.com/lero003/hazakura-editor/pull/70)、既存の未コミット作業は保持し、新レーンへそのまま移さない。ロードマップへの掲載は無人作業の承認ではなく、以下の記録や旧作業表は新規着手キューではない。
 
 ## 現行候補 — v3.4.1 江戸彼岸の情景（2026-10-22）
 
@@ -259,16 +307,8 @@ TestFlight上の実機IME・VoiceOver、L Modeの出入り、書き出しの章�
 
 ## v3.2後の方向 — メモと縦書き（2026-09-26、方針採用）
 
-オーナー決定で、見直しメモ・再開メモ・編集ルールメモと縦書きをロードマップへ採用した。
-v3.3の依存削減を受け入れた後、メモ系は単一原稿の見直しメモを起点に、再開メモ、
-自由記述の編集ルールひな形へ進める。表記の決め事もメモとして書き足す形にする。
-縦書きは単一原稿のReaderから既存EPUBの縦書き出力へ段階化し、LLM拡張を前提にしない。
-
-次の設計では、メモの保存・原稿との紐付け・移動・削除・位置を失ったときの扱いを固定する。
-AIによるひな形・メモ内容の候補作成と、メモを使った本文推敲は別スライス。
-モデル品質の再評価後、対象を明示して候補を確認・採用する流れへ接続する。
-機能実装・版割り・出荷日は未確定。採用方針は[roadmap](roadmap.md)、
-具体例と受け入れ条件は[計画詳細](post-v3.1-writing-completion-draft.md)を参照する。
+採用の記録。現行方針は[ロードマップ](roadmap.md#メモと縦書き)、
+具体例と受け入れ条件は[計画詳細](post-v3.1-writing-completion-draft.md)に置く。
 
 ## 3.1配布モデル切替 — 12B実機タイムアウト後のE4B v2候補（2026-09-24、source検証済み）
 
