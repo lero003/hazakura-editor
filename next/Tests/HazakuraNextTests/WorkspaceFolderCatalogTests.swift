@@ -1225,9 +1225,8 @@ struct WorkspaceFolderCatalogTests {
             let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
             let queue = RecoveryCheckpointQueue(store: store)
             let session = WorkspaceSession(source: "別タブ", recovery: queue)
-            let window = makeWindow()
-            defer { withExtendedLifetime(window) {} }
-            session.window = window
+            let (window, view) = try attachNativeEditor(to: session)
+            defer { window.close() }
             let starter = try #require(session.tabs.selectedID)
 
             let observed = try await openSidebarEntryWithoutOriginalAccess(file, in: session)
@@ -1251,6 +1250,27 @@ struct WorkspaceFolderCatalogTests {
             #expect(session.canSaveOriginal == false && session.requestOriginalSave() == nil)
             #expect(try Data(contentsOf: file) == originalBytes)
 
+            let destination = folder.appending(path: "別名.md")
+            view.string = edited
+            // Deliberately mark only in AppKit, without notifying the model.
+            markText(in: view)
+            try #require(view.hasMarkedText() && window.firstResponder === view && session.tabs.isComposing == false)
+            #expect(session.canSaveDocument == false && session.canSaveAs == false)
+            if usesSaveAs {
+                #expect(session.requestSaveAs() == nil)
+            } else {
+                session.requestDocumentSave()
+            }
+            try #require(session.firstSaveRequest == nil, "Marked text must not request a save panel.")
+            #expect(view.hasMarkedText())
+            #expect(session.tabs.selectedID == tab.id && session.tabs.selectedTab?.isDirty == true)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+            #expect(try await store.drafts() == [draft])
+            #expect(try Data(contentsOf: file) == originalBytes)
+            #expect(FileManager.default.fileExists(atPath: destination.path) == false)
+
+            view.unmarkText()
+            try #require(view.hasMarkedText() == false)
             #expect(session.canSaveDocument && session.canSaveAs)
             if usesSaveAs {
                 try #require(session.requestSaveAs() != nil)
@@ -1258,7 +1278,6 @@ struct WorkspaceFolderCatalogTests {
                 session.requestDocumentSave()
             }
             let request = try #require(session.firstSaveRequest)
-            let destination = folder.appending(path: "別名.md")
             #expect(FileManager.default.fileExists(atPath: destination.path) == false)
             try #require(session.prepareFirstSaveDestination(request.id) != nil)
             #expect(request.attempt.priorOriginal?.version == observed.version)
