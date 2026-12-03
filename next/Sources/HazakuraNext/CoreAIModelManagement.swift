@@ -12,15 +12,6 @@ final class CoreAIModelManagement {
         let mutate: @Sendable (Message.ManagedMutation, ContinuousClock.Instant) async throws -> Message.ManagedMutationOutcome
 
         var external: CoreAIExternalModelManagement.Access? = nil
-
-        static let live: Self = {
-            let external = (try? AssistCoreAIExternalRegistrationStore.defaultDirectory()).map { directory in
-                CoreAIExternalModelManagement.Access.live(store: .init(directory: directory))
-            }
-            return Self(inspect: { try await AssistCoreAIXPCClient.inspectManagedPack(deadline: $0) },
-                        mutate: { try await AssistCoreAIXPCClient.mutateManagedPack($0, deadline: $1) },
-                        external: external)
-        }()
     }
 
     enum Result: Equatable {
@@ -114,7 +105,7 @@ final class CoreAIModelManagement {
             do {
                 outcome = .mutation(action: action, outcome: try await access.mutate(action, deadline))
             } catch {
-                // The host API only throws before attempting to send the mutation.
+                // The host API throws only before admitting the mutation.
                 outcome = .mutationNotSent(action)
             }
             guard let self, operation?.id == id else { return }

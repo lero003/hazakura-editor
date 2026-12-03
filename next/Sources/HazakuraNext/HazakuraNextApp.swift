@@ -188,13 +188,12 @@ struct HazakuraNextApp {
             let appearanceStore = isNormalBundle ? AppearancePreferenceStore.development() : nil
             let recentWorkspaceStore = isNormalBundle && !hasSandboxEntitlement()
                 ? RecentWorkspaceStore(suiteName: "dev.hazakura.editor.next.dev.recent-workspace", scope: .local) : nil
-            let assistCoordinator = makeDevelopmentAssistCoordinator(bundleID: Bundle.main.bundleIdentifier) {
-                CoreAIHostConfiguration.endpointForRunningHost()
-            }
+            let coreAI = CoreAIHostConfiguration.integrationForRunningHost()
+            let assistCoordinator = makeDevelopmentAssistCoordinator(bundleID: Bundle.main.bundleIdentifier) { coreAI?.generate }
             withExtendedLifetime(lease) {
                 run(source: source, recovery: recovery, bookCompositionStore: bookStore, appearanceStore: appearanceStore,
                     recentWorkspaceStore: recentWorkspaceStore, assistSystemCoordinator: assistCoordinator,
-                    coreAIManagementAccess: assistCoordinator?.hasCoreAI == true ? .live : nil)
+                    coreAIManagementAccess: coreAI?.management)
             }
         } catch DraftRecoveryStore.StoreError.lockContended {
             // Launch Services brings the running app forward. If invoked directly, a second

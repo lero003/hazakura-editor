@@ -9,11 +9,19 @@ extension AssistCoreAIManagedPayload {
 
     private static let stageDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
 
-    /// Call only after the signed service bootstrap is verified. Foundation
-    /// supplies the current process's user caches location, not proof of sandboxing.
+    /// Call only after the signed service bootstrap is verified.
     package static func prepareServiceStageParent() throws -> URL {
-        let leaf = "dev.hazakura.editor.next.core-ai.service.dev.stage"
-        return try AssistCoreAIAssetInventory.withoutMaterialization {
+        try prepareStageParent(leaf: "dev.hazakura.editor.next.core-ai.service.dev.stage")
+    }
+
+    /// The configured host stages into its own leaf on an explicit generation request.
+    package static func prepareHostStageParent() throws -> URL {
+        try prepareStageParent(leaf: "dev.hazakura.editor.next.dev.core-ai.host.stage")
+    }
+
+    /// Foundation supplies the current process's user caches location, not proof of sandboxing.
+    private static func prepareStageParent(leaf: String) throws -> URL {
+        try AssistCoreAIAssetInventory.withoutMaterialization {
             let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: false)
             try validateRoot(caches)
