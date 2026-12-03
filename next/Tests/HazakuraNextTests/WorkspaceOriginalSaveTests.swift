@@ -281,6 +281,8 @@ struct WorkspaceOriginalSaveTests {
         let failureNotice = try #require(session.fileNotice)
         #expect(failureNotice.contains("保存していません"))
         #expect(failureNotice.contains("原本を開き直してアクセスを取り直す"))
+        #expect(failureNotice.hasSuffix("[S01]"))
+        #expect(!failureNotice.contains(fixture.file.path))
         #expect(initialGrant.access != nil, "A failed save must keep its existing association.")
         #expect(session.canSaveOriginal && session.canSaveDocument)
         #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
@@ -428,8 +430,15 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: picked) == diskBytes)
     }
 
-    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .unsupportedMetadata])
+    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata, .replacementFailed])
     func otherSaveFailuresDoNotAllowAReselectionToRefreshTheGrant(_ failure: OriginalFileWriter.SaveError) async throws {
+        let expectedCode = switch failure {
+        case .selectionAccessDenied: "S01"
+        case .accessDenied: "S02"
+        case .coordinationFailed: "S03"
+        case .unsupportedMetadata: "S04"
+        case .replacementFailed: "S05"
+        }
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -442,7 +451,11 @@ struct WorkspaceOriginalSaveTests {
         session.applyCommittedSource("手元の変更\r\n", to: tab.id)
         let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
         await (try #require(session.requestOriginalSave { _, _ in throw failure })).value
-        #expect(session.fileNotice?.contains("アクセスを取り直す") != true)
+        let notice = try #require(session.fileNotice)
+        #expect(notice.hasSuffix("[\(expectedCode)]"))
+        #expect(!notice.contains("アクセスを取り直す"))
+        #expect(!notice.contains(fixture.file.path) && !notice.contains(fixture.file.lastPathComponent))
+        #expect(session.canSaveCopy)
 
         let duplicate = AccessLifetime()
         try await reselect(fixture.file, in: session, tracking: duplicate)

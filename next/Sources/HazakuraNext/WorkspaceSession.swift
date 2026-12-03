@@ -4479,6 +4479,54 @@ final class WorkspaceSession {
         }
     }
 
+    private static func originalSaveRefusalNotice(_ failure: OriginalFileWriter.SaveError, hasObservedParent: Bool,
+                                                  language: WorkspaceMenuLanguage) -> String {
+        let copySuggestion = language.title(
+            "編集内容は残っています。「コピーを保存…」で別のファイルに残せます。",
+            " Your edits are still open. Use “Save a Copy…” to keep them in a separate file.",
+            "へんしゅうはのこっています。「こぴーをほぞん…」でべつのふぁいるにのこせます。"
+        )
+        switch failure {
+        case .selectionAccessDenied:
+            let message = hasObservedParent
+                ? language.title(
+                    "原本にアクセスできなかったため、保存していません。原本を開き直してアクセスを取り直すか、別の名前で保存してください。",
+                    "The original was not saved because access was denied. Open the original again to renew access, or save under a new name.",
+                    "もとのふぁいるにあくせすできず、ほぞんしていません。もとのふぁいるをひらきなおすか、べつのなまえでほぞんしてください。"
+                )
+                : language.title(
+                    "原本にアクセスできなかったため、保存していません。アクセスを確認して再試行するか、別の名前で保存してください。",
+                    "The original was not saved because access was denied. Check access before trying again, or save under a new name.",
+                    "もとのふぁいるにあくせすできず、ほぞんしていません。けんげんをたしかめてやりなおすか、べつのなまえでほぞんしてください。"
+                )
+            return message + " [S01]"
+        case .accessDenied:
+            return language.title(
+                "この保存先では原本に安全に書き込めなかったため、保存しませんでした。",
+                "The original could not be saved safely at this location.",
+                "このほぞんさきではもとのふぁいるにあんぜんにかきこめなかったため、ほぞんしませんでした。"
+            ) + copySuggestion + " [S02]"
+        case .coordinationFailed:
+            return language.title(
+                "原本への書き込みを調整できなかったため、保存しませんでした。",
+                "Could not coordinate writing to the original, so it was not saved.",
+                "もとのふぁいるへのかきこみをちょうせいできなかったため、ほぞんしませんでした。"
+            ) + copySuggestion + " [S03]"
+        case .unsupportedMetadata:
+            return language.title(
+                "原本の属性やアクセス権を置き換え先で保てないため、原本に保存しませんでした。編集内容は残っています。必要なら、原本を残したまま新しいファイルにコピーを保存してください。",
+                "The original was not saved because its metadata or access permissions could not be preserved in the replacement. Your edits are still open. If needed, save a copy to a new file and keep the original.",
+                "もとのふぁいるのぞくせいやあくせすけんをたもてないため、ほぞんしませんでした。へんしゅうはのこっています。ひつようなら、もとのふぁいるをのこしたまま、あたらしいふぁいるにこぴーをほぞんしてください。"
+            ) + " [S04]"
+        case .replacementFailed:
+            return language.title(
+                "原本を置き換えられなかったため、保存しませんでした。",
+                "Could not replace the original, so it was not saved.",
+                "もとのふぁいるをおきかえられなかったため、ほぞんしませんでした。"
+            ) + copySuggestion + " [S05]"
+        }
+    }
+
     @discardableResult
     func requestOriginalSave(
         followUp: SaveFollowUp = .none,
@@ -4611,21 +4659,13 @@ final class WorkspaceSession {
             } catch {
                 guard window === owner, originalSaveAttemptID == attempt.id,
                       selectedOriginalAccess[id] === access else { return }
-                if error as? OriginalFileWriter.SaveError == .selectionAccessDenied {
-                    if attempt.baseline.hasObservedParent {
+                if let failure = error as? OriginalFileWriter.SaveError {
+                    let hasObservedParent = attempt.baseline.hasObservedParent
+                    if failure == .selectionAccessDenied, hasObservedParent {
                         originalAccessNeedsReselection.insert(id)
-                        fileNotice = language.title(
-                            "原本にアクセスできなかったため、保存していません。原本を開き直してアクセスを取り直すか、別の名前で保存してください。",
-                            "The original was not saved because access was denied. Open the original again to renew access, or save under a new name.",
-                            "もとのふぁいるにあくせすできず、ほぞんしていません。もとのふぁいるをひらきなおすか、べつのなまえでほぞんしてください。"
-                        )
-                    } else {
-                        fileNotice = language.title(
-                            "原本にアクセスできなかったため、保存していません。アクセスを確認して再試行するか、別の名前で保存してください。",
-                            "The original was not saved because access was denied. Check access before trying again, or save under a new name.",
-                            "もとのふぁいるにあくせすできず、ほぞんしていません。けんげんをたしかめてやりなおすか、べつのなまえでほぞんしてください。"
-                        )
                     }
+                    fileNotice = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
+                                                                language: language)
                 } else if case .legacyJapanese = attempt.baseline.format.encoding,
                    error as? SelectedTextCopyWriter.WriteError == .invalidText {
                     let encoding = attempt.baseline.format.encoding.displayName(in: language)
@@ -4633,12 +4673,6 @@ final class WorkspaceSession {
                         "\(encoding)で表せない文字、またはテキストとして扱えない文字があるため、原本に保存しませんでした。編集内容は残っています。必要なら文字コードを指定してUTF-8のコピーを保存してください。",
                         "The original was not saved because the draft contains characters that cannot be represented in \(encoding) or are not supported as text. Your edits are still open. If needed, choose UTF-8 when saving a copy.",
                         "\(encoding)であらわせないもじか、てきすととしてあつかえないもじがあるため、もとのふぁいるにほぞんしませんでした。へんしゅうはのこっています。ひつようなら UTF-8 をえらんでこぴーをほぞんしてください。"
-                    )
-                } else if error as? OriginalFileWriter.SaveError == .unsupportedMetadata {
-                    fileNotice = language.title(
-                        "原本の属性やアクセス権を置き換え先で保てないため、原本に保存しませんでした。編集内容は残っています。必要なら、原本を残したまま新しいファイルにコピーを保存してください。",
-                        "The original was not saved because its metadata or access permissions could not be preserved in the replacement. Your edits are still open. If needed, save a copy to a new file and keep the original.",
-                        "もとのふぁいるのぞくせいやあくせすけんをたもてないため、ほぞんしませんでした。へんしゅうはのこっています。ひつようなら、もとのふぁいるをのこしたまま、あたらしいふぁいるにこぴーをほぞんしてください。"
                     )
                 } else if error as? SelectedTextCopyWriter.WriteError == .unsupportedFileFormat {
                     fileNotice = language.title("原本に保存しませんでした。", "The original was not saved. ", "もとのふぁいるにほぞんしませんでした。")
