@@ -1444,7 +1444,7 @@ final class WorkspaceSession {
              sourceSearchRequest == nil && appearanceSettingsRequest == nil &&
             coreAIManagementRequest == nil
     }
-    private var canStartPresentationAction: Bool {
+    var canStartPresentationAction: Bool {
         !isBusy && window?.attachedSheet == nil && !tabs.isComposing && !hasNativeMarkedText
     }
     var canPreviewMarkdown: Bool { canStartPresentationAction && tabs.selectedTab != nil }

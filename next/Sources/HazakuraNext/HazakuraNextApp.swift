@@ -172,7 +172,7 @@ struct HazakuraNextApp {
                 ? RecentWorkspaceStore(suiteName: domain + ".recent-workspace", scope: .appScoped) : nil,
             savedVersionHistoryStore: history,
             assistSystemCoordinator: assist,
-            windowTitle: title, applicationName: "Hazakura Editor"
+            windowTitle: title, applicationName: "Hazakura Editor", showsDevelopmentMenu: false
         )
         return (delegate, lease)
     }

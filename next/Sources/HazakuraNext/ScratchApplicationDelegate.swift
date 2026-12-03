@@ -18,6 +18,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     let source: String
     private(set) var window: NSWindow?
     private(set) var session: WorkspaceSession?
+    private var helpWindow: NSWindow?
+    private let showsDevelopmentMenu: Bool
     private var exitGate = WindowExitGate()
     private var presentedExit: WindowExitGate.Ticket?
     private var isSavingBeforeExit = false
@@ -53,9 +55,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
         windowTitle: String = "Hazakura Editor Next — 開発用",
         applicationName: String = "Hazakura Editor Next",
+        showsDevelopmentMenu: Bool = true,
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
     ) {
+        self.showsDevelopmentMenu = showsDevelopmentMenu
         self.source = source
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
@@ -350,13 +354,19 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     // Keep standard text actions on the responder chain; app-specific actions share the window's session.
     private func installMenus() {
-        NSApp.mainMenu = makeMainMenu()
+        let menu = makeMainMenu()
+        NSApp.mainMenu = menu
+        NSApp.helpMenu = menu.items.last?.submenu
     }
 
     func makeMainMenu() -> NSMenu {
         let language = appearanceStore?.loadMenuLanguage() ?? .japanese
         let bar = NSMenu()
         let app = addMenu(applicationName, to: bar)
+        let about = app.addItem(withTitle: EditorHelpTopic.about.title(language), action: #selector(openHelp(_:)), keyEquivalent: "")
+        about.representedObject = EditorHelpTopic.about.rawValue
+        about.target = self
+        app.addItem(.separator())
         if appearanceStore != nil {
             addCommand(language.title("設定…", "Settings…", "せってい…"), #selector(openAppearanceSettings(_:)), ",", to: app)
             app.addItem(.separator())
@@ -491,6 +501,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                        #selector(openCoreAIManagement(_:)), "", to: edit)
         }
         let view = addMenu(language.title("表示", "View", "ひょうじ"), to: bar)
+        addCommand(language.title("コマンドを検索…", "Find a Command…", "こまんどをさがす…"), #selector(openCommandPalette(_:)), "p", to: view, modifiers: [.command, .shift])
         addCommand(language.title("原文の行へ移動…", "Go to Source Line…", "げんぶんのぎょうへいどう…"), #selector(jumpToSourceLine(_:)), "l", to: view)
         addCommand(language.title("原文の見出しへ移動…", "Go to Source Heading…", "げんぶんのみだしへいどう…"), #selector(jumpToSourceHeading(_:)), "", to: view)
         addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
@@ -518,8 +529,16 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                    #selector(moveSelectedTabLeft(_:)), "", to: view)
         addCommand(language.title("選択中のタブを右へ移動", "Move Selected Tab Right", "えらんだたぶをみぎへいどう"),
                    #selector(moveSelectedTabRight(_:)), "", to: view)
-        let development = addMenu(language.title("開発用", "Development", "かいはつよう"), to: bar)
-        addCommand(language.title("提案差分の表示サンプル…", "Suggestion Diff Sample…", "ていあんさぶんのひょうじさんぷる…"), #selector(showAssistReviewSample(_:)), "", to: development)
+        if showsDevelopmentMenu {
+            let development = addMenu(language.title("開発用", "Development", "かいはつよう"), to: bar)
+            addCommand(language.title("提案差分の表示サンプル…", "Suggestion Diff Sample…", "ていあんさぶんのひょうじさんぷる…"), #selector(showAssistReviewSample(_:)), "", to: development)
+        }
+        let help = addMenu(language.title("ヘルプ", "Help", "へるぷ"), to: bar)
+        for topic in EditorHelpTopic.allCases {
+            let item = help.addItem(withTitle: topic.title(language), action: #selector(openHelp(_:)), keyEquivalent: topic == .guide ? "?" : "")
+            item.representedObject = topic.rawValue
+            item.target = self
+        }
         return bar
     }
 
@@ -576,7 +595,58 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     @objc private func newTab(_ sender: Any?) { menuSession?.newTab() }
-    @objc private func closeTab(_ sender: Any?) { menuSession?.requestTabClose() }
+    @objc private func openCommandPalette(_ sender: Any?) {
+        guard let session = menuSession, session.canStartPresentationAction, let window, let menu = NSApp.mainMenu else { return }
+        let commands = EditorCommand.collect(from: menu, target: self, excluding: #selector(openCommandPalette(_:)))
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let language = session.savedMenuLanguage
+        panel.title = language.title("コマンドを検索", "Find a Command", "こまんどをさがす")
+        var selected: NSMenuItem?
+        weak var responder = window.firstResponder
+        panel.contentView = NSHostingView(rootView: EditorCommandPalette(commands: commands, language: language) { [weak window, weak panel] item in
+            guard let window, let panel, window.attachedSheet === panel else { return }
+            selected = item
+            window.endSheet(panel)
+        })
+        let documentID = session.tabs.selectedID
+        window.beginSheet(panel) { [weak self, weak window] _ in
+            guard let self, let window, let selected, let action = selected.action else { return }
+            Task { @MainActor in
+                // The completion may run before AppKit detaches the sheet and restores its parent.
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: .seconds(2))
+                while window.attachedSheet === panel || panel.sheetParent != nil {
+                    guard clock.now < deadline else { return }
+                    try await clock.sleep(for: .milliseconds(20))
+                }
+                guard self.window === window, self.session === session, session.tabs.selectedID == documentID,
+                      window.isVisible, window.attachedSheet == nil else { return }
+                window.makeKeyAndOrderFront(nil)
+                if let responder { window.makeFirstResponder(responder) }
+                guard self.menuSession === session, selected.target === self, self.validateMenuItem(selected) else { return }
+                NSApp.sendAction(action, to: self, from: selected)
+            }
+        }
+    }
+
+    @objc private func openHelp(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let topic = EditorHelpTopic(rawValue: name) else { return }
+        let language = appearanceStore?.loadMenuLanguage() ?? .japanese
+        let panel = helpWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 470),
+                                           styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        panel.title = language.title("Hazakura Editor ヘルプ", "Hazakura Editor Help", "Hazakura Editor へるぷ")
+        panel.isReleasedWhenClosed = false
+        panel.contentView = NSHostingView(rootView: EditorHelpBrowser(topic: topic, language: language, session: session))
+        panel.contentMinSize = NSSize(width: 555, height: 330)
+        if helpWindow == nil { panel.center() }
+        helpWindow = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func closeTab(_ sender: Any?) {
+        if let helpWindow, helpWindow.isKeyWindow { helpWindow.performClose(sender) }
+        else { menuSession?.requestTabClose() }
+    }
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
     @objc private func selectNextTab(_ sender: Any?) { menuSession?.cycleTab(.next) }
     @objc private func moveSelectedTabLeft(_ sender: Any?) { menuSession?.moveSelectedTab(.previous) }
@@ -707,6 +777,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             return menuSession === session && session.canRequestRecentWorkspace
         }
         return switch item.action {
+        case #selector(openCommandPalette(_:)): menuSession?.canStartPresentationAction == true
         case #selector(openCoreAIManagement(_:)): menuSession?.canRequestCoreAIManagement == true
         case #selector(openAppearanceSettings(_:)): menuSession?.canRequestAppearanceSettings == true
         case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
@@ -722,7 +793,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             menuSession?.canOpenForEditing == true
         case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
             menuSession?.canReopenSelectedFile == true
-        case #selector(closeTab(_:)): menuSession?.canRequestTabClose == true
+        case #selector(closeTab(_:)): helpWindow?.isKeyWindow == true || menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
         case #selector(moveSelectedTabLeft(_:)): menuSession?.canMoveSelectedTab(.previous) == true
         case #selector(moveSelectedTabRight(_:)): menuSession?.canMoveSelectedTab(.next) == true

@@ -60,6 +60,11 @@ plist="$app/Contents/Info.plist"
 [[ $(plutil -extract CFBundleShortVersionString raw -expect string "$plist") == 5.0.0 ]]
 [[ $(plutil -extract CFBundleVersion raw -expect string "$plist") == 105 ]]
 [[ $(plutil -extract LSMinimumSystemVersion raw -expect string "$plist") == 26.0 ]]
+[[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == net.daringfireball.markdown ]]
+[[ $(plutil -extract CFBundleDocumentTypes.1.LSItemContentTypes.0 raw "$plist") == public.plain-text ]]
+for index in 0 1; do
+    [[ $(plutil -extract CFBundleDocumentTypes.$index.LSHandlerRank raw "$plist") == Alternate ]]
+done
 [[ $(xcrun lipo -archs "$app/Contents/MacOS/HazakuraNext") == arm64 ]]
 [[ ! -e "$app/Contents/embedded.provisionprofile" && ! -e "$app/Contents/XPCServices" && ! -e "$app/Contents/PlugIns" ]]
 for resource in LICENSE THIRD_PARTY_NOTICES.md HazakuraEditor.icns PrivacyInfo.xcprivacy; do
