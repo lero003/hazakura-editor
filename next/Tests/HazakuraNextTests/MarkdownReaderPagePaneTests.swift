@@ -113,8 +113,136 @@ struct MarkdownReaderPagePaneTests {
         _ = NSApplication.shared
         let lifetime = ReaderLifetime()
         await #expect(throws: CancellationError.self) {
-            try await MarkdownReaderPagePane.measure(blocks, at: key) { lifetime.check() }
+            try await MarkdownReaderPagePane.measure(blocks, at: key, isCurrent: { lifetime.check() })
         }
+    }
+
+    @Test func measurementResolvesOnlyTheSelectedFigureRow() async throws {
+        let blocks = try await figureBlocks()
+        let leaf = try #require(blocks[3].runs.first?.siblingImage)
+        try #require(blocks[1].runs.first?.siblingImage == leaf)
+        try #require(blocks[2].runs.first?.siblingImage == nil)
+        let image = try figureImage()
+        _ = NSApplication.shared
+
+        let fallback = try await MarkdownReaderPagePane.measure(blocks, at: layout(width: 700))
+        var requestedRows: [Int] = []
+        var requestedLeaves: [LocalMarkdownImageReference.Leaf] = []
+        let resolved = try await MarkdownReaderPagePane.measure(
+            blocks, at: layout(width: 700, figureBlockIndex: 3), workspaceImage: { index, leaf in
+                requestedRows.append(index)
+                requestedLeaves.append(leaf)
+                return image
+            }
+        )
+
+        #expect(requestedRows == [3])
+        #expect(requestedLeaves == [leaf])
+        try #require(resolved.rowHeights.count == blocks.count)
+        try #require(fallback.rowHeights.count == blocks.count)
+        #expect(resolved.rowHeights[3] == CGFloat(image.height))
+        #expect(resolved.rowHeights[3] > fallback.rowHeights[3])
+        for index in blocks.indices where index != 3 {
+            #expect(resolved.rowHeights[index] == fallback.rowHeights[index], "Row \(index) stays text-only")
+        }
+    }
+
+    @Test func figureReflowsForSpreadWidthWithoutLosingTheReadingAnchor() async throws {
+        let blocks = try await figureBlocks()
+        let anchor = try #require(blocks.indices.last)
+        let image = try figureImage()
+        _ = NSApplication.shared
+
+        let viewportWidth: CGFloat = 700
+        let columns = MarkdownReaderSpread.columns(in: viewportWidth, prefersSpread: true)
+        try #require(columns == 2)
+        let columnWidth = MarkdownReaderSpread.columnWidth(in: viewportWidth, columns: columns)
+        let wideKey = try layout(width: viewportWidth, figureBlockIndex: 3)
+        let spreadKey = try layout(width: columnWidth, figureBlockIndex: 3)
+        let resolve: (Int, LocalMarkdownImageReference.Leaf) -> CGImage? = { _, _ in image }
+        let wide = try await MarkdownReaderPagePane.measure(blocks, at: wideKey, workspaceImage: resolve)
+        let spread = try await MarkdownReaderPagePane.measure(blocks, at: spreadKey, workspaceImage: resolve)
+
+        try #require(wide.rowHeights.count == blocks.count && spread.rowHeights.count == blocks.count)
+        #expect(spread.rowHeights[3] < wide.rowHeights[3])
+        let viewportHeight = spread.rowHeights.reduce(0, +)
+            + CGFloat(blocks.count - 1) * MarkdownReaderPagePane.LayoutKey.spacing
+            + 2 * MarkdownReaderPagePane.LayoutKey.padding
+        let wideAtHeight = try layout(width: viewportWidth, height: viewportHeight, figureBlockIndex: 3)
+        let spreadAtHeight = try layout(width: columnWidth, height: viewportHeight, figureBlockIndex: 3)
+        let widePages = try #require(try wide.reflow(at: wideAtHeight))
+        let spreadPages = try #require(try spread.reflow(at: spreadAtHeight))
+        #expect(spreadPages.rowHeights == spread.rowHeights)
+        #expect(spreadPages.pages.pages.map(\.range) == [blocks.indices])
+        #expect(widePages.pages.pages.flatMap(\.range) == Array(blocks.indices))
+        let wideAnchorPage = try #require(widePages.pages.pageIndex(containing: anchor))
+        let spreadAnchorPage = try #require(spreadPages.pages.pageIndex(containing: anchor))
+        #expect(wideAnchorPage > spreadAnchorPage)
+        #expect(widePages.pages.pages[wideAnchorPage].range.contains(anchor))
+        #expect(spreadPages.pages.pages[spreadAnchorPage].range.contains(anchor))
+        let visibleSpread = try #require(MarkdownReaderSpread.pageRange(
+            containing: spreadAnchorPage, pageCount: spreadPages.pages.pages.count, columns: columns
+        ))
+        #expect(visibleSpread == 0..<1)
+
+        let noFigure = try layout(width: columnWidth, height: viewportHeight)
+        let movedFigure = try layout(width: columnWidth, height: viewportHeight, figureBlockIndex: 1)
+        #expect(try spread.reflow(at: wideAtHeight) == nil)
+        #expect(try spread.reflow(at: noFigure) == nil)
+        #expect(try spread.reflow(at: movedFigure) == nil)
+    }
+
+    @Test func unresolvedFigureKeepsTheTextPagination() async throws {
+        let blocks = try await figureBlocks()
+        let image = try figureImage()
+        _ = NSApplication.shared
+        let fallback = try await MarkdownReaderPagePane.measure(blocks, at: layout(width: 700))
+        var requestedRows: [Int] = []
+        for index in [nil, 2, blocks.endIndex] as [Int?] {
+            let measured = try await MarkdownReaderPagePane.measure(
+                blocks, at: layout(width: 700, figureBlockIndex: index), workspaceImage: { index, _ in
+                    requestedRows.append(index)
+                    return image
+                }
+            )
+            #expect(measured.rowHeights == fallback.rowHeights)
+        }
+        #expect(requestedRows.isEmpty)
+
+        let unavailable = try await MarkdownReaderPagePane.measure(
+            blocks, at: layout(width: 700, figureBlockIndex: 3), workspaceImage: { index, _ in
+                requestedRows.append(index)
+                return nil
+            }
+        )
+        #expect(requestedRows == [3])
+        #expect(unavailable.rowHeights == fallback.rowHeights)
+        #expect(unavailable.pages.pages.map(\.range) == fallback.pages.pages.map(\.range))
+    }
+
+    @Test func revocationBeforeOrDuringFigureResolutionCancelsMeasurement() async throws {
+        let blocks = try await figureBlocks()
+        let image = try figureImage()
+        let key = try layout(width: 700, figureBlockIndex: 3)
+        _ = NSApplication.shared
+        var isCurrent = false
+        var requestedRows: [Int] = []
+        let resolve: (Int, LocalMarkdownImageReference.Leaf) -> CGImage? = { index, _ in
+            requestedRows.append(index)
+            isCurrent = false
+            return image
+        }
+
+        await #expect(throws: CancellationError.self) {
+            try await MarkdownReaderPagePane.measure(blocks, at: key, workspaceImage: resolve, isCurrent: { isCurrent })
+        }
+        #expect(requestedRows.isEmpty)
+
+        isCurrent = true
+        await #expect(throws: CancellationError.self) {
+            try await MarkdownReaderPagePane.measure(blocks, at: key, workspaceImage: resolve, isCurrent: { isCurrent })
+        }
+        #expect(requestedRows == [3])
     }
 
     @MainActor private final class ReaderLifetime {
@@ -126,11 +254,44 @@ struct MarkdownReaderPagePaneTests {
         }
     }
 
-    private func layout(width: CGFloat, height: CGFloat = 344.75,
-                        environment: EnvironmentValues = EnvironmentValues()) throws -> MarkdownReaderPagePane.LayoutKey {
+    private func layout(width: CGFloat, height: CGFloat = 344.75, environment: EnvironmentValues = EnvironmentValues(),
+                        figureBlockIndex: Int? = nil) throws -> MarkdownReaderPagePane.LayoutKey {
         try #require(MarkdownReaderPagePane.LayoutKey(
-            viewport: CGSize(width: width, height: height), scrollerGutter: 16, environment: environment
+            viewport: CGSize(width: width, height: height), scrollerGutter: 16, environment: environment,
+            figureBlockIndex: figureBlockIndex
         ))
+    }
+
+    private func figureBlocks() async throws -> [MarkdownPreview.Block] {
+        let source = """
+            最初の段落
+
+            ![図版](./figure.png)
+
+            ![外部](https://example.invalid/figure.png)
+
+            ![図版](./figure.png)
+
+            読書位置の目印
+            """
+        let result = try await MarkdownPreview.renderForReader(source, includesSiblingImages: true)
+        switch result {
+        case .rendered(let blocks):
+            try #require(blocks.count == 5)
+            return blocks
+        case .unavailable(let limit):
+            throw TestError.unavailable(limit)
+        }
+    }
+
+    private func figureImage() throws -> CGImage {
+        let bitmap = try #require(CGContext(
+            data: nil, width: 480, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        bitmap.setFillColor(red: 0.1, green: 0.5, blue: 0.8, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height))
+        return try #require(bitmap.makeImage())
     }
 
     private func render(_ source: String) async throws -> [MarkdownPreview.Block] {

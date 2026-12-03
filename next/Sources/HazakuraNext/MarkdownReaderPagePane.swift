@@ -14,6 +14,8 @@ struct MarkdownReaderPagePane: View {
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
     var textSize: MarkdownReaderTextSize = .standard
     var language: WorkspaceMenuLanguage = .japanese
+    var workspaceFigureIndex: (() -> Int?)? = nil
+    var workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil
     @Binding var prefersSpread: Bool
 
     @Environment(\.self) private var environment
@@ -31,7 +33,21 @@ struct MarkdownReaderPagePane: View {
         return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
                          scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
                          environment: environment, includesSourceReveal: reveal != nil, textSize: textSize,
-                         language: language)
+                         language: language, figureBlockIndex: liveFigureBlockIndex)
+    }
+
+    private var liveFigureBlockIndex: Int? {
+        guard workspaceImage != nil, let workspaceFigureIndex, isCurrent(),
+              let index = workspaceFigureIndex(), blocks.indices.contains(index),
+              Self.siblingFigure(in: blocks[index]) != nil else { return nil }
+        return index
+    }
+
+    private static func siblingFigure(in block: MarkdownPreview.Block)
+        -> (leaf: LocalMarkdownImageReference.Leaf, fallback: String)? {
+        guard block.kind == .paragraph, block.containers.isEmpty, block.runs.count == 1,
+              let run = block.runs.first, let leaf = run.siblingImage else { return nil }
+        return (leaf, run.text)
     }
 
     var body: some View {
@@ -103,7 +119,8 @@ struct MarkdownReaderPagePane: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: LayoutKey.spacing) {
                     ForEach(page.range, id: \.self) { index in
-                        key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: revealHeading)
+                        key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: revealHeading,
+                                figure: visibleFigure(at: index, key: key))
                             .frame(minHeight: measurement.rowHeights[index], alignment: .topLeading)
                             .id(index)
                     }
@@ -121,6 +138,14 @@ struct MarkdownReaderPagePane: View {
         .accessibilityLabel(Text(language.title(
             "ページ \(index + 1) の本文", "Content on page \(index + 1)", "ぺーじ \(index + 1) のほんぶん"
         )))
+    }
+
+    private func visibleFigure(at index: Int, key: LayoutKey) -> (image: CGImage, fallback: String)? {
+        // Do not rely on the measurement's key alone: the raster may have been revoked since layout.
+        guard index == key.figureBlockIndex, index == liveFigureBlockIndex,
+              let workspaceImage, let candidate = Self.siblingFigure(in: blocks[index]),
+              let image = workspaceImage(index, candidate.leaf) else { return nil }
+        return (image, candidate.fallback)
     }
 
     private func pageNavigation(_ pages: MarkdownReaderPages?, visible: Range<Int>?, columns: Int,
@@ -206,7 +231,7 @@ struct MarkdownReaderPagePane: View {
             if let reflowed = try completed?.measurement?.reflow(at: key) {
                 measurement = reflowed
             } else {
-                measurement = try await Self.measure(blocks, at: key, isCurrent: isActive)
+                measurement = try await Self.measure(blocks, at: key, workspaceImage: workspaceImage, isCurrent: isActive)
             }
         } catch is CancellationError {
             return
@@ -227,6 +252,7 @@ struct MarkdownReaderPagePane: View {
         let includesSourceReveal: Bool
         private let textSize: MarkdownReaderTextSize
         private let language: WorkspaceMenuLanguage
+        let figureBlockIndex: Int?
 
         private struct RowStyle: Equatable {
             let displayScale: CGFloat
@@ -239,7 +265,7 @@ struct MarkdownReaderPagePane: View {
 
         init?(viewport: CGSize, scrollerGutter: CGFloat, environment: EnvironmentValues,
               includesSourceReveal: Bool = true, textSize: MarkdownReaderTextSize = .standard,
-              language: WorkspaceMenuLanguage = .japanese) {
+              language: WorkspaceMenuLanguage = .japanese, figureBlockIndex: Int? = nil) {
             let width = (viewport.width - scrollerGutter - 2 * Self.padding).rounded(.down)
             let height = (viewport.height - 2 * Self.padding).rounded(.down)
             guard width.isFinite, width > 0, height.isFinite, height > 0 else { return nil }
@@ -248,6 +274,7 @@ struct MarkdownReaderPagePane: View {
             self.includesSourceReveal = includesSourceReveal
             self.textSize = textSize
             self.language = language
+            self.figureBlockIndex = figureBlockIndex
             rowStyle = RowStyle(displayScale: environment.displayScale, dynamicTypeSize: environment.dynamicTypeSize,
                                 controlSize: environment.controlSize, layoutDirection: environment.layoutDirection,
                                 locale: environment.locale, font: environment.font)
@@ -255,21 +282,30 @@ struct MarkdownReaderPagePane: View {
 
         func hasSameRowLayout(as other: Self) -> Bool {
             rowWidth == other.rowWidth && rowStyle == other.rowStyle && textSize == other.textSize &&
-                includesSourceReveal == other.includesSourceReveal && language == other.language
+                includesSourceReveal == other.includesSourceReveal && language == other.language &&
+                figureBlockIndex == other.figureBlockIndex
         }
 
         @MainActor func row(_ block: MarkdownPreview.Block, isSearchResult: Bool,
-                            reveal: ((MarkdownPreview.HeadingLocation) -> Void)?) -> some View {
-            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal, textSize: textSize,
-                                   language: language)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: rowWidth, alignment: .leading)
-                .environment(\.displayScale, rowStyle.displayScale)
-                .environment(\.dynamicTypeSize, rowStyle.dynamicTypeSize)
-                .environment(\.controlSize, rowStyle.controlSize)
-                .environment(\.layoutDirection, rowStyle.layoutDirection)
-                .environment(\.locale, rowStyle.locale)
-                .environment(\.font, rowStyle.font)
+                            reveal: ((MarkdownPreview.HeadingLocation) -> Void)?,
+                            figure: (image: CGImage, fallback: String)? = nil) -> some View {
+            Group {
+                if let figure {
+                    MarkdownReaderWorkspaceFigure(image: figure.image, fallback: figure.fallback,
+                                                  isSearchResult: isSearchResult)
+                } else {
+                    MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
+                                           textSize: textSize, language: language)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: rowWidth, alignment: .leading)
+            .environment(\.displayScale, rowStyle.displayScale)
+            .environment(\.dynamicTypeSize, rowStyle.dynamicTypeSize)
+            .environment(\.controlSize, rowStyle.controlSize)
+            .environment(\.layoutDirection, rowStyle.layoutDirection)
+            .environment(\.locale, rowStyle.locale)
+            .environment(\.font, rowStyle.font)
         }
     }
 
@@ -291,6 +327,7 @@ struct MarkdownReaderPagePane: View {
     }
 
     @MainActor static func measure(_ blocks: [MarkdownPreview.Block], at key: LayoutKey,
+                                   workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
                                    isCurrent: @MainActor () -> Bool = { true }) async throws -> Measurement {
         let batchSize = 8
         var heights: [CGFloat] = []
@@ -300,9 +337,17 @@ struct MarkdownReaderPagePane: View {
                 if index > 0 { await Task.yield() }
                 guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
             }
-            let height = autoreleasepool {
+            let height = try autoreleasepool {
+                let figure: (image: CGImage, fallback: String)?
+                if index == key.figureBlockIndex, let workspaceImage, let candidate = siblingFigure(in: block) {
+                    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+                    figure = workspaceImage(index, candidate.leaf).map { ($0, candidate.fallback) }
+                    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+                } else {
+                    figure = nil
+                }
                 let reveal: ((MarkdownPreview.HeadingLocation) -> Void)? = key.includesSourceReveal ? { _ in } : nil
-                let host = NSHostingController(rootView: key.row(block, isSearchResult: false, reveal: reveal))
+                let host = NSHostingController(rootView: key.row(block, isSearchResult: false, reveal: reveal, figure: figure))
                 return host.sizeThatFits(in: CGSize(width: key.rowWidth, height: .greatestFiniteMagnitude)).height
             }.rounded(.up)
             heights.append(height)

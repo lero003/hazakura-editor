@@ -446,6 +446,9 @@ struct ScratchWorkspaceView: View {
             title: preview.title, source: preview.source, readingResume: preview.readingResume,
             initialTextSize: session.readerTextSizeDefault, language: preview.language,
             isCurrent: { session.markdownPreview?.id == previewID },
+            workspaceFigureIndex: preview.includesWorkspaceImage ? { [session] in
+                session.workspaceImageIndexForMarkdownReader(previewID)
+            } : nil,
             workspaceImage: workspaceImage,
             rememberReadingBlock: { index, anchor in
                 session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)

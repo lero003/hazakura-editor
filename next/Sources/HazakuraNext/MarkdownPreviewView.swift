@@ -15,6 +15,7 @@ struct MarkdownPreviewView: View {
     private let initialTextSize: MarkdownReaderTextSize
     private let language: WorkspaceMenuLanguage
     private let isCurrent: () -> Bool
+    private let workspaceFigureIndex: (() -> Int?)?
     private let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
     private let rememberReadingBlock: (Int, MarkdownReadingAnchor?) -> Void
     private let reveal: (MarkdownPreview.HeadingLocation) -> Bool
@@ -31,6 +32,7 @@ struct MarkdownPreviewView: View {
     init(
         title: String, source: String, readingResume: MarkdownReadingResume, initialTextSize: MarkdownReaderTextSize,
         language: WorkspaceMenuLanguage, isCurrent: @escaping () -> Bool,
+        workspaceFigureIndex: (() -> Int?)? = nil,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
         rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
         reveal: @escaping (MarkdownPreview.HeadingLocation) -> Bool
@@ -41,6 +43,7 @@ struct MarkdownPreviewView: View {
         self.initialTextSize = initialTextSize
         self.language = language
         self.isCurrent = isCurrent
+        self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
         self.rememberReadingBlock = rememberReadingBlock
         self.reveal = reveal
@@ -72,9 +75,9 @@ struct MarkdownPreviewView: View {
         )
         let safetyNote = if workspaceImage != nil {
             language.title(
-                "右プレビューで表示済みの画像は、スクロールで読むときだけ見られます。リンクは文字のまま表示し、参照先の読み込みやHTMLの実行は行いません。",
-                "An image already shown in the side preview appears only in scrolling views. Links stay as text; the Reader does not load referenced files or run HTML.",
-                "みぎのぷれびゅーでひょうじしたがぞうは、すくろーるでよむときだけみられます。りんくはもじのままひょうじし、さんしょうさきのよみこみやHTMLのじっこうはしません。"
+                "右プレビューで表示済みの画像1枚を引き継ぎます。リンクは文字のまま表示し、参照先の読み込みやHTMLの実行は行いません。",
+                "The Reader can show the one image already visible in the side preview. Links stay as text; the Reader does not load referenced files or run HTML.",
+                "みぎのぷれびゅーでひょうじしたがぞうを1まいひきつぎます。りんくはもじのままひょうじし、さんしょうさきのよみこみやHTMLのじっこうはしません。"
             )
         } else {
             language.title(
@@ -195,7 +198,8 @@ struct MarkdownPreviewView: View {
         } else {
             MarkdownPreviewReadingPane(
                 blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: resume.blockIndex,
-                initialTextSize: initialTextSize, language: language, workspaceImage: workspaceImage,
+                initialTextSize: initialTextSize, language: language,
+                workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage,
                 rememberReadingBlock: { index in
                     rememberReadingBlock(index, MarkdownReadingAnchor.capture(blockIndex: index, in: blocks))
                 },
@@ -263,6 +267,7 @@ private struct MarkdownPreviewReadingPane: View {
     let outline: MarkdownPreviewOutline
     let chapters: MarkdownReaderChapters
     let language: WorkspaceMenuLanguage
+    let workspaceFigureIndex: (() -> Int?)?
     let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
     let rememberReadingBlock: (Int) -> Void
     let readerIsCurrent: () -> Bool
@@ -298,6 +303,7 @@ private struct MarkdownPreviewReadingPane: View {
     init(
         blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
         readingBlockIndex: Int?, initialTextSize: MarkdownReaderTextSize, language: WorkspaceMenuLanguage,
+        workspaceFigureIndex: (() -> Int?)?,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?,
         rememberReadingBlock: @escaping (Int) -> Void,
         readerIsCurrent: @escaping () -> Bool, reveal: @escaping (MarkdownPreview.HeadingLocation) -> Void
@@ -306,6 +312,7 @@ private struct MarkdownPreviewReadingPane: View {
         self.outline = outline
         self.chapters = chapters
         self.language = language
+        self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
         self.rememberReadingBlock = rememberReadingBlock
         self.readerIsCurrent = readerIsCurrent
@@ -440,7 +447,8 @@ private struct MarkdownPreviewReadingPane: View {
                     MarkdownReaderPagePane(
                         blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
                         isCurrent: { viewport.id == displayedViewport.id && textSize == displayedSize && readerIsCurrent() },
-                        jump: jump(to:), reveal: reveal, textSize: displayedSize, language: language, prefersSpread: $prefersSpread
+                        jump: jump(to:), reveal: reveal, textSize: displayedSize, language: language,
+                        workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage, prefersSpread: $prefersSpread
                     )
                     .id(displayedViewport.id)
                 } else {
@@ -714,7 +722,7 @@ private struct MarkdownPreviewReadingPane: View {
     }
 }
 
-/// Only the single-document scroll viewport can ask for an already available image.
+/// Render the single-document scroll row without acquiring image access.
 private struct MarkdownReaderScrollRow: View {
     let block: MarkdownPreview.Block
     let blockIndex: Int
@@ -729,9 +737,7 @@ private struct MarkdownReaderScrollRow: View {
         if let workspaceImage, block.runs.count == 1,
            let run = block.runs.first, let leaf = run.siblingImage, readerIsCurrent(),
            let image = workspaceImage(blockIndex, leaf) {
-            MarkdownReaderWorkspaceFigure(image: image, fallback: run.text)
-                .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
-                .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
+            MarkdownReaderWorkspaceFigure(image: image, fallback: run.text, isSearchResult: isSearchResult)
         } else {
             MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
                                    textSize: textSize, language: language)
@@ -739,9 +745,10 @@ private struct MarkdownReaderScrollRow: View {
     }
 }
 
-private struct MarkdownReaderWorkspaceFigure: View {
+struct MarkdownReaderWorkspaceFigure: View {
     let image: CGImage
     let fallback: String
+    var isSearchResult = false
 
     var body: some View {
         let width = CGFloat(image.width)
@@ -752,6 +759,8 @@ private struct MarkdownReaderWorkspaceFigure: View {
             .scaledToFit()
             .frame(maxWidth: width * scale, maxHeight: height * scale, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
+            .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
     }
 
     private var labelledImage: Image {
@@ -763,7 +772,7 @@ private struct MarkdownReaderWorkspaceFigure: View {
     }
 
     private var altText: String? {
-        // The projection preserves its text fallback for search and pages. Strip only its image annotation.
+        // The projection preserves its text fallback for search and revocation. Strip only its image annotation.
         let prefix = "［画像："
         let scalars = fallback.unicodeScalars
         guard scalars.starts(with: prefix.unicodeScalars), scalars.last == "］" else { return nil }

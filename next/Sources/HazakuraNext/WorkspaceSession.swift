@@ -1858,14 +1858,24 @@ final class WorkspaceSession {
         markdownPreview = snapshot
     }
 
+    /// Geometry can track availability without holding a raster or authorizing its use.
+    func workspaceImageIndexForMarkdownReader(_ previewID: UUID) -> Int? {
+        currentWorkspaceReaderImage(previewID)?.target.blockIndex
+    }
+
     func workspaceImageForMarkdownReader(_ previewID: UUID, blockIndex: Int,
                                          leaf: LocalMarkdownImageReference.Leaf) -> CGImage? {
+        guard let displayed = currentWorkspaceReaderImage(previewID),
+              displayed.target.blockIndex == blockIndex, displayed.target.leaf == leaf else { return nil }
+        return displayed.image
+    }
+
+    private func currentWorkspaceReaderImage(_ previewID: UUID) -> (target: WorkspaceImageTarget, image: CGImage)? {
         guard window != nil, let snapshot = markdownPreview, snapshot.id == previewID,
               let targetID = snapshot.workspaceImageTargetID,
               let displayed = displayedWorkspaceImage, displayed.target.id == targetID,
-              displayed.target.blockIndex == blockIndex, displayed.target.leaf == leaf,
               matchesWorkspaceImage(displayed.target) else { return nil }
-        return displayed.image
+        return displayed
     }
 
     func requestMarkdownPreview() {

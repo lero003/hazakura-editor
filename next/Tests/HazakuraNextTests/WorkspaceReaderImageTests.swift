@@ -18,6 +18,8 @@ struct WorkspaceReaderImageTests {
             #expect(reader.revision == workspace.revision.revision)
             #expect(reader.source.utf8.elementsEqual(Workspace.draftSource.utf8))
 
+            #expect(session.workspaceImageIndexForMarkdownReader(reader.id) == workspace.blockIndex)
+            #expect(session.workspaceImageIndexForMarkdownReader(UUID()) == nil)
             let shown = workspace.readerRaster(reader.id)
             #expect(shown === paneImage, "Reader must use the very same raster, not a second decode.")
             #expect(workspace.readerRaster(reader.id, blockIndex: workspace.otherOccurrence) == nil)
@@ -34,6 +36,7 @@ struct WorkspaceReaderImageTests {
             let unselected = try workspace.openPaneReader()
             #expect(unselected.includesWorkspaceImage == false)
             #expect(workspace.readerRaster(unselected.id) == nil)
+            #expect(session.workspaceImageIndexForMarkdownReader(unselected.id) == nil)
             session.dismissMarkdownPreview(unselected.id)
 
             let paneImage = try await workspace.installPaneRaster()
@@ -43,6 +46,7 @@ struct WorkspaceReaderImageTests {
             #expect(held === paneImage, "The direct Reader must not discard the right pane's raster either.")
             #expect(direct.includesWorkspaceImage == false)
             #expect(workspace.readerRaster(direct.id) == nil)
+            #expect(session.workspaceImageIndexForMarkdownReader(direct.id) == nil)
             try await workspace.expectDraftPreserved()
         }
     }
@@ -66,6 +70,7 @@ struct WorkspaceReaderImageTests {
 
             session.discardWorkspaceImage()
             #expect(workspace.readerRaster(reopened.id) == nil)
+            #expect(session.workspaceImageIndexForMarkdownReader(reopened.id) == nil)
             session.dismissMarkdownPreview(reopened.id)
             // A new explicit selection of the same file, same revision, same block and same leaf.
             let replacement = try await workspace.installPaneRaster()
@@ -73,6 +78,8 @@ struct WorkspaceReaderImageTests {
             let latest = try workspace.openPaneReader()
             #expect(latest.includesWorkspaceImage)
             #expect(latest.id != reopened.id && latest.id != first.id)
+            #expect(session.workspaceImageIndexForMarkdownReader(latest.id) == workspace.blockIndex)
+            #expect(session.workspaceImageIndexForMarkdownReader(reopened.id) == nil)
             let shownReplacement = workspace.readerRaster(latest.id)
             #expect(shownReplacement === replacement)
             #expect(workspace.readerRaster(first.id) == nil)
@@ -115,6 +122,7 @@ struct WorkspaceReaderImageTests {
             }
 
             #expect(workspace.readerRaster(reader.id) == nil)
+            #expect(session.workspaceImageIndexForMarkdownReader(reader.id) == nil)
             if change != .committedEdit { try await workspace.expectDraftPreserved() }
         }
     }
