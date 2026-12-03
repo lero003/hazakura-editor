@@ -1701,6 +1701,92 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.pendingDiscard == nil && session.isBusy == false)
     }
 
+    @Test func unverifiedOriginalSwapKeepsTheDraftAndBlocksRebinding() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let originalGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: originalGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(baseline.hasObservedParent && originalGrant.access != nil)
+        let tabIDs = session.tabs.tabs.map(\.id)
+        let edited = "# か\u{3099}\r\n次の行\n"
+        let publishedBytes = fixture.bom + Data(edited.utf8)
+        let committed = session.tabs.applyCommittedSource(edited, to: tab.id)
+        let draft = try #require(committed)
+        let exitTargets = try #require(session.exitSaveTargets)
+        let close = try #require(session.prepareTabClose())
+        try #require(session.canSaveFromTabClose(close))
+
+        var syncAttempts = [Int32]()
+        var retainedDirectory: URL?
+        let save = try #require(session.saveAndCloseTab(close) { attempt, url in
+            try #require(attempt.documentID == tab.id && attempt.draft == draft && url == fixture.file)
+            #expect(try await store.drafts() == [draft])
+            let receipt = try OriginalFileWriter.save(attempt, at: url, afterReplacement: {}, syncAfterReplacement: { fd in
+                syncAttempts.append(fd)
+                throw OriginalFileWriter.SaveError.accessDenied
+            })
+            if case .unverifiedAfterReplacement(let directory) = receipt.outcome { retainedDirectory = directory }
+            return receipt
+        })
+        await save.value
+
+        #expect(syncAttempts.count == 2, "Both pinned directories must be attempted despite the first denial.")
+        #expect(Set(syncAttempts).count == 2)
+        let directory = try #require(retainedDirectory)
+        #expect(directory.deletingLastPathComponent().path == fixture.directory.path)
+        let displacedFiles = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        try #require(displacedFiles.count == 1)
+        let displaced = try #require(displacedFiles.first)
+        #expect(try Data(contentsOf: fixture.file) == publishedBytes)
+        #expect(try Data(contentsOf: displaced) == fixture.originalBytes)
+        let warning = try #require(session.selectedOriginalSaveWarning)
+        #expect(warning.contains("置き換え後の原本を確認できない"))
+        #expect(warning.contains("原本保存を停止"))
+        #expect(warning.contains("「コピーを保存…」"))
+        #expect(warning.contains("原本と同じフォルダの「\(directory.lastPathComponent)」に置き換え前のファイルが残っている場合があります"))
+        #expect(session.selectedOriginalSaveConflict == nil)
+        #expect(session.fileNotice?.contains("原本に保存しました") != true)
+        #expect(session.pendingDiscard == nil && session.isBusy == false)
+        #expect(session.tabs.selectedID == tab.id && session.tabs.selectedTab?.isDirty == true)
+        #expect(session.exitSaveTargets == nil)
+        var exitReply: Bool?
+        let exitSave = session.saveDraftsBeforeExit(exitTargets) { exitReply = $0 }
+        #expect(exitSave == nil && exitReply == false)
+
+        let newGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: newGrant)
+        #expect(originalGrant.access != nil && newGrant.access == nil)
+        #expect(session.tabs.tabs.map(\.id) == tabIDs && session.tabs.selectedID == tab.id)
+        #expect(session.fileNotice?.contains("原本を選び直しました") != true)
+        #expect(session.selectedOriginalSaveWarning == warning)
+        #expect(session.canSaveDocument == false && session.canSaveOriginal == false && session.canSaveAs == false)
+        session.requestDocumentSave()
+        #expect(session.requestOriginalSave(write: unexpectedWriter) == nil)
+        #expect(session.requestSaveAs() == nil)
+        #expect(session.isSavingOriginal == false && session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(syncAttempts.count == 2)
+
+        // A deliberately requested new copy rescues the draft without rebinding it.
+        session.requestSaveCopy()
+        let copy = try #require(session.saveCopyRequest)
+        let copyURL = fixture.directory.appending(path: "rescue.md")
+        await session.writeRequestedCopy(copy.id, to: copyURL)
+        #expect(try Data(contentsOf: copyURL) == publishedBytes)
+        #expect(try Data(contentsOf: fixture.file) == publishedBytes)
+        #expect(try Data(contentsOf: displaced) == fixture.originalBytes)
+        #expect(session.selectedOriginalSaveWarning == warning && session.canSaveDocument == false)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == fixture.originalBytes)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(edited.utf8) == true)
+        #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(try await store.drafts() == [draft])
+    }
+
     @Test(arguments: [false, true])
     func withoutRecoveryReadOnlyOpenRemainsAvailable(recoveryUnavailable: Bool) async throws {
         let fixture = try Fixture()

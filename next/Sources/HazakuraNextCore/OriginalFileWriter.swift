@@ -46,8 +46,17 @@ package enum OriginalFileWriter {
 
     @concurrent
     package static func save(_ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL) async throws -> Receipt {
+        try save(attempt, at: url, afterReplacement: {}, syncAfterReplacement: syncReplacementDirectory)
+    }
+
+    // Per-attempt test seam; production and tests share receipt construction.
+    package static func save(
+        _ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL,
+        afterReplacement: () throws -> Void, syncAfterReplacement: (Int32) throws -> Void
+    ) throws -> Receipt {
         let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url,
-                               beforeFinalCheck: {}, afterReplacement: {})
+                               beforeFinalCheck: {}, afterReplacement: afterReplacement,
+                               syncAfterReplacement: syncAfterReplacement)
         let historyTransition: HistoryTransition?
         if case let .saved(file) = outcome,
            let previous = try? SavedVersionHistory.DocumentKey(exactFileURL: url, version: attempt.baseline.version),
@@ -68,7 +77,8 @@ package enum OriginalFileWriter {
     // Synchronous seams for testing the pre/post-commit outcomes with real files.
     static func save(
         source: String, baseline: SelectedTextFile, at url: URL,
-        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void
+        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
+        syncAfterReplacement: (Int32) throws -> Void = syncReplacementDirectory
     ) throws -> Outcome {
         try Task.checkCancellation()
         let destination = try validatedDestination(url)
@@ -108,7 +118,8 @@ package enum OriginalFileWriter {
                       try matchesParent(parentInfo, at: location.parentPath) else { return .conflict }
                 return try replace(baseline, with: proposed, at: coordinated, destination: location,
                                    parent: parent, parentInfo: parentInfo, original: original,
-                                   beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement)
+                                   beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
+                                   syncAfterReplacement: syncAfterReplacement)
             }
         }
         guard let result else { throw SaveError.coordinationFailed }
@@ -124,7 +135,8 @@ package enum OriginalFileWriter {
     private static func replace(
         _ baseline: SelectedTextFile, with proposed: Data, at url: URL, destination: Copy.Destination,
         parent: Int32, parentInfo: stat, original: Int32,
-        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void
+        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
+        syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
         do {
             let before = try info(original)
@@ -139,7 +151,8 @@ package enum OriginalFileWriter {
             guard before.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
             return try publish(proposed, baseline: baseline, original: original, before: before, at: url,
                                destination: destination, parent: parent, parentInfo: parentInfo, attributes: metadata,
-                               beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement)
+                               beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
+                               syncAfterReplacement: syncAfterReplacement)
         } catch SelectedTextFile.ReadError.changedWhileReading {
             return .conflict
         }
@@ -148,7 +161,8 @@ package enum OriginalFileWriter {
     private static func publish(
         _ proposed: Data, baseline: SelectedTextFile, original: Int32, before: stat,
         at url: URL, destination: Copy.Destination, parent: Int32, parentInfo: stat, attributes: SupportedAttributes,
-        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void
+        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
+        syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
         let stageDirectory = ".hazakura-save-" + UUID().uuidString
         guard mkdirat(parent, stageDirectory, 0o700) == 0 else { throw SaveError.accessDenied }
@@ -218,10 +232,16 @@ package enum OriginalFileWriter {
         exchanged = true
         mayRemoveDirectory = false
 
+        // The exchange is already visible. Attempt both directory syncs on their
+        // pinned descriptors before honoring any observation, sync, or cancellation failure.
+        let observation = Result { try afterReplacement() }
+        let directorySync = Result { try syncAfterReplacement(directory) }
+        let parentSync = Result { try syncAfterReplacement(parent) }
         do {
-            try afterReplacement()
-            try Copy.sync(directory)
-            try Copy.sync(parent)
+            try observation.get()
+            try directorySync.get()
+            try parentSync.get()
+            try Task.checkCancellation()
             let current = try info(stage)
             let displaced = try info(original)
             let (displacedBytes, displacedVersion) = try read(original, before: displaced)
@@ -258,6 +278,10 @@ package enum OriginalFileWriter {
             return .unverifiedAfterReplacement(retainedDirectory: url.deletingLastPathComponent()
                 .appendingPathComponent(stageDirectory, isDirectory: true))
         }
+    }
+
+    private static func syncReplacementDirectory(_ fd: Int32) throws {
+        guard Darwin.fsync(fd) == 0 else { throw SaveError.accessDenied }
     }
 
     static func initialSelectionAccessError(_ code: Int32) -> SaveError? {

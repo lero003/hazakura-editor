@@ -129,18 +129,67 @@ struct OriginalFileWriterTests {
         }
     }
 
-    @Test func retainsTheDisplacedVersionIfPostReplacementVerificationCannotRun() async throws {
+    @Test func changedWhileReadingBeforeExchangeIsAConflictWithoutPostReplacementSync() async throws {
         try await withOriginal { url, baseline in
-            let source = "確定稿\r\n"
-            let result = try OriginalFileWriter.save(source: source, baseline: baseline, at: url,
-                                                     beforeFinalCheck: {}, afterReplacement: { throw FixtureError.verificationUnavailable })
-            guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
-                Issue.record("Expected an unverified replacement"); return
+            let result = try OriginalFileWriter.save(source: "保存しない", baseline: baseline, at: url, beforeFinalCheck: {
+                throw SelectedTextFile.ReadError.changedWhileReading
+            }, afterReplacement: {
+                Issue.record("A pre-exchange conflict must not replace the original")
+            }, syncAfterReplacement: { _ in
+                Issue.record("Post-replacement sync must not run before exchange")
+            })
+            guard case .conflict = result else { Issue.record("Expected a conflict"); return }
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    enum PostReplacementFailure: CaseIterable {
+        case displacedDirectorySync, parentSync, observation, cancellation
+    }
+
+    @Test(arguments: PostReplacementFailure.allCases)
+    func bothDirectoriesAreSyncedInOrderAndTheDisplacedVersionIsRetained(_ failure: PostReplacementFailure) async throws {
+        try await withOriginal { url, baseline in
+            // Cancel only the save's task, not the test running the fixture.
+            let save = Task {
+                let source = "確定稿\r\n"
+                let proposed = Data(("\u{FEFF}" + source).utf8)
+                var synced: [SelectedTextFile.Version] = []
+                var observedExchange = false
+                let result = try OriginalFileWriter.save(source: source, baseline: baseline, at: url, beforeFinalCheck: {},
+                    afterReplacement: {
+                        #expect(try Data(contentsOf: url) == proposed)
+                        observedExchange = true
+                        if failure == .observation { throw SelectedTextFile.ReadError.changedWhileReading }
+                        if failure == .cancellation { withUnsafeCurrentTask { $0?.cancel() } }
+                    }, syncAfterReplacement: { fd in
+                        #expect(observedExchange)
+                        #expect(Task.isCancelled == (failure == .cancellation))
+                        var info = stat()
+                        try #require(fstat(fd, &info) == 0)
+                        #expect(info.st_mode & S_IFMT == S_IFDIR)
+                        synced.append(.init(info))
+                        switch (failure, synced.count) {
+                        case (.displacedDirectorySync, 1), (.parentSync, 2):
+                            throw OriginalFileWriter.SaveError.accessDenied
+                        default:
+                            #expect(Darwin.fsync(fd) == 0)
+                        }
+                    })
+                guard case let .unverifiedAfterReplacement(retainedDirectory) = result else {
+                    Issue.record("Expected an unverified replacement"); return
+                }
+                try #require(synced.count == 2)
+                let parent = url.deletingLastPathComponent()
+                #expect(synced[0].identifiesSameObject(as: try Self.directoryVersion(at: retainedDirectory)))
+                #expect(synced[1].identifiesSameObject(as: try Self.directoryVersion(at: parent)))
+                #expect(try Data(contentsOf: url) == proposed)
+                #expect(try Data(contentsOf: retainedDirectory.appendingPathComponent("contents")) == baseline.originalBytes)
+                let attributes = try FileManager.default.attributesOfItem(atPath: retainedDirectory.path)
+                #expect(attributes[.posixPermissions] as? Int == 0o700)
             }
-            #expect(try Data(contentsOf: url) == Data(("\u{FEFF}" + source).utf8))
-            #expect(try Data(contentsOf: retainedDirectory.appendingPathComponent("contents")) == baseline.originalBytes)
-            let attributes = try FileManager.default.attributesOfItem(atPath: retainedDirectory.path)
-            #expect(attributes[.posixPermissions] as? Int == 0o700)
+            try await save.value
         }
     }
 
@@ -501,7 +550,12 @@ struct OriginalFileWriterTests {
         return data
     }
 
-    private enum FixtureError: Error { case verificationUnavailable }
+    private static func directoryVersion(at url: URL) throws -> SelectedTextFile.Version {
+        var info = stat()
+        try #require(lstat(url.path, &info) == 0)
+        try #require(info.st_mode & S_IFMT == S_IFDIR)
+        return .init(info)
+    }
 
     private static func names(nextTo url: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
