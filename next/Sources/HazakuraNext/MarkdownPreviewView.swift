@@ -862,6 +862,8 @@ struct MarkdownPreviewAnnotations {
 struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
     var textSize: MarkdownReaderTextSize = .standard
+    var panePoints: CGFloat?
+    private var fonts: MarkdownBlockTypography { .init(points: panePoints ?? (textSize == .large ? 20 : 15)) }
     let language: WorkspaceMenuLanguage
     @Environment(\.hazakuraTheme) private var theme
 
@@ -930,7 +932,7 @@ struct MarkdownPreviewBlockView: View {
     private func markerText(_ markers: [ContainerMarker]) -> some View {
         let symbols = Text(verbatim: markers.map(\.symbol).joined(separator: " "))
         return Group {
-            if textSize == .large { symbols.font(textSize.bodyFont) } else { symbols }
+            if panePoints != nil || textSize == .large { symbols.font(fonts.bodyFont) } else { symbols }
         }
         .monospacedDigit()
         .foregroundStyle(theme.accent.opacity(0.9))
@@ -948,7 +950,7 @@ struct MarkdownPreviewBlockView: View {
         case .codeBlock:
             let text = plainText
             Text(verbatim: text)
-                .font(textSize.codeFont)
+                .font(fonts.codeFont)
                 .foregroundStyle(theme.codeText)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -970,7 +972,15 @@ struct MarkdownPreviewBlockView: View {
                 .accessibilityLabel(annotations.divider)
         case .table:
             if let table = block.table {
-                tableGrid(table)
+                if let panePoints {
+                    let minWidth = CGFloat(table.rows.first?.count ?? 1) * panePoints * 4
+                    ViewThatFits(in: .horizontal) {
+                        tableGrid(table).frame(minWidth: minWidth)
+                        ScrollView(.horizontal) { tableGrid(table).frame(width: minWidth) }
+                    }
+                } else {
+                    tableGrid(table)
+                }
             } else {
                 unsupportedContent(.table)
             }
@@ -986,7 +996,7 @@ struct MarkdownPreviewBlockView: View {
                     ForEach(table.rows[row].indices, id: \.self) { column in
                         let runs = table.rows[row][column]
                         let isHeader = row == 0
-                        Text(styledText(runs, baseFont: isHeader ? textSize.calloutFont.weight(.semibold) : textSize.calloutFont))
+                        Text(styledText(runs, baseFont: isHeader ? fonts.calloutFont.weight(.semibold) : fonts.calloutFont))
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 7)
@@ -1012,11 +1022,11 @@ struct MarkdownPreviewBlockView: View {
     private func unsupportedContent(_ kind: MarkdownPreview.Unsupported) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(annotations.unsupported(kind))
-                .font(textSize.calloutFont.weight(.medium))
+                .font(fonts.calloutFont.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
             if !block.runs.isEmpty {
                 Text(verbatim: plainText)
-                    .font(textSize.calloutFont.monospaced())
+                    .font(fonts.calloutFont.monospaced())
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1042,8 +1052,8 @@ struct MarkdownPreviewBlockView: View {
     }
 
     private var baseFont: Font {
-        if case .heading(let level) = block.kind { return textSize.headingFont(level: level) }
-        return textSize.bodyFont
+        if case .heading(let level) = block.kind { return fonts.headingFont(level: level) }
+        return fonts.bodyFont
     }
 
     private func styledText(_ runs: [MarkdownPreview.Run], baseFont: Font) -> AttributedString {

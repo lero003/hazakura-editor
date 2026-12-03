@@ -7,7 +7,7 @@ struct WorkspacePaneLayout {
     private static let twoPaneMinimumWidth: CGFloat = 640
     private static let threePaneMinimumWidth: CGFloat = 800
     private static let documentsBounds: ClosedRange<CGFloat> = 144...320
-    private static let previewBounds: ClosedRange<CGFloat> = 220...520
+    private static let previewBounds: ClosedRange<CGFloat> = 220...1200
 
     let sidebarWidth: CGFloat?
     /// Whether the preview fits regardless of its visibility preference.
@@ -99,6 +99,9 @@ struct WorkspacePaneDivider: View {
                 Rectangle()
                     .fill(isFocused ? theme.accent : theme.border)
                     .frame(width: isFocused ? 3 : 1)
+            }
+            .overlay {
+                Capsule().fill(theme.mutedText.opacity(0.65)).frame(width: 3, height: 28)
             }
             .frame(width: WorkspacePaneLayout.dividerWidth)
             .frame(maxHeight: .infinity)
@@ -218,22 +221,13 @@ struct WorkspaceOpenDocumentsPane: View {
                             .frame(height: 1)
                             .padding(.vertical, 8)
                         folderHeader(report, language: language)
-                        Button {
-                            session.requestSidebarRefresh(reportID: report.id)
-                        } label: {
-                            let title = session.canReuseSidebarRootAccess
-                                ? language.title("一覧を更新", "Refresh List", "いちらんをこうしん")
-                                : language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")
-                            Label(title, systemImage: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(theme.mutedText)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .contentShape(.rect)
+                        if !session.canReuseSidebarFolderAccess {
+                            Button(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")) {
+                                session.requestSidebarRefresh(reportID: report.id)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(folderRefreshHint(language: language))
                         }
-                        .buttonStyle(.plain)
-                        .help(folderRefreshHint(language: language))
                         if session.canReturnToSidebarParent {
                             Button {
                                 session.returnToSidebarParent(from: report.id)
@@ -314,6 +308,14 @@ struct WorkspaceOpenDocumentsPane: View {
         .disabled(!session.canOfferTabBarActions)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(workspaceTitle))
+        .task(id: [session.sidebarFolderCatalog?.id, session.workspaceDocumentsPresentationID]) {
+            guard let id = session.sidebarFolderCatalog?.id, let presentation = session.workspaceDocumentsPresentationID,
+                  session.canReuseSidebarFolderAccess else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                await session.refreshVisibleSidebarIfChanged(reportID: id, presentationID: presentation)
+            }
+        }
     }
 
     private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
@@ -326,6 +328,15 @@ struct WorkspaceOpenDocumentsPane: View {
                 .accessibilityAddTraits(.isHeader)
                 .help(folderLabel)
             Spacer(minLength: 4)
+            if session.canReuseSidebarFolderAccess {
+                HazakuraIconButton(systemImage: "arrow.clockwise",
+                                   label: language.title("一覧を再読み込み", "Reload List", "いちらんをよみなおす"),
+                                   help: language.title("このフォルダの一覧は自動更新されます。クリックして今すぐ再読み込みします。",
+                                                        "This folder updates automatically. Click to reload now.",
+                                                        "いちらんはじどうでかわります。くりっくするといまよみなおします。")) {
+                    session.requestSidebarRefresh(reportID: report.id)
+                }
+            }
             Button {
                 session.dismissSidebarFolderCatalog(report.id)
             } label: {
@@ -615,12 +626,13 @@ struct WorkspaceMarkdownPane: View {
     let session: WorkspaceSession
     @Environment(\.hazakuraTheme) private var theme
     @AppStorage("HazakuraPreviewTextSizeLarge") private var previewTextSizeIsLarge = false
+    @AppStorage("HazakuraPreviewPointSize") private var storedPreviewSize: Double?
     @State private var state = WorkspaceMarkdownPaneState()
     @State private var followsEdits = true
     @State private var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
 
-    private var previewTextSize: MarkdownReaderTextSize {
-        previewTextSizeIsLarge ? .large : .standard
+    private var previewTextSize: CGFloat {
+        WorkspaceTextSizeControl.clamped(storedPreviewSize ?? (previewTextSizeIsLarge ? 20 : 15))
     }
 
     var body: some View {
@@ -685,30 +697,6 @@ struct WorkspaceMarkdownPane: View {
                         if let revision { state.refresh(for: revision, in: session) }
                     }
                 }
-                HazakuraIconButton(systemImage: "dot.radiowaves.left.and.right",
-                                   label: language.title("編集に追随", "Follow Edits", "へんしゅうにあわせてこうしん"),
-                                   help: language.title("入力が確定して落ち着いてから自動で更新します",
-                                                        "Update automatically after committed input settles.",
-                                                        "にゅうりょくがかくていして、ひとだんらくしてからじどうでこうしんします。"),
-                                   isOn: followsEdits,
-                                   isDisabled: !canOfferAction) {
-                    guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
-                    let following = !followsEdits
-                    session.discardWorkspaceImage()
-                    state = WorkspaceMarkdownPaneState()
-                    readerPosition = nil
-                    followsEdits = following
-                    if !following { state.refresh(for: revision, in: session) }
-                }
-                .accessibilityValue(followsEdits ? "オン" : "オフ")
-                previewTextSizeMenu(language: language, isDisabled: !session.canOfferTabBarActions)
-                HazakuraIconButton(systemImage: "book", label: language.openInReaderTitle,
-                                   help: language.title("目次・章・本文検索つきの読み取り専用表示を開きます",
-                                                        "Open a read-only reader with table of contents, chapters, and search.",
-                                                        "もくじ・しょう・ほんぶんけんさくつきのよみとりせんようひょうじをひらきます。"),
-                                   isDisabled: !canOfferAction) {
-                    if let revision { session.requestMarkdownPreview(fromPane: revision, position: readerPosition) }
-                }
                 HazakuraIconButton(systemImage: "arrow.left.arrow.right",
                                    label: language.compareOriginal,
                                    help: language.title("原本と手元の本文の行差分を、このペインに表示します",
@@ -717,6 +705,33 @@ struct WorkspaceMarkdownPane: View {
                                    isDisabled: revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true) {
                     if let revision { session.requestOriginalComparison(fromPane: revision) }
                 }
+                HazakuraToolbarButton(title: language.title("読書", "Reader", "どくしょ"), systemImage: "book",
+                                   isDisabled: !canOfferAction) {
+                    if let revision { session.requestMarkdownPreview(fromPane: revision, position: readerPosition) }
+                }
+                .help(language.openInReaderTitle)
+            }
+            .padding(.horizontal, 10)
+            HStack(spacing: 4) {
+                Toggle(language.title("自動更新", "Auto", "じどうこうしん"), isOn: Binding(
+                    get: { followsEdits },
+                    set: { following in
+                        guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
+                        session.discardWorkspaceImage()
+                        state = WorkspaceMarkdownPaneState()
+                        readerPosition = nil
+                        followsEdits = following
+                        if !following { state.refresh(for: revision, in: session) }
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(!canOfferAction)
+                .help(language.title("確定した本文に合わせて更新します。", "Follow committed edits.", "かくていしたほんぶんにあわせてこうしんします。"))
+                Spacer(minLength: 1)
+                previewTextSizeMenu(language: language, isDisabled: !session.canOfferTabBarActions)
+
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
@@ -759,35 +774,10 @@ struct WorkspaceMarkdownPane: View {
     }
 
     private func previewTextSizeMenu(language: WorkspaceMenuLanguage, isDisabled: Bool) -> some View {
-        Menu {
-            Button { previewTextSizeIsLarge = false } label: {
-                previewTextSizeMenuItem(language.title("標準", "Standard", "ひょうじゅん"),
-                                        isSelected: !previewTextSizeIsLarge)
-            }
-            Button { previewTextSizeIsLarge = true } label: {
-                previewTextSizeMenuItem(language.title("大きく", "Large", "おおきく"),
-                                        isSelected: previewTextSizeIsLarge)
-            }
-        } label: {
-            Text("Aa")
-                .font(.system(size: 12.5, weight: .semibold))
-                .frame(width: 26, height: 24)
-                .foregroundStyle(theme.mutedText)
-                .contentShape(.rect)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(isDisabled)
-        .help(language.title("プレビューの文字サイズ", "Preview Text Size", "ぷれびゅーのもじさいず"))
-        .accessibilityLabel(language.title("プレビューの文字サイズ", "Preview Text Size", "ぷれびゅーのもじさいず"))
-    }
-
-    private func previewTextSizeMenuItem(_ title: String, isSelected: Bool) -> some View {
-        HStack {
-            Text(title)
-            if isSelected { Image(systemName: "checkmark") }
-        }
+        WorkspaceTextSizeControl(title: language.title("文字サイズ", "Text Size", "もじさいず"),
+                                 points: Binding(get: { previewTextSize }, set: { storedPreviewSize = $0 }),
+                                 defaultSize: 15, language: language)
+            .disabled(isDisabled)
     }
 
     private func previewPlaceholder(language: WorkspaceMenuLanguage, text: String, canRefresh: Bool) -> some View {
@@ -935,7 +925,7 @@ private struct WorkspaceLiveMarkdownPane: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
-    let textSize: MarkdownReaderTextSize
+    let textSize: CGFloat
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var output: WorkspaceLiveMarkdownPreview?
@@ -950,16 +940,14 @@ private struct WorkspaceLiveMarkdownPane: View {
         let isCurrent = output?.revision == revision && session.markdownPreviewRevision == revision
         ZStack {
             if let output {
-                // Preserve the scroll surface's layout during the debounce, not the old
-                // revision's visible content or its controls.
+                // Keep the last typeset page visible while its replacement is prepared.
                 WorkspaceMarkdownResultView(result: output.result, revision: output.revision, session: session,
                                             language: language, textSize: textSize, readerPosition: $readerPosition)
-                    .opacity(isCurrent ? 1 : 0)
                     .disabled(!isCurrent)
                     .allowsHitTesting(isCurrent)
                     .accessibilityHidden(!isCurrent)
             }
-            if !isCurrent {
+            if output == nil {
                 VStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -998,7 +986,7 @@ private struct WorkspaceMarkdownPaneBody: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
-    let textSize: MarkdownReaderTextSize
+    let textSize: CGFloat
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @State private var result: MarkdownPreview.Result?
 
@@ -1038,7 +1026,7 @@ private struct WorkspaceMarkdownResultView: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
-    var textSize: MarkdownReaderTextSize = .standard
+    let textSize: CGFloat
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var visibleBlock: Int?
@@ -1149,10 +1137,10 @@ private struct WorkspaceMarkdownBlockRow: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
-    let textSize: MarkdownReaderTextSize
+    let textSize: CGFloat
 
     var body: some View {
-        let fallback = MarkdownPreviewBlockView(block: block, textSize: textSize, language: language)
+        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, language: language)
         if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
             let image = session.workspaceImage(for: revision, blockIndex: blockIndex, leaf: leaf)
             let caption = Text(verbatim: run.text)

@@ -5,6 +5,11 @@ import HazakuraNextCore
 import Testing
 
 struct HazakuraNextLaunchTests {
+    @Test func ordinaryLaunchStartsWithABlankManuscript() {
+        #expect(HazakuraNextApp.developmentSource(longSample: false).isEmpty)
+        #expect(!HazakuraNextApp.developmentSource(longSample: true).isEmpty)
+    }
+
     @MainActor
     @Test(arguments: [false, true])
     func normalLaunchOffersCoreAIOnlyWhenAnEndpointIsSupplied(provided: Bool) throws {

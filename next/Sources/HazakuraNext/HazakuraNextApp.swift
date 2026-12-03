@@ -177,8 +177,12 @@ struct HazakuraNextApp {
         return (delegate, lease)
     }
 
+    static func developmentSource(longSample: Bool) -> String {
+        longSample ? String(repeating: sample + "\n\n", count: 1_500) : ""
+    }
+
     @MainActor private static func runDevelopment(longSample: Bool) {
-        let source = longSample ? String(repeating: sample + "\n\n", count: 1_500) : sample
+        let source = developmentSource(longSample: longSample)
         do {
             let directory = try DraftRecoveryStore.defaultDirectory()
             let lease = try DraftRecoveryStore.claimApplicationSession(in: directory)

@@ -321,11 +321,19 @@ public struct ScratchTabs {
     }
 
     public mutating func requestCloseSelected() -> CloseResult {
-        guard !isComposing, let tab = selectedTab else { return .unavailable }
+        guard let selectedID else { return .unavailable }
+        return requestClose(selectedID)
+    }
+
+    package mutating func requestClose(_ id: UUID) -> CloseResult {
+        guard !isComposing, let index = tabs.firstIndex(where: { $0.id == id }) else { return .unavailable }
+        let tab = tabs[index]
         if let revision = tab.editedScratchRevision {
+            // The confirmation presents the manuscript whose unsaved changes are at stake.
+            _ = select(id)
             return .confirm(DiscardTicket(id: tab.id, revision: revision))
         }
-        removeSelected()
+        remove(at: index)
         return .closed
     }
 

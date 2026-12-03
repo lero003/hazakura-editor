@@ -4,6 +4,17 @@ import Foundation
 import Testing
 
 struct SelectedFolderCatalogTests {
+    @Test func visibleFolderRefreshSkipsUnchangedDirectoryAndFindsNewNames() async throws {
+        try await withFixture { folder in
+            let catalog = try await SelectedFolderCatalog.read(from: folder, includingSubfolders: true)
+            #expect(try await catalog.refreshIfDirectoryChanged(from: folder) == nil)
+            try Data().write(to: folder.appending(path: "new.md"))
+            let changed = try #require(try await catalog.refreshIfDirectoryChanged(from: folder))
+            #expect(changed.names == ["new.md"])
+            #expect(try await changed.refreshIfDirectoryChanged(from: folder) == nil)
+        }
+    }
+
     @Test func listsImmediateRegularNamesInDeterministicOrder() async throws {
         try await withFixture { folder in
             let selected = folder.appending(path: "原稿", directoryHint: .isDirectory)

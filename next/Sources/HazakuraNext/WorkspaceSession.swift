@@ -1169,15 +1169,15 @@ final class WorkspaceSession {
     var canCycleTabs: Bool { tabs.tabs.count > 1 && tabs.selectedID != nil && canChangeTab }
     var canRequestTabClose: Bool { !hasUnconfirmedAssistEdit && tabs.selectedID != nil && canChangeTab }
 
-    func requestTabClose() {
-        guard let window, window.isVisible, window.isKeyWindow, let id = prepareTabClose() else { return }
+    func requestTabClose(_ target: UUID? = nil) {
+        guard let window, window.isVisible, window.isKeyWindow, let id = prepareTabClose(target) else { return }
         presentTabDiscard(id, in: window)
     }
 
     /// Closes a clean tab or reserves the confirmation before any UI is presented.
     @discardableResult
-    func prepareTabClose() -> UUID? {
-        guard canRequestTabClose, case let .confirm(ticket) = tabs.requestCloseSelected() else { return nil }
+    func prepareTabClose(_ target: UUID? = nil) -> UUID? {
+        guard canRequestTabClose, let id = target ?? tabs.selectedID, case let .confirm(ticket) = tabs.requestClose(id) else { return nil }
         let request = TabDiscardRequest(ticket: ticket)
         pendingDiscard = request
         return request.id
@@ -3598,6 +3598,20 @@ final class WorkspaceSession {
         return true
     }
 
+    /// Only the visible directory of a foreground workspace is eligible for a quiet refresh.
+    func refreshVisibleSidebarIfChanged(reportID: UUID, presentationID: UUID) async {
+        func isCurrent() -> Bool {
+            isCurrentDocumentsPresentation(presentationID) && sidebarFolderCatalog?.id == reportID &&
+                window?.isKeyWindow == true && canRequestFolderCatalog &&
+                (window?.firstResponder as? NSTextView)?.isFieldEditor != true
+        }
+        guard isCurrent(), let report = sidebarFolderCatalog, let access = retainedSidebarFolderAccess() else { return }
+        defer { withExtendedLifetime(access) {} }
+        guard let changed = try? await report.catalog.refreshIfDirectoryChanged(from: access.url),
+              !Task.isCancelled, isCurrent() else { return }
+        installRefreshedSidebar(changed, replacing: report)
+    }
+
     @discardableResult
     func requestSidebarRefresh(reportID: UUID) -> Bool {
         guard canRequestFolderCatalog, let report = sidebarFolderCatalog, report.id == reportID else { return false }
@@ -4685,16 +4699,20 @@ final class WorkspaceSession {
                   .elementsEqual(access.url.path(percentEncoded: false).utf8) else { return false }
         defer { withExtendedLifetime(access) {} }
         let owner = window
-        let parent = sidebarFolderTrail.dropLast().last
         let catalog = try? await report.catalog.refresh(from: access.url)
         guard !Task.isCancelled, window === owner, sidebarFolderCatalog?.id == report.id else { return false }
         guard let catalog else { return true }
+        return !installRefreshedSidebar(catalog, replacing: report)
+    }
+
+    @discardableResult
+    private func installRefreshedSidebar(_ catalog: SelectedFolderCatalog, replacing report: FolderCatalogReport) -> Bool {
         let updated = FolderCatalogReport(id: UUID(), catalog: catalog, language: report.language)
-        if let parent {
-            return !replaceSidebarChildReport(updated, replacing: report, in: parent)
+        if let parent = sidebarFolderTrail.dropLast().last {
+            return replaceSidebarChildReport(updated, replacing: report, in: parent)
         }
         sidebarFolderTrail = [updated]
-        return false
+        return true
     }
 
     private static func sidebarSaveRefreshWarning(_ language: WorkspaceMenuLanguage) -> String {

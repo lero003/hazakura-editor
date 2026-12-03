@@ -2,6 +2,21 @@ import HazakuraNextCore
 import Testing
 
 struct ScratchTabsTests {
+    @Test func closingBackgroundTabsKeepsCleanSelectionAndConfirmsTheDirtyTarget() throws {
+        var tabs = ScratchTabs(source: "")
+        let clean = try #require(tabs.selectedID)
+        let dirtyTab = tabs.newTab()
+        let dirty = try #require(dirtyTab)
+        tabs.applyCommittedSource("残す本文", to: dirty)
+        let currentTab = tabs.newTab()
+        let current = try #require(currentTab)
+        guard case .closed = tabs.requestClose(clean) else { Issue.record("Expected clean close"); return }
+        #expect(tabs.selectedID == current)
+        guard case let .confirm(ticket) = tabs.requestClose(dirty) else { Issue.record("Expected confirmation"); return }
+        #expect(tabs.selectedID == dirty)
+        #expect(tabs.draftForDiscard(ticket)?.source == "残す本文")
+    }
+
     @Test func editsAndSelectionAreBoundToIndividualDocumentIDs() throws {
         var tabs = ScratchTabs(source: "# 元の原稿")
         let first = try #require(tabs.selectedID)

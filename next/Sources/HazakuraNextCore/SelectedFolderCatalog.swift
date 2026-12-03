@@ -88,6 +88,22 @@ public struct SelectedFolderCatalog: Sendable {
         try refresh(from: url, beforePathRevalidation: {})
     }
 
+    /// Fast path for the visible sidebar. Observe only the directory's own metadata.
+    /// Enumeration still goes through the same identity and volume checks as manual refresh.
+    @concurrent
+    package func refreshIfDirectoryChanged(from url: URL) async throws -> Self? {
+        let changed = try Self.withFolderPath(url) { path, _ in
+            var current = stat()
+            guard fstatat(AT_FDCWD, path, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                  current.st_mode & S_IFMT == S_IFDIR,
+                  rootVersion.identifiesSameObject(as: ObservedVersion(current)) else {
+                throw ScanError.selectionChanged
+            }
+            return rootVersion != ObservedVersion(current)
+        }
+        return changed ? try await refresh(from: url) : nil
+    }
+
     func refresh(from url: URL, beforePathRevalidation: () throws -> Void) throws -> Self {
         try Self.scanSelection(from: url, includingSubfolders: true, replacing: self,
                                beforePathRevalidation: beforePathRevalidation)

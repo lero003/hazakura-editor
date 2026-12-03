@@ -977,7 +977,7 @@ public struct TextKitEditor: NSViewRepresentable {
 
     static func setTextSize(_ textSize: CGFloat, in scrollView: NSScrollView) {
         guard let editor = scrollView as? EditorScrollView else { return }
-        editor.editorFontSize = min(24, max(11, textSize))
+        editor.editorFontSize = min(36, max(10, textSize))
     }
 
     static func waitForFocusMarkerUpdate(in scrollView: NSScrollView) async {
@@ -994,7 +994,7 @@ public struct TextKitEditor: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
-        scrollView.editorFontSize = min(24, max(11, textSize))
+        scrollView.editorFontSize = min(36, max(10, textSize))
 
         let textView = MarkdownTextView.make(documentID: documentID)
         textView.isEditable = true

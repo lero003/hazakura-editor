@@ -1,12 +1,8 @@
 import SwiftUI
 
-/// A reader-only typography preset. The standard preset leaves the existing semantic fonts intact.
+/// The two presets offered by the standalone Reader.
 enum MarkdownReaderTextSize: CaseIterable, Hashable {
     case standard, large
-
-    var bodyFont: Font { self == .standard ? .system(size: 15, design: .serif) : .system(size: 20, design: .serif) }
-    var calloutFont: Font { self == .standard ? .system(size: 12.5) : .system(size: 18) }
-    var codeFont: Font { self == .standard ? .system(size: 12.5, design: .monospaced) : .system(size: 17, design: .monospaced) }
 
     func title(in language: WorkspaceMenuLanguage) -> String {
         switch self {
@@ -14,24 +10,29 @@ enum MarkdownReaderTextSize: CaseIterable, Hashable {
         case .large: language.title("大きめ", "Large", "おおきめ")
         }
     }
+}
+
+struct MarkdownBlockTypography {
+    let points: CGFloat
+
+    // Preserve both Reader presets and proportionally scale smaller and larger pane text.
+    private func scaled(_ standard: CGFloat, _ large: CGFloat) -> CGFloat {
+        if points <= 15 { return standard * points / 15 }
+        if points >= 20 { return large * points / 20 }
+        return standard + (large - standard) * (points - 15) / 5
+    }
+
+    var bodyFont: Font { .system(size: points, design: .serif) }
+    var calloutFont: Font { .system(size: scaled(12.5, 18)) }
+    var codeFont: Font { .system(size: scaled(12.5, 17), design: .monospaced) }
 
     func headingFont(level: Int) -> Font {
-        if self == .large {
-            let size: CGFloat = switch level {
-            case 1: 34
-            case 2: 29
-            case 3: 26
-            case 4: 23
-            default: 21
-            }
-            return .system(size: size, weight: .semibold, design: .serif)
-        }
         let size: CGFloat = switch level {
-        case 1: 27
-        case 2: 22
-        case 3: 17
-        case 4: 15.5
-        default: 14.5
+        case 1: scaled(27, 34)
+        case 2: scaled(22, 29)
+        case 3: scaled(17, 26)
+        case 4: scaled(15.5, 23)
+        default: scaled(14.5, 21)
         }
         return .system(size: size, weight: .semibold, design: .serif)
     }

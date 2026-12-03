@@ -5,6 +5,14 @@ import Testing
 
 @MainActor
 struct WorkspacePreviewPaneTests {
+    @Test func widePreviewCanUseAvailableScreenSpace() throws {
+        let session = WorkspaceSession(source: "")
+        #expect(session.resizeSidePane(.preview, to: 850, workspaceWidth: 1600))
+        let layout = session.workspacePaneLayout(width: 1600)
+        #expect(layout.previewWidth == 850)
+        #expect(layout.editorWidth >= 360)
+    }
+
     @Test func layoutPrioritizesTheEditorWhenNarrowOrFocused() {
         let wide = WorkspacePaneLayout(width: 900, isFocused: false)
         #expect(wide.sidebarWidth != nil && wide.previewWidth != nil)

@@ -1423,12 +1423,12 @@ struct ScratchWorkspaceView: View {
         let readerTitle = language.title("リーダー", "Reader", "りーだー")
         let readerHelp = language.title("リーダーで原稿を読む", "Read the manuscript in Reader", "りーだーでげんこうをよむ")
         return HStack(spacing: 1) {
-            modeSegment(title: "書く", systemImage: "pencil", isOn: !previewVisible,
+            modeSegment(title: language.title("本文のみ", "Editor Only", "ほんぶんのみ"), systemImage: "pencil", isOn: !previewVisible,
                         help: "プレビューを閉じて編集面を広げる") {
                 guard previewVisible else { return }
                 session.toggleSidePane(.preview)
             }
-            modeSegment(title: opensReader ? readerTitle : "読む", systemImage: "book", isOn: previewVisible,
+            modeSegment(title: opensReader ? readerTitle : language.title("プレビュー併記", "With Preview", "ぷれびゅーをならべる"), systemImage: opensReader ? "book" : "rectangle.split.2x1", isOn: previewVisible,
                         help: opensReader ? readerHelp : "右ペインにプレビューを表示する") {
                 if opensReader {
                     session.requestMarkdownPreview()
@@ -2159,21 +2159,7 @@ struct ScratchWorkspaceView: View {
 
             Spacer(minLength: 4)
 
-            HazakuraIconButton(systemImage: "folder", label: session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…",
-                               isDisabled: session.supportsEditableOriginals ? !session.canOpenForEditing : !session.canAddTab) {
-                if session.supportsEditableOriginals {
-                    session.requestOpenForEditing()
-                } else {
-                    session.requestOpen()
-                }
-            }
-
             paneMenu
-
-            HazakuraIconButton(systemImage: "doc.richtext", label: "Markdownプレビュー",
-                               isDisabled: !session.canPreviewMarkdown) {
-                session.requestMarkdownPreview()
-            }
 
             if session.tabs.selectedTab?.isReadOnly == true {
                 HazakuraIconButton(systemImage: "doc.on.doc", label: "編集用コピーを開く",
@@ -2182,20 +2168,8 @@ struct ScratchWorkspaceView: View {
                 }
             }
 
-            if session.recovery != nil {
-                HazakuraIconButton(systemImage: "clock.arrow.circlepath", label: recoveryActionTitle,
-                                   isDisabled: !session.canRequestRecovery) {
-                    session.requestRecovery()
-                }
-            }
-
-            overflowMenu
             editorTextSizeMenu
-
-            HazakuraIconButton(systemImage: "xmark", label: "選択中のタブを閉じる",
-                               isDisabled: !session.canRequestTabClose) {
-                session.requestTabClose()
-            }
+            overflowMenu
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
@@ -2205,60 +2179,33 @@ struct ScratchWorkspaceView: View {
 
     private var editorTextSizeMenu: some View {
         let language = session.savedMenuLanguage
-        return Menu {
-            Button { editorTextSize = 12 } label: {
-                textSizeMenuItem(language.title("小さく (12pt)", "Small (12pt)", "ちいさく (12pt)"), size: 12)
-            }
-            .keyboardShortcut("-", modifiers: .command)
-            Button { editorTextSize = 14 } label: {
-                textSizeMenuItem(language.title("標準 (14pt)", "Standard (14pt)", "ひょうじゅん (14pt)"), size: 14)
-            }
-            .keyboardShortcut("0", modifiers: .command)
-            Button { editorTextSize = 16 } label: {
-                textSizeMenuItem(language.title("大きく (16pt)", "Large (16pt)", "おおきく (16pt)"), size: 16)
-            }
-            .keyboardShortcut("=", modifiers: .command)
-        } label: {
-            Text("Aa")
-                .font(.system(size: 12.5, weight: .semibold))
-                .frame(width: 26, height: 24)
-                .foregroundStyle(theme.mutedText)
-                .contentShape(.rect)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(language.title("編集面の文字サイズ", "Editor Text Size", "へんしゅうめんのもじさいず"))
-        .accessibilityLabel(language.title("編集面の文字サイズ", "Editor Text Size", "へんしゅうめんのもじさいず"))
-    }
-
-    private func textSizeMenuItem(_ title: String, size: Double) -> some View {
-        HStack {
-            Text(title)
-            if abs(editorTextSize - size) < 0.5 {
-                Image(systemName: "checkmark")
-            }
-        }
+        return WorkspaceTextSizeControl(title: language.title("本文サイズ", "Editor Size", "ほんぶんさいず"),
+                                        points: $editorTextSize, defaultSize: 14, language: language)
     }
 
     private var newTabButton: some View {
-        Button {
+        let language = session.savedMenuLanguage
+        let title = language.title("新規原稿", "New Draft", "あたらしいげんこう")
+        return Button {
             session.newTab()
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 24, height: 24)
+            Label(title, systemImage: "plus")
+                .font(.system(size: 12, weight: .medium))
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(minHeight: 30)
                 .foregroundStyle(theme.mutedText)
                 .background(theme.surface.opacity(0.55), in: .rect(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(theme.border, lineWidth: 1)
                 }
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(!session.tabs.canCreateTab)
-        .help("新規タブ（⌘T、最大\(ScratchTabs.limit)件）")
-        .accessibilityLabel("新規タブ")
+        .disabled(!session.canAddTab)
+        .help(language.title("新しい原稿をタブで開く（⌘T）", "Open a new draft in a tab (⌘T)",
+                             "あたらしいげんこうをたぶでひらく（⌘T）"))
     }
 
     private var paneMenu: some View {
@@ -2271,9 +2218,10 @@ struct ScratchWorkspaceView: View {
                 }
             }
         } label: {
-            Image(systemName: "rectangle.split.3x1")
+            Label(session.savedMenuLanguage.title("表示", "View", "ひょうじ"), systemImage: "rectangle.split.3x1")
                 .font(.system(size: 12.5, weight: .medium))
-                .frame(width: 26, height: 24)
+                .fixedSize()
+                .frame(minHeight: 24)
                 .foregroundStyle(theme.mutedText)
                 .contentShape(.rect)
         }
@@ -2313,6 +2261,21 @@ struct ScratchWorkspaceView: View {
             }
             if session.tabs.tabs.count >= 2, let fromID = session.tabs.selectedID {
                 tabComparisonMenu(fromID: fromID)
+            }
+            Button(session.savedMenuLanguage.title("読書表示で開く", "Open in Reader", "どくしょひょうじでひらく")) {
+                session.requestMarkdownPreview()
+            }
+            .disabled(!session.canPreviewMarkdown)
+            Group {
+                Button(session.savedMenuLanguage.title("本文を小さく", "Smaller Editor Text", "ほんぶんをちいさく")) {
+                    editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize - 1)
+                }.keyboardShortcut("-", modifiers: .command)
+                Button(session.savedMenuLanguage.title("本文を標準サイズに戻す", "Reset Editor Text Size", "ほんぶんをひょうじゅんにもどす")) {
+                    editorTextSize = 14
+                }.keyboardShortcut("0", modifiers: .command)
+                Button(session.savedMenuLanguage.title("本文を大きく", "Larger Editor Text", "ほんぶんをおおきく")) {
+                    editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize + 1)
+                }.keyboardShortcut("=", modifiers: .command)
             }
             if session.recovery != nil {
                 Divider()
@@ -2355,43 +2318,59 @@ struct ScratchWorkspaceView: View {
         let language = session.savedMenuLanguage
         let title = session.tabDisplayTitle(for: tab, in: language)
         let dirty = tab.isDirty
-        return Button {
-            session.selectTab(tab.id)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(isSelected ? theme.accent : theme.faintText)
-                    .accessibilityHidden(true)
-                Text(verbatim: title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? theme.text : theme.mutedText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if dirty {
-                    Circle()
-                        .fill(theme.accent)
-                        .frame(width: 4.5, height: 4.5)
+        let closeTitle = language.title("「\(title)」を閉じる", "Close \(title)", "「\(title)」をとじる")
+        return HStack(spacing: 0) {
+            Button {
+                session.selectTab(tab.id)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(isSelected ? theme.accent : theme.faintText)
                         .accessibilityHidden(true)
+                    Text(verbatim: title)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? theme.text : theme.mutedText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if dirty {
+                        Circle()
+                            .fill(theme.accent)
+                            .frame(width: 4.5, height: 4.5)
+                            .accessibilityHidden(true)
+                    }
                 }
+                .padding(.horizontal, 9)
+                .frame(maxWidth: 220, minHeight: 30)
+                .contentShape(.rect)
             }
-            .padding(.horizontal, 9)
-            .frame(maxWidth: 220, minHeight: 30)
-            .background(isSelected ? theme.surface : .clear, in: .rect(cornerRadius: 5))
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    Rectangle()
-                        .fill(theme.accent)
-                        .frame(height: 2)
-                        .padding(.horizontal, 7)
-                }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
+            .help(title)
+            Button {
+                session.requestTabClose(tab.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(theme.mutedText)
+                    .frame(width: 24, height: 28)
+                    .contentShape(.rect)
             }
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(closeTitle)
+            .help(closeTitle)
+            .disabled(!session.canRequestTabClose)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
-        .help(title)
+        .background(isSelected ? theme.surface : .clear, in: .rect(cornerRadius: 5))
+        .overlay(alignment: .bottom) {
+            if isSelected {
+                Rectangle()
+                    .fill(theme.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, 7)
+            }
+        }
     }
 
     private var focusedTabBar: some View {
@@ -2474,7 +2453,7 @@ struct ScratchWorkspaceView: View {
                     isActive: isSelected,
                     isReadOnly: tab.isReadOnly,
                     isFocusLayout: isLMode,
-                    textSize: CGFloat(min(20, max(11, editorTextSize))),
+                    textSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
                     canEdit: { session.canEditSource },
                     onCompositionChange: { session.tabs.setComposing($0, in: id) },
                     focusesSourceReveal: revealID.map { session.sourceRevealNeedsFocus($0, documentID: id) } ?? false,
@@ -2492,6 +2471,16 @@ struct ScratchWorkspaceView: View {
                     session.takeInitialEditorPosition(for: id, source: source)
                 }
                 .onNativeEditLimitExceeded { session.reportNativeEditLimit($0, for: id) }
+                .overlay {
+                    if isSelected, !tab.isReadOnly, tab.document.source.isEmpty,
+                       session.canEditSource, !session.tabs.isComposing {
+                        Text(session.savedMenuLanguage.title("ここをクリックして書き始める", "Click here to start writing",
+                                                             "ここをくりっくしてかきはじめる"))
+                            .font(.body)
+                            .foregroundStyle(theme.mutedText)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .opacity(isSelected ? 1 : 0)
                 .allowsHitTesting(isSelected)
                 .accessibilityHidden(!isSelected)
