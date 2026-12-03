@@ -237,6 +237,7 @@ struct LocalImageFileAccessProbe {
         switch error {
         case .selectionAccessDenied: "selectionAccessDenied"
         case .parentAccessDenied: "parentAccessDenied"
+        case .materializationUnavailable: "materializationUnavailable"
         case .accessDenied: "accessDenied"
         case .coordinationFailed: "coordinationFailed"
         case .unsupportedMetadata: "unsupportedMetadata"

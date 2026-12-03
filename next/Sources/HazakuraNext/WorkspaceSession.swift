@@ -4585,6 +4585,12 @@ final class WorkspaceSession {
                 "The original was not saved because its folder could not be accessed. Selecting the file again on its own may not grant access to that folder. Your edits are still open. Use “Save a Copy…” to save them in another writable folder.",
                 "もとのふぁいるがあるふぉるだにあくせすできず、ほぞんしていません。ふぁいるだけをえらびなおしても、そのふぉるだにあくせすできるとはかぎりません。へんしゅうはのこっています。「こぴーをほぞん…」でかきこめるべつのふぉるだにほぞんできます。"
             ) + " [S06]"
+        case .materializationUnavailable:
+            return language.title(
+                "Mac上で原本を確認できなかったため、保存しませんでした。クラウド上の未取得ファイルなら、Finderで原本のダウンロードを完了してから、もう一度保存してください。",
+                "The original was not saved because it could not be checked on this Mac. If it’s a cloud file that hasn’t been downloaded, download it in Finder, then try saving again.",
+                "Macでもとのふぁいるをたしかめられず、ほぞんしませんでした。くらうどからまだとっていないふぁいるなら、Finderでだうんろーどがおわってから、もういちどほぞんしてください。"
+            ) + copySuggestion + " [S07]"
         }
     }
 

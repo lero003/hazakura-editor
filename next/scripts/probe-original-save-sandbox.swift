@@ -31,7 +31,7 @@ struct OriginalSaveSandboxProbe {
             switch error {
             case .selectionAccessDenied: fail(.selectionDenied)
             case .parentAccessDenied: fail(.parentAccessDenied)
-            case .accessDenied: fail(.policyDenied)
+            case .accessDenied, .materializationUnavailable: fail(.policyDenied)
             case .coordinationFailed: fail(.coordinationFailed)
             case .unsupportedMetadata: fail(.metadataRejected)
             case .replacementFailed: fail(.replacementFailed)

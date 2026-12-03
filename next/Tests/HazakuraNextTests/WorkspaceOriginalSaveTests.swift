@@ -431,7 +431,7 @@ struct WorkspaceOriginalSaveTests {
     }
 
     @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata, .replacementFailed,
-                      .parentAccessDenied])
+                      .parentAccessDenied, .materializationUnavailable])
     func otherSaveFailuresDoNotAllowAReselectionToRefreshTheGrant(_ failure: OriginalFileWriter.SaveError) async throws {
         let expectedCode = switch failure {
         case .selectionAccessDenied: "S01"
@@ -440,6 +440,7 @@ struct WorkspaceOriginalSaveTests {
         case .unsupportedMetadata: "S04"
         case .replacementFailed: "S05"
         case .parentAccessDenied: "S06"
+        case .materializationUnavailable: "S07"
         }
         try await checkSaveRefusalWithoutRegrant(failure, expectedCode: expectedCode)
     }
@@ -464,6 +465,10 @@ struct WorkspaceOriginalSaveTests {
         await (try #require(session.requestOriginalSave { _, _ in throw failure })).value
         let notice = try #require(session.fileNotice)
         #expect(notice.hasSuffix("[\(expectedCode)]"))
+        if expectedCode == "S07" {
+            #expect(notice.contains("Finder"))
+            #expect(notice.contains("コピーを保存"))
+        }
         #expect(!notice.contains("アクセスを取り直す"))
         #expect(!notice.contains(fixture.file.path) && !notice.contains(fixture.file.lastPathComponent))
         #expect(session.canSaveCopy)

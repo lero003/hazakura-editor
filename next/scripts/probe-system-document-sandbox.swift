@@ -164,7 +164,7 @@ private struct Fixtures {
                 if folderControl { fail(.writerParentDenied) }
                 // Required in the default mode: initial parent open was denied.
             case .selectionAccessDenied: fail(.writerSelectedFileDenied)
-            case .accessDenied: fail(.writerOtherAccessDenied)
+            case .accessDenied, .materializationUnavailable: fail(.writerOtherAccessDenied)
             case .coordinationFailed: fail(.writerCoordinationFailed)
             case .unsupportedMetadata: fail(.writerUnsupportedMetadata)
             case .replacementFailed: fail(.writerReplacementFailed)

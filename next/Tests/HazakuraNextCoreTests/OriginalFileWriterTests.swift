@@ -235,6 +235,11 @@ struct OriginalFileWriterTests {
         #expect(OriginalFileWriter.initialSelectionAccessError(code) == .selectionAccessDenied)
     }
 
+    @Test func initialMaterializationErrnoIsNotPermissionDenial() {
+        #expect(OriginalFileWriter.initialParentAccessError(EDEADLK) == .materializationUnavailable)
+        #expect(OriginalFileWriter.initialSelectionAccessError(EDEADLK) == .materializationUnavailable)
+    }
+
     @Test(arguments: [ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, EINTR, EIO, ENOSPC, EROFS])
     func otherInitialErrnosDoNotImplyPermissionDenial(_ code: Int32) {
         #expect(OriginalFileWriter.initialParentAccessError(code) == nil)

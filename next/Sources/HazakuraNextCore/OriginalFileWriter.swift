@@ -41,6 +41,9 @@ package enum OriginalFileWriter {
         case parentAccessDenied
         /// `EACCES` or `EPERM` from the selected leaf's initial `fstatat` or `openat`.
         case selectionAccessDenied
+        /// The initial non-materializing lookup could not access local contents.
+        /// This does not prove the cause was a cloud provider.
+        case materializationUnavailable
     }
 
     private typealias Copy = SelectedTextCopyWriter
@@ -101,14 +104,16 @@ package enum OriginalFileWriter {
                 guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
                       destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return nil }
             }
+            guard parentInfo.st_flags & UInt32(SF_DATALESS) == 0 else { throw SaveError.materializationUnavailable }
             original = try openInitialOriginal(destination.leaf, in: parent)
             let opened = try info(original)
             var volume = statfs()
             guard fstatfs(original, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
                   volume.f_flags & UInt32(MNT_UNION | MNT_IGNORE_OWNERSHIP) == 0,
                   opened.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
-            guard opened.st_mode & S_IFMT == S_IFREG, opened.st_flags & UInt32(SF_DATALESS) == 0,
-                  SelectedTextFile.Version(opened) == baseline.version,
+            guard opened.st_mode & S_IFMT == S_IFREG else { return nil }
+            guard opened.st_flags & UInt32(SF_DATALESS) == 0 else { throw SaveError.materializationUnavailable }
+            guard SelectedTextFile.Version(opened) == baseline.version,
                   try matchesInitialOriginal(baseline.version, name: destination.leaf, in: parent) else { return nil }
             return parentInfo
         }
@@ -311,11 +316,13 @@ package enum OriginalFileWriter {
     }
 
     static func initialParentAccessError(_ code: Int32) -> SaveError? {
-        isPermissionDenial(code) ? .parentAccessDenied : nil
+        if code == EDEADLK { return .materializationUnavailable }
+        return isPermissionDenial(code) ? .parentAccessDenied : nil
     }
 
     static func initialSelectionAccessError(_ code: Int32) -> SaveError? {
-        isPermissionDenial(code) ? .selectionAccessDenied : nil
+        if code == EDEADLK { return .materializationUnavailable }
+        return isPermissionDenial(code) ? .selectionAccessDenied : nil
     }
 
     private static func isPermissionDenial(_ code: Int32) -> Bool {
@@ -327,9 +334,8 @@ package enum OriginalFileWriter {
         guard fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw initialSelectionAccessError(errno) ?? SaveError.accessDenied
         }
-        guard named.st_mode & S_IFMT == S_IFREG, named.st_flags & UInt32(SF_DATALESS) == 0 else {
-            throw SaveError.accessDenied
-        }
+        guard named.st_mode & S_IFMT == S_IFREG else { throw SaveError.accessDenied }
+        guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw SaveError.materializationUnavailable }
         let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
         guard fd >= 0 else { throw initialSelectionAccessError(errno) ?? SaveError.accessDenied }
         return fd
@@ -520,10 +526,12 @@ package enum OriginalFileWriter {
         var current = stat()
         guard fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
             // Opting out can make lookup fail even when the opened leaf was materialized.
-            if errno == EDEADLK { throw SaveError.accessDenied }
+            if errno == EDEADLK { throw SaveError.materializationUnavailable }
             return false
         }
-        return current.st_mode & S_IFMT == S_IFREG && SelectedTextFile.Version(current) == expected
+        guard current.st_mode & S_IFMT == S_IFREG else { return false }
+        guard current.st_flags & UInt32(SF_DATALESS) == 0 else { throw SaveError.materializationUnavailable }
+        return SelectedTextFile.Version(current) == expected
     }
 
     private static func matches(_ expected: SelectedTextFile.Version, name: String, in parent: Int32) -> Bool {
