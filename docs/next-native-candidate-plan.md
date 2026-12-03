@@ -35,7 +35,13 @@ Status: オーナーが試す統合開発ビルドの計画と、正式な製品
 
 <a id="integrated-review-build-9b0ea375"></a>
 
-### オーナー用レビュー版 `9b0ea375`
+<a id="integrated-review-build-ea9abb2a"></a>
+
+### オーナー用レビュー版 `ea9abb2a`
+
+`9b0ea375` の最初の試用版に続き、通常版と別ID Device QAのZIPを `ea9abb2a` のアプリソースから組み立てた。展開後の署名・実行ファイルを照合済み。通常版にはリスト項目の明示継続と単一Readerのページ・見開きの図版表示が加わった。[統合レビュー用の合成原稿セット](next-native-acceptance.md#integrated-review-fixtures)で、原稿を用意しなくても同名検索・編集・比較・図版の一巡を試せる。実IME・VoiceOver・保存／復旧・実モデルを自動検証や起動確認で代用しない。
+
+### 最初のオーナー用レビュー版 `9b0ea375`（履歴）
 
 通常開発版を `bash next/scripts/run-dev.sh --build-only` で組み立て、アドホック署名を持つ `.app` のZIPを再展開して照合した。Apple Silicon／macOS 26以降。第一世代とは別IDだが、以前のNext開発版とはデータ領域を共有する。実原稿のない検証用アカウントで合成原稿を使う。公証・配布署名・TestFlightのビルドではない。
 

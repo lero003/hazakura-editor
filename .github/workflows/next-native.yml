@@ -41,6 +41,25 @@ jobs:
           for name in "${names[@]}"; do
             cmp "first/$name" "next/$name"
           done
+      - name: Verify the integrated review fixtures
+        shell: bash
+        run: |
+          fixtures="$(swift next/scripts/make-acceptance-fixtures.swift --integrated-review)"
+          cd -- "$fixtures"
+          names=(01-review.md '章/01-review.md' '図版.png')
+          shasum -a 256 "${names[@]/#/first/}" "${names[@]/#/next/}" | cmp -s SHA256SUMS - || {
+            echo 'The checksum manifest does not match the six review fixtures.' >&2
+            exit 1
+          }
+          for name in "${names[@]}"; do
+            cmp "first/$name" "next/$name"
+          done
+          sips -g format -g pixelWidth -g pixelHeight next/図版.png | awk '
+            $1 == "format:" && $2 == "png" { png = 1 }
+            $1 == "pixelWidth:" && $2 == 180 { width = 1 }
+            $1 == "pixelHeight:" && $2 == 480 { height = 1 }
+            END { if (!png || !width || !height) exit 1 }
+          '
       - name: Build and verify isolated suite discovery
         id: test_inventory
         shell: bash

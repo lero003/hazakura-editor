@@ -22,6 +22,20 @@ Authority: 手順の正本。実装・検証済みの範囲は[現状](current-s
    | `03-encoding.txt` | UTF-16BE BOM、CR・LF・CRLFの混在、末尾改行なし |
    | `04-long.md` | 編集・計測専用の長い日本語行。最後の行「長文の終点」。プレビュー・出力の比較には使わない |
 
+<a id="integrated-review-fixtures"></a>
+
+### 統合レビュー用の合成原稿セット（追加）
+
+```bash
+swift next/scripts/make-acceptance-fixtures.swift --integrated-review
+```
+
+出力先で `shasum -a 256 -c SHA256SUMS` を実行し、6件すべてを照合する。`first/` は第一世代専用。通常開発版と別ID Device QAでは、それぞれ新しいセットの `next/` を使用する。既存原稿や出力先を共用しない。
+
+- `01-review.md` と `章/01-review.md`：同じ名前で異なる本文。フォルダを明示選択し、名前検索と「桜のしおり」の横断本文検索で区別する。通常版の再開と、別ID QAの再選択を別に記録する。
+- `図版.png`：180×480ピクセルの合成画像。ルート原稿の同名参照2件のうち1件だけを右プレビューで選ぶ。別の参照と外部URLは代替表示のまま。[W10](#w10-reader-workspace-image)のReaderと[W11](#w11-html-workspace-figure)〜[W13](#w13-epub-workspace-figure)の出力を確認する。
+- ルート原稿のリスト・日本語を[W9](#w9-markdown-bold)や[A1](#a1-workspace-system)に使用する。外部変更や復旧では生成時のハッシュと変更を記録し、別の試行では新しいセットを使う。IME、保存／復旧、選択権限は[別ID QAの手順](next-native-testflight.md#1-別idで実機確認する)で独立して確認する。
+
 <a id="long-manuscript-fixtures"></a>
 
 ### 長編原稿セット（追加）

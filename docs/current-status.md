@@ -7,7 +7,7 @@ Last reviewed: 2026-11-29（第二世代の実機引き渡し）
 
 ## 第二世代 — macOSネイティブ再構築
 
-- **オーナー用の統合開発版** — `9b0ea375` の通常開発 `.app` を組み立て、ZIP展開後の署名・実行ファイルを照合した。[試用手順と残件](next-native-candidate-plan.md#integrated-review-build-9b0ea375)。同じソースの別ID Sandbox Previewで起動・ウィンドウ生成・正常終了と合成原稿8件のハッシュ不変を確認した。通常版の操作・IME・閲覧アプリ・実モデルの実機確認ではない。v5の資格情報不要の構造検査も通過したが、配布署名・Apple送信は行っていない。
+- **オーナー用の統合開発版** — `ea9abb2a` の通常開発版と別ID Device QAを組み立て、ZIP展開後の署名・実行ファイルを照合した。[試用手順と残件](next-native-candidate-plan.md#integrated-review-build-ea9abb2a)。[統合レビュー用の合成原稿](next-native-acceptance.md#integrated-review-fixtures)には同名の別原稿と縦長図版があり、検索・編集・比較・Reader／出力に使える。v5の資格情報不要の構造検査・拒否11経路・未署名pkgの権限検査は通過。通常版の操作・実IME・閲覧アプリ・実モデルは未測定で、配布署名・Apple送信は行っていない。
 
 - **Markdownのリスト継続** — 編集メニューの「リストを続ける（Markdown）」で、本文のある単純な箇条書き・連番・タスクの行末に次の項目を挿入する。タスクは未チェック、連番は次の番号になる。現在行または直前の改行形式を使い、本文と既存の改行を置き換えず、Undo 1回で戻せる。文書全体を解析せず、Returnの自動継続やインデント変更は行わない。合成のTextKit試験で変換中の拒否、原本バイト不変・復旧・Undoを確認。Swift Testing 1,609件、開発・別ID QAバンドルと本文なしXPCの静的検証、ダッシュボード29件が通過。[W9の実機確認](next-native-acceptance.md#w9-markdown-bold)は未測定。
 - **Systemの短縮プリセット** — 編集メニューの「選択範囲を短く整える」から、通常の自然な推敲と別の固定指示をSystemへ渡す。確定した選択本文だけを使い、既存の中止・差分確認・明示採用・Undo・復旧の経路は同じ。合成バックエンドで実際のコントローラから通常指示と短縮指示を照合し、採用前の本文不変と採用・Undo時の復旧を確認。Swift Testing 1,597件、開発・別ID QAバンドルと本文なしXPCの静的検証、ダッシュボード29件が通過。実際の日本語IMEと候補品質は[A1](next-native-acceptance.md#a1-workspace-system)で別確認。

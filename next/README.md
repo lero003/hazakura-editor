@@ -71,6 +71,8 @@ bash next/scripts/run-dev.sh --build-sandbox-save-preview
 
 `--build-sandbox-save-preview` は、原本保存と復旧を試す `Hazakura Editor Next Sandbox Save Preview.app` を生成し、起動はしません。上と同じ2権限だけを使います。「保存権限検証用」ウィンドウは、自分のサンドボックスホームを確認し、その直下の専用領域で復旧を確保できた場合だけ原本編集と保存を用意します。通常版の復旧・設定・章順・Assistには接続しません。確保できなければ原本編集と保存は無効で、通常版への切替は行いません。専用の検証用アカウントと合成原稿で、[S6a](../docs/next-native-acceptance.md#s6a-sandbox-original-save)に従ってファイル単独の選択と親フォルダの選択を別々に試してください。
 
+通常開発版と別ID QAの横断レビューには、`swift next/scripts/make-acceptance-fixtures.swift --integrated-review` で[同名原稿と縦長図版の合成セット](../docs/next-native-acceptance.md#integrated-review-fixtures)を生成できます。`SHA256SUMS` 6件を照合し、レーンごとに新しい `next/` を使ってください。
+
 ### CIと同じ順序でSwiftテストを実行する
 
 CIではWebKitのPDF書き出し、合成モデルプローブの全試験、実際の匿名XPC接続を使う6スイートを、残りのAppKit試験群とは別プロセスで実行します。匿名XPCの6スイートは並列実行も無効にします。署名済みサービスや実モデルは使いません。復旧ストア満杯時の初回保存を調べる1試験は、ケースごとに復旧記録32件を書き込むため、全ケースを専用プロセスで直列実行します。保存版履歴の並行記録試験も専用プロセスで実行します。Swift Testingの他試験との並列だけを止め、試験内の2ストア・8書込みの並行性と製品のロック期限は維持します。それぞれのスイートの他の試験は残りの試験群に含めます。試験の期限・判定・実行対象は変えず、PDF、モデルプローブの期限・コマンド、匿名XPCの各スイート、満杯時の初回保存試験、並行記録試験を個別に検出できなければ失敗とします。リポジトリのルートで、CIと同じ検出・試験順を使えます。

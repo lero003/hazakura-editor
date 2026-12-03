@@ -7,7 +7,7 @@ Last reviewed: 2026-11-25（開発レーン切替）
 
 担当交代時は[作業キュー](current-work.md#active-queue)と[実装・公開状況](current-status.md)を優先する。
 
-- **オーナー用統合レビュー** — `9b0ea375` を固定し、通常開発版を `bash next/scripts/run-dev.sh --build-only` で組立。ZIPを再展開して署名・実行ファイルを照合した。別IDのSandbox Previewでは合成原稿を渡した起動・ウィンドウ生成・通常終了と8件のハッシュ不変を確認。通常版の実操作・日本語IME・VoiceOver・実モデルの確認とは分ける。[統合レビューと残件](next-native-candidate-plan.md#integrated-review-build-9b0ea375)を参照。v5の署名・送信はせず、別ID QAで重大な原稿保全・復旧・IMEを先に確認する。
+- **オーナー用統合レビュー** — `ea9abb2a` の通常版と別ID Device QAを組み立て、ZIP展開後に署名と実行ファイルを照合。合成原稿は `swift next/scripts/make-acceptance-fixtures.swift --integrated-review` で生成できる。両レーンで新しい `next/` を使い、実操作は[統合レビューと残件](next-native-candidate-plan.md#integrated-review-build-ea9abb2a)から確認する。v5構造の検査と実IME・保存／復旧・選択権限の確認を分け、署名・Apple送信は行わない。
 
 - **長編を1原稿で扱う** — テキストはBOM込み10 MiB、復旧はUTF-8換算16 MiB/件・合計32 MiB。64 KiB/段落・10万行・8タブは別。明示の単一Readerは整形入力256 KiB、上限時は装飾なしの全文。HTML単体は入力256 KiB・出力2 MiBで、[保存パネルと閲覧は未確認](next-native-acceptance.md#r2-long-html)。右ペイン・開いている原稿の読書・PDF・EPUBの上限は別。[長編実機手順](next-native-acceptance.md#s1-long-manuscript)で末尾・IME・保存と複数長編の待ち時間を確認し、Bookは表示中フォルダを初期範囲とし、必要な場合だけ明示操作でワークスペース内の別フォルダまで探す。選んだ2〜100章は保存版を1章ずつ開く。直下の一括選択と複数フォルダの章選択を[実機手順](next-native-acceptance.md#r1-workspace-book)で分けて確認する。書き出し・章順保存は従来の別経路。
 - **2タブの差分** — 比較元は選択タブ、比較先はメニューで選んだ別タブ。未保存の確定本文も表示し、ディスクや復旧を変更しない。同名原稿はタブと同じ親フォルダ名または番号を添える。実画面では[E1](next-native-acceptance.md#e1-same-name-tabs)と[S2](next-native-acceptance.md#s2-tab-comparison)を確認する。保存版の履歴と差分の採用は別。

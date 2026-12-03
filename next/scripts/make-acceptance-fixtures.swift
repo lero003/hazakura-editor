@@ -1,5 +1,7 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 
 private func createPrivateDirectory(at url: URL) throws {
     try url.withUnsafeFileSystemRepresentation { path in
@@ -128,15 +130,109 @@ private func makeLongManuscriptFixtures() -> [(name: String, bytes: Data)] {
     ]
 }
 
-private let resumeChapterDirectory = "章"
+private let chapterDirectory = "章"
 
 private func makeWorkspaceResumeFixtures() -> [(name: String, bytes: Data)] {
     [
         ("原稿.md", Data("# ルートの原稿\n\nルートで書いた本文。\n".utf8)),
-        ("\(resumeChapterDirectory)/原稿.md", Data("# 子フォルダの原稿\n\n子フォルダで書いた本文。\n".utf8)),
+        ("\(chapterDirectory)/原稿.md", Data("# 子フォルダの原稿\n\n子フォルダで書いた本文。\n".utf8)),
         // Known encodings of the S1 sample: 日 + CRLF + # + CR.
-        ("\(resumeChapterDirectory)/旧原稿-shift-jis.txt", Data([0x93, 0xFA, 0x0D, 0x0A, 0x23, 0x0D])),
-        ("\(resumeChapterDirectory)/旧原稿-euc-jp.txt", Data([0xC6, 0xFC, 0x0D, 0x0A, 0x23, 0x0D])),
+        ("\(chapterDirectory)/旧原稿-shift-jis.txt", Data([0x93, 0xFA, 0x0D, 0x0A, 0x23, 0x0D])),
+        ("\(chapterDirectory)/旧原稿-euc-jp.txt", Data([0xC6, 0xFC, 0x0D, 0x0A, 0x23, 0x0D])),
+    ]
+}
+
+private enum ReviewFigureError: Error {
+    case bitmapCreationFailed
+    case pngEncodingFailed
+}
+
+private func makeReviewFigure() throws -> Data {
+    let width = 180
+    let height = 480
+    guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+          let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                 bytesPerRow: width * 4, space: sRGB,
+                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+        throw ReviewFigureError.bitmapCreationFailed
+    }
+
+    // Distinct marks at both ends make vertical clipping easy to spot.
+    bitmap.setShouldAntialias(false)
+    func fill(_ rect: CGRect, red: CGFloat, green: CGFloat, blue: CGFloat) {
+        bitmap.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        bitmap.fill(rect)
+    }
+    fill(CGRect(x: 0, y: 0, width: width, height: height), red: 0.11, green: 0.27, blue: 0.36)
+    fill(CGRect(x: 0, y: 240, width: width, height: 240), red: 0.78, green: 0.88, blue: 0.91)
+    fill(CGRect(x: 66, y: 410, width: 48, height: 48), red: 0.80, green: 0.40, blue: 0.32)
+    for y in stride(from: 82, through: 226, by: 36) {
+        fill(CGRect(x: 24, y: y, width: 132, height: 8), red: 0.45, green: 0.69, blue: 0.75)
+    }
+    fill(CGRect(x: 32, y: 20, width: 116, height: 18), red: 0.96, green: 0.79, blue: 0.48)
+    guard let image = bitmap.makeImage() else { throw ReviewFigureError.bitmapCreationFailed }
+
+    let png = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil) else {
+        throw ReviewFigureError.pngEncodingFailed
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { throw ReviewFigureError.pngEncodingFailed }
+    return png as Data
+}
+
+private func makeIntegratedReviewFixtures() throws -> [(name: String, bytes: Data)] {
+    let root = """
+        # 川辺の観察帖
+
+        朝の川辺で、橋の影が水面に伸びていた。
+        風が止むと、小さな波がひとつずつ岸に届いた。
+
+        ## 橋の下
+
+        桜のしおりを手帖に挟み、欄干のそばに腰を下ろした。
+        石段のいちばん下には、昨日の雨がまだ残っていた。
+
+        ![川辺の縦長図版](./図版.png)
+
+        ## 今日の記録
+
+        1. 朝の光を一行で記す 🌸。
+        2. 川の色と cafe\u{0301} の表記を見直す。
+
+        - [x] 石段の位置を記す 📝。
+        - [ ] 「か\u{3099}」の表記と句読点を確かめる。
+
+        対岸の道を歩いてみると、さっきまで近くに見えた橋が小さくなった。
+        水面を見下ろせる場所を探し、夕方にもう一度訪ねることにした。
+
+        ## 夕方の橋
+
+        ![同じ図版の再掲](./図版.png)
+
+        夕方の桜のしおりは、西日の当たる机に置いた。
+        川の音を思い出しながら、朝の記録を読み返す。
+
+        ![外部画像の見本](https://example.invalid/review.png)
+
+        川辺の観察帖の終点。
+        """
+    let chapter = """
+        # 丘の観察帖
+
+        丘の石垣を曲がると、朝露の残った庭が見えた。
+
+        ## 庭の門
+
+        丘のベンチで桜のしおりを開き、庭に続く石畳を描いた。
+        門を出るころには、遠くの窓に明かりがともっていた。
+
+        丘の観察帖の終点。
+        """
+    return [
+        ("01-review.md", Data((root + "\n").utf8)),
+        ("\(chapterDirectory)/01-review.md", Data((chapter + "\n").utf8)),
+        ("図版.png", try makeReviewFigure()),
     ]
 }
 
@@ -178,24 +274,29 @@ private func generate(_ fixtures: [(name: String, bytes: Data)], subdirectories:
     return root
 }
 
-let fixtures: [(name: String, bytes: Data)]
-let subdirectories: [String]
-switch Array(CommandLine.arguments.dropFirst()) {
-case []:
-    fixtures = makeFixtures()
-    subdirectories = []
-case ["--long-manuscripts"]:
-    fixtures = makeLongManuscriptFixtures()
-    subdirectories = []
-case ["--workspace-resume"]:
-    fixtures = makeWorkspaceResumeFixtures()
-    subdirectories = [resumeChapterDirectory]
-default:
-    FileHandle.standardError.write(Data("Usage: swift next/scripts/make-acceptance-fixtures.swift [--long-manuscripts | --workspace-resume]\n".utf8))
-    exit(2)
-}
-
 do {
+    let fixtures: [(name: String, bytes: Data)]
+    let subdirectories: [String]
+    switch Array(CommandLine.arguments.dropFirst()) {
+    case []:
+        fixtures = makeFixtures()
+        subdirectories = []
+    case ["--long-manuscripts"]:
+        fixtures = makeLongManuscriptFixtures()
+        subdirectories = []
+    case ["--workspace-resume"]:
+        fixtures = makeWorkspaceResumeFixtures()
+        subdirectories = [chapterDirectory]
+    case ["--integrated-review"]:
+        fixtures = try makeIntegratedReviewFixtures()
+        subdirectories = [chapterDirectory]
+    default:
+        let usage = "Usage: swift next/scripts/make-acceptance-fixtures.swift "
+            + "[--long-manuscripts | --workspace-resume | --integrated-review]\n"
+        FileHandle.standardError.write(Data(usage.utf8))
+        exit(2)
+    }
+
     print(try generate(fixtures, subdirectories: subdirectories).path)
 } catch {
     FileHandle.standardError.write(Data("Could not create acceptance fixtures: \(error)\n".utf8))
