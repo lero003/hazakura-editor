@@ -4672,6 +4672,9 @@ final class WorkspaceSession {
                     }
                     fileNotice = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                 language: language)
+                } else if error as? SelectedTextCopyWriter.WriteError == .accessDenied {
+                    fileNotice = Self.originalSaveRefusalNotice(.accessDenied, hasObservedParent: attempt.baseline.hasObservedParent,
+                                                                language: language)
                 } else if case .legacyJapanese = attempt.baseline.format.encoding,
                    error as? SelectedTextCopyWriter.WriteError == .invalidText {
                     let encoding = attempt.baseline.format.encoding.displayName(in: language)

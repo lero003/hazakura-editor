@@ -39,7 +39,7 @@ assert len(attached) == 1 and attached == current and os.path.ismount(mount) and
 }
 trap 'rc=$?; if ! unmount_fixture; then printf "Could not safely detach the owned APFS test image.\n" >&2; rc=1; fi; exit "$rc"' EXIT
 attach_fixture() {
-    /usr/bin/hdiutil attach -plist -nobrowse -noautoopen -owners on -mountpoint "$mount" "$@" "$image" > "$work/attach.plist"
+    /usr/bin/hdiutil attach -plist -nobrowse -noautoopen -mountpoint "$mount" "$@" "$image" > "$work/attach.plist"
     active=1
     /usr/bin/python3 -I -B -S - "$work/attach.plist" "$mount" <<'PY'
 import os, plistlib, sys
@@ -49,7 +49,7 @@ assert points == [sys.argv[2]] and os.path.ismount(sys.argv[2]) and not os.path.
 PY
 }
 
-attach_fixture
+attach_fixture -owners on
 printf '# Synthetic\n' > "$mount/selected.md"
 printf '# Unselected\n' > "$mount/unselected.md"
 unmount_fixture
@@ -59,6 +59,7 @@ run_probe() {
 import re, subprocess, sys
 expected = {
     'apfs-ro': b'apfs-ro read=ok original=accessDenied first=accessDenied\n',
+    'apfs-ignore-ownership': b'apfs-ignore-ownership read=ok original=shared-accessDenied first=accessDenied\n',
     'apfs-rw': b'apfs-rw read=ok original=saved first=saved\n',
 }[sys.argv[2]]
 try:
@@ -74,7 +75,7 @@ print(expected.decode().strip())
 PY
 }
 
-attach_fixture -readonly
+attach_fixture -owners on -readonly
 ro_original="$(/usr/bin/stat -f '%i:%m:%c:%z' "$mount/selected.md")"
 ro_sibling="$(/usr/bin/stat -f '%i:%m:%c:%z' "$mount/unselected.md")"
 run_probe apfs-ro
@@ -85,7 +86,14 @@ cmp -s "$mount/unselected.md" <(printf '# Unselected\n')
 [[ ! -e "$mount/copy.md" && ! -L "$mount/copy.md" ]]
 unmount_fixture
 
-attach_fixture
+attach_fixture -owners off
+run_probe apfs-ignore-ownership
+cmp -s "$mount/selected.md" <(printf '# Synthetic\n')
+cmp -s "$mount/unselected.md" <(printf '# Unselected\n')
+[[ ! -e "$mount/copy.md" && ! -L "$mount/copy.md" ]]
+unmount_fixture
+
+attach_fixture -owners on
 run_probe apfs-rw
 cmp -s "$mount/selected.md" <(printf '# Synthetic edited\n')
 cmp -s "$mount/unselected.md" <(printf '# Unselected\n')

@@ -441,6 +441,14 @@ struct WorkspaceOriginalSaveTests {
         case .replacementFailed: "S05"
         case .parentAccessDenied: "S06"
         }
+        try await checkSaveRefusalWithoutRegrant(failure, expectedCode: expectedCode)
+    }
+
+    @Test func sharedWriterAccessDenialShowsS02AndKeepsTheSavedAssociation() async throws {
+        try await checkSaveRefusalWithoutRegrant(SelectedTextCopyWriter.WriteError.accessDenied, expectedCode: "S02")
+    }
+
+    private func checkSaveRefusalWithoutRegrant(_ failure: any Error, expectedCode: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -449,7 +457,8 @@ struct WorkspaceOriginalSaveTests {
         let oldGrant = AccessLifetime()
         try await reselect(fixture.file, in: session, tracking: oldGrant)
         let tab = try #require(session.tabs.selectedTab)
-        try #require(oldGrant.access != nil && tab.originalSaveBaseline?.hasObservedParent == true)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(oldGrant.access != nil && baseline.hasObservedParent)
         session.applyCommittedSource("手元の変更\r\n", to: tab.id)
         let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
         await (try #require(session.requestOriginalSave { _, _ in throw failure })).value
@@ -464,6 +473,7 @@ struct WorkspaceOriginalSaveTests {
         #expect(oldGrant.access != nil && duplicate.access == nil)
         #expect(session.fileNotice == nil)
         #expect(session.tabs.selectedID == tab.id && session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
         #expect(try await store.drafts() == [draft])
         #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)

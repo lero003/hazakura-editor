@@ -8,6 +8,7 @@ struct LocalImageFileAccessProbe {
     private enum Mode: String {
         case readOnly = "apfs-ro"
         case readWrite = "apfs-rw"
+        case ignoringOwnership = "apfs-ignore-ownership"
     }
 
     private enum Failure: String, Error {
@@ -131,7 +132,8 @@ struct LocalImageFileAccessProbe {
         } catch let error as OriginalFileWriter.SaveError {
             original = originalStatus(error)
         } catch let error as SelectedTextCopyWriter.WriteError {
-            original = writeStatus(error) // The original writer also uses the shared parent policy.
+            // Distinguish the shared parent policy from a refusal by the original writer itself.
+            original = mode == .ignoringOwnership ? "shared-" + writeStatus(error) : writeStatus(error)
         }
         if original != "saved" {
             guard originalTabs.recoveryDraft(for: id) == draft,
@@ -182,6 +184,7 @@ struct LocalImageFileAccessProbe {
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
               volume.f_flags & UInt32(MNT_UNION) == 0,
               (volume.f_flags & UInt32(MNT_RDONLY) != 0) == (mode == .readOnly),
+              (volume.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0) == (mode == .ignoringOwnership),
               withUnsafeBytes(of: volume.f_fstypename, { $0.prefix { $0 != 0 }.elementsEqual("apfs".utf8) }),
               withUnsafeBytes(of: volume.f_mntonname, { $0.prefix { $0 != 0 }.elementsEqual(mountPath.utf8) }) else {
             throw Failure.mount
