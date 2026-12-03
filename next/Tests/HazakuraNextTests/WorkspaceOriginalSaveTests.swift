@@ -515,6 +515,31 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
+    @Test func metadataRefusalOffersSaveAsForTheSameTab() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "", recovery: RecoveryCheckpointQueue(store: store))
+        let window = RegrantTestWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        defer { withExtendedLifetime(window) {} }
+        try await reselect(fixture.file, in: session, tracking: AccessLifetime())
+        let tab = try #require(session.tabs.selectedTab)
+        session.applyCommittedSource("新しい本文", to: tab.id)
+        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.unsupportedMetadata })).value
+        let notice = try #require(session.originalSaveAsNotice)
+        session.requestOriginalSaveAs(UUID())
+        #expect(session.firstSaveRequest == nil)
+        session.requestOriginalSaveAs(notice.id)
+        let destination = try #require(session.firstSaveRequest)
+        #expect(destination.attempt.documentID == tab.id)
+        #expect(destination.attempt.source == "新しい本文")
+        session.cancelFirstSave(destination.id)
+        #expect(session.tabs.selectedTab?.document.source == "新しい本文")
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
     @Test(arguments: [false, true])
     func parentAccessRefusalOffersACopyOfTheLatestCommittedSource(viaTabClose: Bool) async throws {
         let fixture = try Fixture()
@@ -910,7 +935,7 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.canSaveCopy)
     }
 
-    @Test func unsupportedOriginalMetadataKeepsDraftAndOffersCopySave() async throws {
+    @Test func unsupportedOriginalMetadataKeepsDraftAndOffersSaveAs() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let original = Data("原稿\r\n".utf8)
@@ -933,7 +958,7 @@ struct WorkspaceOriginalSaveTests {
         #expect(try await store.drafts() == [draft])
         #expect(session.tabs.selectedTab?.document.source == edited)
         #expect(session.fileNotice?.contains("属性やアクセス権") == true)
-        #expect(session.fileNotice?.contains("コピーを保存") == true)
+        #expect(session.fileNotice?.contains("別名で保存") == true)
         #expect(session.canSaveCopy)
     }
 

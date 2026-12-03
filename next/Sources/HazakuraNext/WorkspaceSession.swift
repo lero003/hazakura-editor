@@ -489,7 +489,7 @@ final class WorkspaceSession {
                 initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
                 switch currentFileNotice {
-                case .reopenedDiskChange, .originalSaveFinder, .originalSaveCopy: currentFileNotice = nil
+                case .reopenedDiskChange, .originalSaveFollowUp: currentFileNotice = nil
                 default: break
                 }
                 if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext {
@@ -585,7 +585,7 @@ final class WorkspaceSession {
                 currentFileNotice = nil
             }
             switch currentFileNotice {
-            case .originalSaveFinder(let notice), .originalSaveCopy(let notice):
+            case .originalSaveFollowUp(let notice):
                 if matchingOriginalSaveAccess(for: notice) == nil { currentFileNotice = nil }
             default: break
             }
@@ -1004,6 +1004,8 @@ final class WorkspaceSession {
     }
 
     struct OriginalSaveFollowUpNotice {
+        fileprivate enum Action { case finder, copy, saveAs }
+        fileprivate let action: Action
         let id: UUID
         let language: WorkspaceMenuLanguage
         fileprivate let documentID: UUID
@@ -1014,8 +1016,7 @@ final class WorkspaceSession {
 
     private enum FileNotice {
         case ordinary(String)
-        case originalSaveFinder(OriginalSaveFollowUpNotice)
-        case originalSaveCopy(OriginalSaveFollowUpNotice)
+        case originalSaveFollowUp(OriginalSaveFollowUpNotice)
         case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
@@ -1030,7 +1031,7 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
-            case .originalSaveFinder(let notice), .originalSaveCopy(let notice):
+            case .originalSaveFollowUp(let notice):
                 return matchingOriginalSaveAccess(for: notice) != nil ? notice.message : nil
             case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
@@ -1067,7 +1068,7 @@ final class WorkspaceSession {
     var originalSaveFinderNotice: OriginalSaveFollowUpNotice? {
         // A refused save is still worth reporting after further input. The
         // optional Finder action, however, belongs to the attempted revision.
-        guard case .originalSaveFinder(let notice) = currentFileNotice,
+        guard case .originalSaveFollowUp(let notice) = currentFileNotice, notice.action == .finder,
               tabs.selectedTab?.document.revision == notice.revision,
               matchingOriginalSaveAccess(for: notice) != nil else { return nil }
         return notice
@@ -1078,9 +1079,21 @@ final class WorkspaceSession {
     }
 
     var originalSaveCopyNotice: OriginalSaveFollowUpNotice? {
-        guard case .originalSaveCopy(let notice) = currentFileNotice,
+        guard case .originalSaveFollowUp(let notice) = currentFileNotice, notice.action == .copy,
               matchingOriginalSaveAccess(for: notice) != nil else { return nil }
         return notice
+    }
+
+    var originalSaveAsNotice: OriginalSaveFollowUpNotice? {
+        guard case .originalSaveFollowUp(let notice) = currentFileNotice, notice.action == .saveAs,
+              matchingOriginalSaveAccess(for: notice) != nil else { return nil }
+        return notice
+    }
+
+    func requestOriginalSaveAs(_ id: UUID) {
+        guard let window, window.isKeyWindow, window.isVisible, exitNotice == nil,
+              originalSaveAsNotice?.id == id else { return }
+        requestSaveAs()
     }
 
     var canRequestOriginalSaveCopy: Bool {
@@ -1344,15 +1357,10 @@ final class WorkspaceSession {
                     "とちゅうまでほぞんしました。うぃんどうをとじず、げんこうをひらいたままにしました。")
                 // Keep actions attached to the exact failed tab and grant. A
                 // separate exit notice would hide them in the workspace.
-                if includeSaveError, var copy = workspace.originalSaveCopyNotice {
-                    copy.message = partial + "\n" + copy.message
-                    workspace.currentFileNotice = .originalSaveCopy(copy)
-                    workspace.exitNotice = nil
-                } else if includeSaveError, case .originalSaveFinder(var finder) = workspace.currentFileNotice,
-                          workspace.matchingOriginalSaveAccess(for: finder) != nil {
-                    // Preserve the message even if the revision-specific button is unavailable.
-                    finder.message = partial + "\n" + finder.message
-                    workspace.currentFileNotice = .originalSaveFinder(finder)
+                if includeSaveError, case .originalSaveFollowUp(var notice) = workspace.currentFileNotice,
+                   workspace.matchingOriginalSaveAccess(for: notice) != nil {
+                    notice.message = partial + "\n" + notice.message
+                    workspace.currentFileNotice = .originalSaveFollowUp(notice)
                     workspace.exitNotice = nil
                 } else if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
                     workspace.exitNotice = partial + "\n" + details
@@ -4893,9 +4901,9 @@ final class WorkspaceSession {
             ) + copySuggestion + " [S03]"
         case .unsupportedMetadata:
             return language.title(
-                "原本の属性やアクセス権を置き換え先で保てないため、原本に保存しませんでした。編集内容は残っています。必要なら、原本を残したまま新しいファイルにコピーを保存してください。",
-                "The original was not saved because its metadata or access permissions could not be preserved in the replacement. Your edits are still open. If needed, save a copy to a new file and keep the original.",
-                "もとのふぁいるのぞくせいやあくせすけんをたもてないため、ほぞんしませんでした。へんしゅうはのこっています。ひつようなら、もとのふぁいるをのこしたまま、あたらしいふぁいるにこぴーをほぞんしてください。"
+                "原本の属性やアクセス権を保てないため、保存を止めました。編集中の本文は別名で保存できます。",
+                "Saving stopped because the original file’s metadata or permissions could not be preserved. Use Save As to keep your edits in a new file.",
+                "もとのふぁいるのじょうほうをたもてないため、ほぞんをとめました。かきかけのぶんはべつめいでほぞんできます。"
             ) + " [S04]"
         case .replacementFailed:
             return language.title(
@@ -5054,14 +5062,19 @@ final class WorkspaceSession {
                     }
                     let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                  language: language)
-                    switch failure {
-                    case .materializationUnavailable, .parentAccessDenied:
-                        let notice = OriginalSaveFollowUpNotice(id: attempt.id, language: language, documentID: id,
+                    let action: OriginalSaveFollowUpNotice.Action? = switch failure {
+                    case .materializationUnavailable: .finder
+                    case .parentAccessDenied: .copy
+                    case .unsupportedMetadata: .saveAs
+                    default: nil
+                    }
+                    if let action {
+                        let notice = OriginalSaveFollowUpNotice(action: action, id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
                         if matchingOriginalSaveAccess(for: notice) != nil {
-                            currentFileNotice = failure == .parentAccessDenied ? .originalSaveCopy(notice) : .originalSaveFinder(notice)
+                            currentFileNotice = .originalSaveFollowUp(notice)
                         }
-                    default:
+                    } else {
                         fileNotice = message
                     }
                 } else if error as? SelectedTextCopyWriter.WriteError == .accessDenied {

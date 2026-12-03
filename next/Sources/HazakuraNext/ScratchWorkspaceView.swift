@@ -1778,6 +1778,10 @@ struct ScratchWorkspaceView: View {
                 guard session.tabComparisonRequestID == tabComparisonID else { return }
                 session.dismissTabComparison(tabComparisonID)
             }
+        } else if session.exitNotice == nil, let notice = session.originalSaveAsNotice {
+            HazakuraInlineAction(title: notice.language.saveAsTitle, isDisabled: !session.canSaveAs) {
+                session.requestOriginalSaveAs(notice.id)
+            }
         } else if session.exitNotice == nil, let notice = session.originalSaveCopyNotice {
             HazakuraInlineAction(title: notice.language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"),
                                  isDisabled: !session.canRequestOriginalSaveCopy) {
@@ -2274,9 +2278,6 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private var recoveryActionTitle: String {
-        session.savedMenuLanguage.title("原稿を復元", "Restore Drafts", "げんこうをふくげん")
-    }
 
     private var overflowMenu: some View {
         Menu {
@@ -2327,7 +2328,7 @@ struct ScratchWorkspaceView: View {
             }
             if session.recovery != nil {
                 Divider()
-                Button(recoveryActionTitle + "…") { session.requestRecovery() }
+                Button(session.savedMenuLanguage.restoreDraftsTitle) { session.requestRecovery() }
                     .disabled(!session.canRequestRecovery)
             }
             Divider()

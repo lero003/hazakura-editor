@@ -16,6 +16,8 @@ enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     var checkOriginalDisk: String { title("原本の変更を確認", "Check Original for Changes", "げんぽんのへんこうをかくにん") }
     var compareOriginal: String { title("原本の版を比較…", "Compare Original Versions…", "もとのげんこうとくらべる…") }
     var compareWithTab: String { title("別のタブと比較", "Compare with Tab", "べつのたぶとくらべる") }
+    var restoreDraftsTitle: String { title("未保存の原稿を復元…", "Restore Unsaved Drafts…", "みほぞんのげんこうをふくげん…") }
+    var restoreDraftsHelp: String { title("復旧用に退避した本文を確認して別のタブで開く", "Recover a saved draft in a separate tab", "ふっきゅうようのぶんをべつのたぶでひらく") }
     var saveAsTitle: String { title("別名で保存…", "Save As…", "べつめいでほぞん…") }
     var originalComparisonHeading: String { title("原本との比較", "Original Comparison", "くらべたけっか") }
 

@@ -71,12 +71,12 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
             ]
         case .localData:
             english ? [
-                "Selecting a file or folder grants access through macOS. Editing changes the draft. Save commits it to disk. Recovery drafts are held separately so interrupted work can be recovered.",
+                "Selecting a file or folder grants access through macOS. Editing changes the draft. Save commits it to disk. After an interruption, choose File → Restore Unsaved Drafts to check the saved text and reopen it in a new tab.",
                 "If you enable automatic backups, changes to the active original-backed manuscript are recorded locally every 30 seconds, up to 30 versions per manuscript within the shared storage limit. Use Saved Version History to compare and restore.",
                 "Appearance, reading order and recovery use second-generation storage. Opening a first-generation manuscript works through the file picker. Local settings and recovery records from the older app are not imported.",
                 "Workspace PNG and JPEG images can appear in preview. External files and HTTPS images have separate permissions in Settings. Supported images can be embedded when exporting. Copy Full Path and Copy Diagnostics use the macOS clipboard only when you choose them."
             ] : [
-                "ファイルやフォルダはmacOSの選択画面で指定します。編集した本文は下書きになり、「保存」で原本に書き込みます。中断した編集を復旧するため、下書きは原本と別に端末に退避します。",
+                "ファイルやフォルダはmacOSの選択画面で指定します。編集した本文は下書きになり、「保存」で原本に書き込みます。作業が中断したときは「ファイル」→「未保存の原稿を復元…」で退避した本文を確認して別タブに開けます。",
                 "自動バックアップをオンにすると、選択中の原本付き原稿の変更を30秒ごとに端末に記録します。保存枠全体の上限の範囲で1原稿につき最大30版です。「保存版履歴」から比較して復元できます。",
                 "設定、章順、復旧には第二世代専用の保存領域を使います。第一世代で作成した原稿はファイルの選択画面から開けます。第一世代の設定や復旧記録は引き継ぎません。",
                 "ワークスペース内のPNG・JPEGをプレビューできます。外部フォルダとHTTPS画像の許可は「設定」で個別に変更できます。対応する画像は書き出すファイルに同梱できます。フルパスと診断情報は「コピー」を選んだときにクリップボードへ送ります。"

@@ -416,6 +416,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
             addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
         }
+        if recovery != nil {
+            addCommand(language.restoreDraftsTitle, #selector(restoreDrafts(_:)), "", to: file, help: language.restoreDraftsHelp)
+        }
         if savedVersionHistoryStore != nil {
             addCommand(language.title("保存版履歴…", "Saved Version History…", "ほぞんばんの りれき…"),
                        #selector(showSavedHistory(_:)), "", to: file)
@@ -551,8 +554,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     private func addCommand(_ title: String, _ action: Selector, _ key: String, to menu: NSMenu,
-                            modifiers: NSEvent.ModifierFlags? = nil) {
+                            modifiers: NSEvent.ModifierFlags? = nil, help: String? = nil) {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        item.toolTip = help
         if let modifiers { item.keyEquivalentModifierMask = modifiers }
         item.target = self
     }
@@ -677,6 +681,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func compareOriginal(_ sender: Any?) { menuSession?.requestOriginalComparison() }
     @objc private func saveDocument(_ sender: Any?) { menuSession?.requestDocumentSave() }
     @objc private func saveAs(_ sender: Any?) { menuSession?.requestSaveAs() }
+    @objc private func restoreDrafts(_ sender: Any?) { menuSession?.requestRecovery() }
     @objc private func showSavedHistory(_ sender: Any?) { menuSession?.requestSavedHistory() }
     @objc private func saveCopy(_ sender: Any?) { menuSession?.requestSaveCopy() }
 
@@ -806,6 +811,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(compareWithTab(_:)): tabComparisonSelection(item) != nil
         case #selector(saveDocument(_:)): menuSession?.canSaveDocument == true
         case #selector(saveAs(_:)): menuSession?.canSaveAs == true
+        case #selector(restoreDrafts(_:)): menuSession?.canRequestRecovery == true
         case #selector(showSavedHistory(_:)): menuSession?.canRequestSavedHistory == true
         case #selector(saveCopy(_:)): menuSession?.canSaveCopy == true
         case #selector(saveEncodedCopy(_:)):

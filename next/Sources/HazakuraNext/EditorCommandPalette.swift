@@ -47,7 +47,7 @@ struct EditorCommandPalette: View {
     private var matches: [EditorCommand] {
         let words = query.split(whereSeparator: { $0.isWhitespace })
         return commands.filter { command in
-            let label = command.item.title + " " + command.section + " " + command.shortcut
+            let label = [command.item.title, command.section, command.shortcut, command.item.toolTip ?? ""].joined(separator: " ")
             return words.allSatisfy { label.localizedCaseInsensitiveContains(String($0)) }
         }
     }
