@@ -23,7 +23,8 @@ struct MarkdownBlockTypography {
     }
 
     var bodyFont: Font { .system(size: points, design: .serif) }
-    var calloutFont: Font { .system(size: scaled(12.5, 18)) }
+    var calloutPoints: CGFloat { scaled(12.5, 18) }
+    var calloutFont: Font { .system(size: calloutPoints) }
     var codeFont: Font { .system(size: scaled(12.5, 17), design: .monospaced) }
 
     func headingFont(level: Int) -> Font {

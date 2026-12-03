@@ -4,7 +4,7 @@ import HazakuraNextEditor
 import SwiftUI
 
 struct MarkdownPreviewView: View {
-    @Environment(\.dismiss) private var dismiss
+    private let onClose: () -> Void
     @State private var phase = Phase.loading
     @State private var revealRejected = false
     @State private var isClosing = false
@@ -31,7 +31,7 @@ struct MarkdownPreviewView: View {
 
     init(
         title: String, source: String, readingResume: MarkdownReadingResume, initialTextSize: MarkdownReaderTextSize,
-        language: WorkspaceMenuLanguage, isCurrent: @escaping () -> Bool,
+        language: WorkspaceMenuLanguage, isCurrent: @escaping () -> Bool, onClose: @escaping () -> Void,
         workspaceFigureIndex: (() -> Int?)? = nil,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
         rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
@@ -42,6 +42,7 @@ struct MarkdownPreviewView: View {
         self.readingResume = readingResume
         self.initialTextSize = initialTextSize
         self.language = language
+        self.onClose = onClose
         self.isCurrent = isCurrent
         self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
@@ -51,70 +52,43 @@ struct MarkdownPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
+            HStack {
+                header
+                Spacer()
+                closeButton
+            }
             Divider()
             if revealRejected { revealWarning }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Divider()
-            closeButton
         }
         .padding(20)
-        .frame(width: 620, height: 500)
-        // A fresh sheet owns one immutable snapshot and its render task.
+        .padding(.top, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Each reader presentation owns one immutable snapshot and its render task.
         .task(priority: .userInitiated) { await render() }
     }
 
     private var header: some View {
-        let heading = language.title("Markdownプレビュー", "Markdown Preview", "Markdownぷれびゅー")
-        let prefix = language.title("対象：", "Manuscript: ", "たいしょう：")
-        let introduction = language.title(
-            "開いた時点の確定済みの原稿を読み取り専用で表示します。見出し、強調、引用、リスト、コードなどに対応しています。",
-            "This read-only preview shows the manuscript as it was when you opened it. It supports headings, emphasis, quotes, lists, and code.",
-            "ひらいたときのかくていしたげんこうを、よみとりせんようでひょうじします。みだし、きょうちょう、いんよう、りすと、こーどなどをひょうじできます。"
-        )
-        let safetyNote = if workspaceImage != nil {
-            language.title(
-                "右プレビューで表示済みの画像1枚を引き継ぎます。リンクは文字のまま表示し、参照先の読み込みやHTMLの実行は行いません。",
-                "The Reader can show the one image already visible in the side preview. Links stay as text; the Reader does not load referenced files or run HTML.",
-                "みぎのぷれびゅーでひょうじしたがぞうを1まいひきつぎます。りんくはもじのままひょうじし、さんしょうさきのよみこみやHTMLのじっこうはしません。"
-            )
-        } else {
-            language.title(
-                "リンクは文字として表示し、開きません。画像や参照先のファイルは読み込まず、HTMLは実行しません。未対応の箇所は注記または文字で表示します。",
-                "Links appear as text and do not open. The preview does not load images or referenced files or run HTML. Unsupported content appears as notes or text.",
-                "りんくはもじでひょうじし、ひらきません。がぞうやさんしょうさきのふぁいるはよみこまず、HTMLはじっこうしません。たいおうしていないところは、ちゅうきやもじでひょうじします。"
-            )
-        }
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(heading)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(language.title("読書モード", "Reader", "どくしょもーど"))
+                .font(.caption)
+            Text(verbatim: title)
                 .font(.title2)
-                .accessibilityAddTraits(.isHeader)
-            Text(verbatim: "\(prefix)\(title)")
-                .font(.callout.weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
             if case .plainSource = phase {
-                Text(language.title(
-                    "Markdownプレビューの上限を超えたため、開いた時点の確定済み原稿を装飾なしの原文で表示します（読み取り専用）。",
-                    "The manuscript exceeds a Markdown preview limit. Showing the original snapshot without formatting (read-only).",
-                    "Markdownぷれびゅーのじょうげんをこえたため、ひらいたときのかくていしたげんこうを、かざりなしのげんぶんでひょうじします（よみとりせんよう）。"
-                ))
-            } else {
-                Text(introduction)
-                Text(safetyNote)
+                Text(language.title("長い原稿のため原文を表示しています。", "Showing plain text for this long manuscript.",
+                                    "ながいげんこうのためげんぶんをひょうじしています。"))
+                    .font(.callout)
             }
         }
-        .font(.callout)
     }
 
     private var closeButton: some View {
-        let label = language.title("閉じる", "Close", "とじる")
-        let accessibilityLabel = language.title("Markdownプレビューを閉じる", "Close Markdown Preview", "Markdownぷれびゅーをとじる")
-        return Button(label, action: close)
+        Button(language.title("編集に戻る", "Return to Editor", "へんしゅうにもどる"), action: close)
             .keyboardShortcut(.cancelAction)
-            .accessibilityLabel(accessibilityLabel)
-            .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var revealWarning: some View {
@@ -214,7 +188,7 @@ struct MarkdownPreviewView: View {
     private func close() {
         isClosing = true
         if case .loading = phase { phase = .cancelled }
-        dismiss()
+        onClose()
     }
 
     private func notice(_ message: String) -> some View {
@@ -972,12 +946,13 @@ struct MarkdownPreviewBlockView: View {
                 .accessibilityLabel(annotations.divider)
         case .table:
             if let table = block.table {
-                if let panePoints {
-                    let minWidth = CGFloat(table.rows.first?.count ?? 1) * panePoints * 4
-                    ViewThatFits(in: .horizontal) {
-                        tableGrid(table).frame(minWidth: minWidth)
-                        ScrollView(.horizontal) { tableGrid(table).frame(width: minWidth) }
+                if panePoints != nil {
+                    let widths = paneColumnWidths(table)
+                    ScrollView(.horizontal) {
+                        tableGrid(table, columnWidths: widths)
+                            .fixedSize()
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     tableGrid(table)
                 }
@@ -989,7 +964,23 @@ struct MarkdownPreviewBlockView: View {
         }
     }
 
-    private func tableGrid(_ table: MarkdownPreview.Table) -> some View {
+    // Measure each column independently. Cap long prose so a notes column wraps,
+    // without forcing short dates and numeric columns to take the same width.
+    private func paneColumnWidths(_ table: MarkdownPreview.Table) -> [CGFloat] {
+        let size = fonts.calloutPoints
+        var widths = Array(repeating: size * 3 + 18, count: table.rows.first?.count ?? 0)
+        for (rowIndex, row) in table.rows.enumerated() {
+            let font = NSFont.systemFont(ofSize: size, weight: rowIndex == 0 ? .semibold : .regular)
+            for (column, runs) in row.enumerated() {
+                let text = String(runs.lazy.flatMap(\.text).prefix(64)) as NSString
+                let measured = ceil(text.size(withAttributes: [.font: font]).width)
+                widths[column] = max(widths[column], min(size * 22, measured + 2) + 18)
+            }
+        }
+        return widths
+    }
+
+    private func tableGrid(_ table: MarkdownPreview.Table, columnWidths: [CGFloat]? = nil) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 1, verticalSpacing: 1) {
             ForEach(table.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
@@ -1000,14 +991,13 @@ struct MarkdownPreviewBlockView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 7)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background {
-                                Rectangle().fill(isHeader ? theme.accentSoft : theme.paper)
-                            }
+                            .frame(width: columnWidths?[column], alignment: .topLeading)
+                            .frame(maxWidth: columnWidths == nil ? .infinity : nil, alignment: .topLeading)
                             .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
                             .accessibilityAddTraits(isHeader ? .isHeader : [])
                     }
                 }
+                .background(row == 0 ? theme.accentSoft : theme.paper)
             }
         }
         .padding(1)

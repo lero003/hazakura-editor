@@ -136,6 +136,16 @@ struct ScratchWorkspaceView: View {
         }
         .frame(minWidth: 720, minHeight: 480)
         .background(theme.windowBackground)
+        .disabled(session.markdownPreview != nil)
+        .accessibilityHidden(session.markdownPreview != nil)
+        .allowsHitTesting(session.markdownPreview == nil)
+        .overlay {
+            if let preview = session.markdownPreview {
+                markdownReader(preview)
+                    .id(preview.id)
+                    .background(theme.paper)
+            }
+        }
         .hazakuraTheme(colorScheme)
         .ignoresSafeArea(.container, edges: .top)
         .task(id: openID) {
@@ -346,7 +356,6 @@ struct ScratchWorkspaceView: View {
         let sourceSearchID = session.sourceSearchRequest?.id
         let lineJumpID = session.lineJumpRequest?.id
         let headingJumpID = session.headingJumpRequest?.id
-        let previewID = session.markdownPreview?.id
         let appearanceSettingsID = session.appearanceSettingsRequest?.id
         let bookID = session.bookPreviewRequest?.id
         let workspaceBookID = session.workspaceBookRequest?.id
@@ -383,11 +392,6 @@ struct ScratchWorkspaceView: View {
         })) { request in
             SourceHeadingJumpView(session: session, request: request)
                 .hazakuraSheet()
-        }
-        .sheet(item: Binding(get: { session.markdownPreview }, set: { preview in
-            if preview == nil, let previewID { session.dismissMarkdownPreview(previewID) }
-        })) { preview in
-            markdownPreviewSheet(preview).hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
             if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
@@ -436,7 +440,7 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func markdownPreviewSheet(_ preview: WorkspaceSession.MarkdownPreviewSnapshot) -> MarkdownPreviewView {
+    private func markdownReader(_ preview: WorkspaceSession.MarkdownPreviewSnapshot) -> MarkdownPreviewView {
         let previewID = preview.id
         let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
         if preview.includesWorkspaceImage {
@@ -450,6 +454,7 @@ struct ScratchWorkspaceView: View {
             title: preview.title, source: preview.source, readingResume: preview.readingResume,
             initialTextSize: session.readerTextSizeDefault, language: preview.language,
             isCurrent: { session.markdownPreview?.id == previewID },
+            onClose: { session.dismissMarkdownPreview(previewID) },
             workspaceFigureIndex: preview.includesWorkspaceImage ? { [session] in
                 session.workspaceImageIndexForMarkdownReader(previewID)
             } : nil,
@@ -1373,16 +1378,6 @@ struct ScratchWorkspaceView: View {
         let subtitle = session.sidebarFolderCatalog?.catalog.folderName ?? "Hazakura Editor Next"
         let isDirty = session.tabs.selectedTabIsDirty
         return HStack(spacing: 9) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.accentSoft)
-                Image(systemName: "leaf.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(theme.accent)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 25, height: 25)
-
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
                     Text(verbatim: title)
@@ -2159,7 +2154,8 @@ struct ScratchWorkspaceView: View {
 
             Spacer(minLength: 4)
 
-            paneMenu
+            paneToggle(.documents)
+            paneToggle(.preview)
 
             if session.tabs.selectedTab?.isReadOnly == true {
                 HazakuraIconButton(systemImage: "doc.on.doc", label: "編集用コピーを開く",
@@ -2208,28 +2204,23 @@ struct ScratchWorkspaceView: View {
                              "あたらしいげんこうをたぶでひらく（⌘T）"))
     }
 
-    private var paneMenu: some View {
-        Menu {
-            ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
-                Toggle(isOn: Binding(get: { session.showsSidePane(pane) }, set: { visible in
-                    if visible != session.showsSidePane(pane) { session.toggleSidePane(pane) }
-                })) {
-                    Text(pane.title)
-                }
-            }
-        } label: {
-            Label(session.savedMenuLanguage.title("表示", "View", "ひょうじ"), systemImage: "rectangle.split.3x1")
-                .font(.system(size: 12.5, weight: .medium))
-                .fixedSize()
-                .frame(minHeight: 24)
-                .foregroundStyle(theme.mutedText)
-                .contentShape(.rect)
+    private func paneToggle(_ pane: WorkspaceSession.SidePane) -> some View {
+        let language = session.savedMenuLanguage
+        let layout = workspaceWidth.map { session.workspacePaneLayout(width: $0) }
+        let visible = layout?.width(for: pane) != nil
+        let title: String = switch (pane, visible) {
+        case (.documents, true): language.title("左ペインを閉じる", "Hide Left Pane", "ひだりぺいんをとじる")
+        case (.documents, false): language.title("左ペインを開く", "Show Left Pane", "ひだりぺいんをひらく")
+        case (.preview, true): language.title("右ペインを閉じる", "Hide Right Pane", "みぎぺいんをとじる")
+        case (.preview, false): language.title("右ペインを開く", "Show Right Pane", "みぎぺいんをひらく")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("ペインの表示")
-        .accessibilityLabel("ペインの表示")
+        return HazakuraIconButton(systemImage: pane == .documents ? "sidebar.left" : "sidebar.right",
+                                  label: title, isOn: visible, isDisabled: !session.canToggleSidePane) {
+            if pane == .preview, !visible, layout?.canShowPreview == false, layout?.sidebarWidth != nil {
+                session.toggleSidePane(.documents)
+            }
+            if visible || !session.showsSidePane(pane) { session.toggleSidePane(pane) }
+        }
     }
 
     private var recoveryActionTitle: String {
@@ -2375,10 +2366,6 @@ struct ScratchWorkspaceView: View {
 
     private var focusedTabBar: some View {
         HStack(spacing: 9) {
-            Image(systemName: "leaf.fill")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.accent)
-                .accessibilityHidden(true)
             if let tab = selectedTab {
                 let language = session.savedMenuLanguage
                 let title = session.tabDisplayTitle(for: tab, in: language)
@@ -2450,7 +2437,7 @@ struct ScratchWorkspaceView: View {
                 TextKitEditor(
                     initialText: tab.document.source,
                     documentID: id,
-                    isActive: isSelected,
+                    isActive: isSelected && session.markdownPreview == nil,
                     isReadOnly: tab.isReadOnly,
                     isFocusLayout: isLMode,
                     textSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
