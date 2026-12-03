@@ -192,7 +192,10 @@ package enum OriginalFileWriter {
             }
         }
         let initialAttributes = try supportedAttributes(stage, created)
-        guard initialAttributes == SupportedAttributes(provenance: attributes.provenance) else {
+        // The OS may attach quarantine to new files in a sandbox. A replacement
+        // is allowed only if the opaque attribute already matches; never set, remove,
+        // or normalize either quarantine or provenance to make the stage eligible.
+        guard initialAttributes == SupportedAttributes(provenance: attributes.provenance, quarantine: attributes.quarantine) else {
             throw SaveError.unsupportedMetadata
         }
         guard created.st_mode & 0o777 == 0o600,
@@ -220,7 +223,7 @@ package enum OriginalFileWriter {
         guard latestVersion == baseline.version, latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
         guard try supportedAttributes(original, latest) == attributes,
-              try aclSnapshot(stage) == attributes.acl else { return .conflict }
+              try supportedAttributes(stage, try info(stage)) == attributes else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
@@ -335,12 +338,14 @@ package enum OriginalFileWriter {
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
     private static let finderInfoName = "com.apple.FinderInfo"
     private static let provenanceName = "com.apple.provenance"
+    private static let quarantineName = "com.apple.quarantine"
 
     private struct SupportedAttributes: Equatable {
         var acl: Data?
         var finderTags: Data?
         var finderLabelInfo: Data?
         var provenance: Data?
+        var quarantine: Data?
     }
 
     private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {
@@ -348,7 +353,7 @@ package enum OriginalFileWriter {
               info.st_mode & 0o7000 == 0, info.st_flags == 0 else { throw SaveError.unsupportedMetadata }
         // Accept only these exact names, regardless of order. Do not reinterpret
         // Finder tags or set/remove OS-provided security attributes.
-        let capacity = finderTagsName.utf8.count + finderInfoName.utf8.count + provenanceName.utf8.count + 3
+        let capacity = [finderTagsName, finderInfoName, provenanceName, quarantineName].reduce(0) { $0 + $1.utf8.count + 1 }
         var names = [UInt8](repeating: 0, count: capacity)
         let count = names.withUnsafeMutableBytes {
             flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, XATTR_SHOWCOMPRESSION)
@@ -370,6 +375,8 @@ package enum OriginalFileWriter {
                 attributes.finderLabelInfo = bytes
             } else if name.elementsEqual(provenanceName.utf8), attributes.provenance == nil {
                 attributes.provenance = try readAttribute(provenanceName, from: fd, limit: 256)
+            } else if name.elementsEqual(quarantineName.utf8), attributes.quarantine == nil {
+                attributes.quarantine = try readAttribute(quarantineName, from: fd, limit: 4 * 1024)
             } else {
                 throw SaveError.unsupportedMetadata
             }

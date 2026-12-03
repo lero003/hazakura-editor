@@ -84,6 +84,8 @@ struct OriginalSaveSandboxProbe {
         let copy = URL(filePath: "\(parentPath)/\(copyLeaf)", directoryHint: .notDirectory)
         let source = "# 合成原稿\r\n最初の行。\r\n"
         let initial = try writeFixture(source, at: leaf, in: fixtureFD)
+        // Compare the OS attribute in memory; never log, write, or decode its value.
+        let initialQuarantine = try quarantine(of: leaf, in: fixtureFD)
         var baseline = try await read(original, expecting: source)
         var tabs = ScratchTabs(source: "")
         guard baseline.version == initial, let id = tabs.openEditable(baseline), !tabs.selectedTabIsDirty else { throw Failure.edit }
@@ -112,7 +114,8 @@ struct OriginalSaveSandboxProbe {
                   tabs.recordOriginalSave(attempt, receipt: receipt), tabs.selectedID == id, !tabs.selectedTabIsDirty,
                   tabs.selectedTab?.originalSaveBaseline?.version == saved.version else { throw Failure.originalNotVerified }
             baseline = try await read(original, expecting: edit)
-            guard baseline.version == saved.version, baseline.originalBytes == saved.originalBytes else { throw Failure.snapshot }
+            guard baseline.version == saved.version, baseline.originalBytes == saved.originalBytes,
+                  try quarantine(of: leaf, in: fixtureFD) == initialQuarantine else { throw Failure.snapshot }
             guard try await recovery.discard(draft), try await recovery.drafts().isEmpty else { throw Failure.recovery }
         }
 
@@ -161,6 +164,17 @@ struct OriginalSaveSandboxProbe {
         }
         guard unlinkat(fixtureFD, recoveryName, AT_REMOVEDIR) == 0, unlinkat(homeFD, directory, AT_REMOVEDIR) == 0
         else { throw Failure.cleanup }
+    }
+
+    private static func quarantine(of name: String, in directory: Int32) throws -> Data? {
+        let fd = openat(directory, name, O_RDONLY | fileFlags)
+        guard fd >= 0 else { throw Failure.snapshot }
+        defer { _ = close(fd) }
+        var bytes = Data(count: 4 * 1024)
+        let count = bytes.withUnsafeMutableBytes { fgetxattr(fd, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) }
+        if count < 0, errno == ENOATTR { return nil }
+        guard count > 0, count <= bytes.count else { throw Failure.snapshot }
+        return bytes.prefix(count)
     }
 
     private static func bomBytes(_ source: String) -> Data {

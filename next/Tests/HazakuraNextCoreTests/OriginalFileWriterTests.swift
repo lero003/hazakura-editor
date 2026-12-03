@@ -480,6 +480,45 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func refusesToReplaceAQuarantinedOriginalWithAnUnquarantinedStage() async throws {
+        try await withOriginal { url, _ in
+            // Ordinary local test files have no OS-attached quarantine. Only the fixture original gets one.
+            try Self.attachFixtureQuarantine(to: url)
+            let baseline = try await SelectedTextFile.read(from: url)
+
+            #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
+                try OriginalFileWriter.save(source: "隔離属性を失わない", baseline: baseline, at: url,
+                                            beforeFinalCheck: {},
+                                            afterReplacement: { Issue.record("Unexpected exchange") })
+            }
+            let current = try await SelectedTextFile.read(from: url)
+            #expect(current.version == baseline.version)
+            #expect(current.originalBytes == baseline.originalBytes)
+            #expect(try Self.quarantine(at: url) == Self.fixtureQuarantine)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func quarantineAddedToThePreparedStageDoesNotReachTheOriginal() async throws {
+        try await withOriginal { url, baseline in
+            try #require(try Self.quarantine(at: url) == nil)
+            let result = try OriginalFileWriter.save(source: "保存しない", baseline: baseline, at: url,
+                                                      beforeFinalCheck: {
+                let stage = try Self.stagedOriginal(nextTo: url)
+                // Change only the private stage after its initial metadata check.
+                try Self.attachFixtureQuarantine(to: stage)
+            }, afterReplacement: {
+                Issue.record("A nonmatching stage must not replace the original")
+            })
+            guard case .conflict = result else { Issue.record("Expected a conflict"); return }
+            let current = try await SelectedTextFile.read(from: url)
+            #expect(current.version == baseline.version)
+            #expect(current.originalBytes == baseline.originalBytes)
+            #expect(try Self.quarantine(at: url) == nil)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
     @Test func unsupportedExtendedAttributesAreNotSilentlyDropped() async throws {
         try await withOriginal { url, _ in
             let name = "com.example.hazakura-synthetic"
@@ -525,6 +564,27 @@ struct OriginalFileWriterTests {
 
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
     private static let finderInfoName = "com.apple.FinderInfo"
+    private static let quarantineName = "com.apple.quarantine"
+    private static let fixtureQuarantine = Data("0081;65f1c300;HazakuraTest;".utf8)
+
+    private static func attachFixtureQuarantine(to url: URL) throws {
+        let status = fixtureQuarantine.withUnsafeBytes {
+            setxattr(url.path, quarantineName, $0.baseAddress, $0.count, 0, XATTR_CREATE | XATTR_NOFOLLOW)
+        }
+        try #require(status == 0)
+        try #require(try quarantine(at: url) == fixtureQuarantine)
+    }
+
+    private static func quarantine(at url: URL) throws -> Data? {
+        var data = Data(count: 256)
+        let (size, error) = data.withUnsafeMutableBytes {
+            let size = getxattr(url.path, quarantineName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            return (size, errno)
+        }
+        if size == -1, error == ENOATTR { return nil }
+        try #require(size >= 0 && size <= data.count)
+        return data.prefix(size)
+    }
 
     private static func setFinderInfo(_ data: Data, at url: URL) throws {
         let status = data.withUnsafeBytes { setxattr(url.path, finderInfoName, $0.baseAddress, $0.count, 0, 0) }
