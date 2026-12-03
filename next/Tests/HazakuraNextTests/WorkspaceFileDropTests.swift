@@ -27,6 +27,8 @@ struct WorkspaceFileDropTests {
         #expect(tab.id != previous)
         #expect(tab.isReadOnly == !hasRecovery)
         #expect((tab.originalSaveBaseline != nil) == hasRecovery)
+        let snapshot = try #require(tab.originalSaveBaseline ?? tab.selectedFile)
+        #expect(snapshot.hasObservedParent == hasRecovery)
         #expect(tab.document.source.utf8.elementsEqual("名前=合成\r\n次の行\n".utf8))
         #expect(session.tabs.recoveryDraft(for: tab.id) == nil)
         #expect(try Data(contentsOf: fixture.file) == bytes)

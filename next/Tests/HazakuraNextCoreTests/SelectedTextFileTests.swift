@@ -4,6 +4,102 @@ import Foundation
 import Testing
 
 struct SelectedTextFileTests {
+    @Test func editingReadObservesOnlyTheDirectParentWithoutChangingOrdinaryRead() async throws {
+        try await withFixture { folder in
+            let parent = folder.appending(path: "資料 # %2F", directoryHint: .isDirectory)
+            let file = parent.appending(path: "原稿 # %2F.md")
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+            let bytes = Data("# 原稿\r\n".utf8)
+            try bytes.write(to: file)
+
+            let ordinary = try await SelectedTextFile.read(from: file)
+            let editable = try await SelectedTextFile.readForEditing(from: file)
+            let parentCatalog = try await SelectedFolderCatalog.read(from: parent)
+            #expect(!ordinary.hasObservedParent)
+            #expect(parentCatalog.identifiesParent(of: editable))
+            #expect(editable.name == ordinary.name && editable.version == ordinary.version)
+            #expect(editable.source == ordinary.source && editable.originalBytes == bytes)
+            #expect(editable.format.encoding == ordinary.format.encoding && editable.format.lineEndings == .crlf)
+        }
+    }
+
+    @Test func editingReadToleratesMetadataChangesToTheSameParent() async throws {
+        try await withFixture { folder in
+            let file = folder.appending(path: "draft.md")
+            try Data("# Draft".utf8).write(to: file)
+            let baseline = try await SelectedTextFile.readForEditing(from: file)
+            let before = try #require(baseline.selectedParentVersion)
+            let edited = try SelectedTextFile.readForEditing(from: file, beforePathRevalidation: {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_147_000_000)],
+                                                      ofItemAtPath: folder.path)
+            })
+            let parent = try #require(edited.selectedParentVersion)
+            #expect(parent.identifiesSameObject(as: before))
+            #expect(edited.version == baseline.version && edited.originalBytes == baseline.originalBytes)
+        }
+    }
+
+    enum MissingParentObservation: CaseIterable { case first, last, both }
+
+    @Test(arguments: MissingParentObservation.allCases)
+    func editingReadRetainsTextButNotParentProofIfEitherObservationFails(_ missing: MissingParentObservation) async throws {
+        try await withFixture { folder in
+            let file = folder.appending(path: "draft.md")
+            let bytes = Data("# Draft".utf8)
+            try bytes.write(to: file)
+            let baseline = try await SelectedTextFile.readForEditing(from: file)
+            let parent = try #require(baseline.selectedParentVersion)
+            var revalidating = false
+            let edited = try SelectedTextFile.readForEditing(from: file, observingParent: { _ in
+                if missing == .both || (revalidating ? missing == .last : missing == .first) { return nil }
+                return parent
+            }, beforePathRevalidation: {
+                revalidating = true
+            })
+            #expect(!edited.hasObservedParent)
+            #expect(edited.originalBytes == bytes && edited.version == baseline.version)
+        }
+    }
+
+    @Test func editingReadStillVerifiesTheSelectedFileWithoutParentProof() async throws {
+        try await withFixture { folder in
+            let file = folder.appending(path: "draft.md")
+            try Data("# Draft".utf8).write(to: file)
+            #expect(throws: SelectedTextFile.ReadError.changedWhileReading) {
+                try SelectedTextFile.readForEditing(from: file, observingParent: { _ in nil }, beforePathRevalidation: {
+                    try Data("# A different draft".utf8).write(to: file)
+                })
+            }
+        }
+    }
+
+    @Test func editingReadRejectsAReplacedParentEvenWhenTheSelectedFileVersionStillMatches() async throws {
+        try await withFixture { folder in
+            let fs = FileManager.default
+            let selected = folder.appending(path: "selected", directoryHint: .isDirectory)
+            let replacement = folder.appending(path: "replacement", directoryHint: .isDirectory)
+            let moved = folder.appending(path: "moved", directoryHint: .isDirectory)
+            for directory in [selected, replacement] {
+                try fs.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+            let file = selected.appending(path: "draft.md")
+            let bytes = Data("# Draft".utf8)
+            try bytes.write(to: file)
+            // Create the second hard link before capturing the baseline: the race
+            // changes the parent, not the selected file's link count or version.
+            try fs.linkItem(at: file, to: replacement.appending(path: "draft.md"))
+            let ordinary = try await SelectedTextFile.read(from: file)
+            #expect(throws: SelectedTextFile.ReadError.changedWhileReading) {
+                try SelectedTextFile.readForEditing(from: file, beforePathRevalidation: {
+                    try fs.moveItem(at: selected, to: moved)
+                    try fs.moveItem(at: replacement, to: selected)
+                })
+            }
+            let current = try await SelectedTextFile.read(from: file)
+            #expect(current.version == ordinary.version && current.originalBytes == bytes)
+        }
+    }
+
     @Test func latestReadOfAListedFileRequiresTheSameSelectedParent() async throws {
         try await withFixture { folder in
             let fs = FileManager.default
@@ -118,6 +214,11 @@ struct SelectedTextFileTests {
             #expect(file.format.lineEndings == .mixed)
             #expect(file.source.utf8.elementsEqual("日本語ｶ\r\nA\nB\r".utf8))
             #expect(file.originalBytes == original)
+            #expect(!file.hasObservedParent)
+            let editable = try await SelectedTextFile.readForEditing(from: url, legacyEncoding: encoding)
+            #expect(editable.hasObservedParent)
+            #expect(editable.format.encoding == file.format.encoding && editable.format.lineEndings == file.format.lineEndings)
+            #expect(editable.source.utf8.elementsEqual(file.source.utf8) && editable.originalBytes == original)
 
             try await SelectedTextCopyWriter.write(source: file.source + "!", encoding: file.format.encoding, to: copy)
             #expect(try Data(contentsOf: copy) == original + Data([0x21]))
@@ -372,6 +473,9 @@ struct SelectedTextFileTests {
                 await #expect(throws: SelectedTextFile.ReadError.accessDenied) {
                     try await SelectedTextFile.read(from: url)
                 }
+                await #expect(throws: SelectedTextFile.ReadError.accessDenied) {
+                    try await SelectedTextFile.readForEditing(from: url)
+                }
             }
             #expect(try Data(contentsOf: content) == Data("original".utf8))
         }
@@ -442,6 +546,12 @@ struct SelectedTextFileTests {
             }
             await #expect(throws: SelectedTextFile.ReadError.invalidLocation) {
                 try await SelectedTextFile.read(from: decorated)
+            }
+            #expect(throws: SelectedTextFile.ReadError.invalidLocation) {
+                try SelectedTextFile.readForEditing(from: decorated, observingParent: { _ in
+                    Issue.record("An invalid selection must be rejected before probing its parent.")
+                    return nil
+                }, beforePathRevalidation: {})
             }
             #expect(try Data(contentsOf: selected) == bytes)
         }

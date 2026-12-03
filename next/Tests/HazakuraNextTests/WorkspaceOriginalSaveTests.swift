@@ -197,6 +197,7 @@ struct WorkspaceOriginalSaveTests {
         await queue.waitForCurrentWorker()
         let draft = try #require(session.tabs.recoveryDraft(for: id))
         let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        #expect(baseline.hasObservedParent)
         session.newTab()
         if full {
             for _ in session.tabs.tabs.count..<ScratchTabs.limit { session.newTab() }

@@ -5706,11 +5706,12 @@ final class WorkspaceSession {
     }
 
     func readSystemDocuments(
-        _ id: UUID, read: (URL) async throws -> SelectedTextFile = { try await SelectedTextFile.read(from: $0) }
+        _ id: UUID, read: ((URL) async throws -> SelectedTextFile)? = nil
     ) async {
         guard let request = pendingSystemDocuments, request.id == id, readingSystemDocuments == nil,
               let owner = window else { return }
         let language = request.language
+        let forEditing = supportsEditableOriginals
         readingSystemDocuments = language
         defer {
             cancelSystemDocumentOpen(id)
@@ -5731,7 +5732,13 @@ final class WorkspaceSession {
         for access in request.selection.files {
             guard stillCurrent() else { return }
             do {
-                let file = try await read(access.url)
+                let file = if let read {
+                    try await read(access.url)
+                } else if forEditing {
+                    try await SelectedTextFile.readForEditing(from: access.url)
+                } else {
+                    try await SelectedTextFile.read(from: access.url)
+                }
                 guard stillCurrent() else { return }
                 if let existing = openTab(matching: file) {
                     if firstSelected == nil {
@@ -5762,7 +5769,7 @@ final class WorkspaceSession {
                     firstFailure = firstFailure ?? Self.editorAdmissionNotice(rejection, language: language)
                     continue
                 }
-                if let opened = supportsEditableOriginals
+                if let opened = forEditing
                     ? openEditableOriginal(file, access: access, language: language) : tabs.openReadOnly(file) {
                     firstSelected = firstSelected ?? opened
                     // Subsequent reads never take the eventual focus away from the first delivered manuscript.
@@ -5808,12 +5815,18 @@ final class WorkspaceSession {
     }
 
     func readDroppedFile(
-        _ id: UUID, read: (URL) async throws -> SelectedTextFile = { try await SelectedTextFile.read(from: $0) }
+        _ id: UUID, read: ((URL) async throws -> SelectedTextFile)? = nil
     ) async {
-        guard isOpeningDroppedFile(id), let access = pendingOpen?.droppedAccess else { return }
+        guard isOpeningDroppedFile(id), let request = pendingOpen, let access = request.droppedAccess else { return }
         await finishOpen(id) { _ in
             guard beginOpenRead(id) else { return nil }
-            let file = try await read(access.url)
+            let file = if let read {
+                try await read(access.url)
+            } else if request.forEditing {
+                try await SelectedTextFile.readForEditing(from: access.url)
+            } else {
+                try await SelectedTextFile.read(from: access.url)
+            }
             return (file, access)
         }
     }
@@ -5934,12 +5947,7 @@ final class WorkspaceSession {
         let owner = window
         await finishOpen(request) { encoding in
             guard let access = try await choose(encoding), window === owner, beginOpenRead(request) else { return nil }
-            let file: SelectedTextFile
-            if let encoding {
-                file = try await SelectedTextFile.read(from: access.url, legacyEncoding: encoding)
-            } else {
-                file = try await SelectedTextFile.read(from: access.url)
-            }
+            let file = try await SelectedTextFile.readForEditing(from: access.url, legacyEncoding: encoding)
             return (file, access)
         }
     }
@@ -5968,7 +5976,7 @@ final class WorkspaceSession {
         let verified: SelectedTextFile?
         if baseline.version == file.version, baseline.originalBytes == file.originalBytes,
            baseline.format.encoding == file.format.encoding, SourceEquality.matches(baseline.name, file.name),
-           baseline.hasObservedParent {
+           baseline.hasObservedParent, file.hasObservedParent {
             // Read against the held baseline so the reader revalidates the folder
             // identity as well as the filename and descriptor under the new grant.
             verified = try? await SelectedTextFile.readLatest(from: access.url, matching: baseline)

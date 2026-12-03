@@ -200,12 +200,14 @@ public enum SelectedTextCopyWriter {
 
         let legacy: SelectedTextFile.LegacyJapaneseEncoding?
         if case let .legacyJapanese(codec) = encoding { legacy = codec } else { legacy = nil }
-        let saved = try SelectedTextFile.readPinned(stage, name: destination.leaf, before: current, legacyEncoding: legacy) { version in
+        let selectedParentVersion = SelectedTextFile.Version(publication.parentInfo)
+        let saved = try SelectedTextFile.readPinned(stage, name: destination.leaf, before: current, legacyEncoding: legacy,
+                                                   selectedParentVersion: selectedParentVersion) { version in
             let parent = try openParent(destination.parentPath)
             defer { _ = Darwin.close(parent) }
             let parentInfo = try trustedParentInfo(parent)
             var named = stat()
-            guard SelectedTextFile.Version(parentInfo).identifiesSameObject(as: .init(publication.parentInfo)),
+            guard SelectedTextFile.Version(parentInfo).identifiesSameObject(as: selectedParentVersion),
                   fstatat(parent, destination.leaf, &named, AT_SYMLINK_NOFOLLOW) == 0,
                   isPrivateStage(named), SelectedTextFile.Version(named) == version else { throw WriteError.invalidLocation }
         }

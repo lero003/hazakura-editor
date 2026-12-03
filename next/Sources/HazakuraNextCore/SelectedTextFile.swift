@@ -57,7 +57,7 @@ public struct SelectedTextFile: Sendable {
         fileprivate let inode: ino_t
     }
 
-    /// An observed regular-file version, suitable for equality checks, not a lock or a write precondition.
+    /// An observed filesystem version, suitable for equality checks, not a lock or access grant.
     public struct Version: Equatable, Sendable {
         fileprivate let identity: Identity
         private let generation: UInt32
@@ -126,8 +126,8 @@ public struct SelectedTextFile: Sendable {
     public let format: Format
     public let originalBytes: Data
     public let version: Version
-    // A file opened through a folder selection stays bound to that directory's identity.
-    // Its contents and timestamps may change between saves.
+    // Parent identity observed from a folder selection or an explicit editing read.
+    // Its contents and timestamps may change; observation does not grant access.
     let selectedParentVersion: Version?
     package var hasObservedParent: Bool { selectedParentVersion != nil }
     public var identity: Identity { version.identity }
@@ -154,6 +154,13 @@ public struct SelectedTextFile: Sendable {
         try read(from: url, legacyEncoding: legacyEncoding, beforePathRevalidation: {})
     }
 
+    /// Reads an explicitly selected file for editing, with best-effort parent identity.
+    /// An unavailable parent observation does not invalidate readable text or grant access.
+    @concurrent
+    package static func readForEditing(from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil) async throws -> Self {
+        try readForEditing(from: url, legacyEncoding: legacyEncoding, beforePathRevalidation: {})
+    }
+
     /// Reread only the same authorized file object, without falling back to a new path or decoder.
     @concurrent
     package static func readLatest(from url: URL, matching baseline: Self) async throws -> Self {
@@ -164,13 +171,9 @@ public struct SelectedTextFile: Sendable {
 
         func checkParent() throws {
             guard let selected = baseline.selectedParentVersion else { return }
-            let matches = url.deletingLastPathComponent().withUnsafeFileSystemRepresentation { path in
-                guard let path else { return false }
-                var info = stat()
-                return fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 &&
-                    info.st_mode & S_IFMT == S_IFDIR && selected.identifiesSameObject(as: Version(info))
+            guard let observed = observeParent(of: url), selected.identifiesSameObject(as: observed) else {
+                throw ReadError.changedWhileReading
             }
-            guard matches else { throw ReadError.changedWhileReading }
         }
 
         try checkParent()
@@ -196,6 +199,64 @@ public struct SelectedTextFile: Sendable {
         }
     }
 
+    // As with read(from:), the path revalidation hook runs with the descriptor still pinned.
+    // The metadata probe can be substituted to test a denied observation without a sandbox grant.
+    static func readForEditing(
+        from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil,
+        observingParent: (URL) -> Version? = SelectedTextFile.observeParent(of:),
+        beforePathRevalidation: () throws -> Void
+    ) throws -> Self {
+        try Task.checkCancellation()
+        guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
+        let initialParent = observingParent(url)
+        return try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+            try readPinnedSnapshot(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding,
+                                   byteLimit: Self.byteLimit) { version in
+                try beforePathRevalidation()
+                try Task.checkCancellation()
+                let finalParent = observingParent(url)
+                try revalidate(version)
+                // Both observations are needed for proof. A missing observation is
+                // not a mismatch, and cannot excuse a failed file revalidation.
+                guard let initialParent, let finalParent else { return nil }
+                guard initialParent.identifiesSameObject(as: finalParent) else { throw ReadError.changedWhileReading }
+                return finalParent
+            }
+        }
+    }
+
+    /// The caller has validated the selected file URL. Inspect only its exact direct
+    /// parent's metadata; never open a directory or request additional access.
+    private static func observeParent(of url: URL) -> Version? {
+        url.withUnsafeFileSystemRepresentation { pathname in
+            guard let pathname else { return nil }
+            // Take the parent from the same pathname the file reader uses, with
+            // no URL normalization, symlink resolution, or escape interpretation.
+            let path = UnsafeBufferPointer(start: pathname, count: strlen(pathname))
+            guard path.first == 0x2F, let separator = path.lastIndex(of: 0x2F), separator < path.count - 1 else { return nil }
+            var parentPath = Array(path.prefix(max(1, separator)))
+            parentPath.append(0)
+
+            func metadata() -> Version? {
+                var info = stat()
+                guard fstatat(AT_FDCWD, parentPath, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                      info.st_mode & S_IFMT == S_IFDIR else { return nil }
+                return Version(info)
+            }
+
+            // Even a metadata lookup can encounter a dataless ancestor. Limit
+            // this synchronous, thread-local opt-out to the added probe.
+            let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+            let scope = IOPOL_SCOPE_THREAD
+            let previous = getiopolicy_np(type, scope)
+            guard previous >= 0 else { return nil }
+            if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF { return metadata() }
+            guard setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else { return nil }
+            defer { _ = setiopolicy_np(type, scope, previous) }
+            return metadata()
+        }
+    }
+
     /// Read only the caller's pinned descriptor, without acquiring a path or permission.
     /// The caller owns the descriptor and revalidates its selection before delivery.
     static func readPinned(
@@ -203,6 +264,16 @@ public struct SelectedTextFile: Sendable {
         selectedParentVersion: Version? = nil, byteLimit: Int = SelectedTextFile.byteLimit,
         revalidate: (Version) throws -> Void
     ) throws -> SelectedTextFile {
+        try readPinnedSnapshot(fd, name: name, before: before, legacyEncoding: legacyEncoding, byteLimit: byteLimit) { version in
+            try revalidate(version)
+            return selectedParentVersion
+        }
+    }
+
+    private static func readPinnedSnapshot(
+        _ fd: Int32, name: String, before: stat, legacyEncoding: LegacyJapaneseEncoding?, byteLimit: Int,
+        revalidate: (Version) throws -> Version?
+    ) throws -> Self {
         let (bytes, version) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: min(byteLimit, Self.byteLimit))
         guard !hasPDFHeader(bytes) else { throw ReadError.unsupportedFileFormat }
         let source: String
@@ -223,7 +294,7 @@ public struct SelectedTextFile: Sendable {
         }
         let format = Format(encoding: encoding, lineEndings: detectLineEndings(source.utf8))
         try Task.checkCancellation()
-        try revalidate(version)
+        let selectedParentVersion = try revalidate(version)
         try Task.checkCancellation()
         return SelectedTextFile(name: name, source: source, format: format, originalBytes: bytes, version: version,
                                 selectedParentVersion: selectedParentVersion)

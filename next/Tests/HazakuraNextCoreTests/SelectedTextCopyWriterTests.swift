@@ -325,6 +325,41 @@ struct SelectedTextCopyWriterTests {
         }
     }
 
+    @Test func firstSaveBaselineRejectsRereadingTheSameFileUnderAReplacementParent() async throws {
+        try await withFixture { folder in
+            let parent = folder.appendingPathComponent("parent", isDirectory: true)
+            let movedParent = folder.appendingPathComponent("moved-parent", isDirectory: true)
+            let destination = parent.appendingPathComponent("原稿.md")
+            let files = FileManager.default
+            try files.createDirectory(at: parent, withIntermediateDirectories: false)
+            var tabs = ScratchTabs(source: "")
+            let newID = tabs.newTab()
+            let id = try #require(newID)
+            tabs.applyCommittedSource("初回保存\n", to: id)
+            let attempt = try #require(tabs.prepareFirstSave(for: id))
+
+            let receipt = try await SelectedTextCopyWriter.writeFirstSave(attempt, to: destination)
+            guard case let .saved(saved) = receipt.outcome else {
+                Issue.record("Expected a verified first save")
+                return
+            }
+            #expect(saved.hasObservedParent)
+            let latest = try await SelectedTextFile.readLatest(from: destination, matching: saved)
+            #expect(latest.version == saved.version)
+
+            // Keep the original file object and selected pathname while replacing only the parent.
+            try files.moveItem(at: parent, to: movedParent)
+            try files.createDirectory(at: parent, withIntermediateDirectories: false)
+            try files.moveItem(at: movedParent.appendingPathComponent(destination.lastPathComponent), to: destination)
+            let relocated = try await SelectedTextFile.read(from: destination)
+            try #require(relocated.version.identifiesSameObject(as: saved.version))
+            #expect(relocated.originalBytes == saved.originalBytes)
+            await #expect(throws: SelectedTextFile.ReadError.changedWhileReading) {
+                try await SelectedTextFile.readLatest(from: destination, matching: saved)
+            }
+        }
+    }
+
     @Test func firstSaveVerifiesThePublishedTenMiBManuscript() async throws {
         try await withFixture { folder in
             let destination = folder.appendingPathComponent("原稿.md")
