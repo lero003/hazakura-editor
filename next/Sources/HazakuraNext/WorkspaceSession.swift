@@ -301,6 +301,11 @@ final class WorkspaceSession {
         let revision: UInt64
     }
 
+    struct MarkdownPaneReadingPosition: Equatable {
+        let revision: MarkdownPreviewRevision
+        let blockIndex: Int
+    }
+
     struct MarkdownPreviewSnapshot: Identifiable {
         let id = UUID()
         let documentID: UUID
@@ -1990,11 +1995,14 @@ final class WorkspaceSession {
         return captureSelectedMarkdownPreview(language: language)
     }
 
-    private func captureSelectedMarkdownPreview(language: WorkspaceMenuLanguage) -> MarkdownPreviewSnapshot? {
+    private func captureSelectedMarkdownPreview(language: WorkspaceMenuLanguage,
+                                                startingAtPaneBlock: Int? = nil) -> MarkdownPreviewSnapshot? {
         guard let selected = tabs.selectedTab else { return nil }
         let revision = selected.document.revision
         let resume: MarkdownReadingResume
-        if let position = markdownReadingPositions[selected.id] {
+        if let startingAtPaneBlock {
+            resume = .sameRevision(startingAtPaneBlock)
+        } else if let position = markdownReadingPositions[selected.id] {
             resume = position.revision == revision ? .sameRevision(position.blockIndex) : .changedRevision(position.anchor)
         } else {
             resume = .start
@@ -2010,10 +2018,14 @@ final class WorkspaceSession {
         return selected.id == snapshot.documentID && selected.document.revision == snapshot.revision
     }
 
-    /// Only the right pane can hand its current, already decoded raster to this Reader snapshot.
-    func requestMarkdownPreview(fromPane revision: MarkdownPreviewRevision) {
-        guard canOfferMarkdownPaneAction(for: revision),
-              var snapshot = captureMarkdownPreview(language: savedMenuLanguage) else { return }
+    /// Only the right pane can hand its current position and already decoded raster to Reader.
+    func requestMarkdownPreview(fromPane revision: MarkdownPreviewRevision, position: MarkdownPaneReadingPosition? = nil) {
+        guard canOfferMarkdownPaneAction(for: revision), canPreviewMarkdown else { return }
+        let block = position.flatMap { hint in
+            hint.revision == revision && (1..<2_000).contains(hint.blockIndex) ? hint.blockIndex : nil
+        }
+        guard var snapshot = captureSelectedMarkdownPreview(language: savedMenuLanguage,
+                                                            startingAtPaneBlock: block) else { return }
         if let window, window.isVisible, window.isKeyWindow,
            let displayed = displayedWorkspaceImage, displayed.target.revision == revision,
            matchesWorkspaceImage(displayed.target) {

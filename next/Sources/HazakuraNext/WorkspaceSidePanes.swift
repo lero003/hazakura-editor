@@ -617,6 +617,7 @@ struct WorkspaceMarkdownPane: View {
     @AppStorage("HazakuraPreviewTextSizeLarge") private var previewTextSizeIsLarge = false
     @State private var state = WorkspaceMarkdownPaneState()
     @State private var followsEdits = true
+    @State private var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
 
     private var previewTextSize: MarkdownReaderTextSize {
         previewTextSizeIsLarge ? .large : .standard
@@ -636,6 +637,12 @@ struct WorkspaceMarkdownPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.paper)
         .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
+        .onChange(of: report?.id) { _, id in
+            if id != nil { readerPosition = nil }
+        }
+        .onChange(of: session.tabs.selectedID) { _, selectedID in
+            if readerPosition?.revision.documentID != selectedID { readerPosition = nil }
+        }
         // Show the selected manuscript as soon as the pane can render it. Live following
         // remains an explicit choice; this only fills the first/selected-document view.
         .task(id: session.tabs.selectedID) {
@@ -689,6 +696,7 @@ struct WorkspaceMarkdownPane: View {
                     let following = !followsEdits
                     session.discardWorkspaceImage()
                     state = WorkspaceMarkdownPaneState()
+                    readerPosition = nil
                     followsEdits = following
                     if !following { state.refresh(for: revision, in: session) }
                 }
@@ -699,7 +707,7 @@ struct WorkspaceMarkdownPane: View {
                                                         "Open a read-only reader with table of contents, chapters, and search.",
                                                         "もくじ・しょう・ほんぶんけんさくつきのよみとりせんようひょうじをひらきます。"),
                                    isDisabled: !canOfferAction) {
-                    if let revision { session.requestMarkdownPreview(fromPane: revision) }
+                    if let revision { session.requestMarkdownPreview(fromPane: revision, position: readerPosition) }
                 }
                 HazakuraIconButton(systemImage: "arrow.left.arrow.right",
                                    label: language.compareOriginal,
@@ -717,7 +725,7 @@ struct WorkspaceMarkdownPane: View {
 
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language,
-                                          textSize: previewTextSize)
+                                          textSize: previewTextSize, readerPosition: $readerPosition)
                     .id(WorkspaceLiveMarkdownPreview.presentationID(for: revision))
             } else if followsEdits {
                 previewPlaceholder(language: language, text: language.title(
@@ -725,7 +733,7 @@ struct WorkspaceMarkdownPane: View {
                 ), canRefresh: false)
             } else if let snapshot = current, let revision {
                 WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session, language: language,
-                                          textSize: previewTextSize)
+                                          textSize: previewTextSize, readerPosition: $readerPosition)
                     .id(snapshot.id)
             } else {
                 let emptyText = state.needsRefresh || state.snapshot != nil
@@ -928,6 +936,7 @@ private struct WorkspaceLiveMarkdownPane: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: MarkdownReaderTextSize
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var output: WorkspaceLiveMarkdownPreview?
 
@@ -944,7 +953,7 @@ private struct WorkspaceLiveMarkdownPane: View {
                 // Preserve the scroll surface's layout during the debounce, not the old
                 // revision's visible content or its controls.
                 WorkspaceMarkdownResultView(result: output.result, revision: output.revision, session: session,
-                                            language: language, textSize: textSize)
+                                            language: language, textSize: textSize, readerPosition: $readerPosition)
                     .opacity(isCurrent ? 1 : 0)
                     .disabled(!isCurrent)
                     .allowsHitTesting(isCurrent)
@@ -990,13 +999,14 @@ private struct WorkspaceMarkdownPaneBody: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: MarkdownReaderTextSize
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @State private var result: MarkdownPreview.Result?
 
     var body: some View {
         Group {
             if let result {
                 WorkspaceMarkdownResultView(result: result, revision: revision, session: session,
-                                            language: language, textSize: textSize)
+                                            language: language, textSize: textSize, readerPosition: $readerPosition)
             } else {
                 ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
             }
@@ -1029,6 +1039,7 @@ private struct WorkspaceMarkdownResultView: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     var textSize: MarkdownReaderTextSize = .standard
+    @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var visibleBlock: Int?
 
@@ -1054,6 +1065,10 @@ private struct WorkspaceMarkdownResultView: View {
                 .textSelection(.enabled)
             }
             .scrollPosition(id: $visibleBlock, anchor: .top)
+            .onChange(of: readingPosition(in: blocks.indices), initial: true) { _, position in
+                guard session.markdownPreviewRevision == revision, session.paneComparisonReport == nil else { return }
+                readerPosition = position
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if session.hasWorkspaceFigureForExport(for: revision) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -1083,6 +1098,12 @@ private struct WorkspaceMarkdownResultView: View {
                 "Markdownをよみとれませんでした。げんぶんはへんしゅうぺいんでかくにんできます。"
             ), symbol: "exclamationmark.triangle")
         }
+    }
+
+    private func readingPosition(in indices: Range<Int>) -> WorkspaceSession.MarkdownPaneReadingPosition? {
+        // At the top (or before layout), preserve the Reader's existing resume point.
+        guard let visibleBlock, visibleBlock > 0, indices.contains(visibleBlock) else { return nil }
+        return .init(revision: revision, blockIndex: visibleBlock)
     }
 
     private func figureExportButton(_ format: WorkspaceSession.ExportFormat) -> some View {

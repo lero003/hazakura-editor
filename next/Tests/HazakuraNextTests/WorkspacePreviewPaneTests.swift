@@ -208,6 +208,52 @@ struct WorkspacePreviewPaneTests {
         #expect(session.tabs.selectedID == document && session.canEditSource)
     }
 
+    @Test func paneReaderStartsAtTheCurrentVisibleBlockOrKeepsTheRememberedPosition() async throws {
+        let session = sessionWithVisiblePreview(source: "# 旧版")
+        let staleRevision = try #require(session.markdownPreviewRevision)
+        let source = "# 開始\r\n\r\n最初の段落\r\n\r\n## 後半\r\n\r\n最後の段落 か\u{3099}"
+        session.applyCommittedSource(source, to: staleRevision.documentID)
+        let stalePane = try #require(session.markdownPreviewRevision)
+        let drafts = session.tabs.recoveryDrafts
+
+        session.requestMarkdownPreview()
+        let remembered = try #require(session.markdownPreview)
+        session.rememberMarkdownReadingPosition(1, previewID: remembered.id)
+        session.dismissMarkdownPreview(remembered.id)
+        session.workspacePreviewLayoutChanged(width: nil)
+        session.workspacePreviewLayoutChanged(width: 900)
+        let current = try #require(session.markdownPreviewRevision)
+        try #require(current != stalePane && stalePane != staleRevision)
+
+        guard case .rendered(let blocks) = try await MarkdownPreview.renderForReader(source) else {
+            Issue.record("The committed source should produce a Reader projection.")
+            return
+        }
+        let late = try #require(blocks.indices.last)
+        try #require(late > 1)
+        session.requestMarkdownPreview(fromPane: current, position: .init(revision: current, blockIndex: late))
+        let fromPane = try #require(session.markdownPreview)
+        #expect(fromPane.documentID == current.documentID && fromPane.revision == current.revision)
+        #expect(fromPane.source.utf8.elementsEqual(source.utf8))
+        #expect(fromPane.readingResume.resolve(in: blocks) == .block(late))
+        session.dismissMarkdownPreview(fromPane.id)
+
+        let rejected: [WorkspaceSession.MarkdownPaneReadingPosition] = [
+            .init(revision: staleRevision, blockIndex: late),
+            .init(revision: stalePane, blockIndex: late),
+            .init(revision: current, blockIndex: -1),
+        ]
+        for hint in rejected {
+            session.requestMarkdownPreview(fromPane: current, position: hint)
+            let fallback = try #require(session.markdownPreview)
+            #expect(fallback.readingResume.resolve(in: blocks) == .block(1))
+            session.dismissMarkdownPreview(fallback.id)
+        }
+        #expect(session.tabs.selectedID == current.documentID)
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     enum PaneReaderChange: CaseIterable { case revision, tab, paneHidden, focused, composing }
 
     @Test(arguments: PaneReaderChange.allCases)
