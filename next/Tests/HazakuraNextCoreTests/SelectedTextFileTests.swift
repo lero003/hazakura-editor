@@ -23,6 +23,30 @@ struct SelectedTextFileTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func directTextReadKeepsThePolicyUntilPathRevalidation(forEditing: Bool) async throws {
+        try await withFixture { folder in
+            let file = folder.appending(path: "原稿 # %.md")
+            let bytes = Data("本文\r\n".utf8)
+            try bytes.write(to: file)
+            let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+            let scope = IOPOL_SCOPE_THREAD
+            let previous = getiopolicy_np(type, scope)
+            var observed = false
+            let check = {
+                observed = true
+                #expect(getiopolicy_np(type, scope) == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+            }
+            let snapshot = if forEditing {
+                try SelectedTextFile.readForEditing(from: file, beforePathRevalidation: check)
+            } else {
+                try SelectedTextFile.read(from: file, beforePathRevalidation: check)
+            }
+            #expect(observed && snapshot.originalBytes == bytes)
+            #expect(getiopolicy_np(type, scope) == previous)
+        }
+    }
+
     @Test func editingReadToleratesMetadataChangesToTheSameParent() async throws {
         try await withFixture { folder in
             let file = folder.appending(path: "draft.md")

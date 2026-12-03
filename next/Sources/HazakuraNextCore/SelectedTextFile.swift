@@ -177,7 +177,7 @@ public struct SelectedTextFile: Sendable {
         }
 
         try checkParent()
-        return try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+        return try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url) { fd, before, revalidate in
             guard baseline.version.identifiesSameObject(as: Version(before)) else { throw ReadError.changedWhileReading }
             try checkParent()
             return try readPinned(fd, name: baseline.name, before: before, legacyEncoding: legacy,
@@ -191,7 +191,7 @@ public struct SelectedTextFile: Sendable {
     // Per-read, module-internal test seam. The selected descriptor is still pinned here.
     static func read(from url: URL, legacyEncoding: LegacyJapaneseEncoding? = nil,
                      beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
-        try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+        try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url) { fd, before, revalidate in
             try readPinned(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding) { version in
                 try beforePathRevalidation()
                 try revalidate(version)
@@ -209,7 +209,7 @@ public struct SelectedTextFile: Sendable {
         try Task.checkCancellation()
         guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
         let initialParent = observingParent(url)
-        return try SelectedFileBytes.withSelectedDescriptor(from: url) { fd, before, revalidate in
+        return try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url) { fd, before, revalidate in
             try readPinnedSnapshot(fd, name: url.lastPathComponent, before: before, legacyEncoding: legacyEncoding,
                                    byteLimit: Self.byteLimit) { version in
                 try beforePathRevalidation()

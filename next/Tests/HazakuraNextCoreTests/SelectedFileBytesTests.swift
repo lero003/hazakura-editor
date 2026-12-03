@@ -5,6 +5,75 @@ import Foundation
 import Testing
 
 struct SelectedFileBytesTests {
+    @Test(arguments: [IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT, IOPOL_MATERIALIZE_DATALESS_FILES_ON])
+    func suppressesMaterializationThroughSuccessfulReadAndRevalidation(priorPolicy: Int32) throws {
+        try withTestFile { url in
+            let expectedBytes = Data("原稿\r\n".utf8)
+            try expectedBytes.write(to: url)
+            let expectedVersion = try observedVersion(at: url)
+
+            try withThreadMaterializationPolicy(priorPolicy) {
+                let bytes = try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url, beforeOpen: {
+                    #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                }) { fd, before, revalidate in
+                    #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                    let (bytes, version) = try SelectedFileBytes.readPinned(
+                        fd, before: before, byteLimit: expectedBytes.count
+                    )
+                    #expect(version == expectedVersion)
+                    #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                    try revalidate(version)
+                    #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                    return bytes
+                }
+                #expect(threadMaterializationPolicy() == priorPolicy)
+                #expect(bytes == expectedBytes)
+            }
+        }
+    }
+
+    @Test func restoresThreadPolicyWhenReadThrows() throws {
+        try withTestFile { url in
+            try Data([1, 2]).write(to: url)
+            let priorPolicy = IOPOL_MATERIALIZE_DATALESS_FILES_ON
+
+            try withThreadMaterializationPolicy(priorPolicy) {
+                #expect(throws: SelectedTextFile.ReadError.tooLarge) {
+                    try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url) { fd, before, _ in
+                        #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                        _ = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: 1)
+                    }
+                }
+                #expect(threadMaterializationPolicy() == priorPolicy)
+            }
+        }
+    }
+
+    @Test func restoresThreadPolicyWhenCancelledBeforeOpen() async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            // Cancel only the child doing the read; its policy checks and cleanup stay synchronous.
+            group.addTask {
+                try withTestFile { url in
+                    try Data([1]).write(to: url)
+                    let priorPolicy = IOPOL_MATERIALIZE_DATALESS_FILES_ON
+
+                    try withThreadMaterializationPolicy(priorPolicy) {
+                        #expect(throws: CancellationError.self) {
+                            try SelectedFileBytes.withNonMaterializingSelectedDescriptor(from: url, beforeOpen: {
+                                #expect(threadMaterializationPolicy() == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                                withUnsafeCurrentTask { $0?.cancel() }
+                            }) { _, _, _ in
+                                Issue.record("Cancellation before open must not enter the read body.")
+                            }
+                        }
+                        #expect(threadMaterializationPolicy() == priorPolicy)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
     @Test func rejectsSamePathReplacementBeforeEnteringReadBody() throws {
         try withTestFile { url in
             let replacement = url.deletingLastPathComponent().appending(path: "replacement.bin")
@@ -108,6 +177,25 @@ struct SelectedFileBytesTests {
             try writer.write(contentsOf: Data(repeating: 2, count: pastLimit ? limit : limit - 1))
             #expect(throws: expected) { try SelectedFileBytes.readPinned(fd, before: before, byteLimit: limit) }
         }
+    }
+
+    private func threadMaterializationPolicy() -> Int32 {
+        Darwin.getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+    }
+
+    // Keep the policy setup, exercise, and cleanup on the same thread, without suspension.
+    private func withThreadMaterializationPolicy(_ policy: Int32, _ body: () throws -> Void) throws {
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let scope = IOPOL_SCOPE_THREAD
+        let initial = threadMaterializationPolicy()
+        try #require(initial >= 0)
+        defer {
+            #expect(Darwin.setiopolicy_np(type, scope, initial) == 0)
+            #expect(threadMaterializationPolicy() == initial)
+        }
+        try #require(Darwin.setiopolicy_np(type, scope, policy) == 0)
+        try #require(threadMaterializationPolicy() == policy)
+        try body()
     }
 
     private func observedVersion(at url: URL) throws -> SelectedTextFile.Version {

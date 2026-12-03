@@ -16,7 +16,7 @@ package enum SelectedFileBytes {
     }
 
     static func readLocalFile(from url: URL, byteLimit: Int) throws -> Data {
-        try withSelectedDescriptor(from: url) { fd, before, revalidate in
+        try withNonMaterializingSelectedDescriptor(from: url) { fd, before, revalidate in
             try requireLocalVolume(fd)
             let (bytes, version) = try readPinned(fd, before: before, byteLimit: byteLimit)
             try revalidate(version)
@@ -73,19 +73,60 @@ package enum SelectedFileBytes {
         guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ReadError.invalidLocation }
     }
 
-    // The synchronous per-read hook runs after the pathname checks, immediately before open.
+    /// Leaves the caller's materialization policy unchanged for managed readers.
     static func withSelectedDescriptor<Result>(
         from url: URL, beforeOpen: () throws -> Void = {},
+        _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
+    ) throws -> Result {
+        try withSelectedDescriptor(from: url, suppressMaterialization: false, beforeOpen: beforeOpen, body)
+    }
+
+    /// Normal direct reads opt out of materialization, including during pathname lookup and revalidation.
+    static func withNonMaterializingSelectedDescriptor<Result>(
+        from url: URL, beforeOpen: () throws -> Void = {},
+        _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
+    ) throws -> Result {
+        try withSelectedDescriptor(from: url, suppressMaterialization: true, beforeOpen: beforeOpen, body)
+    }
+
+    // The synchronous per-read hook runs after the pathname checks, immediately before open.
+    private static func withSelectedDescriptor<Result>(
+        from url: URL, suppressMaterialization: Bool, beforeOpen: () throws -> Void,
         _ body: (Int32, stat, (SelectedTextFile.Version) throws -> Void) throws -> Result
     ) throws -> Result {
         try Task.checkCancellation()
         guard SelectedFileURL.isLocalAbsolute(url) else { throw ReadError.invalidLocation }
 
+        // This scope and both callbacks are synchronous; the thread policy never crosses an await.
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let scope = IOPOL_SCOPE_THREAD
+        let previousPolicy: Int32?
+        if suppressMaterialization {
+            let previous = getiopolicy_np(type, scope)
+            guard previous >= 0 else { throw ReadError.accessDenied }
+            if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF {
+                previousPolicy = nil
+            } else {
+                guard setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+                    throw ReadError.accessDenied
+                }
+                previousPolicy = previous
+            }
+        } else {
+            previousPolicy = nil
+        }
+        defer { if let previousPolicy { _ = setiopolicy_np(type, scope, previousPolicy) } }
+
+        func lookupError(_ code: Int32) -> ReadError {
+            // TN3150: lookup/open can need materialization even if the leaf looked available.
+            suppressMaterialization && code == EDEADLK ? .notDownloaded : .accessDenied
+        }
+
         let (fd, named) = try url.withUnsafeFileSystemRepresentation { pathname -> (Int32, stat) in
             guard let pathname else { throw ReadError.accessDenied }
             var named = stat()
             guard fstatat(AT_FDCWD, pathname, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
-                throw ReadError.accessDenied
+                throw lookupError(errno)
             }
             guard named.st_mode & S_IFMT != S_IFLNK else { throw ReadError.accessDenied }
             guard named.st_mode & S_IFMT == S_IFREG else { throw ReadError.notRegularFile }
@@ -93,9 +134,10 @@ package enum SelectedFileBytes {
             try beforeOpen()
             try Task.checkCancellation()
             // NONBLOCK avoids waiting on a raced FIFO.
-            return (Darwin.open(pathname, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC), named)
+            let fd = Darwin.open(pathname, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+            guard fd >= 0 else { throw lookupError(errno) }
+            return (fd, named)
         }
-        guard fd >= 0 else { throw ReadError.accessDenied }
         defer { _ = Darwin.close(fd) }
 
         var before = stat()
