@@ -33,6 +33,17 @@ Status: オーナーが試す統合開発ビルドの計画と、正式な製品
 
 この引き渡しは開発中の試用に限る。[正式実機受け入れ・署名／配布・世代交代](#実機受け入れと配布の区分)は別判定であり、統合ビルドの起動やオーナーの試用で代替しない。
 
+<a id="integrated-review-build-9b0ea375"></a>
+
+### オーナー用レビュー版 `9b0ea375`
+
+通常開発版を `bash next/scripts/run-dev.sh --build-only` で組み立て、アドホック署名を持つ `.app` のZIPを再展開して照合した。Apple Silicon／macOS 26以降。第一世代とは別IDだが、以前のNext開発版とはデータ領域を共有する。実原稿のない検証用アカウントで合成原稿を使う。公証・配布署名・TestFlightのビルドではない。
+
+- **自動検証:** Swift Testing 1,601件、ダッシュボード29件、開発バンドル4種、別ID Device QA、本文なしXPC。別途、同じソースのv5.0.0パッケージ構造・拒否11経路・未署名pkgの権限を確認した。
+- **補助スモーク:** 同じソースの別ID Sandbox Preview（macOS 27.2.1）に合成原稿2件を渡して起動し、ウィンドウ生成・通常終了・合成原稿8件のハッシュ不変を確認。通常版での編集・保存・復旧を通した証跡ではない。
+- **先に試す導線:** [フォルダ再開と検索](next-native-acceptance.md#w1-recent-workspace) → [Markdown編集](next-native-acceptance.md#w9-markdown-bold)・[画像挿入](next-native-acceptance.md#w6-local-image-insertion) → [履歴](next-native-acceptance.md#w8-saved-version-history)・[外部変更](next-native-acceptance.md#s1-check-original-disk)・保存／復旧 → [Readerと図版出力](next-native-acceptance.md#w10-reader-workspace-image) → [Systemの短縮・自由指示・差分・Undo](next-native-acceptance.md#a1-workspace-system)。
+- **残り:** 通常版と別ID Device QAの実操作、実IME・VoiceOver・閲覧アプリ・実モデル、リスト継続などの編集補助。未構成の通常版と限定v5にはCore AIを含めない。正式受け入れと[既存IDを使う配布前の確認](next-native-testflight.md#v5-内部テストへ進む条件)は続ける。
+
 ## 正式実機受け入れに入る前の実装完了条件
 
 以下は正式候補を固定するための条件。上の統合開発ビルドの引き渡し条件とは別で、番号は確認面の区分であり、着手順ではない。

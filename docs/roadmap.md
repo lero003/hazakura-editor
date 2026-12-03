@@ -148,7 +148,7 @@ DOCX、読み上げ、仕上げ前の確認は引き続き別の検討候補。
 
 #### 先にオーナー向け統合開発ビルド
 
-**CI復旧 → 第一世代との主要な差を埋める → 通常開発版へ接続 → 日常の作業導線を整える → オーナーが試せる統合 `.app` を渡す。** 画像の閲覧・挿入、履歴とNon-Git Diff、Markdown編集、外部変更、Readerと出力、Local Assist／Core AIの最小到達点は[統合開発ビルドの計画](next-native-candidate-plan.md#integrated-development-build)を参照する。技術検証用の別バンドルではなく、通常版で編集・保存・復旧とつなぎ、合成原稿で試す。第一世代の設定・原稿・復旧領域は共用しない。
+**CI復旧 → 第一世代との主要な差を埋める → 通常開発版へ接続 → 日常の作業導線を整える → オーナーが試せる統合 `.app` を渡す。** 画像の閲覧・挿入、履歴とNon-Git Diff、Markdown編集、外部変更、Readerと出力、Local Assist／Core AIの最小到達点は[統合開発ビルドの計画](next-native-candidate-plan.md#integrated-development-build)を参照する。技術検証用の別バンドルではなく、通常版で編集・保存・復旧とつなぎ、合成原稿で試す。第一世代の設定・原稿・復旧領域は共用しない。[最初のオーナー用レビュー版](next-native-candidate-plan.md#integrated-review-build-9b0ea375)は組立と静的検証まで。通常版での操作受け入れは続ける。
 
 #### 正式候補と世代交代の判定は別工程
 
