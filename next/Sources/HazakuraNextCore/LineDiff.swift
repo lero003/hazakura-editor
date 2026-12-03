@@ -72,14 +72,10 @@ package enum LineDiff {
             afterEnd -= 1
         }
 
-        guard (beforeEnd - leading) * (afterEnd - leading) <= cellLimit else {
-            try Task.checkCancellation()
-            return .exceedsBudget
-        }
         let matches: [(Int, Int)]
         do {
             matches = try middleMatches(beforeLines[leading..<beforeEnd], afterLines[leading..<afterEnd])
-        } catch BudgetError.sortWork {
+        } catch is BudgetError {
             try Task.checkCancellation()
             return .exceedsBudget
         }
@@ -226,7 +222,7 @@ package enum LineDiff {
         return lines
     }
 
-    private enum BudgetError: Error { case sortWork }
+    private enum BudgetError: Error { case sortWork, cellWork }
 
     // Intern exact lines before building the matrix. Charge worst-case byte work of sort comparisons
     // so neither long shared line prefixes nor hash collisions can multiply the LCS cost.
@@ -259,6 +255,9 @@ package enum LineDiff {
         let ids = try lineIDs(Array(before) + Array(after))
         let beforeCount = before.count
         let afterCount = after.count
+        if beforeCount * afterCount > cellLimit {
+            return try sparseMatches(ids, before: before.indices, after: after.indices)
+        }
         let stride = afterCount + 1
         var lengths = Array(repeating: 0, count: (beforeCount + 1) * stride)
         for i in (0..<beforeCount).reversed() {
@@ -283,6 +282,58 @@ package enum LineDiff {
                 j += 1
             } else if lengths[cell + stride] >= lengths[cell + 1] {
                 i += 1 // Resolve equal alternatives by consuming a before-line first.
+            } else {
+                j += 1
+            }
+        }
+        return matches
+    }
+
+    /// A path with at most 64 additions/removals never leaves |i - j| <= 64.
+    /// Keep the exact shortest path within that band or refuse the whole diff.
+    private static func sparseMatches(_ ids: [Int], before: Range<Int>, after: Range<Int>) throws -> [(Int, Int)] {
+        let radius = 64
+        let width = 2 * radius + 1
+        let beforeCount = before.count
+        let afterCount = after.count
+        let slots = (beforeCount + 1) * width
+        guard abs(beforeCount - afterCount) <= radius, slots <= cellLimit else { throw BudgetError.cellWork }
+        let tooFar = UInt8(radius + 1)
+        var costs = Array(repeating: tooFar, count: slots)
+
+        func index(_ i: Int, _ j: Int) -> Int { i * width + j - i + radius }
+        func cost(_ i: Int, _ j: Int) -> UInt8 {
+            guard i <= beforeCount, j <= afterCount, abs(i - j) <= radius else { return tooFar }
+            return costs[index(i, j)]
+        }
+
+        for i in (0...beforeCount).reversed() {
+            try Task.checkCancellation()
+            for j in stride(from: min(afterCount, i + radius), through: max(0, i - radius), by: -1) {
+                let value: UInt8
+                if i == beforeCount, j == afterCount {
+                    value = 0
+                } else if i < beforeCount, j < afterCount, ids[i] == ids[beforeCount + j] {
+                    value = cost(i + 1, j + 1)
+                } else {
+                    value = min(tooFar, 1 + min(cost(i + 1, j), cost(i, j + 1)))
+                }
+                costs[index(i, j)] = value
+            }
+        }
+        guard cost(0, 0) < tooFar else { throw BudgetError.cellWork }
+
+        var matches: [(Int, Int)] = []
+        var i = 0
+        var j = 0
+        while i < beforeCount, j < afterCount {
+            try Task.checkCancellation()
+            if ids[i] == ids[beforeCount + j] {
+                matches.append((before.lowerBound + i, after.lowerBound + j))
+                i += 1
+                j += 1
+            } else if cost(i + 1, j) <= cost(i, j + 1) {
+                i += 1 // Same remove-first tie break as the full matrix.
             } else {
                 j += 1
             }

@@ -138,6 +138,44 @@ struct LineDiffTests {
         #expect(try await LineDiff.compare(before: before, after: after) == .exceedsBudget)
     }
 
+    @Test func sparseEditsBeyondTheQuadraticBudgetKeepExactBytesAndLineNumbers() async throws {
+        // Changes at both ends keep all 1,200 common lines inside the comparison middle.
+        let shared = (1...600).map { "共通\($0)\r\n\r\n" }.joined()
+        let beforeHead = "é"
+        let afterHead = "e\u{0301}"
+        try #require(beforeHead == afterHead)
+        let before = beforeHead + "\r\n" + shared + "削除する行\r\n位置確認\n旧末尾"
+        let after = afterHead + "\r\n挿入する行\r" + shared + "位置確認\n新末尾"
+        let result = try await LineDiff.compare(before: before, after: after)
+        let rows = try requireRows(result)
+        let changes = LineDiff.changedRows(in: rows)
+
+        #expect(changes.map(\.kind) == [.removed, .added, .added, .removed, .removed, .added])
+        #expect(changes.map(\.beforeLine) == [1, nil, nil, 1_202, 1_204, nil])
+        #expect(changes.map(\.afterLine) == [nil, 1, 2, nil, nil, 1_204])
+        #expect(changes.map(\.ending) == [.crlf, .crlf, .cr, .crlf, .none, .none])
+        let firstShared = try #require(rows.first { $0.text == "共通1" })
+        #expect(firstShared.kind == .unchanged && firstShared.beforeLine == 2 && firstShared.afterLine == 3)
+        let blank = try #require(rows.first { $0.text.isEmpty })
+        #expect(blank.kind == .unchanged && blank.beforeLine == 3 && blank.afterLine == 4)
+        let restoredOffset = try #require(rows.first { $0.text == "位置確認" })
+        #expect(restoredOffset.kind == .unchanged && restoredOffset.beforeLine == 1_203 && restoredOffset.afterLine == 1_203)
+        #expect(rows.map(\.id) == Array(rows.indices))
+        #expect(try await LineDiff.compare(before: before, after: after) == result)
+        expectReconstruction(rows, before: before, after: after)
+    }
+
+    @Test func sparseComparisonRejectsTheFirstEditBeyondItsDistanceBudget() async throws {
+        let shared = (1...1_100).map { "共通\($0)\n" }.joined()
+        let before = String(repeating: "旧冒頭\n", count: 16) + shared + String(repeating: "旧末尾\n", count: 16)
+        let after = String(repeating: "新冒頭\n", count: 16) + shared + String(repeating: "新末尾\n", count: 16)
+        let rows = try requireRows(await LineDiff.compare(before: before, after: after))
+        #expect(rows.filter { $0.kind == .removed }.count == 32)
+        #expect(rows.filter { $0.kind == .added }.count == 32)
+        expectReconstruction(rows, before: before, after: after)
+        #expect(try await LineDiff.compare(before: before, after: after + "追加") == .exceedsBudget)
+    }
+
     @Test func largeCommonEndsDoNotCountAgainstTheQuadraticBudget() async throws {
         let prefix = String(repeating: "頭\n", count: 1_500)
         let suffix = String(repeating: "尾\r\n", count: 1_500)
