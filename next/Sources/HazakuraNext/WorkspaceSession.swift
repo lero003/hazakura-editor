@@ -121,18 +121,18 @@ final class WorkspaceSession {
             case picker
             case captured(SelectedTextFile)
             case saveConflict(UUID)
-            case checkRetainedOriginal(SelectedOpenAccess)
+            case retainedOriginal(SelectedOpenAccess)
 
             var dependsOnOriginalContext: Bool {
                 switch self {
                 case .picker: false
-                case .captured, .saveConflict, .checkRetainedOriginal: true
+                case .captured, .saveConflict, .retainedOriginal: true
                 }
             }
         }
 
         var isDiskCheck: Bool {
-            if case .checkRetainedOriginal = diskSource { return true }
+            if case .retainedOriginal = diskSource, presentation == .sheet { return true }
             return false
         }
 
@@ -2529,8 +2529,12 @@ final class WorkspaceSession {
     }
 
     func requestOriginalComparison(fromPane revision: MarkdownPreviewRevision) {
-        guard canOfferPaneOriginalComparison(for: revision) else { return }
-        requestOriginalComparison(in: .pane)
+        guard canOfferPaneOriginalComparison(for: revision), let tab = tabs.selectedTab else { return }
+        if selectedOriginalAccess[tab.id] != nil, unverifiedOriginalSaves[tab.id] == nil {
+            requestRetainedOriginalComparison(in: .pane)
+        } else {
+            requestOriginalComparison(in: .pane)
+        }
     }
 
     func requestOriginalComparison() {
@@ -2546,12 +2550,20 @@ final class WorkspaceSession {
 
     /// Use only the retained grant for the active original. No picker, writer, or automatic reload.
     func requestOriginalDiskCheck() {
+        requestRetainedOriginalComparison(in: .sheet)
+    }
+
+    private func requestRetainedOriginalComparison(in presentation: ComparisonPresentation) {
         guard canCheckOriginalDisk, let tab = tabs.selectedTab, let baseline = tab.originalSaveBaseline,
               let access = selectedOriginalAccess[tab.id] else { return }
-        comparisonRequest = ComparisonRequest(presentation: .sheet, documentID: tab.id,
+        if presentation == .pane {
+            fileNotice = nil
+            exitNotice = nil
+        }
+        comparisonRequest = ComparisonRequest(presentation: presentation, documentID: tab.id,
                                               revision: tab.document.revision, baseline: baseline,
                                               draftSource: tab.document.source, language: savedMenuLanguage,
-                                              diskSource: .checkRetainedOriginal(access))
+                                              diskSource: .retainedOriginal(access))
     }
 
     func requestReopenedDiskComparison(_ id: UUID) {
@@ -2839,9 +2851,13 @@ final class WorkspaceSession {
                 disk = try await readSelected(legacyEncoding)
             case .captured(let captured):
                 disk = captured
-            case .checkRetainedOriginal(let access):
-                await performOriginalDiskCheck(request, access: access, readLatest: readLatest)
-                return
+            case .retainedOriginal(let access):
+                if request.isDiskCheck {
+                    await performOriginalDiskCheck(request, access: access, readLatest: readLatest)
+                    return
+                }
+                guard canFinishOriginalComparison(request) else { return }
+                disk = try await readRetainedOriginal(request, access: access, readLatest: readLatest)
             case .saveConflict:
                 guard canFinishOriginalComparison(request), window?.attachedSheet == nil,
                       let access = selectedOriginalAccess[request.documentID] else { return }
@@ -2879,42 +2895,56 @@ final class WorkspaceSession {
         } catch {
             guard canFinishOriginalComparison(request) else { return }
             let language = request.language
-            let prefix = language.title("比較先を読み取れませんでした。", "Could not read the file for comparison. ",
-                                        "くらべるふぁいるをよみとれませんでした。")
-            fileNotice = prefix + Self.readFailure(error, language: language)
+            if case .retainedOriginal = request.diskSource {
+                fileNotice = language.title(
+                    "同じ原本を確認できませんでした。必要なら「ファイル」→「原本の版を比較…」で比較先を選んでください。",
+                    "Could not verify the same original. If needed, use File → Compare Original Versions… to choose a file to compare.",
+                    "おなじげんぽんをかくにんできませんでした。ひつようなら「ふぁいる」→「もとのげんこうとくらべる…」でくらべるふぁいるをえらんでください。")
+            } else {
+                let prefix = language.title("比較先を読み取れませんでした。", "Could not read the file for comparison. ",
+                                            "くらべるふぁいるをよみとれませんでした。")
+                fileNotice = prefix + Self.readFailure(error, language: language)
+            }
         }
+    }
+
+    private func retainedOriginalComparisonTab(_ request: ComparisonRequest, access: SelectedOpenAccess) -> ScratchTabs.Tab? {
+        guard !Task.isCancelled, comparisonRequest?.id == request.id,
+              let window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil,
+              !tabs.isComposing, !hasNativeMarkedText,
+              let tab = tabs.selectedTab, tab.id == request.documentID, !tab.isReadOnly,
+              tab.document.revision == request.revision, let baseline = tab.originalSaveBaseline,
+              baseline.version == request.baseline.version, baseline.originalBytes == request.baseline.originalBytes,
+              unverifiedOriginalSaves[tab.id] == nil, selectedOriginalAccess[tab.id] === access else { return nil }
+        return tab
+    }
+
+    private func readRetainedOriginal(_ request: ComparisonRequest, access: SelectedOpenAccess,
+        readLatest: @MainActor (URL, SelectedTextFile) async throws -> SelectedTextFile
+    ) async throws -> SelectedTextFile {
+        let disk = try await readLatest(access.url, request.baseline)
+        // The real reader also checks the selected parent and version before and after reading.
+        guard request.baseline.version.identifiesSameObject(as: disk.version),
+              request.baseline.name.utf8.elementsEqual(disk.name.utf8) else {
+            throw SelectedTextFile.ReadError.changedWhileReading
+        }
+        return disk
     }
 
     private func performOriginalDiskCheck(
         _ request: ComparisonRequest, access: SelectedOpenAccess,
         readLatest: @MainActor (URL, SelectedTextFile) async throws -> SelectedTextFile
     ) async {
-        func currentTab() -> ScratchTabs.Tab? {
-            guard !Task.isCancelled, comparisonRequest?.id == request.id,
-                  let window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil,
-                  !tabs.isComposing, !hasNativeMarkedText,
-                  let tab = tabs.selectedTab, tab.id == request.documentID, !tab.isReadOnly,
-                  tab.document.revision == request.revision, let baseline = tab.originalSaveBaseline,
-                  baseline.version == request.baseline.version, baseline.originalBytes == request.baseline.originalBytes,
-                  unverifiedOriginalSaves[tab.id] == nil, selectedOriginalAccess[tab.id] === access else { return nil }
-            return tab
-        }
-
         func publish(_ message: String) {
             exitNotice = nil
             currentFileNotice = .originalDiskCheck(documentID: request.documentID, revision: request.revision, message: message)
         }
 
-        guard currentTab() != nil else { return }
+        guard retainedOriginalComparisonTab(request, access: access) != nil else { return }
         let language = request.language
         do {
-            let disk = try await readLatest(access.url, request.baseline)
-            guard let tab = currentTab() else { return }
-            // Never bind a second object's bytes to a held original. The real reader checks the selected parent too.
-            guard request.baseline.version.identifiesSameObject(as: disk.version),
-                  request.baseline.name.utf8.elementsEqual(disk.name.utf8) else {
-                throw SelectedTextFile.ReadError.changedWhileReading
-            }
+            let disk = try await readRetainedOriginal(request, access: access, readLatest: readLatest)
+            guard let tab = retainedOriginalComparisonTab(request, access: access) else { return }
             if request.baseline.originalBytes == disk.originalBytes {
                 publish(language.title("確認した原本の本文バイトは、最後に確認した保存版と同じです。",
                                        "The original’s bytes match the last confirmed saved version.",
@@ -2929,7 +2959,7 @@ final class WorkspaceSession {
         } catch is CancellationError {
             return
         } catch {
-            guard currentTab() != nil else { return }
+            guard retainedOriginalComparisonTab(request, access: access) != nil else { return }
             publish(language.title("同じ原本の変更を確認できませんでした。必要なら原本を選び直してください。",
                                    "Could not verify changes to the same original. Select the original again if needed.",
                                    "おなじげんぽんのへんこうをかくにんできませんでした。ひつようならげんぽんをえらびなおしてください。"))
@@ -2944,10 +2974,14 @@ final class WorkspaceSession {
 
     private func canFinishOriginalComparison(_ request: ComparisonRequest) -> Bool {
         guard !Task.isCancelled, comparisonRequest?.id == request.id, validateComparisonSource(request) else { return false }
-        if case .saveConflict(let id) = request.diskSource {
+        switch request.diskSource {
+        case .saveConflict(let id):
             return selectedOriginalSaveConflict?.id == id && selectedOriginalAccess[request.documentID] != nil && canOutputSelectedSource
+        case .retainedOriginal(let access):
+            return retainedOriginalComparisonTab(request, access: access) != nil
+        case .picker, .captured:
+            return true
         }
-        return true
     }
 
     private func validateComparisonSource(_ request: ComparisonRequest) -> Bool {

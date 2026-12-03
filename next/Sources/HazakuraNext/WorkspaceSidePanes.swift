@@ -703,9 +703,9 @@ struct WorkspaceMarkdownPane: View {
                 }
                 HazakuraIconButton(systemImage: "arrow.left.arrow.right",
                                    label: language.compareOriginal,
-                                   help: language.title("原本を選び直し、このペインに行差分を表示します",
-                                                        "Select the original again to show line differences here.",
-                                                        "もとのげんこうをえらびなおし、ここにぎょうのちがいをひょうじします。"),
+                                   help: language.title("原本と手元の本文の行差分を、このペインに表示します",
+                                                        "Show line differences between the original and your draft here.",
+                                                        "もとのげんこうとてもとのほんぶんのぎょうのちがいを、ここにひょうじします。"),
                                    isDisabled: revision.map { !session.canOfferPaneOriginalComparison(for: $0) } ?? true) {
                     if let revision { session.requestOriginalComparison(fromPane: revision) }
                 }

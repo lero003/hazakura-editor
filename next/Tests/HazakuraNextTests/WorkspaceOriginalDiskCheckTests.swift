@@ -66,6 +66,54 @@ struct WorkspaceOriginalDiskCheckTests {
     }
 
     @Test(arguments: [false, true])
+    func paneComparisonReadsOnlyTheSelectedOriginalWithoutAPicker(replaced: Bool) async throws {
+        try await withOriginal { fixture, tab in
+            let session = fixture.session
+            let baseline = try #require(tab.originalSaveBaseline)
+            let source = "# 手元だけの推敲\r\n"
+            session.applyCommittedSource(source, to: tab.id)
+            await fixture.queue.waitForCurrentWorker()
+            let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+            let tabIDs = session.tabs.tabs.map(\.id)
+            let append = Data("外部からの追記\n".utf8)
+            let updatedBytes = baseline.originalBytes + append
+            if replaced {
+                try updatedBytes.write(to: fixture.file, options: .atomic)
+            } else {
+                try fixture.append(append)
+            }
+            let observed = try await SelectedTextFile.read(from: fixture.file)
+            try #require((observed.identity != baseline.identity) == replaced)
+            try #require(observed.originalBytes == updatedBytes)
+
+            session.workspacePreviewLayoutChanged(width: 900)
+            session.requestOriginalComparison(fromPane: try #require(session.markdownPreviewRevision))
+            let request = try #require(session.comparisonRequestID)
+            await session.readOriginalComparison(request, using: unexpectedPicker)
+
+            #expect(session.comparisonRequestID == nil && session.comparisonReport == nil)
+            if replaced {
+                #expect(session.paneComparisonReport == nil)
+                #expect(session.fileNotice != nil)
+            } else {
+                let report = try #require(session.paneComparisonReport)
+                #expect(report.id == request)
+                #expect(report.comparison.diskStatus == .modified)
+                #expect(report.comparison.baseline.version == baseline.version)
+                #expect(report.comparison.disk.version == observed.version)
+                #expect(report.comparison.disk.originalBytes == updatedBytes)
+                #expect(report.comparison.draftSource == source)
+            }
+            #expect(session.tabs.selectedID == tab.id && session.tabs.tabs.map(\.id) == tabIDs)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+            #expect(session.tabs.selectedTab?.document.source == source)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+            #expect(try await fixture.recovery.drafts() == [draft])
+            #expect(try Data(contentsOf: fixture.file) == updatedBytes)
+        }
+    }
+
+    @Test(arguments: [false, true])
     func equalDiskBytesReportUnchangedEvenWhenMetadataOrTheDraftDiffers(dirty: Bool) async throws {
         try await withOriginal { fixture, tab in
             let session = fixture.session
