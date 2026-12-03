@@ -4524,6 +4524,12 @@ final class WorkspaceSession {
                 "Could not replace the original, so it was not saved.",
                 "もとのふぁいるをおきかえられなかったため、ほぞんしませんでした。"
             ) + copySuggestion + " [S05]"
+        case .parentAccessDenied:
+            return language.title(
+                "原本のあるフォルダにアクセスできなかったため、原本には保存していません。ファイルだけを選び直しても、そのフォルダにアクセスできるとは限りません。編集内容は残っています。「コピーを保存…」で書き込み可能な別のフォルダに保存できます。",
+                "The original was not saved because its folder could not be accessed. Selecting the file again on its own may not grant access to that folder. Your edits are still open. Use “Save a Copy…” to save them in another writable folder.",
+                "もとのふぁいるがあるふぉるだにあくせすできず、ほぞんしていません。ふぁいるだけをえらびなおしても、そのふぉるだにあくせすできるとはかぎりません。へんしゅうはのこっています。「こぴーをほぞん…」でかきこめるべつのふぉるだにほぞんできます。"
+            ) + " [S06]"
         }
     }
 

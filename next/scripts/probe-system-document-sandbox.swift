@@ -107,7 +107,8 @@ private struct Fixtures {
             }
         } catch let error as OriginalFileWriter.SaveError {
             switch error {
-            case .selectionAccessDenied: break // Required: refusal before coordination or staging.
+            case .parentAccessDenied: break // Required: initial parent open was denied.
+            case .selectionAccessDenied: fail(.writerSelectedFileDenied)
             case .accessDenied: fail(.writerOtherAccessDenied)
             case .coordinationFailed: fail(.writerCoordinationFailed)
             case .unsupportedMetadata: fail(.writerUnsupportedMetadata)
@@ -146,7 +147,7 @@ private enum ProbeFailure: String, Sendable {
     case selectedReadFailed, unexpectedSelectedBytes, selectedReadWriteOpenFailed
     case parentNotObserved, parentOpened, parentInconclusive, editFailed, draftChanged, selectedChangedAfterRefusal
     case writerSaved, writerUnchanged, writerConflict, writerUnverified
-    case writerOtherAccessDenied, writerCoordinationFailed, writerUnsupportedMetadata, writerReplacementFailed
+    case writerSelectedFileDenied, writerOtherAccessDenied, writerCoordinationFailed, writerUnsupportedMetadata, writerReplacementFailed
     case writerUnexpectedError, timedOut, applicationStopped
 }
 

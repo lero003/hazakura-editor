@@ -430,7 +430,8 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: picked) == diskBytes)
     }
 
-    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata, .replacementFailed])
+    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata, .replacementFailed,
+                      .parentAccessDenied])
     func otherSaveFailuresDoNotAllowAReselectionToRefreshTheGrant(_ failure: OriginalFileWriter.SaveError) async throws {
         let expectedCode = switch failure {
         case .selectionAccessDenied: "S01"
@@ -438,6 +439,7 @@ struct WorkspaceOriginalSaveTests {
         case .coordinationFailed: "S03"
         case .unsupportedMetadata: "S04"
         case .replacementFailed: "S05"
+        case .parentAccessDenied: "S06"
         }
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -464,6 +466,37 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.tabs.selectedID == tab.id && session.tabs.recoveryDraft(for: tab.id) == draft)
         #expect(try await store.drafts() == [draft])
         #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
+    @Test func parentAccessRefusalRetiresAnEarlierFileReselectionWithoutChangingTheDraft() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let heldGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: heldGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(baseline.hasObservedParent && heldGrant.access != nil)
+        session.applyCommittedSource("手元の追記\r\n", to: tab.id)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+
+        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.selectionAccessDenied })).value
+        #expect(session.fileNotice?.hasSuffix("[S01]") == true)
+        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.parentAccessDenied })).value
+        let notice = try #require(session.fileNotice)
+        #expect(notice.hasSuffix("[S06]") && notice.contains("コピーを保存…"))
+        #expect(session.canSaveOriginal && session.canSaveCopy)
+
+        let pickedAgain = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: pickedAgain)
+        #expect(heldGrant.access != nil && pickedAgain.access == nil)
+        #expect(session.tabs.selectedID == tab.id)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(try await store.drafts() == [draft])
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 

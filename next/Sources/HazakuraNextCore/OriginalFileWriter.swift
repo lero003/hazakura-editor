@@ -37,7 +37,9 @@ package enum OriginalFileWriter {
 
     package enum SaveError: Error, Equatable {
         case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
-        /// The first selected-path lookup or open was denied, before coordination or staging.
+        /// `EACCES` or `EPERM` from the initial parent directory `open`.
+        case parentAccessDenied
+        /// `EACCES` or `EPERM` from the selected leaf's initial `fstatat` or `openat`.
         case selectionAccessDenied
     }
 
@@ -85,10 +87,7 @@ package enum OriginalFileWriter {
         let proposed = try Copy.encode(source, encoding: baseline.format.encoding)
         // Reject missing, redirected, remote and dataless selections before
         // asking Foundation to coordinate any access to the selected name.
-        // Only the initial named access can report a selection access denial.
-        let parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: {
-            initialSelectionAccessError($0)
-        })
+        let parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: initialParentAccessError)
         defer { _ = close(parent) }
         let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
         if let selectedParent = baseline.selectedParentVersion {
@@ -287,11 +286,16 @@ package enum OriginalFileWriter {
         guard Darwin.fsync(fd) == 0 else { throw SaveError.accessDenied }
     }
 
+    static func initialParentAccessError(_ code: Int32) -> SaveError? {
+        isPermissionDenial(code) ? .parentAccessDenied : nil
+    }
+
     static func initialSelectionAccessError(_ code: Int32) -> SaveError? {
-        switch code {
-        case EACCES, EPERM: .selectionAccessDenied
-        default: nil
-        }
+        isPermissionDenial(code) ? .selectionAccessDenied : nil
+    }
+
+    private static func isPermissionDenial(_ code: Int32) -> Bool {
+        code == EACCES || code == EPERM
     }
 
     private static func openInitialOriginal(_ name: String, in directory: Int32) throws -> Int32 {

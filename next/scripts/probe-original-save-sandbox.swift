@@ -11,7 +11,8 @@ struct OriginalSaveSandboxProbe {
 
     private enum Failure: String, Error {
         case arguments, container, markerNotDenied, fixture, reader, recovery, copyWriter
-        case selectionDenied, policyDenied, coordinationFailed, metadataRejected, replacementFailed, metadataRefusalChangedState
+        case selectionDenied, parentAccessDenied, policyDenied, coordinationFailed, metadataRejected, replacementFailed
+        case metadataRefusalChangedState
         case parentMode, parentDenialControl, parentDenialMissing, parentDenialChangedState, parentRestore
         case edit, originalNotVerified, conflict, clobber, copyNotVerified, snapshot, cleanup, unexpected
     }
@@ -29,6 +30,7 @@ struct OriginalSaveSandboxProbe {
         } catch let error as OriginalFileWriter.SaveError {
             switch error {
             case .selectionAccessDenied: fail(.selectionDenied)
+            case .parentAccessDenied: fail(.parentAccessDenied)
             case .accessDenied: fail(.policyDenied)
             case .coordinationFailed: fail(.coordinationFailed)
             case .unsupportedMetadata: fail(.metadataRejected)

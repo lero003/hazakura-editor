@@ -207,12 +207,14 @@ struct OriginalFileWriterTests {
     }
 
     @Test(arguments: [EACCES, EPERM])
-    func classifiesOnlyInitialPermissionErrnoAsSelectionAccessDenied(_ code: Int32) {
+    func initialPermissionErrnosDistinguishParentAndSelectedLeaf(_ code: Int32) {
+        #expect(OriginalFileWriter.initialParentAccessError(code) == .parentAccessDenied)
         #expect(OriginalFileWriter.initialSelectionAccessError(code) == .selectionAccessDenied)
     }
 
     @Test(arguments: [ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, EINTR, EIO, ENOSPC, EROFS])
-    func otherInitialErrnosDoNotImplySelectionAccessDenial(_ code: Int32) {
+    func otherInitialErrnosDoNotImplyPermissionDenial(_ code: Int32) {
+        #expect(OriginalFileWriter.initialParentAccessError(code) == nil)
         #expect(OriginalFileWriter.initialSelectionAccessError(code) == nil)
     }
 
@@ -221,7 +223,7 @@ struct OriginalFileWriterTests {
     }
 
     @Test(arguments: InitialAccessCheck.allCases)
-    func initialPermissionDenialDoesNotReachStaging(_ check: InitialAccessCheck) async throws {
+    func initialPermissionDenialIdentifiesTheDeniedAccessAndDoesNotReachStaging(_ check: InitialAccessCheck) async throws {
         try await withOriginal { url, baseline in
             let parentPath = url.deletingLastPathComponent().path
             let (path, restricted, restored): (String, mode_t, mode_t) = switch check {
@@ -229,10 +231,11 @@ struct OriginalFileWriterTests {
             case .originalStat: (parentPath, 0o400, 0o700) // Open is allowed; lookup is not.
             case .originalOpen: (url.path, 0o000, 0o640) // Lookup is allowed; file read is not.
             }
+            let expected: OriginalFileWriter.SaveError = check == .parentOpen ? .parentAccessDenied : .selectionAccessDenied
             do {
                 try #require(chmod(path, restricted) == 0)
                 defer { #expect(chmod(path, restored) == 0) }
-                #expect(throws: OriginalFileWriter.SaveError.selectionAccessDenied) {
+                #expect(throws: expected) {
                     try OriginalFileWriter.save(source: "書き込まない", baseline: baseline, at: url,
                                                 beforeFinalCheck: { Issue.record("Unexpected staging") },
                                                 afterReplacement: { Issue.record("Unexpected exchange") })
