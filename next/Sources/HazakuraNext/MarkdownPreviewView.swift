@@ -22,7 +22,7 @@ struct MarkdownPreviewView: View {
 
     private enum Phase {
         case loading
-        case rendered(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
+        case rendered(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline,
                       resume: MarkdownReadingResume.Resolution)
         case plainSource
         case unavailable(MarkdownPreview.Limit)
@@ -112,8 +112,8 @@ struct MarkdownPreviewView: View {
         case .plainSource:
             TextKitEditor(initialText: source, isReadOnly: true, canEdit: { false }, onChange: { _ in })
                 .accessibilityLabel(language.title("原文（読み取り専用）", "Source (Read Only)", "げんぶん（よみとりせんよう）"))
-        case .rendered(let blocks, let outline, let chapters, let resume):
-            renderedContent(blocks: blocks, outline: outline, chapters: chapters, resume: resume)
+        case .rendered(let blocks, let outline, let resume):
+            renderedContent(blocks: blocks, outline: outline, resume: resume)
         }
     }
 
@@ -158,7 +158,7 @@ struct MarkdownPreviewView: View {
 
     @ViewBuilder
     private func renderedContent(blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline,
-                                 chapters: MarkdownReaderChapters, resume: MarkdownReadingResume.Resolution) -> some View {
+                                 resume: MarkdownReadingResume.Resolution) -> some View {
         if resume == .unavailable {
             let message = language.title(
                 "原稿が変わり、前の読書位置を特定できなかったため、先頭から表示します。",
@@ -171,7 +171,7 @@ struct MarkdownPreviewView: View {
             notice(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
         } else {
             MarkdownPreviewReadingPane(
-                blocks: blocks, outline: outline, chapters: chapters, readingBlockIndex: resume.blockIndex,
+                blocks: blocks, outline: outline, readingBlockIndex: resume.blockIndex,
                 initialTextSize: initialTextSize, language: language,
                 workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage,
                 rememberReadingBlock: { index in
@@ -207,7 +207,6 @@ struct MarkdownPreviewView: View {
             case .rendered(let blocks):
                 let outline = MarkdownPreviewOutline(blocks: blocks)
                 outcome = .rendered(blocks: blocks, outline: outline,
-                                    chapters: MarkdownReaderChapters(blocks: blocks, outline: outline),
                                     resume: readingResume.resolve(in: blocks))
             case .unavailable(let limit):
                 switch limit {
@@ -239,7 +238,6 @@ private struct MarkdownPreviewReadingPane: View {
     @Environment(\.hazakuraTheme) private var theme
     let blocks: [MarkdownPreview.Block]
     let outline: MarkdownPreviewOutline
-    let chapters: MarkdownReaderChapters
     let language: WorkspaceMenuLanguage
     let workspaceFigureIndex: (() -> Int?)?
     let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
@@ -247,12 +245,10 @@ private struct MarkdownPreviewReadingPane: View {
     let readerIsCurrent: () -> Bool
     let reveal: (MarkdownPreview.HeadingLocation) -> Void
     @State private var showsOutline = false
-    @State private var viewport = Viewport(mode: .full)
     @State private var readingBlock: Int
     @State private var pageJumpID = UUID()
     @State private var prefersSpread = false
     @State private var textSize: MarkdownReaderTextSize
-    @State private var position: ScrollPosition
     @State private var showsSearch = false
     @State private var searchQuery = ""
     @State private var searchRequest: MarkdownReaderSearch.Request?
@@ -260,22 +256,8 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
 
-    private enum ReadingMode: Equatable {
-        case full, chapter(Int), pages
-    }
-
-    private struct Viewport: Identifiable {
-        let id = UUID()
-        let mode: ReadingMode
-
-        var chapterIndex: Int? {
-            if case .chapter(let index) = mode { return index }
-            return nil
-        }
-    }
-
     init(
-        blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline, chapters: MarkdownReaderChapters,
+        blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline,
         readingBlockIndex: Int?, initialTextSize: MarkdownReaderTextSize, language: WorkspaceMenuLanguage,
         workspaceFigureIndex: (() -> Int?)?,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?,
@@ -284,7 +266,6 @@ private struct MarkdownPreviewReadingPane: View {
     ) {
         self.blocks = blocks
         self.outline = outline
-        self.chapters = chapters
         self.language = language
         self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
@@ -294,78 +275,15 @@ private struct MarkdownPreviewReadingPane: View {
         _textSize = State(initialValue: initialTextSize)
         if let readingBlockIndex, blocks.indices.contains(readingBlockIndex) {
             _readingBlock = State(initialValue: readingBlockIndex)
-            _position = State(initialValue: ScrollPosition(id: readingBlockIndex, anchor: .top))
         } else {
             _readingBlock = State(initialValue: blocks.startIndex)
-            _position = State(initialValue: ScrollPosition(idType: Int.self))
-        }
-    }
-
-    private var selectedChapterIndex: Int? { viewport.chapterIndex }
-
-    private var userPositionedBlock: Int? {
-        position.isPositionedByUser ? position.viewID(type: Int.self) : nil
-    }
-
-    private func blockRange(for viewport: Viewport) -> Range<Int> {
-        viewport.chapterIndex.map { chapters.chapters[$0].range } ?? blocks.indices
-    }
-
-    private func captureScrollReadingBlock() {
-        // The scroll binding may have updated before its onChange callback runs.
-        if viewport.mode != .pages, let latest = userPositionedBlock,
-           latest != readingBlock, blockRange(for: viewport).contains(latest) {
-            recordReadingBlock(latest)
-        }
-    }
-
-    private func showChapterReading(_ enabled: Bool) {
-        guard readerIsCurrent() else { return }
-        captureScrollReadingBlock()
-        let target = enabled ? chapters.chapterIndex(containing: readingBlock) : nil
-        changeViewport(to: target.map(ReadingMode.chapter) ?? .full, startingAt: readingBlock)
-    }
-
-    private func togglePageReading() {
-        guard readerIsCurrent() else { return }
-        captureScrollReadingBlock()
-        changeViewport(to: viewport.mode == .pages ? .full : .pages, startingAt: readingBlock)
-    }
-
-    private func changeTextSize(_ size: MarkdownReaderTextSize) {
-        guard readerIsCurrent(), size != textSize else { return }
-        captureScrollReadingBlock()
-        textSize = size
-        if viewport.mode != .pages {
-            // Reopen the scroll viewport at its current block, not its old pixel offset.
-            viewport = Viewport(mode: viewport.mode)
-            position = ScrollPosition(id: readingBlock, anchor: .top)
         }
     }
 
     private func jump(to blockIndex: Int) {
         guard readerIsCurrent(), blocks.indices.contains(blockIndex) else { return }
-        let target: ReadingMode
-        switch viewport.mode {
-        case .full: target = .full
-        case .chapter: target = chapters.chapterIndex(containing: blockIndex).map(ReadingMode.chapter) ?? .full
-        case .pages:
-            target = .pages
-            // A second explicit jump to the same block can still reset a page's scroll.
-            pageJumpID = UUID()
-        }
-        changeViewport(to: target, startingAt: blockIndex)
+        pageJumpID = UUID()
         recordReadingBlock(blockIndex)
-    }
-
-    private func changeViewport(to mode: ReadingMode, startingAt blockIndex: Int) {
-        if viewport.mode != mode {
-            // New scroll views start with a block they can display, even after page mode.
-            viewport = Viewport(mode: mode)
-            position = ScrollPosition(id: blockIndex, anchor: .top)
-        } else if mode != .pages {
-            position.scrollTo(id: blockIndex, anchor: .top)
-        }
     }
 
     private func recordReadingBlock(_ blockIndex: Int) {
@@ -400,16 +318,12 @@ private struct MarkdownPreviewReadingPane: View {
 
     var body: some View {
         let submitted = searchRequest
-        let displayedViewport = viewport
         let displayedSize = textSize
         VStack(alignment: .leading, spacing: 8) {
             readingControls
-            MarkdownReaderTextSizePicker(language: language, selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
+            MarkdownReaderTextSizePicker(language: language, selection: Binding(get: { textSize }, set: { if readerIsCurrent() { textSize = $0 } }))
             if showsSearch {
                 searchControls
-            }
-            if let selectedChapterIndex {
-                chapterNavigation(at: selectedChapterIndex)
             }
             HStack(alignment: .top, spacing: 10) {
                 if showsOutline {
@@ -417,18 +331,12 @@ private struct MarkdownPreviewReadingPane: View {
                         .frame(width: 195)
                     Divider()
                 }
-                if displayedViewport.mode == .pages {
-                    MarkdownReaderPagePane(
-                        blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
-                        isCurrent: { viewport.id == displayedViewport.id && textSize == displayedSize && readerIsCurrent() },
-                        jump: jump(to:), reveal: reveal, textSize: displayedSize, language: language,
-                        workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage, prefersSpread: $prefersSpread
-                    )
-                    .id(displayedViewport.id)
-                } else {
-                    previewBody(for: displayedViewport)
-                        .id(displayedViewport.id)
-                }
+                MarkdownReaderPagePane(
+                    blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
+                    isCurrent: { textSize == displayedSize && readerIsCurrent() },
+                    jump: jump(to:), reveal: reveal, textSize: displayedSize, language: language,
+                    workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage, prefersSpread: $prefersSpread
+                )
             }
         }
         .task(id: submitted?.id) {
@@ -446,19 +354,6 @@ private struct MarkdownPreviewReadingPane: View {
         let outlineLabel = showsOutline ? language.title("目次を隠す", "Hide Contents", "もくじをかくす")
                                         : language.title("目次を表示", "Show Contents", "もくじをひょうじ")
         let searchLabel = showsSearch ? language.title("検索を閉じる", "Close Search", "けんさくをとじる") : searchText
-        let fullText = language.title("全文を表示", "Show Full Text", "ぜんぶんをひょうじ")
-        let chapterLabel = selectedChapterIndex == nil ? language.title("章ごとに読む", "Read by Chapter", "しょうごとによむ") : fullText
-        let pageLabel = viewport.mode == .pages ? fullText : language.title("ページで読む", "Read by Page", "ぺーじでよむ")
-        let chapterHint = language.title(
-            "見出しレベル1・2で区切る章表示に切り替えます。章表示中は全文に戻ります。",
-            "Switch between full text and chapters based on level 1 and 2 headings.",
-            "みだしのれべる1・2でくぎるしょうひょうじにきりかえます。しょうひょうじちゅうはぜんぶんにもどります。"
-        )
-        let pageHint = language.title(
-            "本文を1ページずつ読みます。ページ表示中は全文に戻ります。",
-            "Read one page at a time, or return to the full text from page view.",
-            "ほんぶんを1ぺーじずつよみます。ぺーじひょうじちゅうはぜんぶんにもどります。"
-        )
         return HStack(spacing: 12) {
             if !outline.entries.isEmpty {
                 Button {
@@ -478,10 +373,6 @@ private struct MarkdownPreviewReadingPane: View {
                 Label(searchLabel, systemImage: "magnifyingglass")
             }
             Spacer()
-            Button(chapterLabel) { showChapterReading(selectedChapterIndex == nil) }
-                .help(chapterHint)
-            Button(pageLabel, action: togglePageReading)
-                .help(pageHint)
         }
     }
 
@@ -556,50 +447,8 @@ private struct MarkdownPreviewReadingPane: View {
         }
     }
 
-    private func chapterNavigation(at index: Int) -> some View {
-        let chapter = chapters.chapters[index]
-        let number = index + 1
-        let total = chapters.chapters.count
-        let count = language.title("\(number) / \(total) 章", "Chapter \(number) of \(total)", "\(number) / \(total) しょう")
-        let previous = language.title("前へ", "Previous", "まえへ")
-        let next = language.title("次へ", "Next", "つぎへ")
-        let previousChapter = language.title("前の章へ", "Previous Chapter", "まえのしょうへ")
-        let nextChapter = language.title("次の章へ", "Next Chapter", "つぎのしょうへ")
-        return HStack(spacing: 8) {
-            Button(previous, systemImage: "chevron.left") { jumpToChapter(index - 1) }
-                .labelStyle(.iconOnly)
-                .accessibilityLabel(previousChapter)
-                .disabled(index == chapters.chapters.startIndex)
-            HStack(spacing: 8) {
-                Text(count).monospacedDigit()
-                chapterTitle(chapter)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .accessibilityElement(children: .combine)
-            Button(next, systemImage: "chevron.right") { jumpToChapter(index + 1) }
-                .labelStyle(.iconOnly)
-                .accessibilityLabel(nextChapter)
-                .disabled(index + 1 == chapters.chapters.endIndex)
-        }
-    }
-
     private var emptyHeading: String {
         language.title("（見出しの本文なし）", "(No heading text)", "（みだしのほんぶんなし）")
-    }
-
-    private func chapterTitle(_ chapter: MarkdownReaderChapters.Chapter) -> Text {
-        if let heading = chapter.heading {
-            return heading.title.isEmpty ? Text(emptyHeading) : Text(verbatim: heading.title)
-        }
-        let title = chapters.chapters.count > 1 ? language.title("冒頭", "Beginning", "はじめ")
-                                               : language.title("本文", "Text", "ほんぶん")
-        return Text(title)
-    }
-
-    private func jumpToChapter(_ index: Int) {
-        guard chapters.chapters.indices.contains(index) else { return }
-        jump(to: chapters.chapters[index].range.lowerBound)
     }
 
     private func outlineList(_ jump: @escaping (MarkdownPreviewOutline.Entry) -> Void) -> some View {
@@ -659,64 +508,6 @@ private struct MarkdownPreviewReadingPane: View {
         return Text(verbatim: description)
     }
 
-    private func previewBody(for displayedViewport: Viewport) -> some View {
-        let range = blockRange(for: displayedViewport)
-        let activeSearchBlock = self.activeSearchBlock
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                // Keep global block IDs even when only one chapter is visible.
-                ForEach(range, id: \.self) { index in
-                    MarkdownReaderScrollRow(
-                        block: blocks[index], blockIndex: index, isSearchResult: index == activeSearchBlock,
-                        readerIsCurrent: readerIsCurrent, workspaceImage: workspaceImage,
-                        reveal: reveal, textSize: textSize, language: language
-                    )
-                }
-            }
-            .scrollTargetLayout()
-            .padding(12)
-        }
-        .scrollPosition(Binding(
-            get: { position },
-            set: { next in
-                // Ignore feedback from a scroll view being replaced during a chapter change.
-                if viewport.id == displayedViewport.id { position = next }
-            }
-        ), anchor: .top)
-        .onChange(of: userPositionedBlock) { _, blockIndex in
-            guard viewport.id == displayedViewport.id,
-                  let blockIndex, blockIndex != readingBlock, range.contains(blockIndex) else { return }
-            recordReadingBlock(blockIndex)
-        }
-        .frame(maxWidth: .infinity)
-        .background(theme.paper, in: .rect(cornerRadius: 8))
-        .clipShape(.rect(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(language.title("プレビュー本文", "Preview Text", "ぷれびゅーほんぶん"))
-    }
-}
-
-/// Render the single-document scroll row without acquiring image access.
-private struct MarkdownReaderScrollRow: View {
-    let block: MarkdownPreview.Block
-    let blockIndex: Int
-    let isSearchResult: Bool
-    let readerIsCurrent: () -> Bool
-    let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
-    let reveal: (MarkdownPreview.HeadingLocation) -> Void
-    let textSize: MarkdownReaderTextSize
-    let language: WorkspaceMenuLanguage
-
-    var body: some View {
-        if let workspaceImage, block.runs.count == 1,
-           let run = block.runs.first, let leaf = run.siblingImage, readerIsCurrent(),
-           let image = workspaceImage(blockIndex, leaf) {
-            MarkdownReaderWorkspaceFigure(image: image, fallback: run.text, isSearchResult: isSearchResult)
-        } else {
-            MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
-                                   textSize: textSize, language: language)
-        }
-    }
 }
 
 struct MarkdownReaderWorkspaceFigure: View {

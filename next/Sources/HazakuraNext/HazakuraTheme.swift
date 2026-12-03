@@ -2,8 +2,7 @@ import SwiftUI
 
 /// Presentation-only palette for the native second-generation workspace.
 ///
-/// The values mirror the first-generation light/dark chrome so the two apps read as
-/// the same product. Nothing here owns document state, storage, or editor behavior.
+/// Each appearance supplies the same paper, ink, navigation and selection roles.
 struct HazakuraPalette: Sendable {
     let windowBackground: Color
     let chrome: Color
@@ -28,23 +27,23 @@ struct HazakuraPalette: Sendable {
     let hover: Color
 
     static let light = HazakuraPalette(
-        windowBackground: Color(hex: 0xF4F6F1),
-        chrome: Color(hex: 0xF7F8F5),
-        navigation: Color(hex: 0xEEF2EC),
-        paper: Color(hex: 0xFFFEFB),
+        windowBackground: Color(hex: 0xEBEFE9),
+        chrome: Color(hex: 0xF4F5F0),
+        navigation: Color(hex: 0xE4EBE3),
+        paper: Color(hex: 0xFAF9F5),
         surface: Color(hex: 0xFFFFFF),
-        text: Color(hex: 0x24362D),
+        text: Color(hex: 0x25382F),
         mutedText: Color(hex: 0x606F64),
         faintText: Color(hex: 0x6F7D72),
         accent: Color(hex: 0x356B50),
-        accentSoft: Color(hex: 0xE1ECDF),
+        accentSoft: Color(hex: 0xDCEADA),
         accentStrong: Color(hex: 0x2A5A43),
         border: Color(hex: 0xDCE4D9),
         borderStrong: Color(hex: 0xC7D2C5),
         selection: Color(hex: 0xA8CDB8),
         danger: Color(hex: 0x9E3F43),
         warning: Color(hex: 0x997838),
-        statusBar: Color(hex: 0xEEF2EC),
+        statusBar: Color(hex: 0xE4EBE3),
         statusText: Color(hex: 0x4E5D52),
         codeBackground: Color(hex: 0x1C2420),
         codeText: Color(hex: 0xF0F7F3),
@@ -52,27 +51,27 @@ struct HazakuraPalette: Sendable {
     )
 
     static let dark = HazakuraPalette(
-        windowBackground: Color(hex: 0x141C17),
-        chrome: Color(hex: 0x18241E),
-        navigation: Color(hex: 0x142019),
-        paper: Color(hex: 0x1D2A23),
-        surface: Color(hex: 0x25332A),
-        text: Color(hex: 0xE5EDDF),
+        windowBackground: Color(hex: 0x212523),
+        chrome: Color(hex: 0x2B302E),
+        navigation: Color(hex: 0x292E2B),
+        paper: Color(hex: 0x242724),
+        surface: Color(hex: 0x333834),
+        text: Color(hex: 0xE8EBE5),
         mutedText: Color(hex: 0xA6B5A5),
         faintText: Color(hex: 0x8D9F91),
         accent: Color(hex: 0xAAD0AC),
-        accentSoft: Color(hex: 0x2E4935),
+        accentSoft: Color(hex: 0x354A3C),
         accentStrong: Color(hex: 0xBFE3C1),
-        border: Color(hex: 0x38493C),
+        border: Color(hex: 0x3D443F),
         borderStrong: Color(hex: 0x4B614E),
         selection: Color(hex: 0x5F8A6F),
         danger: Color(hex: 0xC66B6F),
         warning: Color(hex: 0xB59045),
-        statusBar: Color(hex: 0x101814),
+        statusBar: Color(hex: 0x222623),
         statusText: Color(hex: 0xC8D8C9),
         codeBackground: Color(hex: 0x0F1511),
-        codeText: Color(hex: 0xE5EDDF),
-        hover: Color(hex: 0x1F2D25),
+        codeText: Color(hex: 0xE8EBE5),
+        hover: Color(hex: 0x343D36),
     )
 }
 
@@ -125,7 +124,7 @@ extension View {
     func hazakuraTheme(_ colorScheme: ColorScheme) -> some View {
         let theme = HazakuraTheme(colorScheme: colorScheme)
         return environment(\.hazakuraTheme, theme)
-            .tint(theme.accent)
+            .tint(.accentColor)
             .foregroundStyle(theme.text)
     }
 
@@ -145,6 +144,42 @@ extension Color {
 }
 
 // MARK: - Shared chrome parts
+
+/// Native behind-window blending lets the window frame and sidebar share the desktop material.
+struct WorkspaceWindowMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+private struct WorkspaceToolSurface: ViewModifier {
+    @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let radius: CGFloat
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        if reduceTransparency || contrast == .increased {
+            content.background(selected ? theme.accentSoft : theme.surface, in: shape)
+                .overlay { shape.strokeBorder(theme.borderStrong).allowsHitTesting(false) }
+        } else {
+            content.glassEffect(.regular.tint(selected ? theme.selection.opacity(0.32) : nil), in: shape)
+        }
+    }
+}
+
+extension View {
+    func workspaceToolSurface(radius: CGFloat = 16, selected: Bool = false) -> some View {
+        modifier(WorkspaceToolSurface(radius: radius, selected: selected))
+    }
+}
 
 /// A quiet icon button used in title bars, pane headers, and tab strips.
 struct HazakuraIconButton: View {
@@ -203,10 +238,10 @@ struct HazakuraToolbarButton: View {
             .padding(.horizontal, 11)
             .frame(height: 30)
             .foregroundStyle(emphasized ? theme.text : theme.mutedText)
-            .background(background, in: .rect(cornerRadius: 6))
+            .background(background, in: .capsule)
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(emphasized ? theme.borderStrong : .clear, lineWidth: 1)
+                Capsule()
+                    .strokeBorder(emphasized ? theme.border : .clear, lineWidth: 1)
             }
             .contentShape(.rect)
         }
@@ -226,11 +261,12 @@ struct HazakuraToolbarButton: View {
 /// Small uppercase section label used by the sidebar and inspector panes.
 struct HazakuraSectionLabel: View {
     let title: String
+    var points: CGFloat = 11
     @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: points, weight: .semibold))
             .tracking(0.02)
             .foregroundStyle(theme.faintText)
             .textCase(.uppercase)
@@ -307,7 +343,7 @@ private struct HazakuraSheetModifier: ViewModifier {
         let theme = HazakuraTheme(colorScheme: colorScheme)
         content
             .environment(\.hazakuraTheme, theme)
-            .tint(theme.accent)
+            .tint(.accentColor)
             .foregroundStyle(theme.text)
             .background(theme.paper)
     }

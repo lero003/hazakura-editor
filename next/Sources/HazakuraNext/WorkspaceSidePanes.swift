@@ -152,6 +152,7 @@ struct WorkspacePaneDivider: View {
 
 struct WorkspaceOpenDocumentsPane: View {
     let session: WorkspaceSession
+    let points: CGFloat
     @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
@@ -159,31 +160,27 @@ struct WorkspaceOpenDocumentsPane: View {
         let workspaceTitle = language.title("ワークスペース", "Workspace", "わーくすぺーす")
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 9) {
-                HazakuraSectionLabel(title: workspaceTitle)
+                HazakuraSectionLabel(title: workspaceTitle, points: points - 1)
                 Button {
                     session.requestFolderCatalog(in: .sidebar)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "folder")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: points - 2, weight: .medium))
                             .accessibilityHidden(true)
                         Text(language.title("フォルダを選ぶ…", "Choose Folder…", "ふぉるだをえらぶ…"))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: points - 1, weight: .medium))
                             .lineLimit(1)
                         Spacer(minLength: 3)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.system(size: points * 0.7, weight: .semibold))
                             .foregroundStyle(theme.faintText)
                             .accessibilityHidden(true)
                     }
                     .foregroundStyle(theme.mutedText)
                     .padding(.horizontal, 9)
-                    .frame(height: 28)
-                    .background(theme.surface, in: .rect(cornerRadius: 6))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    }
+                    .frame(minHeight: max(28, points + 14))
+                    .workspaceToolSurface(radius: 10)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -197,17 +194,15 @@ struct WorkspaceOpenDocumentsPane: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            Rectangle().fill(theme.border).frame(height: 1)
-
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"))
+                    HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
                         .padding(.horizontal, 6)
                         .padding(.top, 8)
                         .padding(.bottom, 3)
                     if session.tabs.tabs.isEmpty {
                         Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
-                            .font(.system(size: 12))
+                            .font(.system(size: points - 1))
                             .foregroundStyle(theme.faintText)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
@@ -234,7 +229,7 @@ struct WorkspaceOpenDocumentsPane: View {
                             } label: {
                                 Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
                                       systemImage: "arrow.up")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.system(size: points - 1, weight: .medium))
                                     .foregroundStyle(theme.mutedText)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 7)
@@ -253,7 +248,7 @@ struct WorkspaceOpenDocumentsPane: View {
                                 "To go deeper, choose a folder again.",
                                 "これよりふかいばしょをみるには、ふぉるだをえらびなおしてください。"
                             ))
-                            .font(.system(size: 11))
+                            .font(.system(size: points - 2))
                             .foregroundStyle(theme.faintText)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
@@ -268,7 +263,7 @@ struct WorkspaceOpenDocumentsPane: View {
                                 "No eligible manuscripts or subfolders directly in this folder.",
                                 "このふぉるだのすぐしたに、げんこうやこふぉるだのこうほがありません。"
                             ))
-                            .font(.system(size: 11))
+                            .font(.system(size: points - 2))
                             .foregroundStyle(theme.faintText)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
@@ -304,7 +299,8 @@ struct WorkspaceOpenDocumentsPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.navigation)
+        .font(.system(size: points))
+        .background(.regularMaterial)
         .disabled(!session.canOfferTabBarActions)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(workspaceTitle))
@@ -322,7 +318,7 @@ struct WorkspaceOpenDocumentsPane: View {
         let folderLabel = language.folderLabel(for: report.catalog.folderName)
         return HStack(alignment: .firstTextBaseline) {
             Text(verbatim: folderLabel)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: points, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
@@ -402,11 +398,11 @@ struct WorkspaceOpenDocumentsPane: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text")
-                    .font(.system(size: 10, weight: .regular))
+                    .font(.system(size: points * 0.84, weight: .regular))
                     .foregroundStyle(theme.faintText)
                     .accessibilityHidden(true)
                 Text(verbatim: entry.name)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: points))
                     .foregroundStyle(theme.mutedText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -442,11 +438,11 @@ struct WorkspaceOpenDocumentsPane: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
-                    .font(.system(size: 10, weight: .regular))
+                    .font(.system(size: points * 0.84, weight: .regular))
                     .foregroundStyle(selected ? theme.accent : theme.faintText)
                     .accessibilityHidden(true)
                 Text(verbatim: title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: points, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? theme.text : theme.mutedText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -461,7 +457,11 @@ struct WorkspaceOpenDocumentsPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 5)
             .padding(.horizontal, 7)
-            .background(selected ? theme.accentSoft : .clear, in: .rect(cornerRadius: 5))
+            .background {
+                if selected {
+                    Color.clear.workspaceToolSurface(radius: 8, selected: true)
+                }
+            }
             .overlay(alignment: .leading) {
                 if selected {
                     Capsule().fill(theme.accent).frame(width: 2, height: 14).padding(.leading, 1)
@@ -625,15 +625,10 @@ struct WorkspaceMarkdownPaneState {
 struct WorkspaceMarkdownPane: View {
     let session: WorkspaceSession
     @Environment(\.hazakuraTheme) private var theme
-    @AppStorage("HazakuraPreviewTextSizeLarge") private var previewTextSizeIsLarge = false
-    @AppStorage("HazakuraPreviewPointSize") private var storedPreviewSize: Double?
+    let previewTextSize: CGFloat
     @State private var state = WorkspaceMarkdownPaneState()
     @State private var followsEdits = true
     @State private var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
-
-    private var previewTextSize: CGFloat {
-        WorkspaceTextSizeControl.clamped(storedPreviewSize ?? (previewTextSizeIsLarge ? 20 : 15))
-    }
 
     var body: some View {
         let report = session.paneComparisonReport
@@ -730,8 +725,6 @@ struct WorkspaceMarkdownPane: View {
                 .disabled(!canOfferAction)
                 .help(language.title("確定した本文に合わせて更新します。", "Follow committed edits.", "かくていしたほんぶんにあわせてこうしんします。"))
                 Spacer(minLength: 1)
-                previewTextSizeMenu(language: language, isDisabled: !session.canOfferTabBarActions)
-
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
@@ -771,13 +764,6 @@ struct WorkspaceMarkdownPane: View {
               state.currentSnapshot(in: session) == nil,
               session.canOfferMarkdownPaneAction(for: revision) else { return }
         state.refresh(for: revision, in: session)
-    }
-
-    private func previewTextSizeMenu(language: WorkspaceMenuLanguage, isDisabled: Bool) -> some View {
-        WorkspaceTextSizeControl(title: language.title("文字サイズ", "Text Size", "もじさいず"),
-                                 points: Binding(get: { previewTextSize }, set: { storedPreviewSize = $0 }),
-                                 defaultSize: 15, language: language)
-            .disabled(isDisabled)
     }
 
     private func previewPlaceholder(language: WorkspaceMenuLanguage, text: String, canRefresh: Bool) -> some View {

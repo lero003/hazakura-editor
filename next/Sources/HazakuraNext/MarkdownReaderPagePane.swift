@@ -70,12 +70,13 @@ struct MarkdownReaderPagePane: View {
                     Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
                         .padding(LayoutKey.padding)
                 } else if viewport == geometry.size, key == nil || result != nil {
-                    Text(language.title(
-                        "ページ表示に必要な余白を確保できないか、本文の高さを計測できませんでした。全文表示でお読みください。",
-                        "There isn’t enough room to lay out the pages, or the text couldn’t be measured. Switch to the full text view to keep reading.",
-                        "ぺーじをならべるばしょがたりないか、ほんぶんのたかさをはかれませんでした。ぜんぶんひょうじでおよみください。"
-                    ))
-                        .padding(LayoutKey.padding)
+                    // Even when a block cannot be measured, keep the manuscript readable a block at a time.
+                    ScrollView {
+                        MarkdownReaderBlockRow(block: blocks[readingBlock], isSearchResult: activeSearchBlock == readingBlock,
+                                               reveal: reveal, textSize: textSize, language: language)
+                            .padding(LayoutKey.padding)
+                    }
+                    .id(readingBlock)
                 } else {
                     ProgressView(language.title("ページを組版中…", "Laying out pages…", "ぺーじをならべています…"))
                         .padding(LayoutKey.padding)
@@ -83,7 +84,24 @@ struct MarkdownReaderPagePane: View {
             }
             .background(theme.paper, in: .rect(cornerRadius: 8))
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
-            pageNavigation(pages, visible: visible, columns: columns, at: key)
+            if viewport != nil, !blocks.isEmpty, key == nil || (result != nil && measurement == nil) {
+                HStack {
+                    Button(language.title("前のページへ", "Previous Page", "まえのぺーじへ"), systemImage: "chevron.left") {
+                        if isCurrent(), readingBlock > 0 { jump(readingBlock - 1) }
+                    }
+                    .disabled(readingBlock == blocks.startIndex)
+                    Spacer()
+                    pageCount(readingBlock..<(readingBlock + 1), total: blocks.count)
+                    Spacer()
+                    Button(language.title("次のページへ", "Next Page", "つぎのぺーじへ"), systemImage: "chevron.right") {
+                        if isCurrent(), readingBlock + 1 < blocks.count { jump(readingBlock + 1) }
+                    }
+                    .disabled(readingBlock + 1 >= blocks.count)
+                }
+                .labelStyle(.iconOnly)
+            } else {
+                pageNavigation(pages, visible: visible, columns: columns, at: key)
+            }
         }
         .task(id: key, priority: .utility) { await repaginate(at: key) }
     }

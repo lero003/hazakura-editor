@@ -391,9 +391,6 @@ private struct BookReadingPane: View {
     let reveal: (UUID, MarkdownPreview.HeadingLocation) -> Bool
     @State private var revealRejected = false
     @State private var cursor = BookReadingCursor()
-    @State private var position = ScrollPosition(idType: Int.self)
-    @State private var showsPages = false
-    @State private var modeID = UUID()
     @State private var prefersSpread = false
     @State private var textSize: MarkdownReaderTextSize
     @State private var showsSearch = false
@@ -417,7 +414,6 @@ private struct BookReadingPane: View {
         let submitted = searchRequest
         let sectionIndex = cursor.sectionIndex
         let viewportID = cursor.viewportID
-        let displayedMode = modeID
         let displayedSize = textSize
         let displayedJump = cursor.jumpID
         let section = sections[sectionIndex]
@@ -445,12 +441,7 @@ private struct BookReadingPane: View {
                                       : language.title("本文を検索", "Search Text", "ほんぶんをけんさく"),
                           systemImage: "magnifyingglass")
                 }
-                Button(showsPages ? language.title("全文を表示", "Show Full Text", "ぜんぶんをひょうじ")
-                                  : language.title("ページで読む", "Read by Page", "ぺーじでよむ"),
-                       action: togglePages)
-                    .help(language.title("表示中の原稿を全文またはページで表示します。",
-                                         "Switch between full text and pages for the current manuscript.",
-                                         "いまのげんこうを、ぜんぶんまたはぺーじでひょうじします。"))
+
             }
             MarkdownReaderTextSizePicker(language: language, selection: Binding(get: { textSize }, set: { size in changeTextSize(size) }))
             if showsSearch { searchControls }
@@ -465,24 +456,18 @@ private struct BookReadingPane: View {
             Text(verbatim: section.title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            if showsPages {
-                MarkdownReaderPagePane(
-                    blocks: section.blocks, readingBlock: cursor.blockIndex ?? 0,
-                    jumpID: cursor.jumpID, activeSearchBlock: highlightedBlock(in: section),
-                    isCurrent: { isDisplayed(viewportID, mode: displayedMode) && textSize == displayedSize },
-                    jump: { block in
-                        guard isDisplayed(viewportID, mode: displayedMode) else { return }
-                        cursor.setBlock(block, in: sections, viewportID: viewportID)
-                    }, reveal: headingReveal(for: section, viewportID: viewportID, mode: displayedMode,
-                                             pageJump: displayedJump, size: displayedSize),
-                    textSize: displayedSize, language: language, prefersSpread: $prefersSpread
-                )
-                .id(viewportID)
-            } else {
-                sectionBody(section, viewportID: viewportID, mode: displayedMode)
-                    .id(displayedMode)
-                    .id(viewportID)
-            }
+            MarkdownReaderPagePane(
+                blocks: section.blocks, readingBlock: cursor.blockIndex ?? 0,
+                jumpID: cursor.jumpID, activeSearchBlock: highlightedBlock(in: section),
+                isCurrent: { isDisplayed(viewportID) && textSize == displayedSize },
+                jump: { block in
+                    guard isDisplayed(viewportID) else { return }
+                    cursor.setBlock(block, in: sections, viewportID: viewportID)
+                }, reveal: headingReveal(for: section, viewportID: viewportID,
+                                         pageJump: displayedJump, size: displayedSize),
+                textSize: displayedSize, language: language, prefersSpread: $prefersSpread
+            )
+            .id(viewportID)
         }
         .task(id: submitted?.id) {
             guard let submitted, submitted.isActive(searchRequest, readerIsCurrent: readerIsCurrent) else { return }
@@ -542,47 +527,22 @@ private struct BookReadingPane: View {
         .accessibilityLabel(language.title("選んだ原稿の本文検索", "Search in selected manuscripts", "えらんだげんこうのほんぶんけんさく"))
     }
 
-    private func isDisplayed(_ viewportID: UUID, mode: UUID) -> Bool {
-        readerIsCurrent() && cursor.viewportID == viewportID && modeID == mode
+    private func isDisplayed(_ viewportID: UUID) -> Bool {
+        readerIsCurrent() && cursor.viewportID == viewportID
     }
 
     private func highlightedBlock(in section: MarkdownBookPreview.Section) -> Int? {
         activeMatch.flatMap { $0.sectionID == section.id ? $0.blockIndex : nil }
     }
 
-    private func headingReveal(for section: MarkdownBookPreview.Section, viewportID: UUID, mode: UUID,
-                               pageJump: UUID? = nil, size: MarkdownReaderTextSize)
+    private func headingReveal(for section: MarkdownBookPreview.Section, viewportID: UUID,
+                               pageJump: UUID, size: MarkdownReaderTextSize)
         -> (MarkdownPreview.HeadingLocation) -> Void {
         { heading in
-            guard isDisplayed(viewportID, mode: mode), textSize == size,
-                  pageJump == nil || cursor.jumpID == pageJump else { return }
+            guard isDisplayed(viewportID), textSize == size,
+                  cursor.jumpID == pageJump else { return }
             revealRejected = !reveal(section.id, heading)
         }
-    }
-
-    private func sectionBody(_ section: MarkdownBookPreview.Section, viewportID: UUID, mode: UUID) -> some View {
-        let highlighted = highlightedBlock(in: section)
-        let revealHeading = headingReveal(for: section, viewportID: viewportID, mode: mode, size: textSize)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if section.blocks.isEmpty {
-                    Text(verbatim: language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
-                } else {
-                    ForEach(section.blocks.indices, id: \.self) { index in
-                        MarkdownReaderBlockRow(block: section.blocks[index], isSearchResult: index == highlighted,
-                                               reveal: revealHeading, textSize: textSize, language: language)
-                    }
-                }
-            }
-            .scrollTargetLayout()
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollPosition(Binding(get: { position }, set: { next in
-            // A displaced scroll view must not overwrite the current position.
-            if isDisplayed(viewportID, mode: mode) { position = next }
-        }), anchor: .top)
-        .accessibilityLabel(language.title("原稿の本文", "Manuscript Text", "げんこうのほんぶん"))
     }
 
     private var activeMatch: MarkdownReaderSearch.BookMatch? {
@@ -611,39 +571,17 @@ private struct BookReadingPane: View {
     }
 
     private func jump(to match: MarkdownReaderSearch.BookMatch) {
-        let previousID = cursor.viewportID
-        guard readerIsCurrent(), cursor.jump(to: match, in: sections) else { return }
-        if cursor.viewportID == previousID {
-            position.scrollTo(id: match.blockIndex, anchor: .top)
-        } else {
-            position = ScrollPosition(id: match.blockIndex, anchor: .top)
-        }
+        guard readerIsCurrent() else { return }
+        _ = cursor.jump(to: match, in: sections)
     }
 
     private func move(by delta: Int) {
-        guard readerIsCurrent(), cursor.move(by: delta, in: sections) else { return }
-        position = ScrollPosition(idType: Int.self)
+        guard readerIsCurrent() else { return }
+        _ = cursor.move(by: delta, in: sections)
     }
 
     private func changeTextSize(_ size: MarkdownReaderTextSize) {
-        guard readerIsCurrent(), size != textSize else { return }
-        if !showsPages {
-            if position.isPositionedByUser, let block = position.viewID(type: Int.self) {
-                cursor.setBlock(block, in: sections, viewportID: cursor.viewportID)
-            }
-            modeID = UUID()
-            position = cursor.blockIndex.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Int.self)
-        }
-        textSize = size
-    }
-
-    private func togglePages() {
         guard readerIsCurrent() else { return }
-        if !showsPages, position.isPositionedByUser, let block = position.viewID(type: Int.self) {
-            cursor.setBlock(block, in: sections, viewportID: cursor.viewportID)
-        }
-        showsPages.toggle()
-        modeID = UUID()
-        position = cursor.blockIndex.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Int.self)
+        textSize = size
     }
 }

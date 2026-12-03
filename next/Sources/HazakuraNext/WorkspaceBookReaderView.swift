@@ -347,7 +347,7 @@ struct WorkspaceBookReaderView: View {
             .help(choiceLabel(choice))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            chapterPane(displayed.content)
+            chapterPane(displayed.content, chapterID: viewportID)
                 .id(viewportID)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(theme.paper, in: .rect(cornerRadius: 6))
@@ -397,7 +397,7 @@ struct WorkspaceBookReaderView: View {
     }
 
     @ViewBuilder
-    private func chapterPane(_ content: Chapter.Content) -> some View {
+    private func chapterPane(_ content: Chapter.Content, chapterID: UUID) -> some View {
         switch content {
         case .loading:
             ProgressView(language.title("章を読み込んでいます…", "Loading Chapter…", "しょうをよみこんでいます…"))
@@ -408,17 +408,8 @@ struct WorkspaceBookReaderView: View {
                 .foregroundStyle(theme.mutedText)
                 .padding(16)
         case .loaded(.rendered(let blocks)):
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    // Blocks are immutable for this chapter viewport.
-                    ForEach(blocks.indices, id: \.self) { index in
-                        MarkdownPreviewBlockView(block: blocks[index], textSize: initialTextSize, language: language)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .accessibilityLabel(language.title("章の本文", "Chapter Text", "しょうのほんぶん"))
+            WorkspaceChapterPages(blocks: blocks, textSize: initialTextSize, language: language,
+                                  isCurrent: { isCurrent && chapter?.id == chapterID })
         case .loaded(.plainSource(let source)):
             VStack(alignment: .leading, spacing: 0) {
                 Text(language.title(
@@ -621,5 +612,24 @@ struct WorkspaceBookReaderView: View {
         guard !Task.isCancelled, isCurrent, var current = chapter, current.id == viewportID, current.isLoading else { return }
         current.content = content
         chapter = current
+    }
+}
+
+private struct WorkspaceChapterPages: View {
+    let blocks: [MarkdownPreview.Block]
+    let textSize: MarkdownReaderTextSize
+    let language: WorkspaceMenuLanguage
+    let isCurrent: () -> Bool
+    @State private var block = 0
+    @State private var jumpID = UUID()
+    @State private var prefersSpread = false
+
+    var body: some View {
+        MarkdownReaderPagePane(blocks: blocks, readingBlock: block, jumpID: jumpID, activeSearchBlock: nil,
+                               isCurrent: isCurrent, jump: { next in
+                                   guard isCurrent(), blocks.indices.contains(next) else { return }
+                                   block = next
+                                   jumpID = UUID()
+                               }, reveal: nil, textSize: textSize, language: language, prefersSpread: $prefersSpread)
     }
 }

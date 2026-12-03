@@ -1,11 +1,10 @@
 import SwiftUI
 
 struct WorkspaceTextSizeControl: View {
-    let title: String
-    @Binding var points: Double
-    let defaultSize: Double
+    @Binding var editor: Double
+    @Binding var preview: Double
+    @Binding var workspace: Double
     let language: WorkspaceMenuLanguage
-    @Environment(\.hazakuraTheme) private var theme
 
     @State private var isPresented = false
 
@@ -16,34 +15,39 @@ struct WorkspaceTextSizeControl: View {
     }
 
     var body: some View {
-        Button {
+        let title = language.title("文字サイズ", "Text Size", "もじさいず")
+        HazakuraIconButton(systemImage: "textformat.size", label: title, isOn: isPresented) {
             isPresented.toggle()
-        } label: {
-            Label(title, systemImage: "textformat.size")
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 6)
-                .frame(minHeight: 26)
-                .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.mutedText)
-        .help(title)
         .popover(isPresented: $isPresented) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(title).font(.headline)
-                    Spacer()
-                    Text(verbatim: "\(Int(Self.clamped(points))) pt").monospacedDigit()
-                }
-                Slider(value: $points, in: Self.range, step: 1) { Text(title) }
-                    .labelsHidden()
-                Button(language.title("標準に戻す", "Reset to Default", "ひょうじゅんにもどす")) {
-                    points = defaultSize
+            VStack(alignment: .leading, spacing: 14) {
+                Text(title).font(.headline)
+                sizeRow(language.title("本文", "Editor", "ほんぶん"), points: $editor)
+                sizeRow(language.title("プレビュー", "Preview", "ぷれびゅー"), points: $preview)
+                sizeRow(language.title("ワークスペース", "Workspace", "わーくすぺーす"), points: $workspace)
+                Button(language.title("すべて標準に戻す", "Restore Defaults", "すべてひょうじゅんにもどす")) {
+                    editor = 14
+                    preview = 15
+                    workspace = 13
                 }
                 .controlSize(.small)
             }
-            .padding(14)
-            .frame(width: 240)
+            .padding(16)
+            .frame(width: 264)
+        }
+    }
+
+    private func sizeRow(_ label: String, points: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(verbatim: "\(Int(Self.clamped(points.wrappedValue))) pt")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: points, in: Self.range, step: 1) { Text(label) }
+                .labelsHidden()
         }
     }
 }

@@ -6,8 +6,14 @@ import UniformTypeIdentifiers
 
 struct ScratchWorkspaceView: View {
     let session: WorkspaceSession
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("HazakuraEditorTextSize") private var editorTextSize = 14.0
+    @AppStorage("HazakuraPreviewTextSizeLarge") private var legacyLargePreview = false
+    @AppStorage("HazakuraPreviewPointSize") private var previewPoints: Double?
+    @AppStorage("HazakuraWorkspacePointSize") private var workspacePoints = 13.0
+    private var previewTextSize: Double { WorkspaceTextSizeControl.clamped(previewPoints ?? (legacyLargePreview ? 20 : 15)) }
+
     @State private var activeOpenPanel: OpenPanelPresentation?
     private var openPanel: NSOpenPanel? { activeOpenPanel?.panel }
     @State private var savePanel: NSSavePanel?
@@ -88,12 +94,9 @@ struct ScratchWorkspaceView: View {
                     if !session.isZenMode {
                         tabBar(showsTabs: true)
                     }
-                    Rectangle()
-                        .fill(theme.border)
-                        .frame(height: 1)
                     HStack(spacing: 0) {
                         if let width = layout.sidebarWidth {
-                            WorkspaceOpenDocumentsPane(session: session)
+                            WorkspaceOpenDocumentsPane(session: session, points: WorkspaceTextSizeControl.clamped(workspacePoints))
                                 .frame(width: width)
                             WorkspacePaneDivider(pane: .documents, width: width, workspaceWidth: geometry.size.width,
                                                  session: session)
@@ -103,13 +106,15 @@ struct ScratchWorkspaceView: View {
                             .frame(width: layout.editorWidth)
                             .frame(maxHeight: .infinity)
                             .background(theme.paper)
+                            .clipShape(.rect(cornerRadius: 9))
                         if let width = layout.previewWidth {
                             WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
                                                  session: session)
-                            WorkspaceMarkdownPane(session: session)
+                            WorkspaceMarkdownPane(session: session, previewTextSize: previewTextSize)
                                 .id(session.workspacePreviewPresentationID)
                                 .frame(width: width)
                                 .background(theme.paper)
+                                .clipShape(.rect(cornerRadius: 9))
                         }
                     }
                 }
@@ -135,7 +140,15 @@ struct ScratchWorkspaceView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 480)
-        .background(theme.windowBackground)
+        .background {
+            if reduceTransparency {
+                theme.windowBackground
+            } else {
+                WorkspaceWindowMaterial()
+                    .overlay(theme.navigation.opacity(0.18))
+                    .accessibilityHidden(true)
+            }
+        }
         .disabled(session.markdownPreview != nil)
         .accessibilityHidden(session.markdownPreview != nil)
         .allowsHitTesting(session.markdownPreview == nil)
@@ -1355,21 +1368,18 @@ struct ScratchWorkspaceView: View {
     // MARK: - Primary chrome
 
     private var primaryChrome: some View {
-        ZStack {
+        GlassEffectContainer(spacing: 4) {
             HStack(spacing: 12) {
                 documentIdentity
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
+                viewModeSwitch
+                Spacer(minLength: 0)
                 primaryActions
             }
-            viewModeSwitch
         }
-        .padding(.leading, 92)
-        .padding(.trailing, 16)
-        .frame(height: 44)
-        .background(theme.chrome)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
+        .padding(.leading, 82)
+        .padding(.trailing, 12)
+        .frame(height: 46)
         .disabled(!session.canOfferTabBarActions)
     }
 
@@ -1405,8 +1415,7 @@ struct ScratchWorkspaceView: View {
                     .truncationMode(.middle)
             }
         }
-        .frame(maxWidth: 240, alignment: .leading)
-        .layoutPriority(1)
+        .frame(maxWidth: 210, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -1434,11 +1443,7 @@ struct ScratchWorkspaceView: View {
             .disabled(layout == nil || (opensReader && !session.canPreviewMarkdown))
         }
         .padding(2)
-        .background(theme.surface, in: .rect(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(theme.border, lineWidth: 1)
-        }
+        .workspaceToolSurface()
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("編集とプレビューの表示")
@@ -1457,7 +1462,7 @@ struct ScratchWorkspaceView: View {
             .foregroundStyle(isOn ? theme.text : theme.mutedText)
             .padding(.horizontal, 12)
             .frame(height: 26)
-            .background(isOn ? theme.accentSoft : .clear, in: .rect(cornerRadius: 6))
+            .background(isOn ? theme.accentSoft : .clear, in: .capsule)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -1480,6 +1485,8 @@ struct ScratchWorkspaceView: View {
 
             exportMenu
         }
+        .padding(.horizontal, 3)
+        .workspaceToolSurface()
     }
 
     private var openMenu: some View {
@@ -1516,7 +1523,6 @@ struct ScratchWorkspaceView: View {
             .foregroundStyle(theme.mutedText)
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(theme.chrome, in: .rect(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(theme.border, lineWidth: 1)
@@ -1547,7 +1553,6 @@ struct ScratchWorkspaceView: View {
             .foregroundStyle(theme.mutedText)
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .background(theme.chrome, in: .rect(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(theme.border, lineWidth: 1)
@@ -1873,10 +1878,7 @@ struct ScratchWorkspaceView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 26)
-        .background(theme.statusBar)
-        .overlay(alignment: .top) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
+        .background(.thinMaterial)
         .help(statusStateText)
         .task(id: countID, priority: .utility) {
             if let countID { await updateStatusCounts(for: countID) }
@@ -2154,8 +2156,14 @@ struct ScratchWorkspaceView: View {
 
             Spacer(minLength: 4)
 
-            paneToggle(.documents)
-            paneToggle(.preview)
+            HStack(spacing: 2) {
+                paneToggle(.documents)
+                paneToggle(.preview)
+                textSizeMenu
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .workspaceToolSurface()
 
             if session.tabs.selectedTab?.isReadOnly == true {
                 HazakuraIconButton(systemImage: "doc.on.doc", label: "編集用コピーを開く",
@@ -2164,19 +2172,17 @@ struct ScratchWorkspaceView: View {
                 }
             }
 
-            editorTextSizeMenu
             overflowMenu
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
-        .background(theme.chrome)
         .disabled(!session.canOfferTabBarActions)
     }
 
-    private var editorTextSizeMenu: some View {
-        let language = session.savedMenuLanguage
-        return WorkspaceTextSizeControl(title: language.title("本文サイズ", "Editor Size", "ほんぶんさいず"),
-                                        points: $editorTextSize, defaultSize: 14, language: language)
+    private var textSizeMenu: some View {
+        WorkspaceTextSizeControl(editor: $editorTextSize,
+                                 preview: Binding(get: { previewTextSize }, set: { previewPoints = $0 }),
+                                 workspace: $workspacePoints, language: session.savedMenuLanguage)
     }
 
     private var newTabButton: some View {
@@ -2353,7 +2359,11 @@ struct ScratchWorkspaceView: View {
             .help(closeTitle)
             .disabled(!session.canRequestTabClose)
         }
-        .background(isSelected ? theme.surface : .clear, in: .rect(cornerRadius: 5))
+        .background {
+            if isSelected {
+                Color.clear.workspaceToolSurface(radius: 10, selected: true)
+            }
+        }
         .overlay(alignment: .bottom) {
             if isSelected {
                 Rectangle()
@@ -2388,6 +2398,7 @@ struct ScratchWorkspaceView: View {
                     .foregroundStyle(theme.mutedText)
             }
             Spacer(minLength: 8)
+            textSizeMenu
             HazakuraToolbarButton(title: "集中表示を終了", systemImage: "arrow.down.right.and.arrow.up.left",
                                   isDisabled: !session.canOfferTabBarActions) {
                 guard session.isZenMode else { return }
@@ -2397,7 +2408,6 @@ struct ScratchWorkspaceView: View {
         .padding(.leading, 92)
         .padding(.trailing, 16)
         .frame(height: 44)
-        .background(theme.chrome)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
         }
