@@ -88,6 +88,61 @@ struct WorkspaceSavedHistoryTests {
         }
     }
 
+    @Test func removingOneExactSavedVersionPreservesOtherHistoryAndTheDirtyEditor() async throws {
+        try await withFixture { fixture in
+            let earlierVersion = try await SelectedTextFile.read(from: fixture.file).version
+            let earlierKey = try SavedVersionHistory.DocumentKey(exactFileURL: fixture.file, version: earlierVersion)
+            let earlier = try await fixture.history.record(Fixture.savedSource, for: earlierKey, at: .distantPast)
+            // Keep the earlier file alive so the replacement cannot reuse its identity.
+            let moved = fixture.directory.appending(path: "previous.md")
+            try FileManager.default.moveItem(at: fixture.file, to: moved)
+            try Fixture.savedBytes.write(to: fixture.file, options: .withoutOverwriting)
+
+            let session = fixture.makeSession()
+            let id = try await openForEditing(fixture.file, in: session)
+            let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+            let key = try SavedVersionHistory.DocumentKey(exactFileURL: fixture.file, version: baseline.version)
+            try #require(key != earlierKey)
+            let retained = try await fixture.history.record("一つ前の保存版\n", for: key, at: .distantPast)
+            let target = try await fixture.history.record(Fixture.savedSource, for: key, at: .distantPast)
+            let dirtySource = "# 合成原稿\r\n未保存 e\u{301} 🌸\n"
+            session.applyCommittedSource(dirtySource, to: id)
+            let draft = try #require(session.tabs.recoveryDraft(for: id))
+            await fixture.queue.waitForCurrentWorker()
+            try #require(try await fixture.recovery.drafts() == [draft])
+
+            session.requestSavedHistory()
+            let panel = try #require(session.savedHistoryPanel)
+            try #require(try await session.loadSavedHistory(panel.id, earlierFiles: false) == [target, retained])
+            try #require(try await session.loadSavedHistory(panel.id, earlierFiles: true) == [earlier])
+            #expect(try await session.removeSavedHistory(earlier.id, for: panel.id) == false)
+            #expect(try await session.removeSavedHistory(target.id, for: panel.id) == true)
+            #expect(try await session.removeSavedHistory(target.id, for: panel.id) == false)
+
+            session.dismissSavedHistory(panel.id)
+            session.requestSavedHistory()
+            let fresh = try #require(session.savedHistoryPanel)
+            try #require(fresh.id != panel.id)
+            #expect(try await session.removeSavedHistory(retained.id, for: panel.id) == nil)
+            #expect(try await session.loadSavedHistory(fresh.id, earlierFiles: false) == [retained])
+            let reopened = SavedVersionHistoryStore(directory: fixture.historyDirectory)
+            #expect(try await reopened.versions(for: key) == [retained])
+            #expect(try await reopened.versions(for: earlierKey) == [earlier])
+
+            let after = try #require(session.tabs.selectedTab)
+            #expect(after.id == id && after.isDirty)
+            #expect(after.document.revision == draft.revision)
+            #expect(Data(after.document.source.utf8) == Data(dirtySource.utf8))
+            #expect(after.originalSaveBaseline?.version == baseline.version)
+            #expect(after.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+            #expect(session.tabs.recoveryDrafts == [draft])
+            await fixture.queue.waitForCurrentWorker()
+            #expect(try await fixture.recovery.drafts() == [draft])
+            #expect(try Data(contentsOf: fixture.file) == Fixture.savedBytes)
+            #expect(try Data(contentsOf: moved) == Fixture.savedBytes)
+        }
+    }
+
     enum PanelInvalidation: CaseIterable, Sendable { case newRevision, dismissed }
 
     @Test(arguments: PanelInvalidation.allCases)

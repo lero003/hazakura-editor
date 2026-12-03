@@ -2583,6 +2583,18 @@ final class WorkspaceSession {
         }
     }
 
+    /// Removes only the confirmed record for this live panel's exact document key.
+    /// Records of earlier files at this location are comparison-only.
+    func removeSavedHistory(_ entryID: UUID, for panelID: UUID) async throws -> Bool? {
+        try await performSavedHistoryOperation(panelID) { store, panel, _ in
+            if reviewedSavedHistoryRestore?.panel.id == panelID,
+               reviewedSavedHistoryRestore?.entry.id == entryID {
+                reviewedSavedHistoryRestore = nil
+            }
+            return try await store.remove(entryID, for: panel.key)
+        }
+    }
+
     func compareSavedHistory(_ entryID: UUID, earlierFiles: Bool, for panelID: UUID) async throws -> LineDiff.Result? {
         guard savedHistoryPanel?.id == panelID, activeSavedHistoryOperationID == nil else { return nil }
         reviewedSavedHistoryRestore = nil

@@ -27,7 +27,7 @@ struct SavedVersionHistoryView: View {
     }
 
     private enum Command {
-        case load(Scope), record, compare(Version, Scope)
+        case load(Scope), record, compare(Version, Scope), remove(UUID)
     }
 
     private struct Operation {
@@ -41,6 +41,7 @@ struct SavedVersionHistoryView: View {
     @State private var comparison: Comparison?
     @State private var confirmsEarlierFiles = false
     @State private var restoreConfirmationEntryID: UUID?
+    @State private var removalConfirmationVersion: Version?
     @State private var notice: String?
     @State private var operation: Operation? = Operation(command: .load(.exactFile))
 
@@ -49,6 +50,17 @@ struct SavedVersionHistoryView: View {
     private var isRecording: Bool {
         if case .record? = operation?.command { return true }
         return false
+    }
+    private var isRemoving: Bool {
+        if case .remove? = operation?.command { return true }
+        return false
+    }
+    private var isMutating: Bool { isRecording || isRemoving }
+
+    private var progressLabel: String {
+        if isRecording { return language.title("記録中…", "Recording…", "きろくちゅう…") }
+        if isRemoving { return language.title("削除中…", "Deleting…", "さくじょちゅう…") }
+        return language.title("処理中…", "Working…", "しょりちゅう…")
     }
 
     var body: some View {
@@ -60,6 +72,18 @@ struct SavedVersionHistoryView: View {
                     comparisonContent(comparison)
                 } else {
                     versionList
+                        .alert(language.title("この記録を削除しますか？", "Delete This History Record?",
+                                              "この きろくを さくじょしますか？"),
+                               isPresented: showsRemovalConfirmation, presenting: removalConfirmationVersion) { version in
+                            Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel) { }
+                                .keyboardShortcut(.defaultAction)
+                            Button(language.title("記録を削除", "Delete Record", "きろくを さくじょ"), role: .destructive) {
+                                guard canRequestRemoval(version.id) else { return }
+                                start(.remove(version.id))
+                            }
+                        } message: { version in
+                            Text(removalWarning(for: version))
+                        }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -79,7 +103,7 @@ struct SavedVersionHistoryView: View {
         } message: {
             Text(earlierFilesWarning)
         }
-        .interactiveDismissDisabled(isRecording)
+        .interactiveDismissDisabled(isMutating)
         .task(id: operation?.id) { [operation] in
             if let operation { await run(operation) }
         }
@@ -151,6 +175,14 @@ struct SavedVersionHistoryView: View {
             Button(language.title("比較", "Compare", "くらべる")) { start(.compare(version, currentScope)) }
                 .accessibilityLabel(Text(language.title("この記録を比較", "Compare this record", "この きろくを くらべる")))
                 .disabled(!isCurrent || operation != nil)
+            if currentScope == .exactFile {
+                Button(language.title("削除…", "Delete…", "さくじょ…")) {
+                    guard canRequestRemoval(version.id) else { return }
+                    removalConfirmationVersion = version
+                }
+                .accessibilityLabel(Text(language.title("この記録を削除", "Delete this record", "この きろくを さくじょ")))
+                .disabled(!isCurrent || operation != nil)
+            }
         }
         .font(.callout)
         .padding(.vertical, 5)
@@ -199,9 +231,7 @@ struct SavedVersionHistoryView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if operation != nil {
-                ProgressView(isRecording
-                             ? language.title("記録中…", "Recording…", "きろくちゅう…")
-                             : language.title("処理中…", "Working…", "しょりちゅう…"))
+                ProgressView(progressLabel)
                     .controlSize(.small)
             } else if let notice {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
@@ -232,13 +262,34 @@ struct SavedVersionHistoryView: View {
                 }
                 Spacer()
                 Button(language.title("閉じる", "Close", "とじる")) {
-                    guard !isRecording else { return }
+                    guard !isMutating else { return }
                     session.dismissSavedHistory(panel.id)
                 }
                 .keyboardShortcut(.cancelAction)
-                .disabled(isRecording)
+                .disabled(isMutating)
             }
         }
+    }
+
+    private var showsRemovalConfirmation: Binding<Bool> {
+        Binding(get: { removalConfirmationVersion != nil }, set: { if !$0 { removalConfirmationVersion = nil } })
+    }
+
+    private func hasRemovableVersion(_ entryID: UUID) -> Bool {
+        scope == .exactFile && comparison == nil && exactVersions?.contains(where: { $0.id == entryID }) == true
+    }
+
+    private func canRequestRemoval(_ entryID: UUID) -> Bool {
+        isCurrent && operation == nil && hasRemovableVersion(entryID)
+    }
+
+    private func removalWarning(for version: Version) -> String {
+        let date = version.recordedAt.formatted(.dateTime.year().month().day().hour().minute().second())
+        return language.title(
+            "記録日時：\(date)\n\n履歴のこの記録だけを削除します。原本・編集中の本文・復旧用の下書きは変更しません。この操作は取り消せません。",
+            "Recorded: \(date)\n\nOnly this history record will be deleted. The original file, text in the editor, and recovery drafts will not change. You can’t undo this.",
+            "きろくした ひと じかん：\(date)\n\nりれきの この きろくだけを さくじょします。もとの ふぁいる、へんしゅうちゅうの ほんぶん、ふっきゅうようの したがきは かえません。この そうさは とりけせません。"
+        )
     }
 
     private var showsRestoreConfirmation: Binding<Bool> {
@@ -319,6 +370,22 @@ struct SavedVersionHistoryView: View {
                 guard canPublish() else { return }
                 guard let diff else { notice = unavailable; return }
                 comparison = Comparison(version: version, scope: requestedScope, diff: diff)
+            case .remove(let entryID):
+                guard hasRemovableVersion(entryID) else { return }
+                let removed = try await session.removeSavedHistory(entryID, for: panel.id)
+                guard canPublish() else { return }
+                guard let removed else { notice = unavailable; return }
+                if removed {
+                    exactVersions?.removeAll { $0.id == entryID }
+                    notice = language.title("この記録を履歴から削除しました。", "This record was deleted from history.",
+                                            "この きろくを りれきから さくじょしました。")
+                } else {
+                    notice = language.title(
+                        "この記録は見つかりませんでした。履歴を開き直して一覧を確認してください。",
+                        "This record was not found. Reopen Saved Version History to see the latest list.",
+                        "この きろくは みつかりませんでした。ほぞんばんの りれきを ひらきなおして いちらんを たしかめてください。"
+                    )
+                }
             }
         } catch is CancellationError {
             if canPublish() { notice = language.title("処理を中止しました。", "The operation was canceled.", "しょりを とりけしました。") }
