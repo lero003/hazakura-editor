@@ -96,7 +96,8 @@ struct WorkspaceMarkdownFormattingTests {
         #expect(!editor.undo.canUndo)
     }
 
-    @Test func continueTaskListInsertsAtFixedCaretWithoutWritingOriginal() async throws {
+    @Test(arguments: [("- [x]", "- [ ] "), ("9) [X]", "10) [ ] ")])
+    func continueTaskListInsertsAtFixedCaretWithoutWritingOriginal(marker: String, nextMarker: String) async throws {
         let parent = try #require(Self.canonicalPath(FileManager.default.temporaryDirectory))
         let fixture = URL(filePath: parent, directoryHint: .isDirectory)
             .appending(path: "hazakura-list-\(UUID())", directoryHint: .isDirectory)
@@ -106,9 +107,9 @@ struct WorkspaceMarkdownFormattingTests {
         let file = fixture.appending(path: "原稿.md")
         let store = DraftRecoveryStore(directory: fixture.appending(path: "recovery", directoryHint: .isDirectory))
         let queue = RecoveryCheckpointQueue(store: store)
-        let before = "前\r\n- [x] か\u{3099} 🧑🏽‍💻"
+        let before = "前\r\n\(marker) か\u{3099} 🧑🏽‍💻"
         let after = "\r\n後"
-        let inserted = "\r\n- [ ] "
+        let inserted = "\r\n" + nextMarker
         let source = before + after
         let updated = before + inserted + after
         try Data(source.utf8).write(to: file, options: .withoutOverwriting)

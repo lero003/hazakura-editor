@@ -63,29 +63,30 @@ package enum MarkdownListContinuation {
             // A spaced run of dashes or asterisks can be a thematic break, not an item.
             if (bullet == 0x2D || bullet == 0x2A),
                body.allSatisfy({ $0 == bullet || isPadding($0) }) { return nil }
-            let checkbox = body.prefix(3)
-            if checkbox.first == 0x5B, checkbox.last == 0x5D,
-               let state = checkbox.dropFirst().first, state == 0x20 || state == 0x78 || state == 0x58 {
-                let remainder = body.dropFirst(3)
-                if remainder.isEmpty || remainder.first == 0x09 { return nil }
-                if remainder.first == 0x20 {
-                    body = remainder.dropFirst()
-                    nextMarker = "\(Unicode.Scalar(bullet)) [ ] "
-                } else {
-                    nextMarker = "\(Unicode.Scalar(bullet)) "
-                }
-            } else {
-                nextMarker = "\(Unicode.Scalar(bullet)) "
-            }
+            nextMarker = "\(Unicode.Scalar(bullet)) "
         case .number(let number, let delimiter):
             guard number < 999_999_999 else { return nil }
             nextMarker = "\(number + 1)\(Unicode.Scalar(delimiter)) "
         }
 
+        // A task can belong to either kind of list. Keep the list marker and
+        // start a fresh, unchecked task without changing the existing item.
+        var nextCheckbox = ""
+        let checkbox = body.prefix(3)
+        if checkbox.first == 0x5B, checkbox.last == 0x5D,
+           let state = checkbox.dropFirst().first, state == 0x20 || state == 0x78 || state == 0x58 {
+            let remainder = body.dropFirst(3)
+            if remainder.isEmpty || remainder.first == 0x09 { return nil }
+            if remainder.first == 0x20 {
+                body = remainder.dropFirst()
+                nextCheckbox = "[ ] "
+            }
+        }
+
         guard let first = body.first, !isPadding(first),
               source.unicodeScalars[body.startIndex..<caret].contains(where: { !$0.properties.isWhitespace })
         else { return nil }
-        return (newline ?? "\n") + String(repeating: " ", count: indentation) + nextMarker
+        return (newline ?? "\n") + String(repeating: " ", count: indentation) + nextMarker + nextCheckbox
     }
 
     /// Consumes a marker only; spacing and nonempty content are checked separately.
