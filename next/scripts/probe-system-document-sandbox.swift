@@ -8,8 +8,11 @@ import Foundation
     static func main() {
         // This deadline is independent of the AppKit run loop and coordinated I/O.
         DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(12)) { fail(.timedOut) }
-        let fixtures = Fixtures()
-        if CommandLine.arguments.dropFirst().elementsEqual(["--deny-control"]) {
+        let arguments = CommandLine.arguments.dropFirst()
+        let folderControl = arguments.elementsEqual(["--folder-control"])
+        let denyFolder = arguments.elementsEqual(["--deny-parent-control"])
+        let fixtures = Fixtures(folderFixtures: folderControl || denyFolder)
+        if denyFolder || arguments.elementsEqual(["--deny-control"]) {
             // The runner invokes this without LaunchServices or an inherited selection grant.
             requireDeniedOpen(fixtures.selectedPath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
                               opened: .controlOpened, inconclusive: .controlInconclusive)
@@ -17,7 +20,7 @@ import Foundation
         }
 
         let application = NSApplication.shared
-        let delegate = DocumentProbeDelegate(fixtures: fixtures)
+        let delegate = DocumentProbeDelegate(fixtures: fixtures, folderControl: folderControl)
         application.delegate = delegate
         withExtendedLifetime(delegate) { application.run() }
         fail(.applicationStopped)
@@ -28,8 +31,9 @@ private struct Fixtures {
     let parentPath: String
     let selectedPath: String
     let unselectedPath: String
+    let outsidePath: String
 
-    init() {
+    init(folderFixtures: Bool) {
         let bundle = Bundle.main
         let id = "dev.hazakura.editor.next.os-document-probe.dev"
         guard bundle.bundleIdentifier == id,
@@ -47,31 +51,51 @@ private struct Fixtures {
                   (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
               }) else { fail(.layoutMismatch) }
 
-        let parent = root.appending(path: "files", directoryHint: .isDirectory)
+        let parent = root.appending(path: folderFixtures ? "folder-files" : "files", directoryHint: .isDirectory)
         parentPath = parent.path(percentEncoded: false)
         selectedPath = parent.appending(path: "selected.md", directoryHint: .notDirectory).path(percentEncoded: false)
         unselectedPath = parent.appending(path: "unselected.md", directoryHint: .notDirectory).path(percentEncoded: false)
+        outsidePath = root.appending(path: "outside.md", directoryHint: .notDirectory).path(percentEncoded: false)
     }
 }
 
 @MainActor private final class DocumentProbeDelegate: NSObject, NSApplicationDelegate {
     private let fixtures: Fixtures
+    private let folderControl: Bool
     private var receivedDocument = false
 
-    init(fixtures: Fixtures) { self.fixtures = fixtures }
+    init(fixtures: Fixtures, folderControl: Bool) {
+        self.fixtures = fixtures
+        self.folderControl = folderControl
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !receivedDocument, urls.count == 1, let url = urls.first else { fail(.unexpectedDocumentCount) }
-        let path = url.path(percentEncoded: false).utf8
-        guard SelectedFileURL.isLocalAbsolute(url), path.elementsEqual(fixtures.selectedPath.utf8),
-              !path.elementsEqual(fixtures.unselectedPath.utf8) else { fail(.unexpectedDocumentURL) }
+        let expectedPath = folderControl ? fixtures.parentPath : fixtures.selectedPath
+        guard SelectedFileURL.isLocalAbsolute(url),
+              url.path(percentEncoded: false).utf8.elementsEqual(expectedPath.utf8) else { fail(.unexpectedDocumentURL) }
         receivedDocument = true
-        Task { await probe(url) }
+        // A folder event admits only this fixed synthetic child; never enumerate the folder.
+        let selected = folderControl ? URL(filePath: fixtures.selectedPath, directoryHint: .notDirectory) : url
+        Task { await probe(selected) }
     }
 
     private func probe(_ url: URL) async -> Never {
-        requireDeniedOpen(fixtures.unselectedPath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
-                          opened: .unselectedOpened, inconclusive: .unselectedInconclusive)
+        if folderControl {
+            requireDeniedOpen(fixtures.outsidePath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
+                              opened: .outsideOpened, inconclusive: .outsideInconclusive)
+            let parent = Darwin.open(fixtures.parentPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+            guard parent >= 0 else { fail(.parentControlOpenFailed) }
+            _ = Darwin.close(parent)
+        } else {
+            requireDeniedOpen(fixtures.unselectedPath, flags: O_RDONLY | O_NONBLOCK | O_NOCTTY,
+                              opened: .unselectedOpened, inconclusive: .unselectedInconclusive)
+        }
+
+        // No truncation or write. Even this control open can change ctime, so take the baseline afterward.
+        let file = Darwin.open(fixtures.selectedPath, O_RDWR | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+        guard file >= 0 else { fail(.selectedReadWriteOpenFailed) }
+        _ = Darwin.close(file)
 
         let baseline: SelectedTextFile
         do {
@@ -84,13 +108,11 @@ private struct Fixtures {
         }
         guard baseline.hasObservedParent else { fail(.parentNotObserved) }
 
-        // An existing file's read/write descriptor does not authorize a parent descriptor.
-        // Opening the file uses neither truncation nor a write.
-        let file = Darwin.open(fixtures.selectedPath, O_RDWR | O_NOFOLLOW_ANY | O_CLOEXEC)
-        guard file >= 0 else { fail(.selectedReadWriteOpenFailed) }
-        _ = Darwin.close(file)
-        requireDeniedOpen(fixtures.parentPath, flags: O_RDONLY | O_DIRECTORY,
-                          opened: .parentOpened, inconclusive: .parentInconclusive)
+        if !folderControl {
+            // An existing file's read/write descriptor does not authorize a parent descriptor.
+            requireDeniedOpen(fixtures.parentPath, flags: O_RDONLY | O_DIRECTORY,
+                              opened: .parentOpened, inconclusive: .parentInconclusive)
+        }
 
         let edited = "# Synthetic edited\n"
         var tabs = ScratchTabs(source: "")
@@ -100,14 +122,28 @@ private struct Fixtures {
         do {
             let receipt = try await OriginalFileWriter.save(attempt, at: url)
             switch receipt.outcome {
-            case .saved: fail(.writerSaved)
+            case let .saved(saved):
+                guard folderControl else { fail(.writerSaved) }
+                guard tabs.recordOriginalSave(attempt, receipt: receipt), tabs.selectedTab?.id == documentID,
+                      !tabs.selectedTabIsDirty, tabs.selectedTab?.originalSaveBaseline?.version == saved.version else {
+                    fail(.saveReceiptNotApplied)
+                }
+                let editedBytes = Data(edited.utf8)
+                guard saved.originalBytes == editedBytes, !saved.version.identifiesSameObject(as: baseline.version),
+                      let afterSave = try? await SelectedTextFile.readForEditing(from: url),
+                      afterSave.version.identifiesSameObject(as: saved.version), afterSave.originalBytes == editedBytes else {
+                    fail(.savedBytesNotVerified)
+                }
+                succeed("System parent folder sandbox probe passed.\n")
             case .unchanged: fail(.writerUnchanged)
             case .conflict: fail(.writerConflict)
             case .unverifiedAfterReplacement: fail(.writerUnverified)
             }
         } catch let error as OriginalFileWriter.SaveError {
             switch error {
-            case .parentAccessDenied: break // Required: initial parent open was denied.
+            case .parentAccessDenied:
+                if folderControl { fail(.writerParentDenied) }
+                // Required in the default mode: initial parent open was denied.
             case .selectionAccessDenied: fail(.writerSelectedFileDenied)
             case .accessDenied: fail(.writerOtherAccessDenied)
             case .coordinationFailed: fail(.writerCoordinationFailed)
@@ -143,10 +179,11 @@ private func requireDeniedOpen(_ path: String, flags: Int32, opened: ProbeFailur
 
 private enum ProbeFailure: String, Sendable {
     case identityMismatch, layoutMismatch, unexpectedDocumentCount, unexpectedDocumentURL
-    case controlOpened, controlInconclusive, unselectedOpened, unselectedInconclusive
+    case controlOpened, controlInconclusive, unselectedOpened, unselectedInconclusive, outsideOpened, outsideInconclusive
     case selectedReadFailed, unexpectedSelectedBytes, selectedReadWriteOpenFailed
-    case parentNotObserved, parentOpened, parentInconclusive, editFailed, draftChanged, selectedChangedAfterRefusal
-    case writerSaved, writerUnchanged, writerConflict, writerUnverified
+    case parentNotObserved, parentOpened, parentInconclusive, parentControlOpenFailed
+    case editFailed, draftChanged, selectedChangedAfterRefusal, saveReceiptNotApplied, savedBytesNotVerified
+    case writerSaved, writerUnchanged, writerConflict, writerUnverified, writerParentDenied
     case writerSelectedFileDenied, writerOtherAccessDenied, writerCoordinationFailed, writerUnsupportedMetadata, writerReplacementFailed
     case writerUnexpectedError, timedOut, applicationStopped
 }
