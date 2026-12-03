@@ -35,7 +35,7 @@ struct WorkspaceEPUBExportTests {
         #expect(session.exportRequest?.id == first.id)
         #expect(session.exportRequest?.format == .epub)
 
-        session.startPickingEPUBExport(first.id)
+        session.startPickingExportDestination(first.id)
         #expect(session.epubMetadataRequestID == first.id)
         await session.writeRequestedExport(first.id, to: destination)
         #expect(FileManager.default.fileExists(atPath: destination.path) == false)
@@ -47,7 +47,7 @@ struct WorkspaceEPUBExportTests {
         session.cancelEPUBMetadata(first.id) // A sheet's delayed dismissal cannot cancel a confirmed request.
         await session.writeRequestedExport(first.id, to: destination)
         #expect(FileManager.default.fileExists(atPath: destination.path) == false)
-        session.startPickingEPUBExport(first.id)
+        session.startPickingExportDestination(first.id)
         try #require(session.exportPickerID == first.id)
         await session.writeRequestedExport(first.id, to: destination)
 
@@ -132,7 +132,7 @@ struct WorkspaceEPUBExportTests {
             let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 校正", author: "合成著者", language: .japanese)
             let metadataRequest = try #require(session.epubMetadataRequestID)
             try #require(session.confirmEPUBMetadata(metadataRequest, metadata: metadata))
-            session.startPickingEPUBExport(metadataRequest)
+            session.startPickingExportDestination(metadataRequest)
             try #require(session.exportDestinationRequest(metadataRequest) != nil)
             await session.writeRequestedExport(metadataRequest, to: destination)
             request = metadataRequest
@@ -185,14 +185,14 @@ struct WorkspaceEPUBExportTests {
         #expect(current != stale)
         #expect(session.confirmEPUBMetadata(stale, metadata: .standard, cover: cover) == false)
         session.cancelEPUBMetadata(stale)
-        session.startPickingEPUBExport(stale)
+        session.startPickingExportDestination(stale)
         #expect(session.epubMetadataRequestID == current)
         #expect(session.exportPickerID == nil)
         #expect(session.fileNotice == nil)
         try #require(session.confirmEPUBMetadata(current, metadata: .standard))
-        session.startPickingEPUBExport(stale)
+        session.startPickingExportDestination(stale)
         #expect(session.exportPickerID == nil)
-        session.startPickingEPUBExport(current)
+        session.startPickingExportDestination(current)
         try #require(session.exportPickerID == current)
         session.dismissEPUBMetadata(current)
         #expect(session.exportPickerID == current)
@@ -293,7 +293,7 @@ struct WorkspaceEPUBExportTests {
         let drafts = session.tabs.recoveryDrafts
 
         if afterConfirmation {
-            session.startPickingEPUBExport(request)
+            session.startPickingExportDestination(request)
         } else {
             #expect(session.confirmEPUBMetadata(request, metadata: .standard) == false)
         }
@@ -364,7 +364,7 @@ struct WorkspaceEPUBExportTests {
         session.requestExport(.epub)
         let id = try #require(session.epubMetadataRequestID, sourceLocation: sourceLocation)
         try #require(session.confirmEPUBMetadata(id, metadata: .standard), sourceLocation: sourceLocation)
-        session.startPickingEPUBExport(id)
+        session.startPickingExportDestination(id)
         try #require(session.exportPickerID == id, sourceLocation: sourceLocation)
         return id
     }

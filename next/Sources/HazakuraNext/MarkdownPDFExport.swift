@@ -38,6 +38,21 @@ enum MarkdownPDFExport {
         return try await Capture(figureSizes: captures.map { [$0.image.width, $0.image.height] }).run(html: html)
     }
 
+    static func renderBook(sources: [MarkdownBookPreview.Source]) async throws -> Data {
+        let sections = try await MarkdownBookPreview.render(sources)
+        var chapters: [Data] = []
+        var total = 0
+        for section in sections {
+            try Task.checkCancellation()
+            let html = try await MarkdownHTMLExport.renderForPDF(chapter: section)
+            let bytes = try await Capture().run(html: html)
+            total += bytes.count
+            guard total <= SelectedTextCopyWriter.pdfByteLimit else { throw MarkdownPDFExportError.pdfTooLarge }
+            chapters.append(bytes)
+        }
+        return try await MarkdownPDFPaper.combineChapters(chapters)
+    }
+
     static func renderIncludingFigure(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> Data {

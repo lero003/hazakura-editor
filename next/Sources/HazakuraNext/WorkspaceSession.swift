@@ -112,6 +112,7 @@ final class WorkspaceSession {
             String, MarkdownEPUBExport.Metadata, EPUBCover?, Int, LocalMarkdownImageReference.Leaf, CGImage
         ) async throws -> Data = MarkdownEPUBExport.renderIncludingFigure
         var writeEPUB: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writeEPUB
+        var renderBookPDF: @MainActor ([MarkdownBookPreview.Source]) async throws -> Data = MarkdownPDFExport.renderBook
         var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source], MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.renderBook
     }
 
@@ -1992,9 +1993,13 @@ final class WorkspaceSession {
     }
 
     /// Reserve the confirmed book; selecting a new destination is a separate action on the parent window.
-    func prepareBookEPUB(_ id: UUID) -> Bool {
+    func prepareBookEPUB(_ id: UUID) -> Bool { prepareBookExport(id, format: .epub) }
+
+    func prepareBookExport(_ id: UUID, format: ExportFormat) -> Bool {
+        guard format == .pdf || format == .epub else { return false }
         guard bookPreviewRequest?.id == id, exportRequest == nil, let book = confirmedBookInput else { return false }
-        let request = ExportRequest(format: .epub, language: savedMenuLanguage, input: .book(book), phase: .waitingForBookMetadata)
+        let request = ExportRequest(format: format, language: savedMenuLanguage, input: .book(book),
+                                    phase: format == .epub ? .waitingForBookMetadata : .waitingForDestination)
         guard validateExportSource(request) else { return false }
         fileNotice = nil
         exitNotice = nil
@@ -5390,9 +5395,9 @@ final class WorkspaceSession {
         cancelExport(id)
     }
 
-    func startPickingEPUBExport(_ id: UUID) {
+    func startPickingExportDestination(_ id: UUID) {
         guard let request = exportRequest, request.id == id, request.waitsForDestination,
-              request.epubDetails != nil, window?.attachedSheet == nil else { return }
+              (request.format == .pdf || request.epubDetails != nil), window?.attachedSheet == nil else { return }
         guard validateExportSource(request) else { cancelExport(id); return }
         exportRequest?.phase = .picking
     }
@@ -5455,6 +5460,12 @@ final class WorkspaceSession {
 
         switch request.input {
         case .book(let book):
+            if request.format == .pdf {
+                await renderAndWriteExport(request, to: destination, render: {
+                    try await operations.renderBookPDF(book.sources)
+                }, write: operations.writePDF)
+                return
+            }
             guard let details = request.epubDetails else { return }
             await renderAndWriteExport(request, to: destination, render: {
                 try await operations.renderBookEPUB(book.sources, details.metadata, details.cover)
@@ -5718,21 +5729,21 @@ final class WorkspaceSession {
             case .renderingFailed, nil: break
             }
         }
+        switch error as? MarkdownBookPreview.Failure {
+        case .invalidSelection:
+            return language.title("対象の原稿を選び直してください。", "Select the drafts again.", "げんこうをえらびなおしてください。")
+        case .tooLarge:
+            return language.title("選んだ原稿の合計が上限（256 KiB）を超えています。",
+                                  "The selected drafts exceed the combined 256 KiB limit.",
+                                  "えらんだげんこうのごうけいがじょうげん（256 KiB）をこえています。")
+        case .unavailable(_, .inputTooLarge):
+            return language.title("原稿1件あたりの上限（128 KiB）を超えています。",
+                                  "A draft exceeds the 128 KiB per-draft limit.",
+                                  "げんこう1けんあたりのじょうげん（128 KiB）をこえています。")
+        case .unavailable(_, .tooManyBlocks), .unavailable(_, .tooComplex): return structureLimit
+        case .unavailable(_, .parseFailed), nil: break
+        }
         if format == .epub {
-            switch error as? MarkdownBookPreview.Failure {
-            case .invalidSelection:
-                return language.title("対象の原稿を選び直してください。", "Select the drafts again.", "げんこうをえらびなおしてください。")
-            case .tooLarge:
-                return language.title("選んだ原稿の合計が上限（256 KiB）を超えています。",
-                                      "The selected drafts exceed the combined 256 KiB limit.",
-                                      "えらんだげんこうのごうけいがじょうげん（256 KiB）をこえています。")
-            case .unavailable(_, .inputTooLarge):
-                return language.title("原稿1件あたりの上限（128 KiB）を超えています。",
-                                      "A draft exceeds the 128 KiB per-draft limit.",
-                                      "げんこう1けんあたりのじょうげん（128 KiB）をこえています。")
-            case .unavailable(_, .tooManyBlocks), .unavailable(_, .tooComplex): return structureLimit
-            case .unavailable(_, .parseFailed), nil: break
-            }
             switch error as? MarkdownEPUBExport.ExportError {
             case .emptyDocument:
                 return language.title("書き出す本文がありません。", "There is no text to export.", "かきだすほんぶんがありません。")

@@ -202,6 +202,12 @@ package enum MarkdownHTMLExport {
         return try renderDocument(blocks)
     }
 
+    @concurrent
+    package static func renderForPDF(chapter: MarkdownBookPreview.Section) async throws -> String {
+        try Task.checkCancellation()
+        return try renderDocument(chapter.blocks)
+    }
+
     private static func renderDocument(_ blocks: [MarkdownPreview.Block], figures: [Figure] = []) throws -> String {
         var output = Output()
         // Preserve projected whitespace (including hard breaks) without author-supplied CSS.

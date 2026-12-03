@@ -8,6 +8,8 @@ Status: 第二世代の限定テスト用。製品版の完成、TestFlight配�
 
 実機QA版と配布構成では、Markdown・テキストの代替エディタ登録と、選んだワークスペースを明示的に再開するためのアプリスコープのブックマークを有効にした。別IDの実機QA版で、通常終了後にメニューから再開し、合成原稿2件のタブと元の選択が戻ることを確認した。ポリシー・診断画面へのマウス移動と、コマンド検索からポリシーを開いた後の原稿への復帰も確認した。
 
+「表示」→「開いている原稿を続けて読む…」では、読書順を確認した2〜8件を「本を書き出す」からPDFまたはEPUBにできる。PDFは章の先頭を新しいページに置く。
+
 ## 今回の範囲
 
 - 実機QAは別Bundle IDの `Hazakura Editor 5 Device QA`。Apple Silicon、macOS 26以降を対象に、同じネイティブ編集・保存・復旧・Reader・出力を試す。Local Assistは対応MacのApple Intelligence（System）のみ。Core AIのモデル管理・実配信・外部モデル、Agent Workbenchは含まない。[正式製品候補の完了基準](next-native-candidate-plan.md)とは別。
@@ -76,4 +78,4 @@ bash next/scripts/build-testflight.sh --build-number "$BUILD_NUMBER" --output-di
 
 ## 4. UIブラッシュアップとの統合
 
-TestFlight再ビルドは `next-native-editor` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。v5候補とDevice QAは、検証した各レーンのサンドボックスホームに、クラッシュ復旧とは別の `HazakuraSecondGenerationV5SavedVersionHistory` を使う。履歴の初期化だけでは領域を書き込まず、第一世代や通常開発版の履歴は参照しない。配布用のエンタイトルメントは変更しない。合成試験では別々の領域と原本・復旧の不変を照合し、[W8](next-native-acceptance.md#w8-saved-version-history)の実ピッカー・記録・比較・復元は別ID QAと配信された候補を区別して記録する。ワークスペースの永続再開に必要なブックマーク権限とCore AIの実モデルは、現行の限定テスト構成には含まれない。
+TestFlight再ビルドは `next-native-editor` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。v5候補とDevice QAは、検証した各レーンのサンドボックスホームに、クラッシュ復旧とは別の `HazakuraSecondGenerationV5SavedVersionHistory` を使う。履歴の初期化だけでは領域を書き込まず、第一世代や通常開発版の履歴は参照しない。合成試験では別々の領域と原本・復旧の不変を照合し、[W8](next-native-acceptance.md#w8-saved-version-history)の実ピッカー・記録・比較・復元は別ID QAと配信された候補を区別して記録する。現行の限定テスト構成ではワークスペースの明示再開を有効にし、推敲には対応MacのSystemを使う。

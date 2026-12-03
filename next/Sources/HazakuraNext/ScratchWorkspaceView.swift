@@ -53,6 +53,7 @@ struct ScratchWorkspaceView: View {
         case assistRescue
         case export(WorkspaceSession.ExportFormat, WorkspaceMenuLanguage)
         case bookEPUB(WorkspaceMenuLanguage)
+        case bookPDF(WorkspaceMenuLanguage)
     }
     private enum OpenPurpose {
         case open(SelectedTextFile.LegacyJapaneseEncoding?, WorkspaceMenuLanguage)
@@ -230,8 +231,12 @@ struct ScratchWorkspaceView: View {
             if let exportID {
                 defer { session.cancelExport(exportID) }
                 guard let request = session.exportDestinationRequest(exportID) else { return }
-                let purpose: SavePurpose = request.bookCount == nil
-                    ? .export(request.format, request.language) : .bookEPUB(request.language)
+                let purpose: SavePurpose
+                if request.bookCount == nil {
+                    purpose = .export(request.format, request.language)
+                } else {
+                    purpose = request.format == .pdf ? .bookPDF(request.language) : .bookEPUB(request.language)
+                }
                 await withSelectedDestination(for: purpose) { destination in
                     await session.writeRequestedExport(exportID, to: destination.url)
                 }
@@ -612,8 +617,8 @@ struct ScratchWorkspaceView: View {
                                       "EPUB のほんのじょうほうをかくにんしてください。")
             }
             if request.waitsForDestination {
-                return language.title("EPUBの書き出し先を選んでください。", "Choose where to save the EPUB.",
-                                      "EPUB のかきだしさきをえらんでください。")
+                return language.title("\(request.format.name)の書き出し先を選んでください。", "Choose where to save the \(request.format.name).",
+                                      "\(request.format.name) のかきだしさきをえらんでください。")
             }
             let formatName = request.format.name
             if request.isChoosingDestination {
@@ -713,7 +718,7 @@ struct ScratchWorkspaceView: View {
         session.completeAssistRescueCloseConfirmation(prompt.receiptID, approved: approved)
     }
 
-    private func epubExportActions(_ request: WorkspaceSession.ExportRequest) -> some View {
+    private func pendingExportActions(_ request: WorkspaceSession.ExportRequest) -> some View {
         let language = request.language
         let actionTitle = request.waitsForBookMetadata
             ? language.title("書誌情報を入力…", "Enter Book Details…", "ほんのじょうほうをいれる…")
@@ -725,7 +730,7 @@ struct ScratchWorkspaceView: View {
                 if request.waitsForBookMetadata {
                     session.startBookExportMetadata(request.id)
                 } else {
-                    session.startPickingEPUBExport(request.id)
+                    session.startPickingExportDestination(request.id)
                 }
             }
             .disabled(session.tabs.isComposing)
@@ -1333,6 +1338,11 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("書き出す", "Export", "かきだす")
             panel.nameFieldStringValue = "原稿.html"
             panel.allowedContentTypes = [.html]
+        case let .bookPDF(language):
+            panel.title = language.title("選んだ原稿を1冊のPDFに書き出す", "Export Selected Drafts as One PDF", "えらんだげんこうを1さつのPDFにかきだす")
+            panel.prompt = language.title("書き出す", "Export", "かきだす")
+            panel.nameFieldStringValue = language.title("本.pdf", "Book.pdf", "ほん.pdf")
+            panel.allowedContentTypes = [.pdf]
         case let .export(.pdf, language):
             panel.title = language.title("PDFを書き出す", "Export PDF", "PDF をかきだす")
             panel.message = language.title(
@@ -1745,7 +1755,7 @@ struct ScratchWorkspaceView: View {
                 openPanel?.cancel(nil)
             }
         } else if let request = session.exportRequest, request.waitsForBookMetadata || request.waitsForDestination {
-            epubExportActions(request)
+            pendingExportActions(request)
         } else if let renderID = session.cancellableExportRenderID, let request = session.exportRequest {
             HazakuraInlineAction(title: request.language.title("書き出しを中止", "Cancel Export", "かきだしをちゅうし")) {
                 guard let window = session.window, window.isVisible, window.isKeyWindow,

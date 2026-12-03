@@ -45,17 +45,16 @@ struct BookPreviewView: View {
             HStack {
                 if case .ready = phase {
                     let language = session.savedMenuLanguage
-                    Button(language.title("選んだ原稿をEPUBに…", "Export Selected Drafts as EPUB…",
-                                          "えらんだげんこうをEPUBに…")) {
-                        let requestLanguage = session.savedMenuLanguage
-                        rejectedExportLanguage = session.prepareBookEPUB(request.id) ? nil : requestLanguage
+                    Menu {
+                        ForEach([WorkspaceSession.ExportFormat.epub, .pdf], id: \.self) { format in
+                            Button(format.name + "…") {
+                                rejectedExportLanguage = session.prepareBookExport(request.id, format: format) ? nil : language
+                            }
+                        }
+                    } label: {
+                        Label(language.title("本を書き出す", "Export Book", "ほんをかきだす"), systemImage: "square.and.arrow.up")
                     }
                     .disabled(session.tabs.isComposing)
-                    .accessibilityHint(Text(verbatim: language.title(
-                        "この画面を閉じます。元のウィンドウで書誌情報を入力してください。",
-                        "Closes this view. Enter the book details in the original window.",
-                        "このがめんをとじます。もとのうぃんどうでほんのじょうほうをいれてください。"
-                    )))
                 }
                 Spacer()
                 Button(request.language.title("閉じる", "Close", "とじる")) { session.dismissBookPreview(request.id) }

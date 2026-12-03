@@ -345,7 +345,7 @@ struct WorkspaceHTMLExportTests {
         let ranges = [view.selectedRange(), view.markedRange()]
 
         if afterConfirmation {
-            session.startPickingEPUBExport(request)
+            session.startPickingExportDestination(request)
         } else {
             #expect(session.confirmEPUBMetadata(request, metadata: .standard) == false)
         }
@@ -386,7 +386,7 @@ struct WorkspaceHTMLExportTests {
         markText(in: view)
         try #require(view.hasMarkedText() && session.tabs.isComposing == false)
         if afterConfirmation {
-            session.startPickingEPUBExport(request)
+            session.startPickingExportDestination(request)
         } else {
             session.startBookExportMetadata(request)
         }
@@ -652,7 +652,7 @@ struct WorkspaceHTMLExportTests {
         let request = try #require(session.exportRequest?.id)
         if format == .epub {
             try #require(session.confirmEPUBMetadata(request, metadata: .standard))
-            session.startPickingEPUBExport(request)
+            session.startPickingExportDestination(request)
         }
         try #require(session.exportPickerID == request)
 

@@ -51,11 +51,11 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
             english ? [
                 "Open the chapters you want to read. In View, choose Read Open Manuscripts Together. Review the order in the book window, then turn the pages or choose a chapter.",
                 "A workspace folder lists files. Book composition records a reading order independently of their names and locations. Changing the order does not rename, move or rewrite the chapters.",
-                "Export a composed book as EPUB from the book window. To export the current manuscript alone, use Export in the editor."
+                "Export a composed book as PDF or EPUB from the book window. To export the current manuscript alone, use Export in the editor."
             ] : [
                 "読みたい章の原稿を開き、「表示」から「開いている原稿を続けて読む」を選びます。本の画面で順番を確認し、ページ送りや章移動で読み進めます。",
                 "ワークスペースにはフォルダ内のファイルが並びます。本の章順は別に記録されるため、並べ替えてもファイル名や本文は変わりません。",
-                "複数の章をまとめたEPUBは本の画面から、今開いている1原稿は編集画面の「書き出す」から書き出せます。"
+                "複数の章をまとめたPDF・EPUBは本の画面から、今開いている1原稿は編集画面の「書き出す」から書き出せます。"
             ]
         case .privacy:
             english ? [

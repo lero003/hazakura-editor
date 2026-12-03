@@ -32,6 +32,54 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func exportsConfirmedChaptersInReadingOrderWithIndependentPages() async throws {
+        let session = WorkspaceSession(source: "# ClosingMarker")
+        let closing = try #require(session.tabs.selectedID)
+        session.newTab()
+        let opening = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("# OpeningMarker\n\n[Visible](https://example.invalid/drop-target)", to: opening)
+        session.newTab()
+        let excluded = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("ExcludedMarker", to: excluded)
+        let drafts = session.tabs.recoveryDrafts
+
+        session.requestBookPreview()
+        let preview = try #require(session.bookPreviewRequest)
+        try #require(session.confirmBookPreview(preview.id, orderedTabIDs: [opening, closing]) != nil)
+        try #require(session.prepareBookExport(preview.id, format: .pdf))
+        let request = try #require(session.exportRequest?.id)
+        #expect(session.exportPickerID == nil)
+        #expect(session.epubMetadataRequestID == nil)
+        session.startPickingExportDestination(request)
+        try #require(session.exportPickerID == request)
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let destination = folder.appending(path: "Book.pdf")
+        await session.writeRequestedExport(request, to: destination)
+        let document = try #require(PDFDocument(url: destination), "\(session.fileNotice ?? "No export notice")")
+        try #require(document.pageCount == 2)
+        #expect(document.page(at: 0)?.string?.contains("OpeningMarker") == true)
+        #expect(document.page(at: 1)?.string?.contains("ClosingMarker") == true)
+        #expect(document.string?.contains("ExcludedMarker") == false)
+        #expect(document.string?.contains("drop-target") == false)
+        #expect(document.page(at: 0)?.annotations.isEmpty == true)
+        #expect(session.tabs.recoveryDrafts == drafts)
+        #expect(session.tabs.selectedID == excluded)
+    }
+
+    private func temporaryFolder() throws -> URL {
+        let canonical = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let base = try #require(canonical)
+        defer { free(base) }
+        let folder = URL(fileURLWithPath: String(cString: base), isDirectory: true)
+            .appending(path: "hazakura-paginated-export-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        return folder
+    }
+
     @Test func rejectsInputAboveThePDFProjectionLimitBeforeCapture() async {
         let source = String(repeating: "é", count: 65_536) + "!"
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
@@ -52,15 +100,7 @@ struct MarkdownPDFExportTests {
             + String(repeating: "Body paragraph\n\n", count: fixture.paragraphCount)
             + "```text\n" + String(repeating: "幅", count: fixture.codeCharacterCount) + "\nCodeEndMarker\n```\n\n"
             + "## EndMarker 末尾の日本語"
-        let canonical = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
-            path.flatMap { Darwin.realpath($0, nil) }
-        }
-        let base = try #require(canonical)
-        defer { free(base) }
-        let folder = URL(fileURLWithPath: String(cString: base), isDirectory: true)
-            .appending(path: "hazakura-paginated-export-\(UUID())", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let destination = folder.appending(path: "合成原稿.pdf")
         let session = WorkspaceSession(source: source)

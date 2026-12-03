@@ -207,13 +207,13 @@ struct WorkspaceFigureHTMLExportTests {
             try #require(confirmed)
             if timing == .afterMetadata {
                 workspace.invalidate(.reopenedPane)
-                session.startPickingEPUBExport(id)
+                session.startPickingExportDestination(id)
                 #expect(session.exportRequest == nil)
                 #expect(!FileManager.default.fileExists(atPath: output.path))
                 try await workspace.expectPreserved()
                 return
             }
-            session.startPickingEPUBExport(id)
+            session.startPickingExportDestination(id)
             try #require(session.exportDestinationRequest(id)?.id == id)
             let index = workspace.blockIndex
             let reference = workspace.leaf

@@ -42,7 +42,7 @@ struct WorkspaceBookEPUBTests {
         #expect(session.epubMetadataRequestID == nil)
         #expect(session.exportPickerID == nil)
         #expect(session.exportDestinationRequest(requestID) == nil)
-        session.startPickingEPUBExport(requestID)
+        session.startPickingExportDestination(requestID)
         try #require(session.exportPickerID == requestID)
         await session.writeRequestedExport(requestID, to: destination)
         let data = try Data(contentsOf: destination)
@@ -256,7 +256,7 @@ struct WorkspaceBookEPUBTests {
         let drafts = session.tabs.recoveryDrafts
 
         if afterConfirmation {
-            session.startPickingEPUBExport(request)
+            session.startPickingExportDestination(request)
         } else {
             #expect(session.confirmEPUBMetadata(request, metadata: .standard) == false)
         }
@@ -265,6 +265,23 @@ struct WorkspaceBookEPUBTests {
         #expect(session.fileNotice?.contains("原稿の状態が変わった") == true)
         #expect(session.tabs.selectedID == second)
         #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
+    @Test func changedChapterInvalidatesTheBookPDFBeforeTheSavePanelOpens() throws {
+        let session = WorkspaceSession(source: "A")
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let second = try #require(session.tabs.selectedID)
+        session.requestBookPreview()
+        let preview = try #require(session.bookPreviewRequest)
+        try #require(session.confirmBookPreview(preview.id, orderedTabIDs: [first, second]) != nil)
+        try #require(session.prepareBookExport(preview.id, format: .pdf))
+        let request = try #require(session.exportRequest?.id)
+        session.applyCommittedSource("新しい版", to: first)
+        session.startPickingExportDestination(request)
+        #expect(session.exportRequest == nil)
+        #expect(session.exportPickerID == nil)
+        #expect(session.fileNotice?.contains("原稿の状態が変わった") == true)
     }
 
     private func stage(_ session: WorkspaceSession, orderedTabIDs: [UUID], sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
@@ -281,7 +298,7 @@ struct WorkspaceBookEPUBTests {
         session.startBookExportMetadata(id)
         try #require(session.epubMetadataRequestID == id, sourceLocation: sourceLocation)
         try #require(session.confirmEPUBMetadata(id, metadata: .standard), sourceLocation: sourceLocation)
-        session.startPickingEPUBExport(id)
+        session.startPickingExportDestination(id)
         try #require(session.exportPickerID == id, sourceLocation: sourceLocation)
     }
 

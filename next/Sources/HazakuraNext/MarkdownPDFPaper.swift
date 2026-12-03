@@ -200,6 +200,56 @@ enum MarkdownPDFPaper {
     }
 
     private static func draw(_ tiles: [Data], into output: BoundedOutput) throws {
+        try withPaperContext(output) { context in
+            for data in tiles {
+                try Task.checkCancellation()
+                guard !output.exceeded else { throw MarkdownPDFExportError.pdfTooLarge }
+                guard let provider = CGDataProvider(data: data as CFData),
+                      let document = CGPDFDocument(provider), document.numberOfPages == 1,
+                      let page = document.page(at: 1), page.rotationAngle == 0,
+                      page.getBoxRect(.mediaBox) == tile, page.getBoxRect(.cropBox) == tile else {
+                    throw MarkdownPDFExportError.renderingFailed
+                }
+                context.beginPDFPage(nil)
+                context.saveGState()
+                context.translateBy(x: margin, y: margin)
+                context.clip(to: tile)
+                context.drawPDFPage(page)
+                context.restoreGState()
+                context.endPDFPage()
+            }
+        }
+    }
+
+    @concurrent static func combineChapters(_ chapters: [Data]) async throws -> Data {
+        guard MarkdownBookPreview.chapterCount.contains(chapters.count) else { throw MarkdownBookPreview.Failure.invalidSelection }
+        let output = BoundedOutput(limit: SelectedTextCopyWriter.pdfByteLimit)
+        var count = 0
+        try withPaperContext(output) { context in
+            for data in chapters {
+                guard let provider = CGDataProvider(data: data as CFData), let pdf = CGPDFDocument(provider),
+                      (1...pageLimit).contains(pdf.numberOfPages) else { throw MarkdownPDFExportError.renderingFailed }
+                for index in 1...pdf.numberOfPages {
+                    try Task.checkCancellation()
+                    guard !output.exceeded else { throw MarkdownPDFExportError.pdfTooLarge }
+                    guard let page = pdf.page(at: index), page.getBoxRect(.mediaBox) == paper, page.rotationAngle == 0
+                    else { throw MarkdownPDFExportError.renderingFailed }
+                    context.beginPDFPage(nil)
+                    context.drawPDFPage(page)
+                    context.endPDFPage()
+                    count += 1
+                }
+            }
+        }
+        try Task.checkCancellation()
+        guard !output.exceeded else { throw MarkdownPDFExportError.pdfTooLarge }
+        try MarkdownPDFExport.validateByteEnvelope(output.bytes)
+        guard let provider = CGDataProvider(data: output.bytes as CFData),
+              CGPDFDocument(provider)?.numberOfPages == count else { throw MarkdownPDFExportError.renderingFailed }
+        return output.bytes
+    }
+
+    private static func withPaperContext(_ output: BoundedOutput, draw: (CGContext) throws -> Void) throws {
         var callbacks = CGDataConsumerCallbacks(putBytes: { info, bytes, count in
             guard let info else { return 0 }
             return Unmanaged<BoundedOutput>.fromOpaque(info).takeUnretainedValue().append(bytes, count: count)
@@ -216,23 +266,7 @@ enum MarkdownPDFPaper {
             throw MarkdownPDFExportError.renderingFailed
         }
         defer { context.closePDF() }
-        for data in tiles {
-            try Task.checkCancellation()
-            guard !output.exceeded else { throw MarkdownPDFExportError.pdfTooLarge }
-            guard let provider = CGDataProvider(data: data as CFData),
-                  let document = CGPDFDocument(provider), document.numberOfPages == 1,
-                  let page = document.page(at: 1), page.rotationAngle == 0,
-                  page.getBoxRect(.mediaBox) == tile, page.getBoxRect(.cropBox) == tile else {
-                throw MarkdownPDFExportError.renderingFailed
-            }
-            context.beginPDFPage(nil)
-            context.saveGState()
-            context.translateBy(x: margin, y: margin)
-            context.clip(to: tile)
-            context.drawPDFPage(page)
-            context.restoreGState()
-            context.endPDFPage()
-        }
+        try draw(context)
     }
 
     // Core Graphics invokes the consumer synchronously while drawing and closing the context.
