@@ -27,7 +27,7 @@ struct WorkspaceMarkdownFormattingMenuTests {
     }
 
     @Test(arguments: WorkspaceMenuLanguage.allCases)
-    func editMenuNamesAllMarkdownDecorationsWithoutAShortcut(_ language: WorkspaceMenuLanguage) throws {
+    func editMenuNamesMarkdownDecorationsAndBindsBoldAndItalic(_ language: WorkspaceMenuLanguage) throws {
         let domain = "WorkspaceMarkdownFormattingMenuTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -39,7 +39,16 @@ struct WorkspaceMarkdownFormattingMenuTests {
             let item = try #require(menu.item(withTitle: command.title(language)))
             #expect(item.target === delegate)
             #expect(item.action != nil)
-            #expect(item.keyEquivalent.isEmpty)
+            switch command {
+            case .bold:
+                #expect(item.keyEquivalent == "b")
+                #expect(item.keyEquivalentModifierMask == .command)
+            case .italic:
+                #expect(item.keyEquivalent == "i")
+                #expect(item.keyEquivalentModifierMask == .command)
+            case .code:
+                #expect(item.keyEquivalent.isEmpty)
+            }
             #expect(delegate.validateMenuItem(item) == false)
         }
     }

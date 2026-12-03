@@ -440,9 +440,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("ペースト", "Paste", "はりつける"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         addCommand(language.title("選択範囲を太字にする（Markdown）", "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）"),
-                   #selector(boldSelectedMarkdown(_:)), "", to: edit)
+                   #selector(boldSelectedMarkdown(_:)), "b", to: edit)
         addCommand(language.title("選択範囲を斜体にする（Markdown）", "Italicize Selection (Markdown)", "えらんだぶんをしゃたいにする（Markdown）"),
-                   #selector(italicizeSelectedMarkdown(_:)), "", to: edit)
+                   #selector(italicizeSelectedMarkdown(_:)), "i", to: edit)
         addCommand(language.title("選択範囲をインラインコードにする（Markdown）", "Make Selection Inline Code (Markdown)",
                                   "えらんだぶんをいんらいんこーどにする（Markdown）"),
                    #selector(makeSelectedMarkdownInlineCode(_:)), "", to: edit)
