@@ -33,6 +33,44 @@ struct BoundedTextPreviewTests {
         #expect(!empty.isTruncated)
     }
 
+    @Test func pagingPreservesExactBytesAndStopsAtAnOversizedCharacter() throws {
+        let limit = 1_024
+        let expectedPages = [
+            String(repeating: "桜", count: 341), // 1,023 bytes before the decomposed character.
+            "か\u{3099}" + String(repeating: "原", count: 339), // 1,023 bytes before the ZWJ character.
+            "👩🏽‍💻末尾の変更\r\n",
+        ]
+        let source = expectedPages.joined()
+        var pageStart: String.Index?
+        var reconstructed = Data()
+        for (offset, expected) in expectedPages.enumerated() {
+            let page = BoundedTextPreview(source: source, byteLimit: limit, startingAt: pageStart)
+            #expect(page.text.utf8.count <= limit)
+            #expect(page.text.utf8.elementsEqual(expected.utf8), "Unexpected bytes on page \(offset + 1)")
+            reconstructed.append(contentsOf: page.text.utf8)
+            if offset < expectedPages.count - 1 {
+                let next = try #require(page.nextPageStart)
+                try #require(next > (pageStart ?? source.startIndex))
+                pageStart = next
+            } else {
+                #expect(page.nextPageStart == nil)
+            }
+        }
+        #expect(reconstructed == Data(source.utf8))
+
+        let oversized = "か" + String(repeating: "\u{3099}", count: limit)
+        try #require(oversized.count == 1 && oversized.utf8.count > limit)
+        let blockedSource = expectedPages[0] + oversized + "飛ばしてはいけない末尾"
+        let first = BoundedTextPreview(source: blockedSource, byteLimit: limit)
+        #expect(first.text.utf8.elementsEqual(expectedPages[0].utf8))
+        let blockedStart = try #require(first.nextPageStart)
+        try #require(blockedStart > blockedSource.startIndex)
+        let blocked = BoundedTextPreview(source: blockedSource, byteLimit: limit, startingAt: blockedStart)
+        #expect(blocked.text.isEmpty)
+        #expect(blocked.isTruncated)
+        #expect(blocked.nextPageStart == nil, "An oversized character must neither repeat the cursor nor skip text.")
+    }
+
     @Test(arguments: [0, 1, 2, 3, 4, 5, 6])
     func dropsTheWholeScalarAtACut(_ limit: Int) {
         let preview = BoundedTextPreview(source: "A🌸B末", byteLimit: limit)

@@ -21,6 +21,7 @@ struct SavedVersionHistoryView: View {
     }
 
     private struct Comparison {
+        let id = UUID()
         let version: Version
         let scope: Scope
         let diff: LineDiff.Result
@@ -222,7 +223,9 @@ struct SavedVersionHistoryView: View {
             Text(language.title("比較先：現在の確定本文（未保存の編集を含む）",
                                 "To: current manuscript text, including unsaved edits",
                                 "さき：いまの かくていした ほんぶん（みほぞんの へんしゅうを ふくむ）"))
-            LineDiffView(result: comparison.diff, language: language, showsReadByVersionHint: false)
+            LineDiffView(result: comparison.diff, language: language, showsReadByVersionHint: false,
+                         allowsPagingChangedLines: true)
+                .id(comparison.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .font(.callout)

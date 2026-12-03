@@ -6,6 +6,7 @@ struct LineDiffView: View {
     var compact = false
     let language: WorkspaceMenuLanguage
     var showsReadByVersionHint = true
+    var allowsPagingChangedLines = false
     @Environment(\.hazakuraTheme) private var theme
     @State private var showsChangedLinesOnly = false
 
@@ -27,7 +28,8 @@ struct LineDiffView: View {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(visibleRows) { row in
-                            DiffRow(row: row, compact: compact, language: language)
+                            DiffRow(row: row, compact: compact, language: language,
+                                    allowsPaging: allowsPagingChangedLines && row.kind != .unchanged)
                         }
                     } header: {
                         if !compact { diffHeader }
@@ -115,8 +117,11 @@ struct LineDiffView: View {
         let row: LineDiff.Row
         let compact: Bool
         let language: WorkspaceMenuLanguage
+        let allowsPaging: Bool
+        @State private var pageStart: String.Index?
 
         var body: some View {
+            let preview = BoundedTextPreview(source: row.text, byteLimit: Self.byteLimit, startingAt: pageStart)
             Group {
                 if compact {
                     VStack(alignment: .leading, spacing: 4) {
@@ -128,14 +133,14 @@ struct LineDiffView: View {
                             Spacer(minLength: 0)
                             ending
                         }
-                        content
+                        content(preview)
                     }
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Columns.spacing) {
                         mark.frame(width: Columns.marker)
                         lineNumber(row.beforeLine, side: .before)
                         lineNumber(row.afterLine, side: .after)
-                        content
+                        content(preview)
                         ending.frame(width: Columns.ending, alignment: .trailing)
                     }
                 }
@@ -143,7 +148,7 @@ struct LineDiffView: View {
             .padding(.horizontal, Columns.inset)
             .padding(.vertical, 4)
             .background(rowBackground)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: allowsPaging && (preview.nextPageStart != nil || pageStart != nil) ? .contain : .combine)
         }
 
         private var mark: some View {
@@ -160,10 +165,14 @@ struct LineDiffView: View {
                 .accessibilityLabel(Text(language.title("改行：\(label)", "Line ending: \(label)", "かいぎょう：\(label)")))
         }
 
-        private var content: some View {
-            let preview = BoundedTextPreview(source: row.text, byteLimit: Self.byteLimit)
-            return VStack(alignment: .leading, spacing: 2) {
-                if preview.isTruncated {
+        private func content(_ preview: BoundedTextPreview) -> some View {
+            VStack(alignment: .leading, spacing: 2) {
+                if allowsPaging, pageStart != nil {
+                    Text(language.title("行の続き", "Continuation of this line", "ぎょうの つづき"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if preview.isTruncated, !allowsPaging || preview.nextPageStart == nil {
                     Text(truncationNotice(isEmpty: preview.text.isEmpty))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -186,6 +195,21 @@ struct LineDiffView: View {
                         .foregroundStyle(.secondary)
                     }
                 }
+                if allowsPaging, pageStart != nil || preview.nextPageStart != nil {
+                    HStack(spacing: 8) {
+                        if pageStart != nil {
+                            Button(language.title("行頭に戻る", "Back to Line Start", "ぎょうの はじめに もどる")) {
+                                pageStart = nil
+                            }
+                        }
+                        if let next = preview.nextPageStart {
+                            Button(language.title("行の続きを見る", "Show More of This Line", "ぎょうの つづきを みる")) {
+                                pageStart = next
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -193,9 +217,9 @@ struct LineDiffView: View {
         private func truncationNotice(isEmpty: Bool) -> String {
             if isEmpty {
                 return language.title(
-                    "先頭の文字が表示上限を超えています。",
-                    "The first character exceeds the display limit.",
-                    "さいしょの もじが ひょうじの じょうげんを こえています。"
+                    "この位置の1文字が表示上限を超えています。",
+                    "The character at this position exceeds the display limit.",
+                    "この いちの ひともじが ひょうじの じょうげんを こえています。"
                 )
             }
             return language.title(
@@ -260,13 +284,17 @@ struct LineDiffView: View {
 struct BoundedTextPreview {
     let text: String
     let isTruncated: Bool
+    let nextPageStart: String.Index?
 
-    init(source: String, byteLimit: Int) {
+    // Only a previous page of the same immutable source may supply a start index.
+    init(source: String, byteLimit: Int, startingAt: String.Index? = nil) {
         let bytes = source.utf8
-        guard var end = bytes.index(bytes.startIndex, offsetBy: max(0, byteLimit), limitedBy: bytes.endIndex),
+        let start = startingAt ?? bytes.startIndex
+        guard var end = bytes.index(start, offsetBy: max(0, byteLimit), limitedBy: bytes.endIndex),
               end != bytes.endIndex else {
-            text = source
+            text = startingAt == nil ? source : String(decoding: bytes[start...], as: UTF8.self)
             isTruncated = false
+            nextPageStart = nil
             return
         }
         // Include the scalar at the cut for at most four bytes of lookahead.
@@ -274,9 +302,10 @@ struct BoundedTextPreview {
         repeat {
             bytes.formIndex(after: &end)
         } while end != bytes.endIndex && (bytes[end] & 0b1100_0000) == 0b1000_0000
-        var prefix = String(decoding: bytes[..<end], as: UTF8.self)
+        var prefix = String(decoding: bytes[start..<end], as: UTF8.self)
         prefix.removeLast()
         text = prefix
         isTruncated = true
+        nextPageStart = prefix.isEmpty ? nil : bytes.index(start, offsetBy: prefix.utf8.count)
     }
 }
