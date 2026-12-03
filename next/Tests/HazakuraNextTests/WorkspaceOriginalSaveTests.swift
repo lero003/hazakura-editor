@@ -1756,8 +1756,8 @@ struct WorkspaceOriginalSaveTests {
         #expect(persisted.count == 2 && session.tabs.recoveryDrafts.allSatisfy { persisted.contains($0) })
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func partialBatchSaveKeepsTheFailedOriginalCopyActionAvailable() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [OriginalFileWriter.SaveError.parentAccessDenied, .materializationUnavailable])
+    func partialBatchSaveKeepsTheFailedOriginalCopyActionAvailable(_ failure: OriginalFileWriter.SaveError) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -1788,7 +1788,7 @@ struct WorkspaceOriginalSaveTests {
         session.saveDraftsBeforeExit(targets, writeOriginal: { attempt, url in
             writes.append(attempt.documentID)
             #expect(url == fixture.file && attempt.draft == failedDraft)
-            throw OriginalFileWriter.SaveError.parentAccessDenied
+            throw failure
         }, reply: { replies.append($0) })
         let request = try #require(session.firstSaveRequest)
         try #require(request.attempt.documentID == first)
@@ -1802,15 +1802,35 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: newFile) == Data(firstSource.utf8))
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
         #expect(session.fileNotice?.contains("途中まで保存しました") == true)
-        #expect(session.fileNotice?.contains("[S06]") == true)
-        let noticeID = try #require(session.originalSaveCopyNotice?.id)
-        try #require(session.canRequestOriginalSaveCopy)
-        session.requestOriginalSaveCopy(noticeID)
-        let copy = try #require(session.saveCopyRequest)
-        #expect(copy.documentID == original && copy.source.utf8.elementsEqual(failedDraft.source.utf8))
-        session.requestOriginalSaveCopy(noticeID)
-        #expect(session.saveCopyRequest?.id == copy.id)
-        session.cancelSaveCopy(copy.id)
+        if failure == .parentAccessDenied {
+            #expect(session.fileNotice?.contains("[S06]") == true)
+            let noticeID = try #require(session.originalSaveCopyNotice?.id)
+            try #require(session.canRequestOriginalSaveCopy)
+            session.requestOriginalSaveCopy(noticeID)
+            let copy = try #require(session.saveCopyRequest)
+            #expect(copy.documentID == original && copy.source.utf8.elementsEqual(failedDraft.source.utf8))
+            session.requestOriginalSaveCopy(noticeID)
+            #expect(session.saveCopyRequest?.id == copy.id)
+            session.cancelSaveCopy(copy.id)
+        } else {
+            #expect(session.fileNotice?.contains("[S07]") == true)
+            #expect(session.originalSaveCopyNotice == nil && session.canRequestOriginalSaveCopy == false)
+            let noticeID = try #require(session.originalSaveFinderNotice?.id)
+            try #require(session.canRevealOriginalSaveInFinder)
+            var revealed: [URL] = []
+            let selectInFinder: @MainActor (URL) -> Void = { revealed.append($0) }
+            session.revealOriginalSaveInFinder(UUID(), selectInFinder: selectInFinder)
+            #expect(revealed.isEmpty)
+            session.revealOriginalSaveInFinder(noticeID, selectInFinder: selectInFinder)
+            #expect(revealed == [fixture.file])
+            session.selectTab(last)
+            try #require(session.tabs.selectedID == last)
+            session.selectTab(original)
+            try #require(session.tabs.selectedID == original)
+            #expect(session.originalSaveFinderNotice == nil)
+            session.revealOriginalSaveInFinder(noticeID, selectInFinder: selectInFinder)
+            #expect(revealed == [fixture.file])
+        }
 
         #expect(session.saveCopyRequest == nil && session.firstSaveRequest == nil)
         #expect(session.tabs.selectedID == original && session.tabs.tabs.map(\.id) == [first, original, last])

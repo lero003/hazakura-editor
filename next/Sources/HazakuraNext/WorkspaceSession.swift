@@ -1292,11 +1292,17 @@ final class WorkspaceSession {
                 let partial = language.title("途中まで保存しました。ウィンドウを閉じず、原稿を開いたままにしました。",
                     "Some drafts were saved. The window remains open.",
                     "とちゅうまでほぞんしました。うぃんどうをとじず、げんこうをひらいたままにしました。")
-                // Keep a copy action attached to the exact failed tab and grant.
-                // A separate exit notice would hide that action in the workspace.
+                // Keep actions attached to the exact failed tab and grant. A
+                // separate exit notice would hide them in the workspace.
                 if includeSaveError, var copy = workspace.originalSaveCopyNotice {
                     copy.message = partial + "\n" + copy.message
                     workspace.currentFileNotice = .originalSaveCopy(copy)
+                    workspace.exitNotice = nil
+                } else if includeSaveError, case .originalSaveFinder(var finder) = workspace.currentFileNotice,
+                          workspace.matchingOriginalSaveAccess(for: finder) != nil {
+                    // Preserve the message even if the revision-specific button is unavailable.
+                    finder.message = partial + "\n" + finder.message
+                    workspace.currentFileNotice = .originalSaveFinder(finder)
                     workspace.exitNotice = nil
                 } else if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
                     workspace.exitNotice = partial + "\n" + details
@@ -4918,8 +4924,8 @@ final class WorkspaceSession {
                     }
                     let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                  language: language)
-                    switch (followUp, failure) {
-                    case (.none, .materializationUnavailable), (_, .parentAccessDenied):
+                    switch failure {
+                    case .materializationUnavailable, .parentAccessDenied:
                         let notice = OriginalSaveFollowUpNotice(id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
                         if matchingOriginalSaveAccess(for: notice) != nil {
