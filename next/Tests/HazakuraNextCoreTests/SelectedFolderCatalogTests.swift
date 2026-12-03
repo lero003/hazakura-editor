@@ -1173,6 +1173,128 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test(arguments: ["原稿.md", "Cafe\u{0301}.md", "原稿 # 50%.md", "原稿 %2F.md"])
+    func originalURLPreservesTheSelectedParentAndExactListedLeaf(_ leaf: String) async throws {
+        try await withFixture { root in
+            let folder = root.appending(path: "章 Cafe\u{0301} # 50% %2F", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let original = folder.appending(path: leaf)
+            let bytes = Data("# 原稿\r\n本文\n".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            try #require(catalog.entries.count == 1)
+            let entry = try #require(catalog.entries.first)
+            // A volume may choose its own canonical spelling at creation. The observed
+            // bytes, not a reconstructed or Swift-String-equal spelling, are the save key.
+            #expect(entry.name == leaf)
+            let file = try await catalog.readEntry(entry.id, from: folder)
+            #expect(Data(file.name.utf8) == entry.id)
+            #expect(file.originalBytes == bytes)
+
+            let resolved = try catalog.resolveOriginalURL(for: entry.id, in: folder, reading: file).get()
+            let parentBytes = try #require(fileSystemBytes(of: folder))
+            let destination = try SelectedTextCopyWriter.Destination(resolved)
+            #expect(Data(destination.parentPath.utf8) == parentBytes)
+            #expect(Data(destination.leaf.utf8) == entry.id)
+            let expectedPath = parentBytes + Data([UInt8(ascii: "/")]) + entry.id
+            #expect(fileSystemBytes(of: resolved) == expectedPath)
+            let wrapped = try #require(catalog.originalURL(for: entry.id, in: folder, reading: file))
+            #expect(fileSystemBytes(of: wrapped) == expectedPath)
+            let reopened = try await SelectedTextFile.read(from: resolved)
+            #expect(reopened.version == file.version)
+            #expect(reopened.originalBytes == bytes)
+            #expect(try Data(contentsOf: original) == bytes)
+        }
+    }
+
+    @Test func originalURLRefusesUnlistedBytesAndMissingOrMismatchedNameEvidence() async throws {
+        try await withFixture { folder in
+            let original = folder.appending(path: "Cafe\u{0301}.md")
+            let bytes = Data("本文".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let entry = try #require(catalog.entries.first)
+            let file = try await catalog.readEntry(entry.id, from: folder)
+            let direct = try await SelectedTextFile.read(from: original)
+            try #require(direct.version == file.version)
+            try #require(direct.hasObservedParent == false)
+            #expect(catalog.resolveOriginalURL(for: entry.id, in: folder, reading: direct) == .failure(.missingParentObservation))
+            #expect(catalog.originalURL(for: entry.id, in: folder, reading: direct) == nil)
+
+            let composed = entry.name.precomposedStringWithCanonicalMapping
+            let alias = entry.id == Data(composed.utf8) ? entry.name.decomposedStringWithCanonicalMapping : composed
+            let aliasID = Data(alias.utf8)
+            try #require(alias == file.name && aliasID != entry.id)
+            #expect(catalog.resolveOriginalURL(for: aliasID, in: folder, reading: file) == .failure(.unknownEntry))
+            // A real catalog read never changes its listed name; vary only this field.
+            let wrongName = SelectedTextFile(name: alias, source: file.source, format: file.format,
+                                             originalBytes: file.originalBytes, version: file.version,
+                                             selectedParentVersion: file.selectedParentVersion)
+            #expect(catalog.resolveOriginalURL(for: entry.id, in: folder, reading: wrongName) == .failure(.nameMismatch))
+            #expect(try Data(contentsOf: original) == bytes)
+        }
+    }
+
+    @Test func originalURLRefusesANewParentObservationEvenWhenTheFileIsUnchanged() async throws {
+        try await withFixture { folder in
+            let original = folder.appending(path: "原稿.md")
+            let bytes = Data("本文".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let id = try #require(catalog.entries.first?.id)
+            let baseline = try await catalog.readEntry(id, from: folder)
+            let added = folder.appending(path: "別の原稿.md")
+            try Data().write(to: added, options: .withoutOverwriting)
+            let fresh = try await SelectedFolderCatalog.read(from: folder)
+            let file = try await fresh.readEntry(id, from: folder)
+            try #require(file.version == baseline.version)
+            try #require(file.selectedParentVersion != baseline.selectedParentVersion)
+            #expect(catalog.resolveOriginalURL(for: id, in: folder, reading: file) == .failure(.parentChanged))
+            #expect(try Data(contentsOf: original) == bytes)
+            #expect(try Data(contentsOf: added).isEmpty)
+        }
+    }
+
+    @Test func originalURLRefusesANewVersionOfTheSameFileWithAnUnchangedParent() async throws {
+        try await withFixture { folder in
+            let original = folder.appending(path: "原稿.md")
+            let bytes = Data("本文".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let id = try #require(catalog.entries.first?.id)
+            let baseline = try await catalog.readEntry(id, from: folder)
+            let updated = Data("外部で追記した本文".utf8)
+            try updated.write(to: original)
+            let fresh = try await SelectedFolderCatalog.read(from: folder)
+            let file = try await fresh.readEntry(id, from: folder)
+            try #require(file.selectedParentVersion == baseline.selectedParentVersion)
+            try #require(file.identity == baseline.identity)
+            try #require(file.version != baseline.version)
+            #expect(catalog.resolveOriginalURL(for: id, in: folder, reading: file) == .failure(.fileChanged))
+            #expect(try Data(contentsOf: original) == updated)
+        }
+    }
+
+    @Test func originalURLDistinguishesInvalidFolderAndDestinationURLs() async throws {
+        try await withFixture { folder in
+            let original = folder.appending(path: "原稿.md")
+            let bytes = Data("本文".utf8)
+            try bytes.write(to: original)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let id = try #require(catalog.entries.first?.id)
+            let file = try await catalog.readEntry(id, from: folder)
+            for suffix in ["?unexpected", "#unexpected"] {
+                let invalidFolder = try #require(URL(string: folder.absoluteString + suffix))
+                #expect(catalog.resolveOriginalURL(for: id, in: invalidFolder, reading: file) == .failure(.invalidFolderURL))
+            }
+            // A single URL-encoded slash is a separator to the destination decoder,
+            // unlike the literal %2F spelling used in the successful case above.
+            let invalidDestinationParent = try #require(URL(string: folder.absoluteString + "invalid%2Fparent/"))
+            #expect(catalog.resolveOriginalURL(for: id, in: invalidDestinationParent, reading: file) == .failure(.invalidDestinationURL))
+            #expect(try Data(contentsOf: original) == bytes)
+        }
+    }
+
     @Test func rejectsInvalidAndAliasedIDsWithoutUsingFilesystemCollation() async throws {
         try await withFixture { folder in
             let name = "Caf\u{00E9}.md"
@@ -1344,6 +1466,12 @@ struct SelectedFolderCatalogTests {
         let catalog = try await root.readSubfolder(rowID, from: parent)
         let id = try #require(catalog.entries.first?.id)
         return ChildRenameFixture(parent: parent, child: child, root: root, catalog: catalog, rowID: rowID, id: id, bytes: bytes)
+    }
+
+    private func fileSystemBytes(of url: URL) -> Data? {
+        url.withUnsafeFileSystemRepresentation { path in
+            path.map { Data(bytes: $0, count: strlen($0)) }
+        }
     }
 
     private func withFixture(_ body: (URL) async throws -> Void) async throws {

@@ -18,9 +18,23 @@ Google Driveの原稿は読めたが、**「原本の保存先を確認できな
 | 確認した原バイトと文字コード | 有界に読んだ全バイトを保存基準として保持し、編集バッファとは分離する。 | 同じ本文・ハッシュやデコード結果だけでは同じファイルでも同じ版でもない。 |
 | 選択アクセス | 明示選択で得た1件のアクセス、または明示選択済みフォルダを検証済みの子1件に使う。[選択アクセスの保持](../next/Sources/HazakuraNext/SelectedOpenAccess.swift#L3-L37) | URL・読取り成功・同一性・権限宣言から新しいアクセスは作れない。ファイルの読み書き許可は親への作成・交換を保証しない。 |
 
-1. **左ペインの照合失敗を編集不可にしない。** 編集用構成で有効な本文まで読めたら、基準版を持つ編集用タブを開く。照合できない保存先URLを作らず、このタブには保存用アクセスを保持しない。左ペイン自身が明示選択で保持する権限は別物。変更後の案内は「原稿は編集できます。原本に保存するには、ファイルを選び直してください。⌘Sでは別の名前で保存できます。」。読取り失敗・取消・古い要求、明示読み取り専用、復旧を確保できない構成には広げない。[左ペインの分岐](../next/Sources/HazakuraNext/WorkspaceSession.swift#L3814-L3878)
+1. **左ペインの照合失敗を編集不可にしない。** 編集用構成で有効な本文まで読めたら、基準版を持つ編集用タブを開く。照合できない保存先URLを作らず、このタブには保存用アクセスを保持しない。左ペイン自身が明示選択で保持する権限は別物。表示案内は編集できることと、原本の再選択または未使用の名前への保存を伝える。照合が成立しないときだけ、個人情報を含まない固定コードを表示する（下表）。読取り失敗・取消・古い要求、明示読み取り専用、復旧を確保できない構成には広げない。[左ペインの分岐](../next/Sources/HazakuraNext/WorkspaceSession.swift#L3835-L3892)
 2. **保存先未接続の `⌘S` は未使用名への別名保存。** 利用者が保存パネルで選んだ未使用名にだけ書き出し、公開後の実体・バイト・タブとの対応を確認できて初めて保存先を切り替える。既存名（原本を含む）や他タブが保持する保存先には書かない。取消・拒否なら手元の本文と復旧を維持する。「コピーを保存…」は保存先を変更しない別操作。[保存の振り分け](../next/Sources/HazakuraNext/WorkspaceSession.swift#L4140-L4178)／[新規公開後の照合](../next/Sources/HazakuraNextCore/SelectedTextCopyWriter.swift#L172-L213)
 3. **直接ピッカーの明示再選択だけが再接続の候補。** `⌘O` の編集用ファイル選択で、観測済みの同じ親**実体**、完全一致する葉名、同一ファイル実体・同一ファイル**版**、文字コードと全原バイトを新しい選択の下で再確認する。タブ・要求と保存基準がなお有効で、保存先の重複がないときだけ、そのタブにアクセスを付ける。観測済みの親が**ない**場合は再接続しない。更新、移動、同名差し替え、リンク、不一致、取消で再接続を強行せず、元のタブ・本文・Undo・基準版・復旧を置き換えない。ドロップやOS通知をこの再接続の代用にしない。再選択そのものは書込みでも上書き同意でもなく、次の明示 `⌘S` でライターが改めて照合する。[再接続と入口の限定](../next/Sources/HazakuraNext/WorkspaceSession.swift#L5899-L5978)／[親と同じ原本の再読取り](../next/Sources/HazakuraNextCore/SelectedTextFile.swift#L157-L185)
+
+### 原本の保存先を照合できない場合の記録
+
+左ペインで本文を読み取れたが保存先と結び付けられない場合だけ、次の固定コードを表示する。コードと入口、アプリの版・macOS、取得済み／未取得だけで切り分けを始められる。パス・名前・本文・OSエラーの詳細・アカウント情報を通知やログへ加えない。
+
+| コード | 通らなかった条件 |
+|---|---|
+| F01 / F02 | 開く要求のウィンドウ / 選択したフォルダアクセスの引渡し |
+| F03 / F04 | 一覧の対象行 / 読取り時の親の観測情報 |
+| F05 / F06 | 観測した親の版 / 観測したファイルの版 |
+| F07 | 読み取った名前と一覧のUTF-8バイト一致 |
+| F08 / F09 | 選択フォルダのURL形式 / 原本保存用に組み立てたURL形式または葉のバイト一致 |
+
+コードは**書込み権限や保存の成否を表さない**。正常時は表示しない。`⌘S` 後に失敗した場合、または本文自体を読めない場合は、別の案内を記録する。
 
 ## 第一世代と第二世代：同じ目的、異なる経路
 
@@ -36,7 +50,7 @@ Google Driveの原稿は読めたが、**「原本の保存先を確認できな
 ## File ProviderとmacOSの制約
 
 - **「見える」「本文がMacにある」「原本を保存できる」は別。** iCloud DriveやGoogle DriveのFile Providerが管理する項目は、プレースホルダーでも名前やサイズが見え、取得済みでもOS・Provider・同期状態によって原本保存が成立するとは限らない。`MNT_LOCAL` は開いたFDが属するマウントの条件で、同期対象外・取得済み・アクセス許可・属性保全・同期成功の証明ではない。逆にローカル形式の `file:` URL は実マウントがローカルである証明ではない。現行の**左ペイン一覧／行とライターは `MNT_LOCAL` を要求するが、通常テキストの直接読取りは要求しない**。マウント済みSMBは直接読める可能性があり、読めても原本保存可とはしない。これを根拠に保存側のゲートは緩めない。[直接読取り](../next/Sources/HazakuraNextCore/SelectedTextFile.swift#L188-L206)／[FDとローカル判定](../next/Sources/HazakuraNextCore/SelectedFileBytes.swift#L69-L111)／[一覧の判定](../next/Sources/HazakuraNextCore/SelectedFolderCatalog.swift#L805-L889)
-- **未取得は明示取得してから選び直す。** 直接の読取りが `SF_DATALESS` を検出すれば「本文はまだダウンロードされていません」と案内してタブを作らない。左ペインは未取得を一般的なアクセス／一覧照合エラーに含め、未取得項目の実体化を抑止するスレッド単位のI/Oポリシーを使う。通常操作や検索をアプリからの自動取得に切り替えない。利用者がFinderの「今すぐダウンロード」またはProviderの提供するオフライン操作で合成原稿1件の取得完了を確かめてから、直接選び直すか一覧を更新する。オフライン／拒否なら待ち続けず、利用できるローカル原稿や手元の編集の未使用名保存に戻れるようにする。`startDownloadingUbiquitousItem(at:)` はiCloud向けの選択肢であり、全Providerで使える取得APIではない。`stat` でも途中の未取得フォルダを実体化し得るため、直接経路に一切のOS起因の通信がないとは断定しない。[未取得の判定](../next/Sources/HazakuraNextCore/SelectedFileBytes.swift#L82-L100)／[通知](../next/Sources/HazakuraNext/WorkspaceSession.swift#L4121-L4130)／[Apple TN3150](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files)／[FinderでのiCloud Drive取得](https://support.apple.com/ja-jp/guide/mac-help/-mchl1a02d711/mac)
+- **未取得は明示取得してから選び直す。** 直接の読取りが `SF_DATALESS` を検出すれば「本文はまだダウンロードされていません」と案内してタブを作らない。左ペインでも、同じ一覧の同じファイルと照合できたうえで `SF_DATALESS` を検出したときは未取得を案内する。未取得項目の実体化を抑止するスレッド単位のI/Oポリシーは維持する。通常操作や検索をアプリからの自動取得に切り替えない。利用者がFinderの「今すぐダウンロード」またはProviderの提供するオフライン操作で合成原稿1件の取得完了を確かめてから、直接選び直すか一覧を更新する。オフライン／拒否なら待ち続けず、利用できるローカル原稿や手元の編集の未使用名保存に戻れるようにする。`startDownloadingUbiquitousItem(at:)` はiCloud向けの選択肢であり、全Providerで使える取得APIではない。`stat` でも途中の未取得フォルダを実体化し得るため、直接経路に一切のOS起因の通信がないとは断定しない。[未取得の判定](../next/Sources/HazakuraNextCore/SelectedFileBytes.swift#L82-L100)／[通知](../next/Sources/HazakuraNext/WorkspaceSession.swift#L4121-L4130)／[Apple TN3150](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files)／[FinderでのiCloud Drive取得](https://support.apple.com/ja-jp/guide/mac-help/-mchl1a02d711/mac)
 - **協調読取りは将来候補、今回の実装ではない。** Appleの [`.immediatelyAvailableMetadataOnly`](https://developer.apple.com/documentation/foundation/nsfilecoordinator/readingoptions/immediatelyavailablemetadataonly) はダウンロードを要求しないメタデータ用で、本文取得としては使えない。通常の[協調読取り](https://developer.apple.com/documentation/foundation/nsfilecoordinator/coordinate%28readingitemat%3Aoptions%3Aerror%3Abyaccessor%3A%29)は取得により長時間ブロックし得る。[`.withoutChanges`](https://developer.apple.com/documentation/foundation/nsfilecoordinator/readingoptions/withoutchanges) は他のプレゼンタに変更保存を要求しない指定で、取得を抑止しない。後日試すなら取得を伴い得ることを明示した1件限りの利用者操作とし、UI外で待機、進捗・取消／待機打切りを分ける。取消がOS側の取得を即時停止するとは保証せず、遅延完了を捨てる。accessorのURLが変わり得るため、返ったURLで同じアクセス範囲・親・葉・対象を再確認できなければ拒否し、FD、リンク拒否、上限、版・原バイトの照合を置き換えない。
 - **親に必要な権限は別。** [App Sandboxの選択アクセス](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)は対象を選ぶためのもので、ファイルの開けた実績や `W_OK` だけではサンドボックス内で親のステージ作成／削除／名前交換ができるとは言えない。FDで親を確保・再照合し、所有者／mode／ACL・ローカルボリュームと所有権の扱い・同一ボリューム・通常ファイルと対応メタデータを検査する。フォルダから既に得た有効なアクセスは範囲内だけで使う。将来の親再選択を検討する場合も、観測済みの同一親・正確な葉・版と全バイトを別途照合する明示の一回限りの操作とし、現行P0には追加しない。権限を広げるentitlement・全ディスクアクセス・代替フォルダへの黙った移行・原本の直接書込みは使わない。[親の検査](../next/Sources/HazakuraNextCore/SelectedTextCopyWriter.swift#L291-L353)／[原本の事前検査](../next/Sources/HazakuraNextCore/OriginalFileWriter.swift#L71-L109)
 
@@ -67,4 +81,5 @@ Google Driveの原稿は読めたが、**「原本の保存先を確認できな
 ## 合成検証と次の判定
 
 - 回帰は[原本未接続での編集／復旧と新規保存](../next/Tests/HazakuraNextTests/WorkspaceFolderCatalogTests.swift#L1217)、および[直接再選択で同じ版だけ再接続](../next/Tests/HazakuraNextTests/WorkspaceFolderCatalogTests.swift#L1284)の計6ケース。変更・異名・別親は再接続せず、同一版は同じタブで確定編集を原本へ保存できる。ローカルでCIと同じSwift 1,625件と、開発バンドルの静的検証を実施した。実ピッカー、実サンドボックスでの操作・クラウドや外部媒体での保存は未測定。
-- 次は合成の特殊ファイル名とパネル・サイドバーそれぞれの照合理由を切り分け、実ファイルのパスや本文を記録せずに検証する。現在の修正だけで、Google Drive上で原本保存できるようになったとは扱わない。⌘W／終了時の「保存して閉じる」、保持アクセス失効からの再取得、明示選択ファイルのOS協調取得、空き名公開後の同期も順に検証する。
+- 続く回帰では、日本語・分解形アクセント・空白・`#`・`%`・リテラルの `%2F` を含む合成原稿について、保存先の親と葉が正確に復元されることと、照合拒否7種を確認した。左ペインの固定コードが原稿名・絶対パスを含まず、未取得案内が下書きと復旧を保つことも合成確認。ローカルSwift 1,631件と開発バンドルの静的検証が通過。実ピッカーや実クラウドで同じ結果になるとは扱わない。
+- 次は実機で出る理由を採取するか、直接選択のファイル同一性・未取得の読取りを別々に切り分ける。⌘W／終了時の「保存して閉じる」、保持アクセス失効からの再取得、明示選択ファイルのOS協調取得、空き名公開後の同期も順に検証する。

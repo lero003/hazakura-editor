@@ -228,6 +228,27 @@ final class WorkspaceSession {
         }
     }
 
+    private enum FolderOriginalRefusal: Error {
+        case noOwner, missingSelectedFolderAccess
+        case catalog(SelectedFolderCatalog.OriginalURLRefusal)
+
+        /// Stable support codes for failed original-save association, not write failures.
+        /// The notice must not include URLs, names, source text, or underlying errors.
+        var code: String {
+            switch self {
+            case .noOwner: "F01"
+            case .missingSelectedFolderAccess: "F02"
+            case .catalog(.unknownEntry): "F03"
+            case .catalog(.missingParentObservation): "F04"
+            case .catalog(.parentChanged): "F05"
+            case .catalog(.fileChanged): "F06"
+            case .catalog(.nameMismatch): "F07"
+            case .catalog(.invalidFolderURL): "F08"
+            case .catalog(.invalidDestinationURL): "F09"
+            }
+        }
+    }
+
     struct BookPreviewRequest: Identifiable {
         struct Choice: Identifiable {
             let id: UUID
@@ -3812,13 +3833,22 @@ final class WorkspaceSession {
                 result = try await read(opening)
             }
             guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id) else { return }
-            let originalURL: URL?
-            if opening.forEditing, supportsEditableOriginals, owner != nil, let folderAccess = result.folderAccess {
-                originalURL = opening.catalog.originalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file)
+            let originalDestination: Result<(url: URL, folderAccess: SelectedOpenAccess), FolderOriginalRefusal>?
+            if opening.forEditing, supportsEditableOriginals {
+                if owner == nil {
+                    originalDestination = .failure(.noOwner)
+                } else if let folderAccess = result.folderAccess {
+                    originalDestination = opening.catalog.resolveOriginalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file)
+                        .map { (url: $0, folderAccess: folderAccess) }
+                        .mapError(FolderOriginalRefusal.catalog)
+                } else {
+                    originalDestination = .failure(.missingSelectedFolderAccess)
+                }
             } else {
-                originalURL = nil
+                originalDestination = nil
             }
-            if let url = originalURL {
+            if case .success(let destination)? = originalDestination {
+                let url = destination.url
                 // The row is a hint until the parent and selected file have been checked.
                 if let existing = editableTab(forSidebarEntry: opening.entry) {
                     guard tabs.select(existing.id) else { return }
@@ -3842,19 +3872,22 @@ final class WorkspaceSession {
                 return
             }
             guard admitSourceToEditor(result.file.source, language: opening.language) else { return }
-            if let url = originalURL, let folderAccess = result.folderAccess {
-                openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: url, retaining: folderAccess),
+            switch originalDestination {
+            case .success(let destination)?:
+                openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: destination.url,
+                                                                               retaining: destination.folderAccess),
                                      language: opening.language)
-            } else if opening.forEditing, supportsEditableOriginals {
+            case .failure(let refusal)?:
                 // The observed bytes and original baseline are not permissions. Keep the
                 // editor writable, but do not invent a URL or retain an unverified grant.
                 guard openEditableOriginal(result.file, access: nil, language: opening.language) != nil else { return }
+                let code = refusal.code
                 fileNotice = opening.language.title(
-                    "原稿は編集できます。原本に保存するには、ファイルを選び直してください。⌘Sでは別の名前で保存できます。",
-                    "You can edit this manuscript. Select the original again to save to it, or press Command-S to save under a new name.",
-                    "げんこうはへんしゅうできます。もとのふぁいるにほぞんするにはえらびなおしてください。⌘Sではべつのなまえでほぞんできます。"
+                    "原本の保存先未確認〔\(code)〕。原稿は編集できます。原本に保存するには、ファイルを選び直してください。⌘Sでは別の名前で保存できます。",
+                    "Original save location unverified〔\(code)〕. You can edit this manuscript. Select the original again to save to it, or press Command-S to save under a new name.",
+                    "もとのほぞんさきはみかくにんです〔\(code)〕。げんこうはへんしゅうできます。もとのふぁいるにほぞんするにはえらびなおしてください。⌘Sではべつのなまえでほぞんできます。"
                 )
-            } else {
+            case nil:
                 _ = tabs.openReadOnly(result.file)
             }
         } catch is CancellationError {
@@ -3870,7 +3903,7 @@ final class WorkspaceSession {
                     "おなじふぉるだとふぁいるをかくにんできませんでした。ふぉるだのふぁいるいちらんをとりなおしてください。"
                 )
             } else {
-                reason = Self.readFailure(error, language: language)
+                reason = Self.readFailure(error, language: language, fromFolderList: true)
             }
             let prefix = language.title("一覧から原稿を開けませんでした。", "Could not open the manuscript from the list. ",
                                         "いちらんからげんこうをひらけませんでした。")
@@ -4093,7 +4126,7 @@ final class WorkspaceSession {
         return false
     }
 
-    static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese) -> String {
+    static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese, fromFolderList: Bool = false) -> String {
         switch error as? SelectedTextFile.ReadError {
         case .tooLarge:
             language.title("10 MiB以下のテキストを選んでください。", "Choose a text file of 10 MiB or less.", "10 MiBまでのてきすとをえらんでください。")
@@ -4122,9 +4155,15 @@ final class WorkspaceSession {
                            "The file changed while it was being read. Select it again.",
                            "よみこみちゅうにふぁいるがかわりました。もういちどえらんでください。")
         case .notDownloaded:
-            language.title("このファイルの本文はまだダウンロードされていません。Mac上にあるファイルを選んでください。",
-                           "The file’s contents have not been downloaded. Choose a file that is available on this Mac.",
-                           "このふぁいるのほんぶんはまだだうんろーどされていません。このMacにあるふぁいるをえらんでください。")
+            if fromFolderList {
+                language.title("このファイルの本文はまだダウンロードされていません。Finderでこのファイルをダウンロードし、完了したら一覧を取り直して選んでください。",
+                               "The file’s contents have not been downloaded. Download this file in Finder, then refresh the folder list and select it again.",
+                               "このふぁいるのほんぶんはまだだうんろーどされていません。Finderでこのふぁいるをだうんろーどし、おわったらいちらんをとりなおしてえらんでください。")
+            } else {
+                language.title("このファイルの本文はまだダウンロードされていません。Finderでこのファイルをダウンロードし、完了したら選び直してください。",
+                               "The file’s contents have not been downloaded. Download this file in Finder, then select it again.",
+                               "このふぁいるのほんぶんはまだだうんろーどされていません。Finderでこのふぁいるをだうんろーどし、おわったらえらびなおしてください。")
+            }
         case .notRegularFile, .invalidLocation:
             language.title("通常のテキストファイルを選んでください。", "Choose a regular text file.", "ふつうのてきすとふぁいるをえらんでください。")
         case .accessDenied, nil:

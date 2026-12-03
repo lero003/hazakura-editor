@@ -1377,6 +1377,10 @@ struct WorkspaceFolderCatalogTests {
             // The read was verified, but no folder grant survives this result.
             .init(file: observed, folderAccess: nil)
         }
+        let notice = try #require(session.fileNotice)
+        #expect(notice.hasPrefix("原本の保存先未確認〔F02〕。"))
+        #expect(notice.contains(file.lastPathComponent) == false)
+        #expect(notice.contains(folder.path) == false)
         return observed
     }
 
@@ -2344,6 +2348,68 @@ struct WorkspaceFolderCatalogTests {
         #expect(!session.isBusy)
         #expect(session.tabs.tabs.map(\.id) == [draftID])
         #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
+    @Test(arguments: WorkspaceMenuLanguage.allCases)
+    func sidebarEntryNotDownloadedGuidesFinderAndRefreshWithoutChangingTheDraft(_ language: WorkspaceMenuLanguage) async throws {
+        let domain = "dev.hazakura.sidebar-not-downloaded-test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: domain))
+        preferences.saveMenuLanguage(language)
+        try await withFixture { folder, catalog in
+            let file = folder.appending(path: "原稿.md")
+            let original = try Data(contentsOf: file)
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "別の原稿", recovery: queue, appearanceStore: preferences)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let draftID = try #require(session.tabs.selectedID)
+            let edited = "手元の未保存原稿\r\n"
+            session.applyCommittedSource(edited, to: draftID)
+            let draft = try #require(session.tabs.recoveryDraft(for: draftID))
+            await queue.waitForCurrentWorker()
+
+            session.workspaceDocumentsLayoutChanged(width: 900)
+            let presentationID = try #require(session.workspaceDocumentsPresentationID)
+            session.requestFolderCatalog(in: .sidebar)
+            let reportID = try #require(session.folderCatalogRequest)
+            // Supply the list without retaining a root grant so the reserved read uses our closure.
+            await session.readFolderCatalog(reportID) { catalog }
+            let entry = try #require(catalog.entries.first { $0.name == file.lastPathComponent })
+            try #require(session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id))
+            let opening = try #require(session.folderEntryOpening)
+            try #require(opening.forEditing && opening.hasStarted == false)
+            session.startOpeningFolderEntry(opening.id)
+            await session.readPreparedFolderEntry(opening.id) { reserved in
+                #expect(reserved.entry.id == entry.id)
+                throw SelectedTextFile.ReadError.notDownloaded
+            }
+
+            let expectedNotice = switch language {
+            case .japanese:
+                "一覧から原稿を開けませんでした。このファイルの本文はまだダウンロードされていません。" +
+                    "Finderでこのファイルをダウンロードし、完了したら一覧を取り直して選んでください。"
+            case .english:
+                "Could not open the manuscript from the list. The file’s contents have not been downloaded. " +
+                    "Download this file in Finder, then refresh the folder list and select it again."
+            case .kana:
+                "いちらんからげんこうをひらけませんでした。このふぁいるのほんぶんはまだだうんろーどされていません。" +
+                    "Finderでこのふぁいるをだうんろーどし、おわったらいちらんをとりなおしてえらんでください。"
+            }
+            #expect(session.fileNotice == expectedNotice)
+            #expect(session.sidebarFolderCatalog?.id == reportID)
+            #expect(session.folderEntryOpening == nil && session.isBusy == false)
+            #expect(session.tabs.tabs.map(\.id) == [draftID] && session.tabs.selectedID == draftID)
+            let current = try #require(session.tabs.selectedTab)
+            #expect(current.isDirty && current.originalSaveBaseline == nil)
+            #expect(current.document.revision == draft.revision && Data(current.document.source.utf8) == Data(edited.utf8))
+            #expect(session.tabs.recoveryDrafts == [draft])
+            #expect(try await store.drafts() == [draft])
+            #expect(try Data(contentsOf: file) == original)
+        }
     }
 
     @Test func sidebarEntryUsesTheLanguageSavedWhenItsRowIsChosen() async throws {

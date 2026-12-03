@@ -506,15 +506,28 @@ public struct SelectedFolderCatalog: Sendable {
 
     /// Form the save URL only for the snapshot just read from the explicitly selected
     /// folder. The writer rechecks the pinned parent identity and file before writing.
-    package func originalURL(for id: Data, in folder: URL, reading file: SelectedTextFile) -> URL? {
-        guard let entry = entries.first(where: { $0.id == id }),
-              let parent = file.selectedParentVersion, rootVersion.matches(parent),
-              entry.version.matches(file.version), file.name.utf8.elementsEqual(id),
-              SelectedFileURL.isLocalAbsolute(folder) else { return nil }
+    package func resolveOriginalURL(for id: Data, in folder: URL, reading file: SelectedTextFile) -> Result<URL, OriginalURLRefusal> {
+        guard let entry = entries.first(where: { $0.id == id }) else { return .failure(.unknownEntry) }
+        guard let parent = file.selectedParentVersion else { return .failure(.missingParentObservation) }
+        guard rootVersion.matches(parent) else { return .failure(.parentChanged) }
+        guard entry.version.matches(file.version) else { return .failure(.fileChanged) }
+        guard file.name.utf8.elementsEqual(id) else { return .failure(.nameMismatch) }
+        guard SelectedFileURL.isLocalAbsolute(folder) else { return .failure(.invalidFolderURL) }
         let url = folder.appendingPathComponent(entry.name, isDirectory: false)
         guard let destination = try? SelectedTextCopyWriter.Destination(url),
-              destination.leaf.utf8.elementsEqual(id) else { return nil }
-        return url
+              destination.leaf.utf8.elementsEqual(id) else { return .failure(.invalidDestinationURL) }
+        return .success(url)
+    }
+
+    /// Fixed, non-identifying reasons; never includes a URL, filename, or system error.
+    package enum OriginalURLRefusal: Error, Equatable {
+        case unknownEntry, missingParentObservation, parentChanged, fileChanged
+        case nameMismatch, invalidFolderURL, invalidDestinationURL
+    }
+
+
+    package func originalURL(for id: Data, in folder: URL, reading file: SelectedTextFile) -> URL? {
+        try? resolveOriginalURL(for: id, in: folder, reading: file).get()
     }
 
     /// Requires the folder URL from an explicit picker selection. The caller owns that
@@ -812,7 +825,8 @@ public struct SelectedFolderCatalog: Sendable {
         }
         guard named.st_mode & S_IFMT == S_IFREG, named.st_dev == parent.st_dev,
               ObservedVersion(named) == entry.version else { throw ScanError.selectionChanged }
-        guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
+        // Preserve the no-materialization policy; the user can make this item available and retry.
+        guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw SelectedTextFile.ReadError.notDownloaded }
         try Task.checkCancellation()
 
         let fd = openat(root, name, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
