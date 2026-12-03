@@ -9,6 +9,43 @@ extension AssistCoreAIManagedPayload {
 
     private static let stageDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
 
+    /// Call only after the signed service bootstrap is verified. Foundation
+    /// supplies the current process's user caches location, not proof of sandboxing.
+    package static func prepareServiceStageParent() throws -> URL {
+        let leaf = "dev.hazakura.editor.next.core-ai.service.dev.stage"
+        return try AssistCoreAIAssetInventory.withoutMaterialization {
+            let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: false)
+            try validateRoot(caches)
+            let parent = try openPhysicalStageDirectory(at: caches)
+            defer { _ = Darwin.close(parent) }
+            let parentInfo = try validateLocalOwnedDirectory(parent)
+            // The caches directory may be readable by others, but only the owner may write to it.
+            guard parentInfo.st_mode & 0o022 == 0 else { throw StagingError.invalidDirectory }
+
+            guard mkdirat(parent, leaf, 0o700) == 0 || errno == EEXIST else {
+                throw StagingError.outputUnavailable
+            }
+            // Never repair or remove an existing entry. Reopen and validate it
+            // exactly as found, including after racing another initializer.
+            let fd = openat(parent, leaf, stageDirectoryFlags)
+            guard fd >= 0 else { throw StagingError.invalidDirectory }
+            defer { _ = Darwin.close(fd) }
+            let opened = try validateLocalOwnedDirectory(fd)
+            guard opened.st_mode & 0o7777 == 0o700, opened.st_dev == parentInfo.st_dev,
+                  matchesLeaf(opened, at: leaf, in: parent) else { throw StagingError.invalidDirectory }
+
+            // Confirm that the full URL still names the pinned child.
+            let url = caches.appending(component: leaf, directoryHint: .isDirectory)
+            let namedFD = try openPhysicalStageDirectory(at: url)
+            defer { _ = Darwin.close(namedFD) }
+            let named = try validateLocalOwnedDirectory(namedFD)
+            guard named.st_mode & 0o7777 == 0o700, named.st_dev == opened.st_dev,
+                  named.st_ino == opened.st_ino else { throw StagingError.invalidDirectory }
+            return url
+        }
+    }
+
     /// `parent` must be a stable, private directory under the caller's control.
     /// `openFile` transfers an independently opened descriptor for each pin.
     /// `use` must read only, await all consumers (including loader teardown), and
@@ -288,11 +325,16 @@ extension AssistCoreAIManagedPayload {
         }
     }
 
-    private static func openStageDirectory(at url: URL) throws -> Int32 {
+    private static func openPhysicalStageDirectory(at url: URL) throws -> Int32 {
         let fd = url.withUnsafeFileSystemRepresentation {
             $0.map { Darwin.open($0, stageDirectoryFlags) } ?? -1
         }
         guard fd >= 0 else { throw StagingError.invalidDirectory }
+        return fd
+    }
+
+    private static func openStageDirectory(at url: URL) throws -> Int32 {
+        let fd = try openPhysicalStageDirectory(at: url)
         do {
             try validatePrivateDirectory(fd)
             return fd
@@ -378,15 +420,20 @@ extension AssistCoreAIManagedPayload {
     }
 
     private static func validatePrivateDirectory(_ fd: Int32) throws {
+        let info = try validateLocalOwnedDirectory(fd)
+        guard info.st_mode & 0o777 == 0o700 else { throw StagingError.invalidDirectory }
+    }
+
+    private static func validateLocalOwnedDirectory(_ fd: Int32) throws -> stat {
         var info = stat()
         var volume = statfs()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-              info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700,
-              info.st_flags & UInt32(SF_DATALESS) == 0,
+              info.st_uid == geteuid(), info.st_flags & UInt32(SF_DATALESS) == 0,
               fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
               volume.f_flags & UInt32(MNT_UNION | MNT_IGNORE_OWNERSHIP) == 0, hasNoACL(fd) else {
             throw StagingError.invalidDirectory
         }
+        return info
     }
 
     @discardableResult

@@ -36,6 +36,21 @@ struct CoreAIHostConfigurationTests {
         #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, extra: ["CFBundleIdentifier": "other.service"])))
     }
 
+    @Test func bundleComparisonIgnoresOnlyTheLiteralDirectoryMarker() throws {
+        let root = URL(fileURLWithPath: "/Applications/Example.app", isDirectory: true)
+        let service = root.appending(component: "Contents", directoryHint: .isDirectory)
+            .appending(component: "XPCServices", directoryHint: .isDirectory)
+            .appending(component: AssistCoreAIXPCServiceListener.serviceID + ".xpc", directoryHint: .isDirectory)
+        let path = "/Applications/Example.app/Contents/XPCServices/\(AssistCoreAIXPCServiceListener.serviceID).xpc"
+        #expect(AssistCoreAISignedConfiguration.exactLocalCodePath(service) == path)
+        #expect(AssistCoreAISignedConfiguration.exactLocalCodePath(URL(fileURLWithPath: path)) == path)
+        for unsafe in ["file:///Applications//Example.app/", "file:///Applications/%2E%2E/Example.app/",
+                       "file:///Applications/Example.app%2F", "file://example.invalid/Applications/Example.app/"] {
+            let url = try #require(URL(string: unsafe))
+            #expect(AssistCoreAISignedConfiguration.exactLocalCodePath(url) == nil)
+        }
+    }
+
     private func host(version: Any? = nil) -> CoreAIHostConfiguration.SignedInfo {
         var plist: [String: Any] = ["CFBundleIdentifier": AssistCoreAIXPCServiceListener.hostID]
         plist[CoreAIHostConfiguration.versionKey] = version
