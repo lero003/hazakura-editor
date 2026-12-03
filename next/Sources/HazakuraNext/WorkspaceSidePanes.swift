@@ -718,7 +718,7 @@ struct WorkspaceMarkdownPane: View {
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language,
                                           textSize: previewTextSize)
-                    .id(revision)
+                    .id(WorkspaceLiveMarkdownPreview.presentationID(for: revision))
             } else if followsEdits {
                 previewPlaceholder(language: language, text: language.title(
                     "表示する原稿がありません。", "No manuscript to show.", "ひょうじするげんこうがありません。"
@@ -878,7 +878,17 @@ private struct WorkspaceOriginalComparisonPane: View {
 
 @MainActor
 struct WorkspaceLiveMarkdownPreview {
+    struct PresentationID: Hashable {
+        let pane: UUID
+        let document: UUID
+    }
+
+    let revision: WorkspaceSession.MarkdownPreviewRevision
     let result: MarkdownPreview.Result
+
+    static func presentationID(for revision: WorkspaceSession.MarkdownPreviewRevision) -> PresentationID {
+        PresentationID(pane: revision.presentationID, document: revision.documentID)
+    }
 
     static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
         await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) }, render: { source in
@@ -909,7 +919,7 @@ struct WorkspaceLiveMarkdownPreview {
             result = .unavailable(.parseFailed)
         }
         guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
-        return Self(result: result)
+        return Self(revision: revision, result: result)
     }
 }
 
@@ -921,13 +931,26 @@ private struct WorkspaceLiveMarkdownPane: View {
     @Environment(\.hazakuraTheme) private var theme
     @State private var output: WorkspaceLiveMarkdownPreview?
 
+    private struct RenderKey: Equatable {
+        let revision: WorkspaceSession.MarkdownPreviewRevision
+        let mayRender: Bool
+    }
+
     var body: some View {
         let mayRender = session.canOfferMarkdownPaneAction(for: revision)
-        VStack(alignment: .leading, spacing: 0) {
-            if let output, session.markdownPreviewRevision == revision {
-                WorkspaceMarkdownResultView(result: output.result, revision: revision, session: session,
+        let isCurrent = output?.revision == revision && session.markdownPreviewRevision == revision
+        ZStack {
+            if let output {
+                // Preserve the scroll surface's layout during the debounce, not the old
+                // revision's visible content or its controls.
+                WorkspaceMarkdownResultView(result: output.result, revision: output.revision, session: session,
                                             language: language, textSize: textSize)
-            } else {
+                    .opacity(isCurrent ? 1 : 0)
+                    .disabled(!isCurrent)
+                    .allowsHitTesting(isCurrent)
+                    .accessibilityHidden(!isCurrent)
+            }
+            if !isCurrent {
                 VStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -940,8 +963,8 @@ private struct WorkspaceLiveMarkdownPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: mayRender, priority: .userInitiated) {
-            guard mayRender, output == nil else { return }
+        .task(id: RenderKey(revision: revision, mayRender: mayRender), priority: .userInitiated) {
+            guard mayRender, output?.revision != revision else { return }
             // A marked-text composition or a temporary AppKit lock can clear between the
             // view update and the load. Retry a few times instead of leaving the pane
             // waiting until some unrelated state changes.
@@ -949,7 +972,7 @@ private struct WorkspaceLiveMarkdownPane: View {
                 if attempt > 0 {
                     do { try await Task.sleep(for: .milliseconds(200 * attempt)) } catch { return }
                 }
-                guard !Task.isCancelled, output == nil,
+                guard !Task.isCancelled, output?.revision != revision,
                       session.canRenderLiveMarkdownPreview(for: revision) else { continue }
                 if let rendered = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session) {
                     guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return }
@@ -1007,6 +1030,7 @@ private struct WorkspaceMarkdownResultView: View {
     let language: WorkspaceMenuLanguage
     var textSize: MarkdownReaderTextSize = .standard
     @Environment(\.hazakuraTheme) private var theme
+    @State private var visibleBlock: Int?
 
     var body: some View {
         switch result {
@@ -1022,12 +1046,14 @@ private struct WorkspaceMarkdownResultView: View {
                                                   session: session, language: language, textSize: textSize)
                     }
                 }
+                .scrollTargetLayout()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 26)
                 .padding(.top, 22)
                 .padding(.bottom, 40)
                 .textSelection(.enabled)
             }
+            .scrollPosition(id: $visibleBlock, anchor: .top)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if session.hasWorkspaceFigureForExport(for: revision) {
                     VStack(alignment: .leading, spacing: 5) {

@@ -320,6 +320,40 @@ struct WorkspacePreviewPaneTests {
         #expect(pane.currentSnapshot(in: session) == nil)
     }
 
+    @Test func livePreviewKeepsItsPaneIdentityButProjectsTheExactCommittedRevision() async throws {
+        let session = sessionWithVisiblePreview(source: "# 初版\r\n\r\n最初の本文")
+        let initial = try #require(session.markdownPreviewRevision)
+        let initialPane = WorkspaceLiveMarkdownPreview.presentationID(for: initial)
+        let original = try #require(await WorkspaceLiveMarkdownPreview.load(for: initial, in: session, wait: {}, render: {
+            try await MarkdownPreview.renderForWorkspacePreview($0)
+        }))
+        #expect(original.revision == initial)
+
+        session.applyCommittedSource("# 次の版\r\n\r\n編集後の本文 か\u{3099}", to: initial.documentID)
+        let edited = try #require(session.markdownPreviewRevision)
+        try #require(edited != initial)
+        #expect(WorkspaceLiveMarkdownPreview.presentationID(for: edited) == initialPane)
+        #expect(original.revision != edited)
+        session.requestMarkdownPreview(fromPane: original.revision)
+        #expect(session.markdownPreview == nil)
+        let current = try #require(await WorkspaceLiveMarkdownPreview.load(for: edited, in: session, wait: {}, render: {
+            try await MarkdownPreview.renderForWorkspacePreview($0)
+        }))
+        #expect(current.revision == edited)
+        #expect(current.result != original.result)
+
+        session.newTab()
+        let otherTab = try #require(session.markdownPreviewRevision)
+        let otherPane = WorkspaceLiveMarkdownPreview.presentationID(for: otherTab)
+        #expect(otherPane != initialPane)
+        session.workspacePreviewLayoutChanged(width: nil)
+        #expect(session.markdownPreviewRevision == nil)
+        session.workspacePreviewLayoutChanged(width: 900)
+        let reopened = try #require(session.markdownPreviewRevision)
+        #expect(reopened.documentID == otherTab.documentID && reopened.revision == otherTab.revision)
+        #expect(WorkspaceLiveMarkdownPreview.presentationID(for: reopened) != otherPane)
+    }
+
     @Test func livePreviewSkipsOldRevisionsBeforeRenderingAndUsesTheLatestCommittedSource() async throws {
         let session = sessionWithVisiblePreview(source: "# 初版")
         let document = try #require(session.tabs.selectedID)
