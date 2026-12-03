@@ -515,6 +515,42 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
+    @Test(arguments: [false, true])
+    func grantingOriginalFolderRetriesOnlyTheReviewedVersion(externallyChanged: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "", recovery: RecoveryCheckpointQueue(store: store))
+        let window = RegrantTestWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        defer { withExtendedLifetime(window) {} }
+        try await reselect(fixture.file, in: session, tracking: AccessLifetime())
+        let tab = try #require(session.tabs.selectedTab)
+        session.applyCommittedSource("手元の版", to: tab.id)
+        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.parentAccessDenied })).value
+        let notice = try #require(session.originalSaveCopyNotice)
+        let stale = try #require(session.originalSaveFolderSelection(notice.id))
+        session.applyCommittedSource("手元の確定版", to: tab.id)
+        let ticket = try #require(session.originalSaveFolderSelection(notice.id))
+        let wrong = SelectedOpenAccess(url: fixture.directory.deletingLastPathComponent(), needsStop: false)
+        #expect(session.retryOriginalSave(ticket, folder: wrong) == nil)
+        let previous = Data("外部の版".utf8)
+        if externallyChanged { try previous.write(to: fixture.file) }
+        let folder = SelectedOpenAccess(url: fixture.directory, needsStop: false)
+        #expect(session.retryOriginalSave(stale, folder: folder) == nil)
+        let save = try #require(session.retryOriginalSave(ticket, folder: folder))
+        await save.value
+        #expect(session.retryOriginalSave(ticket, folder: folder) == nil)
+        if externallyChanged {
+            #expect(try Data(contentsOf: fixture.file) == previous)
+            #expect(session.tabs.recoveryDraft(for: tab.id) != nil)
+        } else {
+            #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data("手元の確定版".utf8))
+            #expect(session.tabs.recoveryDraft(for: tab.id) == nil)
+        }
+    }
+
     @Test func metadataRefusalOffersSaveAsForTheSameTab() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

@@ -1385,31 +1385,19 @@ struct ScratchWorkspaceView: View {
         let access = SelectedOpenAccess(url: destination)
         defer { withExtendedLifetime(access) {} }
         if case let .firstSave(request) = purpose {
-            guard await firstSavePanelDetached(panel, window: window, request: request) else { return }
+            guard await savePanelDetached(panel, window: window, isCurrent: { session.firstSaveRequest?.id == request.id }) else {
+                if !Task.isCancelled, session.window === window, window.isVisible,
+                   window.attachedSheet === panel || panel.sheetParent != nil {
+                    session.reportFirstSaveSheetDidNotDetach(request.id)
+                }
+                return
+            }
             if let parent = await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: destination) {
                 guard session.prepareFirstSaveDestination(request.id) != nil, session.window === window,
                       window.isVisible, window.isKeyWindow else { return }
-                let folderPanel = NSOpenPanel()
-                folderPanel.directoryURL = parent
-                folderPanel.canChooseDirectories = true
-                folderPanel.canChooseFiles = false
-                folderPanel.canCreateDirectories = false
-                folderPanel.allowsMultipleSelection = false
-                folderPanel.resolvesAliases = false
-                let language = request.language
-                folderPanel.title = language.title("保存先のフォルダを許可", "Allow Access to the Save Folder", "ほぞんさきのふぉるだをきょか")
-                folderPanel.message = language.title(
-                    "この原稿を安全に保存するため、「\(parent.lastPathComponent)」を選んでください。",
-                    "Choose “\(parent.lastPathComponent)” to allow safe saving of this manuscript.",
-                    "このげんこうをほぞんするため「\(parent.lastPathComponent)」をえらんでください。")
-                folderPanel.prompt = language.title("このフォルダを使う", "Use This Folder", "このふぉるだをつかう")
-                savePanel = folderPanel
-                let answer = await folderPanel.beginSheetModal(for: window)
-                if savePanel === folderPanel { savePanel = nil }
-                guard answer == .OK, let selected = folderPanel.url else { return }
-                let folder = SelectedOpenAccess(url: selected)
-                guard await firstSavePanelDetached(folderPanel, window: window, request: request) else { return }
-                guard SelectedTextCopyWriter.matchesSaveParent(selected, of: destination) else {
+                guard let folder = await chooseSaveFolder(parent, language: request.language, window: window,
+                    isCurrent: { session.firstSaveRequest?.id == request.id }) else { return }
+                guard SelectedTextCopyWriter.matchesSaveParent(folder.url, of: destination) else {
                     session.reportFirstSaveFolderMismatch(request.id)
                     return
                 }
@@ -1421,20 +1409,47 @@ struct ScratchWorkspaceView: View {
         await write(access)
     }
 
-    private func firstSavePanelDetached(_ panel: NSSavePanel, window: NSWindow,
-                                        request: WorkspaceSession.FirstSaveRequest) async -> Bool {
+    private func chooseSaveFolder(_ parent: URL, language: WorkspaceMenuLanguage, window: NSWindow,
+                                  isCurrent: () -> Bool) async -> SelectedOpenAccess? {
+        guard savePanel == nil, window.isKeyWindow, window.attachedSheet == nil, isCurrent() else { return nil }
+        let folderPanel = NSOpenPanel()
+        folderPanel.directoryURL = parent
+        folderPanel.canChooseDirectories = true
+        folderPanel.canChooseFiles = false
+        folderPanel.canCreateDirectories = false
+        folderPanel.allowsMultipleSelection = false
+        folderPanel.resolvesAliases = false
+        folderPanel.title = language.title("保存先のフォルダを許可", "Allow Access to the Save Folder", "ほぞんさきのふぉるだをきょか")
+        folderPanel.message = language.title(
+            "この原稿を安全に保存するため、「\(parent.lastPathComponent)」を選んでください。",
+            "Choose “\(parent.lastPathComponent)” to allow safe saving of this manuscript.",
+            "このげんこうをほぞんするため「\(parent.lastPathComponent)」をえらんでください。")
+        folderPanel.prompt = language.title("このフォルダを使う", "Use This Folder", "このふぉるだをつかう")
+        savePanel = folderPanel
+        let answer = await folderPanel.beginSheetModal(for: window)
+        if savePanel === folderPanel { savePanel = nil }
+        guard answer == .OK, let selected = folderPanel.url else { return nil }
+        let folder = SelectedOpenAccess(url: selected)
+        guard await savePanelDetached(folderPanel, window: window, isCurrent: isCurrent) else { return nil }
+        return folder
+    }
+
+    private func savePanelDetached(_ panel: NSSavePanel, window: NSWindow, isCurrent: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while window.attachedSheet === panel || panel.sheetParent != nil {
-            guard !Task.isCancelled, session.window === window, window.isVisible,
-                  session.firstSaveRequest?.id == request.id else { return false }
-            guard clock.now < deadline else {
-                session.reportFirstSaveSheetDidNotDetach(request.id)
-                return false
-            }
+            guard !Task.isCancelled, session.window === window, window.isVisible, isCurrent(),
+                  clock.now < deadline else { return false }
             do { try await clock.sleep(for: .milliseconds(20)) } catch { return false }
         }
-        return session.window === window && window.isVisible && session.prepareFirstSaveDestination(request.id) != nil
+        return !Task.isCancelled && session.window === window && window.isVisible && window.attachedSheet == nil && isCurrent()
+    }
+
+    private func grantOriginalSaveFolder(_ notice: WorkspaceSession.OriginalSaveFollowUpNotice) async {
+        guard let window = session.window, let ticket = session.originalSaveFolderSelection(notice.id),
+              let folder = await chooseSaveFolder(ticket.file.deletingLastPathComponent(), language: notice.language, window: window,
+                  isCurrent: { session.originalSaveCopyNotice?.id == notice.id }) else { return }
+        session.retryOriginalSave(ticket, folder: folder)
     }
 
     // MARK: - Primary chrome
@@ -1816,6 +1831,10 @@ struct ScratchWorkspaceView: View {
                 session.requestOriginalSaveAs(notice.id)
             }
         } else if session.exitNotice == nil, let notice = session.originalSaveCopyNotice {
+            HazakuraInlineAction(title: notice.language.title("フォルダを許可して保存…", "Allow Folder and Save…", "ふぉるだをきょかしてほぞん…"),
+                                 isDisabled: !session.canSaveOriginal) {
+                Task { await grantOriginalSaveFolder(notice) }
+            }
             HazakuraInlineAction(title: notice.language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"),
                                  isDisabled: !session.canRequestOriginalSaveCopy) {
                 session.requestOriginalSaveCopy(notice.id)

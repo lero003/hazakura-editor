@@ -1084,6 +1084,29 @@ final class WorkspaceSession {
         return notice
     }
 
+    struct OriginalSaveFolderSelection {
+        fileprivate let noticeID: UUID
+        fileprivate let revision: UInt64
+        let file: URL
+    }
+
+    func originalSaveFolderSelection(_ id: UUID) -> OriginalSaveFolderSelection? {
+        guard let window, window.isVisible, window.isKeyWindow, exitNotice == nil, canSaveOriginal,
+              let notice = originalSaveCopyNotice, notice.id == id,
+              let access = matchingOriginalSaveAccess(for: notice), let tab = tabs.selectedTab else { return nil }
+        return .init(noticeID: id, revision: tab.document.revision, file: access.url)
+    }
+
+    @discardableResult
+    func retryOriginalSave(_ ticket: OriginalSaveFolderSelection, folder: SelectedOpenAccess) -> Task<Void, Never>? {
+        guard let current = originalSaveFolderSelection(ticket.noticeID), current.revision == ticket.revision,
+              let tab = tabs.selectedTab, SelectedTextCopyWriter.matchesSaveParent(folder.url, of: current.file) else { return nil }
+        // The grant changes, the baseline does not. The ordinary writer must still
+        // confirm identity, version, bytes and attributes before publishing.
+        selectedOriginalAccess[tab.id] = SelectedOpenAccess(validatedDescendant: current.file, retaining: folder)
+        return requestOriginalSave()
+    }
+
     var originalSaveAsNotice: OriginalSaveFollowUpNotice? {
         guard case .originalSaveFollowUp(let notice) = currentFileNotice, notice.action == .saveAs,
               matchingOriginalSaveAccess(for: notice) != nil else { return nil }
@@ -4920,9 +4943,9 @@ final class WorkspaceSession {
             ) + copySuggestion + " [S05]"
         case .parentAccessDenied:
             return language.title(
-                "原本のあるフォルダにアクセスできなかったため、原本には保存していません。ファイルだけを選び直しても、そのフォルダにアクセスできるとは限りません。編集内容は残っています。「コピーを保存…」で書き込み可能な別のフォルダに保存できます。",
-                "The original was not saved because its folder could not be accessed. Selecting the file again on its own may not grant access to that folder. Your edits are still open. Use “Save a Copy…” to save them in another writable folder.",
-                "もとのふぁいるがあるふぉるだにあくせすできず、ほぞんしていません。ふぁいるだけをえらびなおしても、そのふぉるだにあくせすできるとはかぎりません。へんしゅうはのこっています。「こぴーをほぞん…」でかきこめるべつのふぉるだにほぞんできます。"
+                "原本に保存するには、そのフォルダへのアクセスを許可してください。「コピーを保存…」も選べます。",
+                "Allow access to the folder to save this original. You can also choose Save a Copy.",
+                "もとのふぁいるにほぞんするには、ふぉるだのきょかがひつようです。「こぴーをほぞん…」もえらべます。"
             ) + " [S06]"
         case .materializationUnavailable:
             return language.title(
