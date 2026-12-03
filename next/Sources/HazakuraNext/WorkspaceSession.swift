@@ -4353,7 +4353,8 @@ final class WorkspaceSession {
                 return
             }
             guard attempt.priorOriginal == nil || tabs.selectedID == attempt.documentID,
-                  matchesReceipt, tabs.recordFirstSave(attempt, receipt: receipt) else {
+                  matchesReceipt, case let .saved(saved) = receipt.outcome,
+                  tabs.recordFirstSave(attempt, receipt: receipt) else {
                 fileNotice = language.title("新しいファイルの保存結果を確認できません。原稿とタブの保存先は変更していません。選んだ場所を確認してください。",
                                             "Could not verify the new file. The draft and its save location are unchanged. Check the selected destination.",
                                             "あたらしいふぁいるをかくにんできません。げんこうとたぶのほぞんさきはかえていません。えらんだばしょをかくにんしてください。")
@@ -4378,6 +4379,9 @@ final class WorkspaceSession {
             } else {
                 cleanupFailed = false
             }
+            guard firstSaveWindowGeneration == generation,
+                  selectedOriginalAccess[attempt.documentID] === access else { return }
+            let listRefreshFailed = await refreshSidebarAfterNewFileSave(saved, at: access.url)
             guard firstSaveWindowGeneration == generation, selectedOriginalAccess[attempt.documentID] === access,
                   let tab = tabs.selectedTab, tab.id == attempt.documentID else { return }
             let laterInput = tabs.recoveryDraft(for: attempt.documentID) != nil || tabs.isComposing || hasNativeMarkedText
@@ -4396,6 +4400,7 @@ final class WorkspaceSession {
                                           " A recovery copy of the saved version may remain.",
                                           " ほぞんしたばんのふっきゅうきろくがのこっているばあいがあります。")
             }
+            if listRefreshFailed { message += Self.sidebarSaveRefreshWarning(language) }
             readyToExit = finishDocumentSave(tab: tab, savedRevision: attempt.revision, followUp: request.followUp,
                                              cleanupFailed: cleanupFailed, message: message, language: language)
         } catch is CancellationError {
@@ -4436,11 +4441,26 @@ final class WorkspaceSession {
         return false
     }
 
-    /// A replacement changes the listed directory's version too. Refresh only the
-    /// current matching list and never turn a confirmed save into a failed save.
+    private func refreshSidebarAfterNewFileSave(_ saved: SelectedTextFile, at destination: URL) async -> Bool {
+        // A Save panel's grant is for the new file, not for listing its parent.
+        guard let access = retainedSidebarFolderAccess(), let report = sidebarFolderCatalog,
+              report.catalog.identifiesParent(of: saved),
+              destination.deletingLastPathComponent().path(percentEncoded: false).utf8
+                  .elementsEqual(access.url.path(percentEncoded: false).utf8) else { return false }
+        defer { withExtendedLifetime(access) {} }
+        return await refreshSidebarAfterSave(report, at: access.url)
+    }
+
     private func refreshSidebarAfterOriginalSave(_ baseline: SelectedTextFile, using access: SelectedOpenAccess) async -> Bool {
         guard let folder = access.listedParentURL, let report = sidebarFolderCatalog,
               report.catalog.identifiesParent(of: baseline) else { return false }
+        defer { withExtendedLifetime(access) {} }
+        return await refreshSidebarAfterSave(report, at: folder)
+    }
+
+    /// Publishing changes the listed directory's version. Refresh just the active list;
+    /// a list failure does not invalidate a confirmed save.
+    private func refreshSidebarAfterSave(_ report: FolderCatalogReport, at folder: URL) async -> Bool {
         let owner = window
         let parent = sidebarFolderTrail.dropLast().last
         let catalog = try? await report.catalog.refresh(from: folder)
@@ -4452,6 +4472,12 @@ final class WorkspaceSession {
         }
         sidebarFolderTrail = [updated]
         return false
+    }
+
+    private static func sidebarSaveRefreshWarning(_ language: WorkspaceMenuLanguage) -> String {
+        language.title(" 一覧は更新できませんでした。左ペインで一覧を更新してください。",
+                       " The folder list could not be refreshed. Refresh it in the sidebar.",
+                       " いちらんをこうしんできませんでした。ひだりがわでいちらんをこうしんしてください。")
     }
 
     var canSaveOriginal: Bool {
@@ -4643,11 +4669,7 @@ final class WorkspaceSession {
                                                       " The saved-version history could not be carried forward. Existing history was not deleted.",
                                                       " ほぞんばんのりれきをあたらしいもとのふぁいるにひきつげませんでした。いままでのりれきはけしていません。")
                         }
-                        if listRefreshFailed {
-                            message += language.title(" 一覧は更新できませんでした。左ペインで一覧を更新してください。",
-                                                      " The folder list could not be refreshed. Refresh it in the sidebar.",
-                                                      " いちらんをこうしんできませんでした。ひだりがわでいちらんをこうしんしてください。")
-                        }
+                        if listRefreshFailed { message += Self.sidebarSaveRefreshWarning(language) }
                         readyToExit = finishDocumentSave(tab: tab, savedRevision: attempt.draft.revision, followUp: followUp,
                                                          cleanupFailed: cleanupFailed, message: message, language: language)
                     }

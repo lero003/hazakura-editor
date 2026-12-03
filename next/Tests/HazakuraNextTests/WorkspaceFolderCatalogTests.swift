@@ -1735,6 +1735,75 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func verifiedSaveAsRefreshesTheOpenSidebarList(_ inChildFolder: Bool) async throws {
+        try await withFixture { parent, _ in
+            let root = parent.appending(path: "workspace", directoryHint: .isDirectory)
+            let folder = inChildFolder ? root.appending(path: "章", directoryHint: .isDirectory) : root
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let original = folder.appending(path: "原稿.md")
+            let destination = folder.appending(path: "別名の原稿.md")
+            let originalSource = "# 保存前の原稿\r\n"
+            let originalBytes = Data(originalSource.utf8)
+            try originalBytes.write(to: original, options: .withoutOverwriting)
+
+            let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: parent.appending(path: ".recovery")))
+            let session = WorkspaceSession(source: "", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let rootReport = try await selectSidebarRoot(root, in: session)
+            if inChildFolder {
+                let row = try #require(rootReport.catalog.subfolders.first { $0.name == folder.lastPathComponent })
+                try #require(session.requestSidebarSubfolder(reportID: rootReport.id, childID: row.id))
+                let childID = try #require(session.folderCatalogRequest)
+                await session.readFolderCatalog(childID) {
+                    Issue.record("The retained root must list the child without another selection.")
+                    return nil
+                }
+                try #require(session.sidebarFolderCatalog?.id == childID)
+            }
+            let initial = try #require(session.sidebarFolderCatalog)
+            let presentation = try #require(session.workspaceDocumentsPresentationID)
+            try #require(initial.catalog.names == [original.lastPathComponent])
+            @MainActor func openOriginalRow(_ report: WorkspaceSession.FolderCatalogReport) async throws {
+                let row = try #require(report.catalog.entries.first { $0.name == original.lastPathComponent })
+                try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentation, entryID: row.id))
+                let opening = try #require(session.folderEntryOpening)
+                try #require(opening.hasStarted)
+                await session.readPreparedFolderEntry(opening.id) { _ in
+                    Issue.record("Opening the original row must reuse the retained folder selection.")
+                    return nil
+                }
+            }
+
+            try await openOriginalRow(initial)
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.originalSaveBaseline?.originalBytes == originalBytes)
+            let edited = originalSource + "別名で保存する追記\r\n"
+            let savedBytes = Data(edited.utf8)
+            session.applyCommittedSource(edited, to: tab.id)
+            let saveID = try #require(session.requestSaveAs())
+            await session.writeRequestedFirstSave(saveID, to: SelectedOpenAccess(url: destination, needsStop: false))
+
+            try #require(try Data(contentsOf: destination) == savedBytes)
+            #expect(try Data(contentsOf: original) == originalBytes)
+            let saved = try #require(session.tabs.selectedTab)
+            try #require(saved.id == tab.id && saved.originalSaveBaseline?.name == destination.lastPathComponent)
+            #expect(session.folderCatalogRequest == nil)
+
+            let refreshed = try #require(session.sidebarFolderCatalog)
+            #expect(refreshed.catalog.names.contains(destination.lastPathComponent))
+            #expect(refreshed.id != initial.id)
+            try await openOriginalRow(refreshed)
+            let reopened = try #require(session.tabs.selectedTab)
+            #expect(reopened.id != saved.id)
+            #expect(reopened.document.source == originalSource)
+            #expect(reopened.originalSaveBaseline?.originalBytes == originalBytes)
+            #expect(session.tabs.tabs.first { $0.id == saved.id }?.originalSaveBaseline?.originalBytes == savedBytes)
+        }
+    }
+
     @Test func independentListStaysReadOnlyEvenWithRecoveryAndASelectedFolder() async throws {
         try await withFixture { folder, catalog in
             let queue = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: folder.appending(path: ".recovery")))
