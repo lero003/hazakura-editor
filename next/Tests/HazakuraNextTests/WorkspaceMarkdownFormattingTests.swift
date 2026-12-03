@@ -170,6 +170,98 @@ struct WorkspaceMarkdownFormattingTests {
         if refusal == .nativeComposition { #expect(editor.view.hasMarkedText()) }
     }
 
+    @Test(arguments: [false, true])
+    func indentOnlyTheCaretLineAsOneUndo(_ decrease: Bool) async throws {
+        let parent = try #require(Self.canonicalPath(FileManager.default.temporaryDirectory))
+        let fixture = URL(filePath: parent, directoryHint: .isDirectory)
+            .appending(path: "hazakura-list-indent-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { if Self.canonicalPath(fixture) == fixture.path { try? FileManager.default.removeItem(at: fixture) } }
+        let store = DraftRecoveryStore(directory: fixture.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let leading = "- 前\r\n"
+        let logicalCaret = "2. か\u{3099} 🧑🏽‍💻"
+        let remaining = "本文\r\n- 後"
+        let unindented = leading + logicalCaret + remaining
+        let indented = leading + "  " + logicalCaret + remaining
+        let source = decrease ? indented : unindented
+        let updated = decrease ? unindented : indented
+        let original = fixture.appending(path: "原稿.md")
+        try Data(source.utf8).write(to: original, options: .withoutOverwriting)
+        let session = WorkspaceSession(source: "", recovery: queue)
+        let window = Self.makeWindow()
+        session.window = window
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request, choose: { _ in SelectedOpenAccess(url: original, needsStop: false) })
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(tab.originalSaveBaseline != nil)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        let logicalOffset = (leading + logicalCaret).utf16.count
+        editor.view.setSelectedRange(NSRange(location: logicalOffset + (decrease ? 2 : 0), length: 0))
+        try #require(session.canContinueMarkdownList)
+        session.adjustMarkdownListIndentation(decrease ? .decrease : .increase)
+        #expect(editor.view.selectedRange() == NSRange(location: logicalOffset + (decrease ? 0 : 2), length: 0))
+        try await expectState(editor, text: updated, queue: queue, store: store)
+        #expect(try Data(contentsOf: original) == Data(source.utf8))
+        try #require(editor.undo.canUndo)
+        editor.undo.undo()
+        try await expectState(editor, text: source, queue: queue, store: store)
+        #expect(editor.undo.canUndo == false)
+        #expect(try Data(contentsOf: original) == Data(source.utf8))
+    }
+
+    @Test func indentationRefusesSelectionAndNativeComposition() throws {
+        let source = "- 一 花"
+        let session = WorkspaceSession(source: source)
+        let window = Self.makeWindow()
+        session.window = window
+        let tab = try #require(session.tabs.selectedTab)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        editor.view.setSelectedRange(NSRange(location: 2, length: 1))
+        session.adjustMarkdownListIndentation(.increase)
+        #expect(editor.view.string.utf8.elementsEqual(source.utf8))
+        #expect(editor.undo.canUndo == false)
+        editor.view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+        editor.view.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(editor.view.hasMarkedText())
+        let marked = editor.view.string
+        let hadUndo = editor.undo.canUndo
+        session.adjustMarkdownListIndentation(.increase)
+        #expect(editor.view.hasMarkedText() && editor.view.string.utf8.elementsEqual(marked.utf8))
+        #expect(editor.undo.canUndo == hadUndo)
+        #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
+    }
+
+    @Test func expandedEditCannotRetargetAMovedCaretOrAnUnrelatedLine() throws {
+        let source = "- 一 花\r\n- 二 空"
+        let session = WorkspaceSession(source: source)
+        let window = Self.makeWindow()
+        session.window = window
+        let tab = try #require(session.tabs.selectedTab)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        editor.view.setSelectedRange(NSRange(location: 2, length: 0))
+        let target = try #require(TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id))
+        let unrelated = (source as NSString).range(of: "- 二 空")
+        #expect(TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: "  - 二 空",
+                                                replacementRange: unrelated, stillCurrent: { true }) == false)
+        let originalLine = (source as NSString).range(of: "- 一 花")
+        let applied = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: "  - 一 花",
+                                                       replacementRange: originalLine, stillCurrent: {
+            editor.view.setSelectedRange(NSRange(location: 3, length: 0))
+            return true
+        })
+        #expect(applied == false)
+        #expect(editor.view.string.utf8.elementsEqual(source.utf8))
+        #expect(editor.undo.canUndo == false)
+        #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
+    }
+
     private func expectState(_ editor: Editor, text: String, queue: RecoveryCheckpointQueue,
                              store: DraftRecoveryStore) async throws {
         let tab = try #require(editor.session.tabs.selectedTab)

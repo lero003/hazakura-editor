@@ -448,6 +448,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                    #selector(makeSelectedMarkdownInlineCode(_:)), "", to: edit)
         addCommand(language.title("リストを続ける（Markdown）", "Continue Markdown List", "りすとをつづける（Markdown）"),
                    #selector(continueMarkdownList(_:)), "", to: edit)
+        addCommand(language.title("リストの字下げを増やす（Markdown）", "Increase Markdown List Indent", "りすとのじさげをふやす（Markdown）"),
+                   #selector(increaseMarkdownListIndentation(_:)), "", to: edit)
+        addCommand(language.title("リストの字下げを減らす（Markdown）", "Decrease Markdown List Indent", "りすとのじさげをへらす（Markdown）"),
+                   #selector(decreaseMarkdownListIndentation(_:)), "", to: edit)
         addCommand(language.title("画像参照を挿入…", "Insert Image Reference…", "がぞうさんしょうをいれる…"),
                    #selector(insertImageReference(_:)), "", to: edit)
         edit.addItem(.separator())
@@ -585,6 +589,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func italicizeSelectedMarkdown(_ sender: Any?) { menuSession?.decorateSelectedMarkdown(.italic) }
     @objc private func makeSelectedMarkdownInlineCode(_ sender: Any?) { menuSession?.decorateSelectedMarkdown(.inlineCode) }
     @objc private func continueMarkdownList(_ sender: Any?) { menuSession?.continueMarkdownList() }
+    @objc private func increaseMarkdownListIndentation(_ sender: Any?) { menuSession?.adjustMarkdownListIndentation(.increase) }
+    @objc private func decreaseMarkdownListIndentation(_ sender: Any?) { menuSession?.adjustMarkdownListIndentation(.decrease) }
     @objc private func insertImageReference(_ sender: Any?) { menuSession?.requestImageInsertion() }
     @objc private func openShiftJIS(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .shiftJIS) }
     @objc private func openEUCJP(_ sender: Any?) { menuSession?.requestOpen(legacyEncoding: .eucJP) }
@@ -701,7 +707,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(openImagePreview(_:)): menuSession?.canOpenImagePreview == true
         case #selector(boldSelectedMarkdown(_:)), #selector(italicizeSelectedMarkdown(_:)), #selector(makeSelectedMarkdownInlineCode(_:)):
             menuSession?.canDecorateSelectedMarkdown == true
-        case #selector(continueMarkdownList(_:)): menuSession?.canContinueMarkdownList == true
+        case #selector(continueMarkdownList(_:)), #selector(increaseMarkdownListIndentation(_:)),
+             #selector(decreaseMarkdownListIndentation(_:)):
+            menuSession?.canContinueMarkdownList == true
         case #selector(insertImageReference(_:)): menuSession?.canRequestImageInsertion == true
         case #selector(newTab(_:)), #selector(openFile(_:)), #selector(openShiftJIS(_:)), #selector(openEUCJP(_:)):
             menuSession?.canAddTab == true

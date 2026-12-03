@@ -5415,6 +5415,31 @@ final class WorkspaceSession {
         })
     }
 
+    func adjustMarkdownListIndentation(_ direction: MarkdownListIndentation) {
+        guard canContinueMarkdownList, let window, let tab = tabs.selectedTab,
+              let target = TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id),
+              SourceEquality.matches(target.source, tab.document.source),
+              let range = Range(target.range, in: target.source), range.isEmpty else { return }
+        guard let edit = direction.plan(in: target.source, at: range.lowerBound) else {
+            fileNotice = savedMenuLanguage.title(
+                "本文のあるリスト行で、行頭の半角スペースが2つずつ揃っている場合にだけ字下げを変えられます。",
+                "Indentation can be changed only on a supported list line with text and indentation in pairs of spaces.",
+                "ほんぶんのあるりすとで、ぎょうのはじめのはんかくすぺーすが2つずつそろっているばあいだけ、じさげをかえられます。"
+            )
+            return
+        }
+        fileNotice = nil
+        _ = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: edit.replacement,
+                                            replacementRange: edit.range, selectionInReplacement: edit.selectionInReplacement,
+                                            onLimitExceeded: { self.reportNativeEditLimit($0, for: tab.id) },
+                                            stillCurrent: {
+            self.window === window && window.isVisible && window.isKeyWindow && self.canChangeTab && self.canEditSource
+                && !self.hasUnconfirmedAssistEdit && self.tabs.selectedID == tab.id
+                && self.tabs.selectedTab?.document.revision == tab.document.revision
+                && self.tabs.selectedTab?.isReadOnly == false
+        })
+    }
+
     var canRequestImageInsertion: Bool {
         guard supportsEditableOriginals, canOpenImagePreview, canEditSource,
               let window, window.isVisible, window.isKeyWindow,

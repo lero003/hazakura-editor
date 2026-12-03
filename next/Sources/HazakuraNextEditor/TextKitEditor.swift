@@ -107,15 +107,15 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     }
 
     func performReviewedReplacement(
-        _ selection: NSRange, with replacement: String, in window: NSWindow, undo: UndoManager,
-        source: String, requiresMatchingSelection: Bool = false, resultingSelection: NSRange? = nil,
+        _ affectedRange: NSRange, with replacement: String, in window: NSWindow, undo: UndoManager,
+        source: String, expectedSelection: NSRange? = nil, resultingSelection: NSRange? = nil,
         stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
         let validate = {
             // The caller and policy can synchronously change the native selection. Check
             // it after both callbacks, including in AppKit's final edit preflight.
             stillCurrent() && self.policyAllowsEdits && self.canReview(in: window, undo: undo)
-                && (!requiresMatchingSelection || self.selectedRanges.first?.rangeValue == selection)
+                && (expectedSelection == nil || self.selectedRanges.first?.rangeValue == expectedSelection)
                 && self.string.utf8.elementsEqual(source.utf8)
         }
         var awaitingNativeValidation = false
@@ -123,7 +123,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         reviewedEditValidation = { ranges, replacements in
             guard awaitingNativeValidation else { return false }
             awaitingNativeValidation = false
-            guard ranges.count == 1, ranges[0].rangeValue == selection,
+            guard ranges.count == 1, ranges[0].rangeValue == affectedRange,
                   let replacements, replacements.count == 1,
                   replacements[0].utf8.elementsEqual(replacement.utf8), validate() else { return false }
             // Only open the group on the accepted native edit. Even an empty explicit group
@@ -140,7 +140,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         }
         guard validate() else { return false }
         awaitingNativeValidation = true
-        guard performValidatedReplacement(in: selection, with: NSAttributedString(string: replacement)) else {
+        guard performValidatedReplacement(in: affectedRange, with: NSAttributedString(string: replacement)) else {
             return false
         }
         // Install the final selection before the deferred coordinator callback publishes the source.
@@ -834,12 +834,13 @@ public struct TextKitEditor: NSViewRepresentable {
         return ExplicitEditTarget(source: source, range: range, editor: view, window: window)
     }
 
-    /// Replace exactly the captured range, only while the same focused editor and selection are current.
+    /// Replace the captured range by default, or a character-aligned range containing it.
+    /// The same focused editor and captured selection must still be current in either case.
     /// `selectionInReplacement` is relative to the replacement's UTF-16 start; `nil` keeps the native caret.
     /// The caller supplies the live session check; the native edit reports committed source via `onChange`.
     package static func applyExplicitEdit(
         _ target: ExplicitEditTarget, in window: NSWindow, documentID: UUID, replacement: String,
-        selectionInReplacement: NSRange? = nil,
+        replacementRange: NSRange? = nil, selectionInReplacement: NSRange? = nil,
         onLimitExceeded: (EditorSourceAdmission.Rejection) -> Void = { _ in },
         stillCurrent: @escaping @MainActor () -> Bool
     ) -> Bool {
@@ -848,14 +849,25 @@ public struct TextKitEditor: NSViewRepresentable {
               let undo = view.reviewedEditUndoManager(in: window, for: documentID),
               view.selectedRanges.first?.rangeValue == target.range,
               SourceEquality.matches(view.string, target.source),
-              let range = characterRange(target.range, in: target.source),
-              !target.source[range].utf8.elementsEqual(replacement.utf8) else { return false }
+              let pinnedRange = characterRange(target.range, in: target.source) else { return false }
+        let affectedRange = replacementRange ?? target.range
+        let range: Range<String.Index>
+        if affectedRange == target.range {
+            range = pinnedRange
+        } else {
+            // Compare both endpoints so a caret at the end is contained too.
+            guard let extended = characterRange(affectedRange, in: target.source),
+                  extended.lowerBound <= pinnedRange.lowerBound,
+                  pinnedRange.upperBound <= extended.upperBound else { return false }
+            range = extended
+        }
+        guard !target.source[range].utf8.elementsEqual(replacement.utf8) else { return false }
         let resultingSelection: NSRange?
         if let relative = selectionInReplacement {
             let length = replacement.utf16.count
             guard relative.location != NSNotFound, (0...length).contains(relative.location),
                   (0...(length - relative.location)).contains(relative.length) else { return false }
-            let (location, overflow) = target.range.location.addingReportingOverflow(relative.location)
+            let (location, overflow) = affectedRange.location.addingReportingOverflow(relative.location)
             guard !overflow else { return false }
             resultingSelection = NSRange(location: location, length: relative.length)
         } else {
@@ -874,8 +886,8 @@ public struct TextKitEditor: NSViewRepresentable {
             candidate.append(contentsOf: target.source[range.upperBound...])
             guard characterRange(resultingSelection, in: candidate) != nil else { return false }
         }
-        return view.performReviewedReplacement(target.range, with: replacement, in: window, undo: undo,
-                                               source: target.source, requiresMatchingSelection: true,
+        return view.performReviewedReplacement(affectedRange, with: replacement, in: window, undo: undo,
+                                               source: target.source, expectedSelection: target.range,
                                                resultingSelection: resultingSelection, stillCurrent: stillCurrent)
     }
 
