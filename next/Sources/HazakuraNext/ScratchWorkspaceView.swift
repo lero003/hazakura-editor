@@ -1599,7 +1599,13 @@ struct ScratchWorkspaceView: View {
                     noticeRow(imagePreviewNotice, symbol: "exclamationmark.triangle", tint: theme.warning)
                 }
                 if let warning = session.selectedOriginalSaveWarning {
-                    noticeRow(warning, symbol: "exclamationmark.triangle", tint: theme.warning)
+                    VStack(alignment: .leading, spacing: 4) {
+                        noticeRow(warning.message, symbol: "exclamationmark.triangle", tint: theme.warning)
+                        HazakuraInlineAction(title: warning.language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"),
+                                             isDisabled: !session.canRequestUnverifiedOriginalSaveCopy) {
+                            session.requestUnverifiedOriginalSaveCopy(warning.id)
+                        }
+                    }
                 } else if let conflict = session.selectedOriginalSaveConflict {
                     VStack(alignment: .leading, spacing: 4) {
                         noticeRow(conflict.language.title(

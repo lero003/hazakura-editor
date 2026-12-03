@@ -725,10 +725,27 @@ final class WorkspaceSession {
         }
     }
 
-    private var unverifiedOriginalSaves: [UUID: String] = [:]
-    var selectedOriginalSaveWarning: String? {
+    struct OriginalSaveWarning: Equatable {
+        let id: UUID
+        let language: WorkspaceMenuLanguage
+        let message: String
+    }
+
+    private var unverifiedOriginalSaves: [UUID: OriginalSaveWarning] = [:]
+    var selectedOriginalSaveWarning: OriginalSaveWarning? {
         guard let id = tabs.selectedID else { return nil }
         return unverifiedOriginalSaves[id]
+    }
+
+    var canRequestUnverifiedOriginalSaveCopy: Bool {
+        selectedOriginalSaveWarning != nil && canSaveCopy
+    }
+
+    func requestUnverifiedOriginalSaveCopy(_ id: UUID) {
+        guard let window, window.isKeyWindow, window.isVisible, canRequestUnverifiedOriginalSaveCopy,
+              selectedOriginalSaveWarning?.id == id else { return }
+        // Keep the unresolved publication and its recovery record attached to this tab.
+        requestSaveCopy()
     }
     private var originalSaveAttemptID: UUID?
     @ObservationIgnored private var originalSaveTask: Task<Void, Never>?
@@ -4884,11 +4901,12 @@ final class WorkspaceSession {
                 case .unverifiedAfterReplacement(let directory):
                     originalSaveConflicts[id] = nil
                     let name = directory.lastPathComponent
-                    unverifiedOriginalSaves[id] = language.title(
+                    let message = language.title(
                         "置き換え後の原本を確認できないため、このタブからの原本保存を停止しました。原本と同じフォルダの「\(name)」に置き換え前のファイルが残っている場合があります。原本の版を比較してください。手元の編集は「コピーを保存…」で別ファイルに残せます。",
                         "Could not verify the original after replacement. Saving to it from this tab is disabled. The folder “\(name)” next to the original may contain the displaced file. Compare the original versions. Use Save a Copy to keep your edits in a separate file.",
                         "おきかえごのもとのふぁいるをかくにんできないため、このたぶからのもとのふぁいるへのほぞんをとめました。もとのふぁいるとおなじふぉるだの「\(name)」におきかえまえのふぁいるがのこっているばあいがあります。もとのふぁいるとくらべてください。てがもとのへんしゅうは「こぴーをほぞん…」でべつのふぁいるにのこせます。"
                     )
+                    unverifiedOriginalSaves[id] = OriginalSaveWarning(id: attempt.id, language: language, message: message)
                 }
             } catch {
                 guard window === owner, originalSaveAttemptID == attempt.id,
