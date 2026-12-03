@@ -220,12 +220,16 @@ package enum OriginalFileWriter {
             }
         }
         let initialAttributes = try supportedAttributes(stage, created)
-        // The OS may attach quarantine to new files in a sandbox. A replacement
-        // is allowed only if the opaque attribute already matches; never set, remove,
-        // or normalize either quarantine or provenance to make the stage eligible.
-        guard initialAttributes == SupportedAttributes(provenance: attributes.provenance, quarantine: attributes.quarantine) else {
+        // The sandbox stamps new documents. Keep its native stamp untouched. Pin the
+        // original and the new inode's attributes independently through the exchange.
+        guard initialAttributes.acl == nil, initialAttributes.finderTags == nil, initialAttributes.finderLabelInfo == nil,
+              attributes.provenance == nil || initialAttributes.provenance == attributes.provenance,
+              canInheritQuarantine(from: attributes.quarantine, onNewFile: initialAttributes.quarantine) else {
             throw SaveError.unsupportedMetadata
         }
+        var replacementAttributes = attributes
+        replacementAttributes.provenance = initialAttributes.provenance
+        replacementAttributes.quarantine = initialAttributes.quarantine
         guard created.st_mode & 0o777 == 0o600,
               identifies(directoryInfo, name: stageDirectory, in: parent),
               identifies(created, name: stageLeaf, in: directory) else { throw SaveError.accessDenied }
@@ -240,7 +244,7 @@ package enum OriginalFileWriter {
         let staged = try info(stage)
         let (stagedBytes, stagedVersion) = try read(stage, before: staged)
         guard stagedBytes == proposed, samePlainMetadata(staged, before) else { throw SaveError.accessDenied }
-        guard try supportedAttributes(stage, staged) == attributes else { throw SaveError.unsupportedMetadata }
+        guard try supportedAttributes(stage, staged) == replacementAttributes else { throw SaveError.unsupportedMetadata }
         try beforeFinalCheck()
         try requirePrivateDirectory(directory, try info(directory), on: parentInfo.st_dev)
         guard try matchesParent(parentInfo, at: destination.parentPath),
@@ -251,7 +255,7 @@ package enum OriginalFileWriter {
         guard latestVersion == baseline.version, latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
         guard try supportedAttributes(original, latest) == attributes,
-              try supportedAttributes(stage, try info(stage)) == attributes else { return .conflict }
+              try supportedAttributes(stage, try info(stage)) == replacementAttributes else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
@@ -286,7 +290,7 @@ package enum OriginalFileWriter {
                 throw SaveError.replacementFailed
             }
             guard try supportedAttributes(original, displaced) == attributes,
-                  try supportedAttributes(stage, current) == attributes else { throw SaveError.unsupportedMetadata }
+                  try supportedAttributes(stage, current) == replacementAttributes else { throw SaveError.unsupportedMetadata }
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
             if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
@@ -380,6 +384,28 @@ package enum OriginalFileWriter {
         var finderLabelInfo: Data?
         var provenance: Data?
         var quarantine: Data?
+    }
+
+    /// Compare only values already present on the two files. An event-specific or
+    /// unfamiliar record must match exactly. No security attribute is written here.
+    static func canInheritQuarantine(from original: Data?, onNewFile replacement: Data?) -> Bool {
+        if original == replacement { return true }
+        guard let replacement, let new = localDocumentStamp(replacement) else { return false }
+        guard let original else { return true }
+        guard let old = localDocumentStamp(original) else { return false }
+        return old[0] == new[0] && old[2] == new[2] && !new[1].lexicographicallyPrecedes(old[1])
+    }
+
+    private static func localDocumentStamp(_ value: Data) -> [Data.SubSequence]? {
+        let fields = value.split(separator: 0x3B, omittingEmptySubsequences: false)
+        func hex(_ field: Data.SubSequence, width: Int) -> Bool {
+            field.count == width && field.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        // Flags and the creating agent have to survive byte-for-byte. A local
+        // document has an empty event field. Only its OS creation time can advance.
+        guard fields.count == 4, hex(fields[0], width: 4), hex(fields[1], width: 8),
+              !fields[2].isEmpty, fields[3].isEmpty else { return nil }
+        return fields
     }
 
     private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {

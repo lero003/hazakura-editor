@@ -7,6 +7,29 @@ struct SelectedTextCopyWriterTests {
     private typealias WriteError = SelectedTextCopyWriter.WriteError
     private static let bom = Data([0xEF, 0xBB, 0xBF])
 
+    @Test func firstSaveOnlyRequestsTheExactParentAfterAnAccessDenial() async throws {
+        try await withFixture { folder in
+            let child = folder.appending(path: "原稿 #%.md")
+            let sibling = folder.deletingLastPathComponent().appending(path: "別の場所", directoryHint: .isDirectory)
+            #expect(SelectedTextCopyWriter.matchesSaveParent(folder, of: child))
+            #expect(!SelectedTextCopyWriter.matchesSaveParent(sibling, of: child))
+            #expect(!SelectedTextCopyWriter.matchesSaveParent(folder.deletingLastPathComponent(), of: child))
+            let alias = folder.appending(path: "選択したフォルダ")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+            #expect(SelectedTextCopyWriter.matchesSaveParent(alias, of: child))
+            #expect(!SelectedTextCopyWriter.matchesSaveParent(folder, of: alias.appending(path: "原稿.md")))
+            #expect(await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: child) == nil)
+            let missing = sibling.appending(path: "原稿.md")
+            #expect(await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: missing) == nil)
+            if geteuid() != 0 {
+                try #require(chmod(folder.path, 0) == 0)
+                defer { _ = chmod(folder.path, 0o700) }
+                let requested = try #require(await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: child))
+                #expect(requested.path == folder.path)
+            }
+        }
+    }
+
     @Test(arguments: ["", "# か\u{3099}\r\n🌸\n\t末尾\r", "本文\u{FEFF}末尾"], [false, true])
     func writesExactUTF8WithOnlyTheRequestedPrefix(_ source: String, _ preservingBOM: Bool) async throws {
         try await withFixture { folder in

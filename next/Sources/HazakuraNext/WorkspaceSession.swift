@@ -4626,6 +4626,13 @@ final class WorkspaceSession {
         request.followUp.resolveExit(false)
     }
 
+    func reportFirstSaveFolderMismatch(_ id: UUID) {
+        guard let request = prepareFirstSaveDestination(id) else { return }
+        fileNotice = request.language.title("選んだフォルダが保存先と異なるため、保存を中止しました。本文は開いたままです。",
+                                            "Saving stopped because a different folder was selected. Your draft is still open.",
+                                            "べつのふぉるだがえらばれたため、ほぞんをとめました。げんこうはひらいたままです。")
+    }
+
     func reportFirstSaveSheetDidNotDetach(_ id: UUID) {
         guard let request = firstSaveRequest, request.id == id, !isWritingFirstSave else { return }
         fileNotice = request.language.title("保存画面の終了を確認できなかったため、保存していません。",

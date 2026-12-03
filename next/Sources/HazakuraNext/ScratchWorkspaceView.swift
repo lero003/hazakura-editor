@@ -1383,25 +1383,58 @@ struct ScratchWorkspaceView: View {
         // Balance the panel's implicit scope. Copy/export borrow it; a verified first save
         // or Save As transfers ownership to the same tab for subsequent saves, without a bookmark.
         let access = SelectedOpenAccess(url: destination)
+        defer { withExtendedLifetime(access) {} }
         if case let .firstSave(request) = purpose {
-            let id = request.id
-            // AppKit can deliver OK before finishing the sheet animation. Wait for
-            // observed detachment, never for a guessed number of main-queue turns.
-            let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: .seconds(2))
-            while window.attachedSheet === panel || panel.sheetParent != nil {
-                guard !Task.isCancelled, session.window === window, window.isVisible,
-                      session.firstSaveRequest?.id == id else { return }
-                guard clock.now < deadline else {
-                    session.reportFirstSaveSheetDidNotDetach(id)
+            guard await firstSavePanelDetached(panel, window: window, request: request) else { return }
+            if let parent = await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: destination) {
+                guard session.prepareFirstSaveDestination(request.id) != nil, session.window === window,
+                      window.isVisible, window.isKeyWindow else { return }
+                let folderPanel = NSOpenPanel()
+                folderPanel.directoryURL = parent
+                folderPanel.canChooseDirectories = true
+                folderPanel.canChooseFiles = false
+                folderPanel.canCreateDirectories = false
+                folderPanel.allowsMultipleSelection = false
+                folderPanel.resolvesAliases = false
+                let language = request.language
+                folderPanel.title = language.title("保存先のフォルダを許可", "Allow Access to the Save Folder", "ほぞんさきのふぉるだをきょか")
+                folderPanel.message = language.title(
+                    "この原稿を安全に保存するため、「\(parent.lastPathComponent)」を選んでください。",
+                    "Choose “\(parent.lastPathComponent)” to allow safe saving of this manuscript.",
+                    "このげんこうをほぞんするため「\(parent.lastPathComponent)」をえらんでください。")
+                folderPanel.prompt = language.title("このフォルダを使う", "Use This Folder", "このふぉるだをつかう")
+                savePanel = folderPanel
+                let answer = await folderPanel.beginSheetModal(for: window)
+                if savePanel === folderPanel { savePanel = nil }
+                guard answer == .OK, let selected = folderPanel.url else { return }
+                let folder = SelectedOpenAccess(url: selected)
+                guard await firstSavePanelDetached(folderPanel, window: window, request: request) else { return }
+                guard SelectedTextCopyWriter.matchesSaveParent(selected, of: destination) else {
+                    session.reportFirstSaveFolderMismatch(request.id)
                     return
                 }
-                do { try await clock.sleep(for: .milliseconds(20)) } catch { return }
+                await write(SelectedOpenAccess(validatedDescendant: destination, retaining: folder))
+                return
             }
         }
         guard !Task.isCancelled, session.window === window, window.isVisible else { return }
         await write(access)
-        withExtendedLifetime(access) {}
+    }
+
+    private func firstSavePanelDetached(_ panel: NSSavePanel, window: NSWindow,
+                                        request: WorkspaceSession.FirstSaveRequest) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while window.attachedSheet === panel || panel.sheetParent != nil {
+            guard !Task.isCancelled, session.window === window, window.isVisible,
+                  session.firstSaveRequest?.id == request.id else { return false }
+            guard clock.now < deadline else {
+                session.reportFirstSaveSheetDidNotDetach(request.id)
+                return false
+            }
+            do { try await clock.sleep(for: .milliseconds(20)) } catch { return false }
+        }
+        return session.window === window && window.isVisible && session.prepareFirstSaveDestination(request.id) != nil
     }
 
     // MARK: - Primary chrome

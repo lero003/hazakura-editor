@@ -511,6 +511,22 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func acceptsNativeDocumentTimestampsWhileKeepingQuarantineRestrictionsAndOrigin() {
+        let first = Data("0086;65000001;Hazakura;".utf8)
+        let later = Data("0086;65000002;Hazakura;".utf8)
+        #expect(OriginalFileWriter.canInheritQuarantine(from: nil, onNewFile: later))
+        #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: later))
+        #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: first))
+        #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: nil))
+        for other in ["0082;65000002;Hazakura;", "0086;65000002;Other;",
+                      "0086;65000002;Hazakura;event", "0086;notatime;Hazakura;"] {
+            #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data(other.utf8)))
+        }
+        let download = Data("0086;65000001;Browser;event".utf8)
+        #expect(!OriginalFileWriter.canInheritQuarantine(from: download, onNewFile: later))
+        #expect(!OriginalFileWriter.canInheritQuarantine(from: Data([255]), onNewFile: later))
+    }
+
     @Test func refusesToReplaceAQuarantinedOriginalWithAnUnquarantinedStage() async throws {
         try await withOriginal { url, _ in
             // Ordinary local test files have no OS-attached quarantine. Only the fixture original gets one.

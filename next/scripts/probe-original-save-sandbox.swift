@@ -88,7 +88,7 @@ struct OriginalSaveSandboxProbe {
         let source = "# 合成原稿\r\n最初の行。\r\n"
         let initial = try writeFixture(source, at: leaf, in: fixtureFD)
         // Compare the OS attribute in memory; never log, write, or decode its value.
-        let initialQuarantine = try quarantine(of: leaf, in: fixtureFD)
+        var savedQuarantine = try quarantine(of: leaf, in: fixtureFD)
         var baseline = try await read(original, expecting: source)
         var tabs = ScratchTabs(source: "")
         guard baseline.version == initial, let id = tabs.openEditable(baseline), !tabs.selectedTabIsDirty else { throw Failure.edit }
@@ -118,7 +118,9 @@ struct OriginalSaveSandboxProbe {
                   tabs.selectedTab?.originalSaveBaseline?.version == saved.version else { throw Failure.originalNotVerified }
             baseline = try await read(original, expecting: edit)
             guard baseline.version == saved.version, baseline.originalBytes == saved.originalBytes,
-                  try quarantine(of: leaf, in: fixtureFD) == initialQuarantine else { throw Failure.snapshot }
+                  OriginalFileWriter.canInheritQuarantine(from: savedQuarantine, onNewFile: try quarantine(of: leaf, in: fixtureFD))
+            else { throw Failure.snapshot }
+            savedQuarantine = try quarantine(of: leaf, in: fixtureFD)
             guard try await recovery.discard(draft), try await recovery.drafts().isEmpty else { throw Failure.recovery }
         }
 
@@ -133,7 +135,7 @@ struct OriginalSaveSandboxProbe {
             let unchanged = try await read(original, expecting: baseline.source)
             guard unchanged.version == baseline.version, unchanged.originalBytes == baseline.originalBytes,
                   unchanged.selectedParentVersion?.identifiesSameObject(as: fixtureVersion) == true,
-                  try quarantine(of: leaf, in: fixtureFD) == initialQuarantine,
+                  try quarantine(of: leaf, in: fixtureFD) == savedQuarantine,
                   tabs.selectedID == id, tabs.selectedTabIsDirty, tabs.recoveryDraft(for: id) == draft,
                   tabs.selectedTab?.originalSaveBaseline?.version == baseline.version,
                   try await recovery.drafts() == [draft],

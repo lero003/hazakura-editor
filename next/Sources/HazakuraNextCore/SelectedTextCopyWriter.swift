@@ -229,6 +229,37 @@ public enum SelectedTextCopyWriter {
         (try? Destination(url)) != nil
     }
 
+    /// A save panel can grant just the new leaf. The atomic writer also needs the parent
+    /// for its temporary file. Ask only after a real OS denial on that exact directory.
+    @concurrent
+    package static func firstSaveParentNeedingAccess(for url: URL) async -> URL? {
+        guard let destination = try? Destination(url) else { return nil }
+        let fd = Darwin.open(destination.parentPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        if fd >= 0 {
+            _ = close(fd)
+            return nil
+        }
+        guard errno == EPERM || errno == EACCES else { return nil }
+        return URL(filePath: destination.parentPath, directoryHint: .isDirectory)
+    }
+
+    package static func matchesSaveParent(_ folder: URL, of file: URL) -> Bool {
+        // The two system panels can spell the same folder differently (notably /tmp
+        // and /private/tmp). Only identify the explicitly picked directory through
+        // its alias. All writes still use the link-free parent from the save panel.
+        guard let pathURL = (folder as NSURL).filePathURL, SelectedFileURL.isLocalAbsolute(pathURL),
+              let destination = try? Destination(file),
+              let selected = try? Destination(pathURL.appending(component: destination.leaf)),
+              let wanted = try? openParent(destination.parentPath) else { return false }
+        defer { _ = close(wanted) }
+        let actual = Darwin.open(selected.parentPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard actual >= 0 else { return false }
+        defer { _ = close(actual) }
+        var left = stat(), right = stat()
+        return fstat(wanted, &left) == 0 && fstat(actual, &right) == 0 &&
+            left.st_dev == right.st_dev && left.st_ino == right.st_ino && left.st_gen == right.st_gen
+    }
+
     struct Destination {
         let parentPath: String
         let leaf: String
