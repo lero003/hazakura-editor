@@ -36,6 +36,55 @@ struct CoreAIHostConfigurationTests {
         #expect(!CoreAIHostConfiguration.accepts(host: host, service: service(version: 42, extra: ["CFBundleIdentifier": "other.service"])))
     }
 
+    enum ManagedDownloaderShape: CaseIterable {
+        case valid, numericManagedFlag, stringHostingFlag, falseHostingFlag, wrongDeclaredGroup,
+             wrongHostGroup, extraDownloaderGroup, numericSandbox, wrongExtensionPoint, wrongTeam
+    }
+
+    @Test(arguments: ManagedDownloaderShape.allCases)
+    func managedDownloaderRequiresTheFixedSyntheticMetadata(_ shape: ManagedDownloaderShape) {
+        // Synthetic signed metadata only; this does not test Apple registration or provisioning.
+        let group = "group.dev.hazakura.editor.next.core-ai"
+        let groupsKey = "com.apple.security.application-groups"
+        let sandboxKey = "com.apple.security.app-sandbox"
+        let extensionKey = "EXAppExtensionAttributes"
+        let pointKey = "EXExtensionPointIdentifier"
+        var hostPlist: [String: Any] = [
+            "CFBundleIdentifier": AssistCoreAIXPCServiceListener.hostID,
+            "CFBundlePackageType": "APPL",
+            "BAAppGroupID": group,
+            "BAHasManagedAssetPacks": true,
+            "BAUsesAppleHosting": true,
+        ]
+        var downloaderTeam = "TESTTEAM"
+        var downloaderPlist: [String: Any] = [
+            "CFBundleIdentifier": "dev.hazakura.editor.next.core-ai.downloader.dev",
+            "CFBundlePackageType": "XPC!",
+            extensionKey: [pointKey: "com.apple.background-asset-downloader-extension"],
+        ]
+        var hostEntitlements: [String: Any] = [sandboxKey: true, groupsKey: [group]]
+        var downloaderEntitlements = hostEntitlements
+        switch shape {
+        case .valid: break
+        case .numericManagedFlag: hostPlist["BAHasManagedAssetPacks"] = NSNumber(value: 1)
+        case .stringHostingFlag: hostPlist["BAUsesAppleHosting"] = "true"
+        case .falseHostingFlag: hostPlist["BAUsesAppleHosting"] = false
+        case .wrongDeclaredGroup: hostPlist["BAAppGroupID"] = "group.example.other"
+        case .wrongHostGroup: hostEntitlements[groupsKey] = ["group.example.other"]
+        case .extraDownloaderGroup: downloaderEntitlements[groupsKey] = [group, "group.example.other"]
+        case .numericSandbox: downloaderEntitlements[sandboxKey] = NSNumber(value: 1)
+        case .wrongExtensionPoint: downloaderPlist[extensionKey] = [pointKey: "com.example.other-extension"]
+        case .wrongTeam: downloaderTeam = "OTHERTEAM"
+        }
+        let host = AssistCoreAISignedConfiguration.SignedInfo(team: "TESTTEAM", plist: hostPlist)
+        let downloader = AssistCoreAISignedConfiguration.SignedInfo(team: downloaderTeam, plist: downloaderPlist)
+        let accepted = AssistCoreAISignedConfiguration.acceptsManagedDownloader(
+            host: host, downloader: downloader, hostEntitlements: hostEntitlements,
+            downloaderEntitlements: downloaderEntitlements
+        )
+        #expect(accepted == (shape == .valid))
+    }
+
     @Test func bundleComparisonIgnoresOnlyTheLiteralDirectoryMarker() throws {
         let root = URL(fileURLWithPath: "/Applications/Example.app", isDirectory: true)
         let service = root.appending(component: "Contents", directoryHint: .isDirectory)

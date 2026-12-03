@@ -22,6 +22,10 @@ package enum AssistCoreAISignedConfiguration {
     private static let hostID = AssistCoreAIXPCServiceListener.hostID
     private static let serviceID = AssistCoreAIXPCServiceListener.serviceID
     private static let workerID = "dev.hazakura.editor.next.core-ai.worker.dev"
+    private static let downloaderID = "dev.hazakura.editor.next.core-ai.downloader.dev"
+    // Reserved for a separate second-generation managed build, not an Apple registration.
+    private static let managedGroup = "group.dev.hazakura.editor.next.core-ai"
+    private static let appGroups = "com.apple.security.application-groups"
     private static let sandbox = "com.apple.security.app-sandbox"
     private static let inherit = "com.apple.security.inherit"
 
@@ -35,6 +39,26 @@ package enum AssistCoreAISignedConfiguration {
               let version = packVersion(host.plist[versionKey]),
               version == packVersion(service.plist[versionKey]) else { return nil }
         return version
+    }
+
+    /// Necessary signed structure only; it does not prove registration or authorize SDK initialization.
+    package static func acceptsManagedDownloader(
+        host: SignedInfo, downloader: SignedInfo,
+        hostEntitlements: [String: Any], downloaderEntitlements: [String: Any]
+    ) -> Bool {
+        guard !host.team.isEmpty, host.team.utf8.elementsEqual(downloader.team.utf8),
+              host.plist["CFBundleIdentifier"] as? String == hostID,
+              host.plist["BAAppGroupID"] as? String == managedGroup,
+              isTrueBoolean(host.plist["BAHasManagedAssetPacks"]),
+              isTrueBoolean(host.plist["BAUsesAppleHosting"]),
+              downloader.plist["CFBundleIdentifier"] as? String == downloaderID,
+              downloader.plist["CFBundlePackageType"] as? String == "XPC!",
+              let attributes = downloader.plist["EXAppExtensionAttributes"] as? [String: Any],
+              attributes["EXExtensionPointIdentifier"] as? String == "com.apple.background-asset-downloader-extension"
+        else { return false }
+        return [hostEntitlements, downloaderEntitlements].allSatisfy {
+            isTrueBoolean($0[sandbox]) && $0[appGroups] as? [String] == [managedGroup]
+        }
     }
 
     package static func verifiedPackVersionForRunningProcess(_ role: Role) -> Int? {
@@ -82,10 +106,31 @@ package enum AssistCoreAISignedConfiguration {
               let workerTeam = workerInfo[kSecCodeInfoTeamIdentifier as String] as? String,
               workerTeam.utf8.elementsEqual(hostMetadata.team.utf8),
               signedTrueEntitlements(workerInfo, exactly: [sandbox, inherit]) else { return nil }
+        if isHost, !verifiedManagedDownloader(in: contents, hostInfo: hostInfo, hostMetadata: hostMetadata) {
+            return nil
+        }
         return version
         #else
         return nil
         #endif
+    }
+
+    private static func verifiedManagedDownloader(in contents: URL, hostInfo: [String: Any],
+                                                  hostMetadata: SignedInfo) -> Bool {
+        let extensions = contents.appending(component: "Extensions", directoryHint: .isDirectory)
+        let downloader = extensions.appending(component: "HazakuraNextBackgroundDownloader.appex", directoryHint: .isDirectory)
+        let nestedContents = downloader.appending(component: "Contents", directoryHint: .isDirectory)
+        let executable = nestedContents.appending(component: "MacOS", directoryHint: .isDirectory)
+            .appending(component: "HazakuraNextBackgroundDownloader", directoryHint: .notDirectory)
+        guard hasFileType(nestedContents.appending(component: "Info.plist")), isRegularExecutable(executable),
+              let downloaderRequirement = requirement(for: downloaderID), let code = staticCode(at: downloader),
+              let downloaderInfo = verifiedInfo(of: code, at: downloader, executable: executable, requiring: downloaderRequirement),
+              let downloaderMetadata = signedMetadata(downloaderInfo),
+              let hostEntitlements = hostInfo[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+              let downloaderEntitlements = downloaderInfo[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
+        else { return false }
+        return acceptsManagedDownloader(host: hostMetadata, downloader: downloaderMetadata,
+                                        hostEntitlements: hostEntitlements, downloaderEntitlements: downloaderEntitlements)
     }
 
     private static func packVersion(_ value: Any?) -> Int? {
@@ -149,10 +194,12 @@ package enum AssistCoreAISignedConfiguration {
     private static func signedTrueEntitlements(_ info: [String: Any], exactly keys: Set<String>) -> Bool {
         guard let entitlements = info[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
               Set(entitlements.keys) == keys else { return false }
-        return entitlements.values.allSatisfy { value in
-            guard let boolean = value as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else { return false }
-            return boolean.boolValue
-        }
+        return entitlements.values.allSatisfy { isTrueBoolean($0) }
+    }
+
+    private static func isTrueBoolean(_ value: Any?) -> Bool {
+        guard let boolean = value as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else { return false }
+        return boolean.boolValue
     }
 
     package static func exactLocalCodePath(_ url: URL) -> String? {
