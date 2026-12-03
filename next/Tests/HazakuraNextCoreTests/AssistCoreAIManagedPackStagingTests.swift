@@ -92,6 +92,72 @@ struct AssistCoreAIManagedPackStagingTests {
         #expect(remaining.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func transfersOnlyTheReadOnlyPinnedFileIfThePackVersionStaysCurrent(versionChanges: Bool) async throws {
+        let fm = FileManager.default
+        let resolved = try #require(URL.temporaryDirectory.withUnsafeFileSystemRepresentation {
+            $0.flatMap { Darwin.realpath($0, nil) }
+        })
+        let base = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        free(resolved)
+        let root = base.appending(component: "hazakura-pack-transfer-\(UUID())", directoryHint: .isDirectory)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: root) }
+        let parent = root.appending(component: "staging", directoryHint: .isDirectory)
+        try fm.createDirectory(at: parent, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let source = root.appending(component: "input.bin")
+        let bytes = Data([0x17, 0x23, 0xFF])
+        try bytes.write(to: source, options: .withoutOverwriting)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let pin = AssistCoreAIManagedPayload.FilePin(path: "decoder/weights.bin", byteCount: bytes.count, sha256: digest)
+        var localVersion = Self.version
+        var stagedRoot: URL?
+        var useCount = 0
+
+        let result: Result<Data, any Error>
+        do {
+            result = .success(try await AssistCoreAIManagedPack.withVerifiedLocalStage(
+                isSupported: true, expectedVersion: Self.version,
+                readStatus: { _ in .downloaded },
+                readLocalVersion: { _ in localVersion },
+                stageFiles: { id, consume in
+                    #expect(id == Self.packID)
+                    return try await AssistCoreAIManagedPayload.withTransferStage([pin], in: parent, openFile: { path in
+                        try #require(path == pin.path)
+                        return try FileDescriptor.open(FilePath(source.path), .readOnly)
+                    }) { stage in
+                        stagedRoot = stage.root
+                        if versionChanges { localVersion += 1 }
+                        return try await consume(stage)
+                    }
+                },
+                use: { (stage: AssistCoreAIManagedPayload.TransferStage) -> Data in
+                    useCount += 1
+                    let descriptor = try stage.open(pin)
+                    defer { try? descriptor.close() }
+                    let flags = fcntl(descriptor.rawValue, F_GETFL)
+                    #expect(flags >= 0 && (flags & O_ACCMODE) == O_RDONLY)
+                    var received = [UInt8](repeating: 0, count: bytes.count + 1)
+                    let count = received.withUnsafeMutableBytes { Darwin.read(descriptor.rawValue, $0.baseAddress, $0.count) }
+                    try #require(count == bytes.count)
+                    return Data(received.prefix(count))
+                }
+            ))
+        } catch {
+            result = .failure(error)
+        }
+
+        let stage = try #require(stagedRoot)
+        #expect(fm.fileExists(atPath: stage.path) == false)
+        #expect(try fm.contentsOfDirectory(atPath: parent.path).isEmpty)
+        #expect(useCount == (versionChanges ? 0 : 1))
+        if versionChanges {
+            #expect(throws: VerificationError.versionMismatch) { try result.get() }
+        } else {
+            #expect(try result.get() == bytes)
+        }
+    }
+
     private enum Rejection: CaseIterable {
         case unsupported, missingVersion, nonpositiveVersion, mismatchedVersion
     }

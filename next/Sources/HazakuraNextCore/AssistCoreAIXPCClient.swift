@@ -1,3 +1,4 @@
+import BackgroundAssets
 import Foundation
 import Synchronization
 import System
@@ -54,14 +55,41 @@ package enum AssistCoreAIXPCClient {
         }, connect: connectToService, reportTransportLoss: reportTransportLoss)
     }
 
-    typealias UseRegisteredStage = @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> AssistGenerationResponse?
-    typealias WithRegisteredStage = @Sendable (UUID, @escaping UseRegisteredStage) async throws -> AssistGenerationResponse?
-    typealias RegisteredConnect = @Sendable (@escaping Receiver, @escaping Disconnected) throws -> XPCSession
+    /// For a future configured host-owned manager. An installed managed pack is
+    /// staged off the main actor; neither manager initialization nor acquisition
+    /// is part of this operation. The production listener is not enabled here.
+    @concurrent
+    package static func generateManagedFromHost(
+        _ job: AssistCoreAIJob, using configuredManager: AssetPackManager, expectedVersion: Int,
+        in privateStageParent: URL, deadline: ContinuousClock.Instant,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try await generateFromTransferStage(job, deadline: deadline, withStage: { use in
+            try await AssistCoreAIManagedPack.withStagedLocalTransfer(using: configuredManager,
+                expectedVersion: expectedVersion, in: privateStageParent, use: use)
+        }, connect: connectToService, reportTransportLoss: reportTransportLoss)
+    }
+
+    typealias UseTransferStage = @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> AssistGenerationResponse?
+    typealias WithRegisteredStage = @Sendable (UUID, @escaping UseTransferStage) async throws -> AssistGenerationResponse?
+    typealias TransferConnect = @Sendable (@escaping Receiver, @escaping Disconnected) throws -> XPCSession
 
     static func generateRegisteredExternal(
         _ job: AssistCoreAIJob, registrationID: UUID, deadline: ContinuousClock.Instant,
         pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
-        withStage: WithRegisteredStage, connect: @escaping RegisteredConnect,
+        withStage: WithRegisteredStage, connect: @escaping TransferConnect,
+        reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
+    ) async throws -> AssistGenerationResponse? {
+        try await generateFromTransferStage(job, deadline: deadline, pins: pins, withStage: { use in
+            try await withStage(registrationID, use)
+        }, connect: connect, reportTransportLoss: reportTransportLoss)
+    }
+
+    private static func generateFromTransferStage(
+        _ job: AssistCoreAIJob, deadline: ContinuousClock.Instant,
+        pins: [AssistCoreAIManagedPayload.FilePin] = AssistCoreAIManagedPayload.pinnedFiles,
+        withStage: (@escaping UseTransferStage) async throws -> AssistGenerationResponse?,
+        connect: @escaping TransferConnect,
         reportTransportLoss: @escaping AssistGenerationCoordinator.TransportLossReporter
     ) async throws -> AssistGenerationResponse? {
         try Task.checkCancellation()
@@ -69,11 +97,11 @@ package enum AssistCoreAIXPCClient {
         guard AssistCoreAIXPCMessage.acceptsRequestText(job) else {
             return .init(requestID: job.requestID, result: .failure(.interrupted))
         }
-        return try await withStage(registrationID) { stage in
+        return try await withStage { stage in
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw AssistCoreAIXPCProbe.Failure.deadlineElapsed }
-            // The registration scope has closed source access before lending the
-            // private copy. Its cleanup cannot run while the client awaits completion.
+            // Only the stage opens descriptors for transfer. Its cleanup cannot
+            // run while the client awaits completion.
             return try await generateExternal(job, deadline: deadline, pins: pins, openStagedFile: { path in
                 guard let pin = pins.first(where: { $0.path == path }) else {
                     throw AssistCoreAIExternalAssetTransfer.Failure.invalidRequest

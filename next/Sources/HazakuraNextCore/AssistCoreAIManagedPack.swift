@@ -260,14 +260,26 @@ package enum AssistCoreAIManagedPack {
         using configuredManager: AssetPackManager, expectedVersion: Int?, in parent: URL,
         use: @escaping @Sendable (URL) async throws -> Result
     ) async throws -> Result {
+        try await withStagedLocalTransfer(using: configuredManager, expectedVersion: expectedVersion, in: parent) { stage in
+            try await use(stage.root)
+        }
+    }
+
+    /// Lending the verified copy as a stage lets the configured host open fresh
+    /// read-only descriptors, without passing a managed asset URL or its original FDs.
+    @concurrent
+    static func withStagedLocalTransfer<Result: Sendable>(
+        using configuredManager: AssetPackManager, expectedVersion: Int?, in parent: URL,
+        use: @escaping @Sendable (AssistCoreAIManagedPayload.TransferStage) async throws -> Result
+    ) async throws -> Result {
         #if arch(arm64) && compiler(>=6.4.2)
         if #available(macOS 27.2, *) {
-            return try await withStagedLocalPayload(
+            return try await withVerifiedLocalStage(
                 isSupported: true, expectedVersion: expectedVersion,
                 readStatus: { id in await configuredManager.localStatus(ofAssetPackWithID: id) },
                 readLocalVersion: { id in try configuredManager.localVersion(ofAssetPackWithID: id) },
                 stageFiles: { id, consume in
-                    try await AssistCoreAIManagedPayload.withStagedManagedFiles(in: parent, openFile: { path in
+                    try await AssistCoreAIManagedPayload.withManagedTransferStage(in: parent, openFile: { path in
                         try configuredManager.descriptor(for: FilePath(path), searchingInAssetPackWithID: id)
                     }, use: consume)
                 },
@@ -284,6 +296,17 @@ package enum AssistCoreAIManagedPack {
         readLocalVersion: @escaping (String) throws -> Int,
         stageFiles: (String, (URL) async throws -> Result) async throws -> Result,
         use: @escaping (URL) async throws -> Result
+    ) async throws -> Result {
+        try await withVerifiedLocalStage(isSupported: isSupported, expectedVersion: expectedVersion,
+                                         readStatus: readStatus, readLocalVersion: readLocalVersion,
+                                         stageFiles: stageFiles, use: use)
+    }
+
+    static func withVerifiedLocalStage<Stage, Result>(
+        isSupported: Bool, expectedVersion: Int?, readStatus: @escaping (String) async -> AssetPack.Status,
+        readLocalVersion: @escaping (String) throws -> Int,
+        stageFiles: (String, (Stage) async throws -> Result) async throws -> Result,
+        use: @escaping (Stage) async throws -> Result
     ) async throws -> Result {
         try Task.checkCancellation()
         guard isSupported else { throw VerificationError.unsupported }

@@ -75,13 +75,14 @@ package enum AssistCoreAIManagedPayload {
     }
 
     /// Call off the main actor. The caller supplies a trusted private directory
-    /// and opens only the authorized managed pack. The URL is borrowed in `use`.
-    static func withStagedManagedFiles<Result>(
+    /// and opens only the authorized managed pack. The verified stage and its
+    /// file versions are borrowed only for `use`.
+    static func withManagedTransferStage<Result>(
         in parent: URL,
         openFile: (String) throws -> FileDescriptor,
-        use: (URL) async throws -> Result
+        use: (TransferStage) async throws -> Result
     ) async throws -> Result {
-        try await withStagedTree(pinnedFiles, in: parent, openFile: { try openFile(managedDirectory + $0) }, use: use)
+        try await withTransferStage(pinnedFiles, in: parent, openFile: { try openFile(managedDirectory + $0) }, use: use)
     }
 
     static func verifyManagedFiles(
