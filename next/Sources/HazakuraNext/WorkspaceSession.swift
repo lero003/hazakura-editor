@@ -4393,7 +4393,7 @@ final class WorkspaceSession {
             }
             guard firstSaveWindowGeneration == generation,
                   selectedOriginalAccess[attempt.documentID] === access else { return }
-            let listRefreshFailed = await refreshSidebarAfterNewFileSave(saved, at: access.url)
+            let listRefreshFailed = await refreshSidebarAfterSave(of: saved, at: access.url)
             guard firstSaveWindowGeneration == generation, selectedOriginalAccess[attempt.documentID] === access,
                   let tab = tabs.selectedTab, tab.id == attempt.documentID else { return }
             let laterInput = tabs.recoveryDraft(for: attempt.documentID) != nil || tabs.isComposing || hasNativeMarkedText
@@ -4453,30 +4453,19 @@ final class WorkspaceSession {
         return false
     }
 
-    private func refreshSidebarAfterNewFileSave(_ saved: SelectedTextFile, at destination: URL) async -> Bool {
-        // A Save panel's grant is for the new file, not for listing its parent.
+    /// Publishing changes the listed directory's version, whether the document
+    /// was opened from the sidebar or selected separately. Use the existing
+    /// workspace selection for this list, not the file's own grant.
+    private func refreshSidebarAfterSave(of saved: SelectedTextFile, at destination: URL) async -> Bool {
         guard let access = retainedSidebarFolderAccess(), let report = sidebarFolderCatalog,
               report.catalog.identifiesParent(of: saved),
               destination.deletingLastPathComponent().path(percentEncoded: false).utf8
                   .elementsEqual(access.url.path(percentEncoded: false).utf8) else { return false }
         defer { withExtendedLifetime(access) {} }
-        return await refreshSidebarAfterSave(report, at: access.url)
-    }
-
-    private func refreshSidebarAfterOriginalSave(_ baseline: SelectedTextFile, using access: SelectedOpenAccess) async -> Bool {
-        guard let folder = access.listedParentURL, let report = sidebarFolderCatalog,
-              report.catalog.identifiesParent(of: baseline) else { return false }
-        defer { withExtendedLifetime(access) {} }
-        return await refreshSidebarAfterSave(report, at: folder)
-    }
-
-    /// Publishing changes the listed directory's version. Refresh just the active list;
-    /// a list failure does not invalidate a confirmed save.
-    private func refreshSidebarAfterSave(_ report: FolderCatalogReport, at folder: URL) async -> Bool {
         let owner = window
         let parent = sidebarFolderTrail.dropLast().last
-        let catalog = try? await report.catalog.refresh(from: folder)
-        guard window === owner, sidebarFolderCatalog?.id == report.id else { return false }
+        let catalog = try? await report.catalog.refresh(from: access.url)
+        guard !Task.isCancelled, window === owner, sidebarFolderCatalog?.id == report.id else { return false }
         guard let catalog else { return true }
         let updated = FolderCatalogReport(id: UUID(), catalog: catalog, language: report.language)
         if let parent {
@@ -4658,8 +4647,8 @@ final class WorkspaceSession {
                         let historyCarryFailed = await carryForwardSavedVersionHistory(receipt, attempt: attempt, original: access.url)
                         guard window === owner, selectedOriginalAccess[id] === access else { return }
                         let listRefreshFailed: Bool
-                        if case .saved = receipt.outcome {
-                            listRefreshFailed = await refreshSidebarAfterOriginalSave(attempt.baseline, using: access)
+                        if case let .saved(saved) = receipt.outcome {
+                            listRefreshFailed = await refreshSidebarAfterSave(of: saved, at: access.url)
                         } else {
                             listRefreshFailed = false
                         }

@@ -1801,6 +1801,25 @@ struct WorkspaceFolderCatalogTests {
             #expect(reopened.document.source == originalSource)
             #expect(reopened.originalSaveBaseline?.originalBytes == originalBytes)
             #expect(session.tabs.tabs.first { $0.id == saved.id }?.originalSaveBaseline?.originalBytes == savedBytes)
+
+            session.selectTab(saved.id)
+            try #require(session.tabs.selectedID == saved.id)
+            let nextSource = edited + "同じ保存先への追記\r\n"
+            let nextBytes = Data(nextSource.utf8)
+            session.applyCommittedSource(nextSource, to: saved.id)
+            await (try #require(session.requestOriginalSave())).value
+            try #require(try Data(contentsOf: destination) == nextBytes)
+            #expect(try Data(contentsOf: original) == originalBytes)
+            let nextBaseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+            try #require(nextBaseline.originalBytes == nextBytes)
+
+            let nextReport = try #require(session.sidebarFolderCatalog)
+            try #require(nextReport.id != refreshed.id, "Saving again to the new name must refresh the same sidebar.")
+            #expect(nextReport.catalog.names == refreshed.catalog.names)
+            let newRow = try #require(nextReport.catalog.entries.first { $0.name == destination.lastPathComponent })
+            let listed = try await nextReport.catalog.readEntry(newRow.id, from: folder)
+            #expect(listed.version == nextBaseline.version)
+            #expect(listed.originalBytes == nextBytes)
         }
     }
 

@@ -7,10 +7,6 @@ final class SelectedOpenAccess {
     private let needsStop: Bool
     private let folderSelection: SelectedOpenAccess?
 
-    // The OS grant remains folder-wide. App code only uses it for this file and
-    // for the metadata-only refresh of its already listed parent after saving.
-    var listedParentURL: URL? { folderSelection?.url }
-
     /// NSOpenPanel has already started the implicit scope for its accepted URL.
     /// A resumed workspace supplies whether it explicitly started a scope.
     init(url: URL, needsStop: Bool = true) {
