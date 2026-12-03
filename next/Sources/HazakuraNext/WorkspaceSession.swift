@@ -3845,12 +3845,17 @@ final class WorkspaceSession {
             if let url = originalURL, let folderAccess = result.folderAccess {
                 openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: url, retaining: folderAccess),
                                      language: opening.language)
-            } else if tabs.openReadOnly(result.file) != nil, opening.forEditing {
+            } else if opening.forEditing, supportsEditableOriginals {
+                // The observed bytes and original baseline are not permissions. Keep the
+                // editor writable, but do not invent a URL or retain an unverified grant.
+                guard openEditableOriginal(result.file, access: nil, language: opening.language) != nil else { return }
                 fileNotice = opening.language.title(
-                    "原本の保存先を確認できなかったため、読み取り専用で開きました。編集するにはファイルを直接開くか、編集用コピーを作成してください。",
-                    "Opened read-only because the original save location could not be verified. Open the file directly or make an editable copy.",
-                    "もとのほぞんさきをかくにんできなかったため、よみとりせんようでひらきました。へんしゅうするには、ふぁいるをちょくせつひらくか、へんしゅうようのこぴーをつくってください。"
+                    "原稿は編集できます。原本に保存するには、ファイルを選び直してください。⌘Sでは別の名前で保存できます。",
+                    "You can edit this manuscript. Select the original again to save to it, or press Command-S to save under a new name.",
+                    "げんこうはへんしゅうできます。もとのふぁいるにほぞんするにはえらびなおしてください。⌘Sではべつのなまえでほぞんできます。"
                 )
+            } else {
+                _ = tabs.openReadOnly(result.file)
             }
         } catch is CancellationError {
             // A cancelled picker/read never creates a tab or a failure notice.
@@ -4128,7 +4133,14 @@ final class WorkspaceSession {
                            "りんくではなくふぁいるそのものをえらび、よみとるけんげんがあるかたしかめてください。")
         }
     }
-    var canSaveDocument: Bool { canSaveOriginal || canSaveNewDraft }
+    var canSaveDocument: Bool {
+        canSaveOriginal || canSaveNewDraft || (needsOriginalAccessForSelectedTab && canSaveAs)
+    }
+
+    private var needsOriginalAccessForSelectedTab: Bool {
+        guard let tab = tabs.selectedTab, tab.originalSaveBaseline != nil else { return false }
+        return selectedOriginalAccess[tab.id] == nil
+    }
 
     private var canSaveNewDraft: Bool {
         guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
@@ -4139,6 +4151,8 @@ final class WorkspaceSession {
     func requestDocumentSave() {
         if tabs.selectedTab?.originalSaveBaseline == nil {
             requestFirstSave()
+        } else if needsOriginalAccessForSelectedTab {
+            requestSaveAs()
         } else {
             requestOriginalSave()
         }
@@ -4153,8 +4167,7 @@ final class WorkspaceSession {
     var canSaveAs: Bool {
         guard supportsEditableOriginals, canStartPresentationAction, canOutputSelectedSource,
               let tab = tabs.selectedTab, !tab.isReadOnly else { return false }
-        if tab.originalSaveBaseline == nil { return true }
-        return selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil
+        return unverifiedOriginalSaves[tab.id] == nil
     }
 
     @discardableResult
@@ -4194,8 +4207,7 @@ final class WorkspaceSession {
     private func firstSaveTargetMatches(_ attempt: ScratchTabs.FirstSaveAttempt) -> Bool {
         guard supportsEditableOriginals, canOutputSelectedSource, window?.attachedSheet == nil,
               !tabs.isComposing, !hasNativeMarkedText, let tab = tabs.selectedTab else { return false }
-        if attempt.priorOriginal != nil,
-           selectedOriginalAccess[tab.id] == nil || unverifiedOriginalSaves[tab.id] != nil { return false }
+        if unverifiedOriginalSaves[tab.id] != nil { return false }
         return attempt.matchesBinding(of: tab) && tab.document.revision == attempt.revision &&
             SourceEquality.matches(tab.document.source, attempt.source)
     }
@@ -5874,7 +5886,7 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    private func openEditableOriginal(_ file: SelectedTextFile, access: SelectedOpenAccess, language: WorkspaceMenuLanguage) -> UUID? {
+    private func openEditableOriginal(_ file: SelectedTextFile, access: SelectedOpenAccess?, language: WorkspaceMenuLanguage) -> UUID? {
         guard let id = tabs.openEditable(file) else {
             fileNotice = language.title("同じ原本がすでに開いているか、タブが上限に達しています。",
                                         "The original is already open for editing, or the tab limit has been reached.",
@@ -5883,6 +5895,44 @@ final class WorkspaceSession {
         }
         selectedOriginalAccess[id] = access
         return id
+    }
+
+    /// A new, explicit picker grant can reattach an unbound original only when
+    /// the same exact leaf and parent object still contain the pinned file version.
+    /// A refusal never replaces the live draft or updates the old save baseline.
+    private func tryReattachOriginalAccess(_ file: SelectedTextFile, access: SelectedOpenAccess,
+                                           request: UUID, owner: NSWindow?, language: WorkspaceMenuLanguage) async -> Bool {
+        guard let existing = tabs.tabs.first(where: { tab in
+            selectedOriginalAccess[tab.id] == nil &&
+                tab.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true
+        }), let baseline = existing.originalSaveBaseline else { return false }
+        let verified: SelectedTextFile?
+        if baseline.version == file.version, baseline.originalBytes == file.originalBytes,
+           baseline.format.encoding == file.format.encoding, SourceEquality.matches(baseline.name, file.name),
+           baseline.hasObservedParent {
+            // Read against the held baseline so the reader revalidates the folder
+            // identity as well as the filename and descriptor under the new grant.
+            verified = try? await SelectedTextFile.readLatest(from: access.url, matching: baseline)
+        } else {
+            verified = nil
+        }
+        guard !Task.isCancelled, window === owner, canContinueOpen(request) else { return true }
+        guard selectedOriginalAccess[existing.id] == nil, unverifiedOriginalSaves[existing.id] == nil,
+              let live = tabs.tabs.first(where: { $0.id == existing.id })?.originalSaveBaseline,
+              live.version == baseline.version, live.originalBytes == baseline.originalBytes,
+              let verified, verified.version == baseline.version, verified.originalBytes == baseline.originalBytes,
+              !selectedOriginalAccess.values.contains(where: { SourceEquality.matches($0.url.path, access.url.path) }),
+              tabs.select(existing.id) else {
+            fileNotice = language.title(
+                "開いたときと同じ原本と版を確認できなかったため、保存先は変更していません。編集中の原稿は別の名前で保存できます。",
+                "Could not confirm the same original and version. The save location is unchanged. You can save your edits under a new name.",
+                "おなじふぁいるとばんをかくにんできなかったため、ほぞんさきはかえていません。べつのなまえでほぞんできます。"
+            )
+            return true
+        }
+        selectedOriginalAccess[existing.id] = access
+        fileNotice = nil
+        return true
     }
 
     private func finishOpen(
@@ -5923,6 +5973,9 @@ final class WorkspaceSession {
                 }
                 return
             }
+            if pendingOpen.forEditing, pendingOpen.droppedAccess == nil, pendingOpen.conflictID == nil,
+               supportsEditableOriginals, let access,
+               await tryReattachOriginalAccess(file, access: access, request: request, owner: owner, language: language) { return }
             guard admitSourceToEditor(file.source, language: language) else { return }
             if pendingOpen.forEditing {
                 guard let access, supportsEditableOriginals else { return }

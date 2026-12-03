@@ -1214,6 +1214,172 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func sidebarWithoutOriginalAccessKeepsAnEditableDraftAndSavesToANewName(_ usesSaveAs: Bool) async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "保存元.md")
+            let bom = Data([0xEF, 0xBB, 0xBF])
+            let source = "# もとの原稿\r\n"
+            let originalBytes = bom + Data(source.utf8)
+            try originalBytes.write(to: file, options: .withoutOverwriting)
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "別タブ", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let starter = try #require(session.tabs.selectedID)
+
+            let observed = try await openSidebarEntryWithoutOriginalAccess(file, in: session)
+            let tab = try #require(session.tabs.selectedTab)
+            let tabIDs = session.tabs.tabs.map(\.id)
+            try #require(tab.id != starter && tab.isReadOnly == false && session.canEditSource)
+            let baseline = try #require(tab.originalSaveBaseline)
+            #expect(baseline.version == observed.version)
+            #expect(baseline.originalBytes == originalBytes && baseline.format.encoding == .utf8BOM)
+            #expect(Data(tab.document.source.utf8) == Data(source.utf8))
+            #expect(tab.isDirty == false && session.tabs.recoveryDraft(for: tab.id) == nil)
+            #expect(session.canCheckOriginalDisk == false)
+
+            let edited = "# 編集した原稿\r\n末尾\r"
+            session.applyCommittedSource(edited, to: tab.id)
+            let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+            await queue.waitForCurrentWorker()
+            #expect(session.tabs.selectedTab?.isDirty == true)
+            #expect(draft.source == edited)
+            #expect(try await store.drafts() == [draft])
+            #expect(session.canSaveOriginal == false && session.requestOriginalSave() == nil)
+            #expect(try Data(contentsOf: file) == originalBytes)
+
+            #expect(session.canSaveDocument && session.canSaveAs)
+            if usesSaveAs {
+                try #require(session.requestSaveAs() != nil)
+            } else {
+                session.requestDocumentSave()
+            }
+            let request = try #require(session.firstSaveRequest)
+            let destination = folder.appending(path: "別名.md")
+            #expect(FileManager.default.fileExists(atPath: destination.path) == false)
+            try #require(session.prepareFirstSaveDestination(request.id) != nil)
+            #expect(request.attempt.priorOriginal?.version == observed.version)
+            await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(droppedURL: destination))
+
+            let saved = try #require(session.tabs.selectedTab)
+            let expected = bom + Data(edited.utf8)
+            #expect(session.tabs.tabs.map(\.id) == tabIDs && saved.id == tab.id)
+            #expect(saved.document.revision == draft.revision && Data(saved.document.source.utf8) == Data(edited.utf8))
+            #expect(saved.originalSaveBaseline?.name == destination.lastPathComponent)
+            #expect(saved.originalSaveBaseline?.originalBytes == expected)
+            #expect(try Data(contentsOf: destination) == expected)
+            #expect(try Data(contentsOf: file) == originalBytes)
+            #expect(saved.isDirty == false && session.tabs.recoveryDraft(for: tab.id) == nil)
+            #expect(try await store.drafts().isEmpty)
+        }
+    }
+
+    enum SidebarOriginalReselection: CaseIterable {
+        case exact, changedBytes, differentLeaf, differentParent
+    }
+
+    @Test(arguments: SidebarOriginalReselection.allCases)
+    func sidebarOriginalReselectionKeepsTheDraftAndRequiresTheExactObservedFile(_ scenario: SidebarOriginalReselection) async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "原稿.md")
+            let picked: URL
+            switch scenario {
+            case .exact, .changedBytes:
+                picked = file
+            case .differentLeaf:
+                picked = folder.appending(path: "別の名前.md")
+            case .differentParent:
+                let parent = folder.appending(path: "別の親", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+                picked = parent.appending(path: file.lastPathComponent)
+            }
+            if picked != file {
+                // Keep both names bound to the very same version: a path mismatch alone must prevent reattachment.
+                try FileManager.default.linkItem(at: file, to: picked)
+            }
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "別タブ", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let observed = try await openSidebarEntryWithoutOriginalAccess(file, in: session)
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.originalSaveBaseline?.version == observed.version)
+            let tabIDs = session.tabs.tabs.map(\.id)
+            let edited = "# 手元の変更\r\n"
+            session.applyCommittedSource(edited, to: tab.id)
+            let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+            await queue.waitForCurrentWorker()
+            try #require(session.canCheckOriginalDisk == false && session.canSaveOriginal == false)
+
+            var diskBytes = observed.originalBytes
+            if scenario == .changedBytes {
+                let suffix = Data("外部変更\r\n".utf8)
+                let handle = try FileHandle(forWritingTo: file)
+                defer { try? handle.close() }
+                _ = try handle.seekToEnd()
+                try handle.write(contentsOf: suffix)
+                diskBytes.append(suffix)
+            }
+            let beforeRetry = try await SelectedTextFile.read(from: picked)
+            try #require(beforeRetry.version.identifiesSameObject(as: observed.version))
+            try #require((beforeRetry.version == observed.version) == (scenario != .changedBytes))
+            try #require(beforeRetry.originalBytes == diskBytes)
+
+            session.requestOpenForEditing()
+            let request = try #require(session.openRequest)
+            await session.openSelectedFileForEditing(request) { _ in SelectedOpenAccess(droppedURL: picked) }
+
+            let current = try #require(session.tabs.selectedTab)
+            #expect(session.tabs.tabs.map(\.id) == tabIDs && current.id == tab.id)
+            #expect(current.isDirty && current.document.revision == draft.revision)
+            #expect(Data(current.document.source.utf8) == Data(edited.utf8))
+            #expect(current.originalSaveBaseline?.version == observed.version)
+            #expect(current.originalSaveBaseline?.originalBytes == observed.originalBytes)
+            #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+            #expect(try await store.drafts() == [draft])
+            #expect(try Data(contentsOf: file) == diskBytes)
+
+            if scenario == .exact {
+                // This fixture is not a visible key window (required to show the comparison UI).
+                try #require(session.canSaveOriginal)
+                await (try #require(session.requestOriginalSave())).value
+                #expect(try Data(contentsOf: file) == Data(edited.utf8))
+                #expect(session.tabs.selectedTab?.id == tab.id && session.tabs.selectedTab?.isDirty == false)
+                #expect(try await store.drafts().isEmpty)
+            } else {
+                #expect(session.canCheckOriginalDisk == false && session.canSaveOriginal == false)
+                #expect(session.requestOriginalSave() == nil && session.canSaveDocument)
+                #expect(try Data(contentsOf: file) == diskBytes)
+            }
+        }
+    }
+
+    private func openSidebarEntryWithoutOriginalAccess(_ file: URL, in session: WorkspaceSession) async throws -> SelectedTextFile {
+        let folder = file.deletingLastPathComponent()
+        let catalog = try await SelectedFolderCatalog.read(from: folder)
+        let entry = try #require(catalog.entries.first { $0.name == file.lastPathComponent })
+        let observed = try await catalog.readEntry(entry.id, from: folder)
+        session.workspaceDocumentsLayoutChanged(width: 900)
+        let presentationID = try #require(session.workspaceDocumentsPresentationID)
+        session.requestFolderCatalog(in: .sidebar)
+        let reportID = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(reportID) { catalog }
+        try #require(session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id))
+        let opening = try #require(session.folderEntryOpening)
+        try #require(opening.forEditing && opening.hasStarted == false)
+        session.startOpeningFolderEntry(opening.id)
+        await session.readPreparedFolderEntry(opening.id) { _ in
+            // The read was verified, but no folder grant survives this result.
+            .init(file: observed, folderAccess: nil)
+        }
+        return observed
+    }
+
     @Test
     func sidebarChildUsesTheRetainedRootSelectionForEditing() async throws {
         try await withFixture { root, _ in

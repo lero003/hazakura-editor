@@ -129,6 +129,7 @@ public struct SelectedTextFile: Sendable {
     // A file opened through a folder selection stays bound to that directory's identity.
     // Its contents and timestamps may change between saves.
     let selectedParentVersion: Version?
+    package var hasObservedParent: Bool { selectedParentVersion != nil }
     public var identity: Identity { version.identity }
 
     // Session metadata, never a grant or a save precondition.
