@@ -515,13 +515,15 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
-    @Test func materializationRefusalRevealsOnlyTheCurrentSelectedOriginalInFinder() async throws {
+    @Test(arguments: [false, true])
+    func materializationRefusalRevealsOnlyTheCurrentSelectedOriginalInFinder(editedDuringWrite: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let original = fixture.directory.appending(path: "桜%2F原稿 #1.md")
         try fixture.originalBytes.write(to: original, options: .withoutOverwriting)
         let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
-        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
         _ = NSApplication.shared
         let window = RegrantTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                                       styleMask: [.titled], backing: .buffered, defer: true)
@@ -536,10 +538,25 @@ struct WorkspaceOriginalSaveTests {
         session.applyCommittedSource("手元の追記\r\n", to: tab.id)
         let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
 
+        let laterSource = draft.source + "保存中に確定した追記\r\n"
         await (try #require(session.requestOriginalSave { _, _ in
+            if editedDuringWrite { session.applyCommittedSource(laterSource, to: tab.id) }
             throw OriginalFileWriter.SaveError.materializationUnavailable
         })).value
         #expect(session.fileNotice?.hasSuffix("[S07]") == true)
+        if editedDuringWrite {
+            #expect(session.originalSaveFinderNotice == nil)
+            #expect(session.tabs.selectedID == tab.id)
+            #expect(session.tabs.selectedTab?.document.source == laterSource)
+            #expect(heldGrant.access != nil)
+            #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+            await queue.waitForCurrentWorker()
+            let latest = try #require(session.tabs.recoveryDraft(for: tab.id))
+            #expect(latest.revision > draft.revision && latest.source == laterSource)
+            #expect(try await store.drafts() == [latest])
+            #expect(try Data(contentsOf: original) == fixture.originalBytes)
+            return
+        }
         let notice = try #require(session.originalSaveFinderNotice)
         var revealed: [URL] = []
         let selectInFinder: @MainActor (URL) -> Void = { revealed.append($0) }

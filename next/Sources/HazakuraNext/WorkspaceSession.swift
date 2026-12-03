@@ -568,7 +568,7 @@ final class WorkspaceSession {
             if case .reopenedDiskChange(let change) = currentFileNotice, !matchesReopenedDiskChange(change) {
                 currentFileNotice = nil
             }
-            if case .originalSaveFinder(let notice) = currentFileNotice, originalSaveFinderAccess(for: notice) == nil {
+            if case .originalSaveFinder(let notice) = currentFileNotice, matchingOriginalSaveAccess(for: notice) == nil {
                 currentFileNotice = nil
             }
             if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext,
@@ -948,7 +948,7 @@ final class WorkspaceSession {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
             case .originalSaveFinder(let notice):
-                return originalSaveFinderAccess(for: notice) != nil ? notice.message : nil
+                return matchingOriginalSaveAccess(for: notice) != nil ? notice.message : nil
             case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
                 guard matchesReopenedDiskChange(change) else { return nil }
@@ -975,15 +975,18 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
-    private func originalSaveFinderAccess(for notice: OriginalSaveFinderNotice) -> SelectedOpenAccess? {
-        guard let tab = tabs.selectedTab, tab.id == notice.documentID, tab.document.revision == notice.revision,
-              let access = selectedOriginalAccess[tab.id], ObjectIdentifier(access) == notice.accessID else { return nil }
+    private func matchingOriginalSaveAccess(for notice: OriginalSaveFinderNotice) -> SelectedOpenAccess? {
+        guard tabs.selectedID == notice.documentID, let access = selectedOriginalAccess[notice.documentID],
+              ObjectIdentifier(access) == notice.accessID else { return nil }
         return access
     }
 
     var originalSaveFinderNotice: OriginalSaveFinderNotice? {
+        // A refused save is still worth reporting after further input. The
+        // optional Finder action, however, belongs to the attempted revision.
         guard case .originalSaveFinder(let notice) = currentFileNotice,
-              originalSaveFinderAccess(for: notice) != nil else { return nil }
+              tabs.selectedTab?.document.revision == notice.revision,
+              matchingOriginalSaveAccess(for: notice) != nil else { return nil }
         return notice
     }
 
@@ -996,7 +999,7 @@ final class WorkspaceSession {
     ) {
         guard let window, window.isKeyWindow, window.isVisible, canRevealOriginalSaveInFinder,
               let notice = originalSaveFinderNotice, notice.id == id,
-              let access = originalSaveFinderAccess(for: notice) else { return }
+              let access = matchingOriginalSaveAccess(for: notice) else { return }
         // Hand Finder the selected location, not a claim about the file currently there.
         // Do not read, open, download or rebind the original as part of revealing it.
         selectInFinder(access.url)
@@ -4818,7 +4821,7 @@ final class WorkspaceSession {
                     if failure == .materializationUnavailable, case .none = followUp {
                         let notice = OriginalSaveFinderNotice(id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
-                        if originalSaveFinderAccess(for: notice) != nil {
+                        if matchingOriginalSaveAccess(for: notice) != nil {
                             currentFileNotice = .originalSaveFinder(notice)
                         }
                     } else {
