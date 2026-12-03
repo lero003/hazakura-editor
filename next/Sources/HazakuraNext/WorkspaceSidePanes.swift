@@ -10,6 +10,8 @@ struct WorkspacePaneLayout {
     private static let previewBounds: ClosedRange<CGFloat> = 220...520
 
     let sidebarWidth: CGFloat?
+    /// Whether the preview fits regardless of its visibility preference.
+    let canShowPreview: Bool
     let previewWidth: CGFloat?
     let editorWidth: CGFloat
     private let documentsMaximum: CGFloat
@@ -22,7 +24,8 @@ struct WorkspacePaneLayout {
         // is closed, the preview can use the same space as a single side pane.
         let showsDocuments = !isFocused && showsDocuments && width >= Self.twoPaneMinimumWidth
         let previewMinimum = showsDocuments ? Self.threePaneMinimumWidth : Self.twoPaneMinimumWidth
-        let showsPreview = !isFocused && showsPreview && width >= previewMinimum
+        canShowPreview = !isFocused && width >= previewMinimum
+        let showsPreview = canShowPreview && showsPreview
         let documents = showsDocuments
             ? Self.clamp(preferredWidths[.documents] ?? min(256, width * 0.20), to: Self.documentsBounds) : 0
         let preview = showsPreview

@@ -15,6 +15,7 @@ struct ScratchWorkspaceView: View {
     @State private var rescueCloseAlert: NSAlert?
     @State private var sidebarTrashPrompt: SidebarTrashPrompt?
     @State private var statusCountResult: (id: StatusCountID, summary: StatusSourceSummary)?
+    @State private var workspaceWidth: CGFloat?
 
     @MainActor
     private final class SidebarTrashPrompt {
@@ -111,6 +112,9 @@ struct ScratchWorkspaceView: View {
                                 .background(theme.paper)
                         }
                     }
+                }
+                .onChange(of: geometry.size.width, initial: true) { _, width in
+                    workspaceWidth = width
                 }
                 .onChange(of: layout.sidebarWidth != nil, initial: true) {
                     if let id = session.workspaceDocumentsLayoutChanged(width: geometry.size.width),
@@ -1412,16 +1416,27 @@ struct ScratchWorkspaceView: View {
     }
 
     private var viewModeSwitch: some View {
-        let previewVisible = session.showsSidePane(.preview)
+        let layout = workspaceWidth.map { session.workspacePaneLayout(width: $0) }
+        let previewVisible = layout?.previewWidth != nil
+        let opensReader = layout?.canShowPreview == false
+        let language = session.savedMenuLanguage
+        let readerTitle = language.title("リーダー", "Reader", "りーだー")
+        let readerHelp = language.title("リーダーで原稿を読む", "Read the manuscript in Reader", "りーだーでげんこうをよむ")
         return HStack(spacing: 1) {
-            modeSegment(title: "書く", systemImage: "pencil", isOn: !previewVisible) {
+            modeSegment(title: "書く", systemImage: "pencil", isOn: !previewVisible,
+                        help: "プレビューを閉じて編集面を広げる") {
                 guard previewVisible else { return }
                 session.toggleSidePane(.preview)
             }
-            modeSegment(title: "読む", systemImage: "book", isOn: previewVisible) {
-                guard !previewVisible else { return }
-                session.toggleSidePane(.preview)
+            modeSegment(title: opensReader ? readerTitle : "読む", systemImage: "book", isOn: previewVisible,
+                        help: opensReader ? readerHelp : "右ペインにプレビューを表示する") {
+                if opensReader {
+                    session.requestMarkdownPreview()
+                } else if !previewVisible {
+                    session.toggleSidePane(.preview)
+                }
             }
+            .disabled(layout == nil || (opensReader && !session.canPreviewMarkdown))
         }
         .padding(2)
         .background(theme.surface, in: .rect(cornerRadius: 8))
@@ -1434,7 +1449,8 @@ struct ScratchWorkspaceView: View {
         .accessibilityLabel("編集とプレビューの表示")
     }
 
-    private func modeSegment(title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func modeSegment(title: String, systemImage: String, isOn: Bool, help: String,
+                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
@@ -1451,9 +1467,7 @@ struct ScratchWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
-        .help(title == "書く"
-              ? "プレビューを閉じて編集面を広げる"
-              : "右ペインにプレビューを表示する")
+        .help(help)
     }
 
     private var primaryActions: some View {

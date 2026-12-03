@@ -18,6 +18,26 @@ struct WorkspacePreviewPaneTests {
         #expect(focused.sidebarWidth == nil && focused.previewWidth == nil)
     }
 
+    @Test(arguments: [false, true])
+    func previewCapacityDoesNotDependOnTheVisibilityPreference(showsPreview: Bool) {
+        let narrow = WorkspacePaneLayout(width: 750, isFocused: false, showsPreview: showsPreview)
+        #expect(narrow.canShowPreview == false)
+        #expect(narrow.previewWidth == nil)
+
+        let wide = WorkspacePaneLayout(width: 900, isFocused: false, showsPreview: showsPreview)
+        #expect(wide.canShowPreview)
+        #expect((wide.previewWidth != nil) == showsPreview)
+
+        let narrowWithoutDocuments = WorkspacePaneLayout(width: 750, isFocused: false,
+                                                         showsDocuments: false, showsPreview: showsPreview)
+        #expect(narrowWithoutDocuments.canShowPreview)
+        #expect((narrowWithoutDocuments.previewWidth != nil) == showsPreview)
+
+        let focused = WorkspacePaneLayout(width: 1_200, isFocused: true, showsPreview: showsPreview)
+        #expect(focused.canShowPreview == false)
+        #expect(focused.previewWidth == nil)
+    }
+
     @Test func thePreviewCanUseAnIntermediateWidthWhenTheDocumentsPaneIsClosed() throws {
         let session = WorkspaceSession(source: "初稿")
         let id = try #require(session.tabs.selectedID)
