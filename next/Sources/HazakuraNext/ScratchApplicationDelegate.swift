@@ -481,6 +481,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                                           "Refine Selection with Core AI (Gemma 4 E4B v2)",
                                           "えらんだぶんを Core AI でととのえる（Gemma 4 E4B v2）"),
                            #selector(requestCoreAIAssist(_:)), "", to: edit)
+                addCommand(language.title("選択範囲を Core AI で整える（指示を入力）…",
+                                          "Refine Selection with Custom Instructions (Core AI)…",
+                                          "えらんだぶんを Core AI でととのえる（しじをいれる）…"),
+                           #selector(requestCoreAIInstruction(_:)), "", to: edit)
             }
             addCommand(language.title("候補の生成を中止", "Stop Generating Suggestion", "こうほをつくるのをやめる"), #selector(stopSystemAssist(_:)), "", to: edit)
             addCommand(language.title("直近の採用差分…", "Last Applied Diff…", "さいごにさいようしたさぶん…"), #selector(showAppliedAssistReview(_:)), "", to: edit)
@@ -654,11 +658,15 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
     @objc private func requestSystemInstruction(_ sender: Any?) {
         guard menuSession != nil, let workspaceAssist, workspaceAssist.canRequest else { return }
-        workspaceAssist.requestSystemInstruction()
+        workspaceAssist.requestInstruction()
     }
     @objc private func requestCoreAIAssist(_ sender: Any?) {
         guard menuSession != nil else { return }
         workspaceAssist?.request(backend: .coreAI(.gemma4E4BProviderV2))
+    }
+    @objc private func requestCoreAIInstruction(_ sender: Any?) {
+        guard menuSession != nil else { return }
+        workspaceAssist?.requestInstruction(backend: .coreAI(.gemma4E4BProviderV2))
     }
     @objc private func showAppliedAssistReview(_ sender: Any?) {
         guard workspaceAssist?.canPresentAppliedReview == true else { return }
@@ -746,7 +754,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
         case #selector(requestSystemAssist(_:)), #selector(requestConciseSystemAssist(_:)), #selector(requestSystemInstruction(_:)):
             menuSession != nil && workspaceAssist?.canRequest == true
-        case #selector(requestCoreAIAssist(_:)):
+        case #selector(requestCoreAIAssist(_:)), #selector(requestCoreAIInstruction(_:)):
             menuSession != nil && workspaceAssist?.canRequest(backend: .coreAI(.gemma4E4BProviderV2)) == true
         case #selector(stopSystemAssist(_:)): menuSession != nil && workspaceAssist?.canStop == true
         case #selector(showAppliedAssistReview(_:)): workspaceAssist?.canPresentAppliedReview == true && menuSession?.canShowAppliedAssistReview == true

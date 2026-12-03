@@ -2,6 +2,7 @@ import AppKit
 @testable import HazakuraNext
 import HazakuraNextCore
 @testable import HazakuraNextEditor
+import Synchronization
 import Testing
 
 @MainActor
@@ -311,22 +312,29 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.map(\.source) == [applied, Fixture.source])
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func explicitSystemInstructionSendsOnlyTheSelectionPinnedBeforeTheSheet() async throws {
-        let jobs = AsyncStream<AssistGenerationRequest>.makeStream()
+    @Test(.timeLimit(.minutes(1)), arguments: [AssistGenerationRequest.Backend.systemDefault, .coreAI(.gemma4E4BProviderV2)])
+    func explicitInstructionSendsThePinnedSelectionOnlyToTheChosenBackend(_ backend: AssistGenerationRequest.Backend) async throws {
+        typealias Invocation = (backend: AssistGenerationRequest.Backend, operation: AssistGenerationRequest.Operation,
+                                selectedSource: String, instruction: String)
+        let jobs = Mutex<[Invocation]>([])
         let sheets = AsyncStream<Void>.makeStream()
-        defer { jobs.continuation.finish(); sheets.continuation.finish() }
-        let generation = AssistGenerationCoordinator(backend: { job in
-            jobs.continuation.yield(job)
+        defer { sheets.continuation.finish() }
+        let generation = AssistGenerationCoordinator(backends: .init(system: { job in
+            #expect(job.backend == .systemDefault)
+            jobs.withLock { $0.append((.systemDefault, job.operation, job.selectedSource, job.instruction)) }
             return .init(requestID: job.requestID, result: .success("新しい文"))
-        })
+        }, coreAI: { job, _, _ in
+            jobs.withLock { $0.append((.coreAI(job.model), job.operation, job.selectedSource, job.instruction)) }
+            return .init(requestID: job.requestID, result: .success("新しい文"))
+        }))
         let recorder = CheckpointRecorder()
-        let fixture = try Fixture(recovery: recorder.makeQueue(), assistSystemCoordinator: generation)
+        let recovery = recorder.makeQueue()
+        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
         let window = fixture.window
         window.reportsVisible = true
         let controller = WorkspaceAssistController(session: fixture.session)
         defer { controller.abandon(); window.contentView = nil }
-        controller.requestSystemInstruction()
+        controller.requestInstruction(backend: backend)
         let sheet = try #require(window.attachedSheet)
         #expect(!generation.isBusy && !controller.canStop)
         #expect(window.endSheetResponses.isEmpty)
@@ -339,21 +347,22 @@ struct AssistReviewHandoffTests {
         fixture.editor.setSelectedRange(NSRange(location: 0, length: 0))
         window.onSimulatedSheetBegin = { sheets.continuation.yield(()) }
         try sendButtonAction(controls.generate)
-        try #require(window.endSheetResponses == [.OK])
-        #expect(!generation.isBusy)
+        try #require(window.endSheetResponses == [.OK] && window.attachedSheet === sheet)
+        #expect(!generation.isBusy && !controller.canStop)
+        let noJobsBeforeDetachment = jobs.withLock { $0.isEmpty }
+        #expect(noJobsBeforeDetachment)
         fixture.endSimulatedSheet()
         for await _ in sheets.stream { break }
-        jobs.continuation.finish()
-        var received = jobs.stream.makeAsyncIterator()
-        let offered = await received.next()
-        let job = try #require(offered)
-        #expect(job.backend == .systemDefault && job.operation == .rewrite)
+        let reviewSheet = try #require(window.attachedSheet)
+        #expect(reviewSheet !== sheet)
+        let received = jobs.withLock { $0 }
+        try #require(received.count == 1)
+        let job = try #require(received.first)
+        #expect(job.backend == backend && job.operation == .rewrite)
         #expect(job.selectedSource.utf8.elementsEqual("古い文".utf8))
         #expect(job.instruction.utf8.elementsEqual(instruction.utf8))
-        let extra = await received.next()
-        #expect(extra == nil)
-        try #require(window.attachedSheet !== sheet)
         fixture.expectUnchanged()
+        await recovery.waitForCurrentWorker()
         #expect(await recorder.writes.isEmpty)
     }
 
@@ -371,7 +380,7 @@ struct AssistReviewHandoffTests {
         window.reportsVisible = true
         let controller = WorkspaceAssistController(session: fixture.session)
         defer { controller.abandon(); window.contentView = nil }
-        controller.requestSystemInstruction()
+        controller.requestInstruction()
         let sheet = try #require(window.attachedSheet)
         let controls = try instructionControls(in: sheet)
         controls.text.string = "口調を保って短く"

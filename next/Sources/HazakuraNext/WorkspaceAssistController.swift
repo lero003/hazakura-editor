@@ -17,6 +17,7 @@ final class WorkspaceAssistController: NSObject {
 
     private final class Run {
         let handoff: AssistReviewHandoff
+        let backend: AssistGenerationRequest.Backend
         var task: Task<Void, Never>?
         var sheet: Sheet?
         var instructionSheet: WorkspaceAssistInstructionSheet?
@@ -28,7 +29,10 @@ final class WorkspaceAssistController: NSObject {
         var isCompleting = false
         var canOnlyClose = false
 
-        init(_ handoff: AssistReviewHandoff) { self.handoff = handoff }
+        init(_ handoff: AssistReviewHandoff, backend: AssistGenerationRequest.Backend) {
+            self.handoff = handoff
+            self.backend = backend
+        }
     }
 
     private weak var session: WorkspaceSession?
@@ -67,12 +71,12 @@ final class WorkspaceAssistController: NSObject {
 
     private func request(backend: AssistGenerationRequest.Backend, instruction: String) {
         guard let (current, host) = beginRun(backend: backend) else { return }
-        startGeneration(current, in: host, backend: backend, instruction: instruction)
+        startGeneration(current, in: host, instruction: instruction)
     }
 
-    func requestSystemInstruction() {
-        // Capture the review before AppKit gives focus to the instruction field.
-        guard let session, let (current, host) = beginRun(backend: .systemDefault) else { return }
+    func requestInstruction(backend: AssistGenerationRequest.Backend = .systemDefault) {
+        // Capture the review and backend before AppKit gives focus to the instruction field.
+        guard let session, let (current, host) = beginRun(backend: backend) else { return }
         let sheet = WorkspaceAssistInstructionSheet(language: session.savedMenuLanguage) { [weak self, weak current, weak host] response in
             guard let current, let host else { return }
             self?.endInstruction(current, in: host, response: response)
@@ -126,7 +130,7 @@ final class WorkspaceAssistController: NSObject {
             }
             current.instructionSheet = nil
             current.instructionHost = nil
-            startGeneration(current, in: host, backend: .systemDefault, instruction: instruction)
+            startGeneration(current, in: host, instruction: instruction)
         }
     }
 
@@ -142,7 +146,7 @@ final class WorkspaceAssistController: NSObject {
             return nil
         }
         do {
-            let current = Run(try AssistReviewHandoff.beginWorkspace(in: session))
+            let current = Run(try AssistReviewHandoff.beginWorkspace(in: session), backend: backend)
             run = current
             return (current, host)
         } catch {
@@ -151,12 +155,13 @@ final class WorkspaceAssistController: NSObject {
         }
     }
 
-    private func startGeneration(_ current: Run, in host: NSWindow, backend: AssistGenerationRequest.Backend, instruction: String) {
+    private func startGeneration(_ current: Run, in host: NSWindow, instruction: String) {
         guard run === current, let session, session.window === host,
               session.assistSystemCoordinator?.isBusy == false else {
             finish(current, notice: "前の処理が終了してから、もう一度お試しください。")
             return
         }
+        let backend = current.backend
         let language = session.savedMenuLanguage
         session.assistSystemNotice = language.title(
             "選択範囲の候補を生成しています…「編集」メニューから中止できます。",
