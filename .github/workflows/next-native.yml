@@ -60,6 +60,19 @@ jobs:
             $1 == "pixelHeight:" && $2 == 480 { height = 1 }
             END { if (!png || !width || !height) exit 1 }
           '
+      - name: Verify the P0 file access fixtures
+        shell: bash
+        run: |
+          fixtures="$(swift next/scripts/make-acceptance-fixtures.swift --file-access-p0)"
+          cd -- "$fixtures"
+          names=('原稿 # 50% %2F.md' '章 # 50%/原稿 # 50% %2F.md' '同名保存先.md')
+          shasum -a 256 "${names[@]/#/first/}" "${names[@]/#/next/}" | cmp -s SHA256SUMS -
+          for name in "${names[@]}"; do
+            cmp "first/$name" "next/$name"
+          done
+          printf '\357\273\277# 保存検証\r\nCafe\314\201 と原稿 🌸\r\n' | cmp -s - "next/${names[0]}"
+          printf '# 同じ名前の別原稿\nこの本文は変更しません。\n' | cmp -s - "next/${names[1]}"
+          printf '# 既存の保存先\n上書きしません。\n' | cmp -s - "next/${names[2]}"
       - name: Build and verify isolated suite discovery
         id: test_inventory
         shell: bash

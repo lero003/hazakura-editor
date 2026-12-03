@@ -142,6 +142,18 @@ private func makeWorkspaceResumeFixtures() -> [(name: String, bytes: Data)] {
     ]
 }
 
+private let fileAccessChapterDirectory = "章 # 50%"
+
+private func makeFileAccessP0Fixtures() -> [(name: String, bytes: Data)] {
+    let name = "原稿 # 50% %2F.md"
+    let root = "# 保存検証\r\nCafe\u{0301} と原稿 🌸\r\n"
+    return [
+        (name, Data([0xEF, 0xBB, 0xBF]) + Data(root.utf8)),
+        ("\(fileAccessChapterDirectory)/\(name)", Data("# 同じ名前の別原稿\nこの本文は変更しません。\n".utf8)),
+        ("同名保存先.md", Data("# 既存の保存先\n上書きしません。\n".utf8)),
+    ]
+}
+
 private enum ReviewFigureError: Error {
     case bitmapCreationFailed
     case pngEncodingFailed
@@ -290,9 +302,12 @@ do {
     case ["--integrated-review"]:
         fixtures = try makeIntegratedReviewFixtures()
         subdirectories = [chapterDirectory]
+    case ["--file-access-p0"]:
+        fixtures = makeFileAccessP0Fixtures()
+        subdirectories = [fileAccessChapterDirectory]
     default:
         let usage = "Usage: swift next/scripts/make-acceptance-fixtures.swift "
-            + "[--long-manuscripts | --workspace-resume | --integrated-review]\n"
+            + "[--long-manuscripts | --workspace-resume | --integrated-review | --file-access-p0]\n"
         FileHandle.standardError.write(Data(usage.utf8))
         exit(2)
     }
