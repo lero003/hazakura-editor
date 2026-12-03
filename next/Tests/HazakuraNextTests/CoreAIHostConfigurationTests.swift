@@ -38,7 +38,8 @@ struct CoreAIHostConfigurationTests {
 
     enum ManagedDownloaderShape: CaseIterable {
         case valid, numericManagedFlag, stringHostingFlag, falseHostingFlag, wrongDeclaredGroup,
-             wrongHostGroup, extraDownloaderGroup, numericSandbox, wrongExtensionPoint, wrongTeam
+             wrongHostGroup, extraDownloaderGroup, numericSandbox, wrongExtensionPoint, wrongTeam,
+             differentDownloaderVersion, missingDownloaderVersion
     }
 
     @Test(arguments: ManagedDownloaderShape.allCases)
@@ -49,9 +50,11 @@ struct CoreAIHostConfigurationTests {
         let sandboxKey = "com.apple.security.app-sandbox"
         let extensionKey = "EXAppExtensionAttributes"
         let pointKey = "EXExtensionPointIdentifier"
+        let versionKey = AssistCoreAISignedConfiguration.versionKey
         var hostPlist: [String: Any] = [
             "CFBundleIdentifier": AssistCoreAIXPCServiceListener.hostID,
             "CFBundlePackageType": "APPL",
+            versionKey: 42,
             "BAAppGroupID": group,
             "BAHasManagedAssetPacks": true,
             "BAUsesAppleHosting": true,
@@ -60,6 +63,7 @@ struct CoreAIHostConfigurationTests {
         var downloaderPlist: [String: Any] = [
             "CFBundleIdentifier": "dev.hazakura.editor.next.core-ai.downloader.dev",
             "CFBundlePackageType": "XPC!",
+            versionKey: 42,
             extensionKey: [pointKey: "com.apple.background-asset-downloader-extension"],
         ]
         var hostEntitlements: [String: Any] = [sandboxKey: true, groupsKey: [group]]
@@ -75,6 +79,8 @@ struct CoreAIHostConfigurationTests {
         case .numericSandbox: downloaderEntitlements[sandboxKey] = NSNumber(value: 1)
         case .wrongExtensionPoint: downloaderPlist[extensionKey] = [pointKey: "com.example.other-extension"]
         case .wrongTeam: downloaderTeam = "OTHERTEAM"
+        case .differentDownloaderVersion: downloaderPlist[versionKey] = 43
+        case .missingDownloaderVersion: downloaderPlist[versionKey] = nil
         }
         let host = AssistCoreAISignedConfiguration.SignedInfo(team: "TESTTEAM", plist: hostPlist)
         let downloader = AssistCoreAISignedConfiguration.SignedInfo(team: downloaderTeam, plist: downloaderPlist)

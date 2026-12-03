@@ -51,6 +51,8 @@ package enum AssistCoreAISignedConfiguration {
               host.plist["BAAppGroupID"] as? String == managedGroup,
               isTrueBoolean(host.plist["BAHasManagedAssetPacks"]),
               isTrueBoolean(host.plist["BAUsesAppleHosting"]),
+              let version = packVersion(host.plist[versionKey]),
+              packVersion(downloader.plist[versionKey]) == version,
               downloader.plist["CFBundleIdentifier"] as? String == downloaderID,
               downloader.plist["CFBundlePackageType"] as? String == "XPC!",
               let attributes = downloader.plist["EXAppExtensionAttributes"] as? [String: Any],
