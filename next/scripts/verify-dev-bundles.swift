@@ -442,7 +442,7 @@ do {
     if args.count == 2, args[0] == "--device-qa", !args[1].isEmpty {
         let name = "Hazakura Editor 5 Device QA"
         try DevelopmentBundle(name: name, id: "dev.hazakura.editor.next.device-qa.dev",
-                              entitlementKeys: sandboxPreviewEntitlements, expectedDisplayName: name)
+                              entitlementKeys: sandboxPreviewEntitlements.union(["com.apple.security.network.client"]), expectedDisplayName: name)
             .verify(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))

@@ -273,6 +273,7 @@ struct WorkspaceOpenDocumentsPane: View {
                             ForEach(report.catalog.entries) { entry in
                                 let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
                                     .contextMenu {
+                                        CopyFilePathAction(path: session.sidebarPath(named: entry.name, reportID: report.id), language: language)
                                         if session.canOfferSidebarTrash(reportID: report.id, presentationID: presentationID, entry: entry) {
                                             Button(language.title("ゴミ箱に移動…", "Move to Trash…", "ごみばこにいどう…"), role: .destructive) {
                                                 guard let window = session.window, window.isVisible, window.isKeyWindow,
@@ -300,7 +301,7 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .font(.system(size: points))
-        .background(.regularMaterial)
+        .background(theme.navigation.opacity(0.07))
         .disabled(!session.canOfferTabBarActions)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(workspaceTitle))
@@ -364,6 +365,7 @@ struct WorkspaceOpenDocumentsPane: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .contextMenu { CopyFilePathAction(path: session.sidebarPath(named: child.name, reportID: reportID), language: language) }
         .help(child.name)
         .accessibilityHint(Text(session.canReuseSidebarFolderAccess
             ? language.title("このフォルダ内の一覧を表示します。",
@@ -470,6 +472,7 @@ struct WorkspaceOpenDocumentsPane: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .contextMenu { CopyFilePathAction(path: session.fullPath(for: tab.id), language: language) }
         .help(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
@@ -627,7 +630,7 @@ struct WorkspaceMarkdownPane: View {
     @Environment(\.hazakuraTheme) private var theme
     let previewTextSize: CGFloat
     @State private var state = WorkspaceMarkdownPaneState()
-    @State private var followsEdits = true
+    private var followsEdits: Bool { session.writingOptions.livePreview }
     @State private var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
 
     var body: some View {
@@ -643,6 +646,10 @@ struct WorkspaceMarkdownPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.paper)
+        .onChange(of: followsEdits) {
+            session.discardWorkspaceImage()
+            refreshInitialPreviewIfNeeded()
+        }
         .onChange(of: state.outdatedSnapshotID(in: session)) { state.removeOutdatedSnapshot(in: session) }
         .onChange(of: report?.id) { _, id in
             if id != nil { readerPosition = nil }
@@ -656,6 +663,9 @@ struct WorkspaceMarkdownPane: View {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
             refreshInitialPreviewIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
+            if note.object as? NSWindow === session.window { refreshInitialPreviewIfNeeded() }
         }
         .onChange(of: session.canOfferTabBarActions) { _, isAvailable in
             if isAvailable { refreshInitialPreviewIfNeeded() }
@@ -707,27 +717,7 @@ struct WorkspaceMarkdownPane: View {
                 .help(language.openInReaderTitle)
             }
             .padding(.horizontal, 10)
-            HStack(spacing: 4) {
-                Toggle(language.title("自動更新", "Auto", "じどうこうしん"), isOn: Binding(
-                    get: { followsEdits },
-                    set: { following in
-                        guard let revision, session.canRenderLiveMarkdownPreview(for: revision) else { return }
-                        session.discardWorkspaceImage()
-                        state = WorkspaceMarkdownPaneState()
-                        readerPosition = nil
-                        followsEdits = following
-                        if !following { state.refresh(for: revision, in: session) }
-                    }
-                ))
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(!canOfferAction)
-                .help(language.title("確定した本文に合わせて更新します。", "Follow committed edits.", "かくていしたほんぶんにあわせてこうしんします。"))
-                Spacer(minLength: 1)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 9)
+            .padding(.vertical, 7)
 
             Rectangle().fill(theme.border).frame(height: 1)
 
@@ -1127,7 +1117,13 @@ private struct WorkspaceMarkdownBlockRow: View {
 
     var body: some View {
         let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, language: language)
-        if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
+        if let run = block.runs.first, let destination = run.imageDestination,
+           let reference = ManuscriptImages.Reference(destination, manuscript: session.mediaBase(for: revision.documentID)),
+           run.siblingImage == nil || reference.permits(session.imageOptions(for: reference, document: revision.documentID)) {
+            ManuscriptImageRow(session: session, revision: revision, reference: reference, alt: run.imageAlt ?? "")
+                .id(reference)
+                .id(revision.documentID)
+        } else if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
             let image = session.workspaceImage(for: revision, blockIndex: blockIndex, leaf: leaf)
             let caption = Text(verbatim: run.text)
             let canReuseImage = session.canReuseInsertedWorkspaceImage(leaf, for: revision)
@@ -1165,6 +1161,61 @@ private struct WorkspaceMarkdownBlockRow: View {
             .accessibilityElement(children: .contain)
         } else {
             fallback
+        }
+    }
+}
+
+private struct ManuscriptImageRow: View {
+    let session: WorkspaceSession
+    let revision: WorkspaceSession.MarkdownPreviewRevision
+    let reference: ManuscriptImages.Reference
+    let alt: String
+    @State private var image: CGImage?
+    @State private var failed = false
+    @State private var selection = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let image {
+                Image(image, scale: 1, label: Text(verbatim: alt)).resizable().scaledToFit().frame(maxHeight: 320)
+            } else {
+                Label(alt.isEmpty ? "画像" : alt, systemImage: "photo").foregroundStyle(.secondary)
+                if case .local = reference {
+                    Button("画像を選んで表示…") { selection = true }
+                        .disabled(selection || !session.canOfferMarkdownPaneAction(for: revision))
+                }
+                if failed { Text("画像を読み込めませんでした。").font(.caption) }
+            }
+        }
+        .task(id: reference.permits(session.imageOptions(for: reference, document: revision.documentID))) {
+            image = nil
+            failed = false
+            do {
+                let result = try await session.manuscriptImages.read(reference, for: revision.documentID, options: session.imageOptions(for: reference, document: revision.documentID))
+                if !Task.isCancelled { image = result }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+        .task(id: selection) {
+            guard selection, let window = session.window else { return }
+            defer { selection = false }
+            do {
+                let result = try await session.manuscriptImages.choose(reference, for: revision.documentID, in: window)
+                if !Task.isCancelled, let result { image = result; failed = false }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
+struct CopyFilePathAction: View {
+    let path: String?
+    let language: WorkspaceMenuLanguage
+
+    var body: some View {
+        if let path {
+            Button(language.title("フルパスをコピー", "Copy Full Path", "ふるぱすをこぴー"), systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+            }
         }
     }
 }

@@ -73,6 +73,8 @@ package enum MarkdownPreview {
         package let strong: Bool
         package let code: Bool
         package let strikethrough: Bool
+        package fileprivate(set) var imageDestination: URL? = nil
+        package fileprivate(set) var imageAlt: String? = nil
         fileprivate(set) var siblingFigure: SiblingFigure? = nil
         /// Inert name only, available to opted-in projections for a later explicit file selection.
         package var siblingImage: LocalMarkdownImageReference.Leaf? { siblingFigure?.leaf }
@@ -136,7 +138,7 @@ package enum MarkdownPreview {
 
     /// Only standalone HTML opts into this budget. Sibling metadata is for the separate figure export.
     @concurrent
-    static func renderForHTMLExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
+    package static func renderForHTMLExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
         try projectBounded(source, byteLimit: htmlExportByteLimit, includesReadingAnchors: false,
                            includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
     }
@@ -249,17 +251,27 @@ package enum MarkdownPreview {
                         headingSpans[blockIndex] = nil
                     }
                 }
+                var imageDestination: URL?
                 var siblingImage: LocalMarkdownImageReference.Leaf?
                 if includesSiblingImages, kind == .paragraph, blocks[blockIndex].containers.isEmpty {
                     // Only an image on its own qualifies. A subsequent run disqualifies the
                     // whole paragraph without changing its projected display text.
                     if blocks[blockIndex].runs.isEmpty, inline.isEmpty, run.link == nil, let destination = run.imageURL {
+                        imageDestination = destination
                         siblingImage = LocalMarkdownImageReference.parse(destination)
                     } else if blocks[blockIndex].runs.count == 1 {
+                        blocks[blockIndex].runs[0].imageDestination = nil
+                        blocks[blockIndex].runs[0].imageAlt = nil
                         blocks[blockIndex].runs[0].siblingFigure = nil
                     }
                 }
-                let projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage)
+                var projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage)
+                if let imageDestination {
+                    var alt = ""
+                    alt.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
+                    projected.imageDestination = imageDestination
+                    projected.imageAlt = alt == "\u{FFFC}" ? "" : alt
+                }
                 if includesQuoteMarkers, kind == .paragraph, components.count == 2,
                    case .blockQuote = components[1].kind {
                     // A second run, including a synthetic line break, disqualifies the paragraph.

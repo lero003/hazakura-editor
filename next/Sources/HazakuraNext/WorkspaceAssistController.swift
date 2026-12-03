@@ -204,8 +204,8 @@ final class WorkspaceAssistController: NSObject {
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         let header = NSTextField(wrappingLabelWithString: "差分を確認してください。「選択範囲に反映」を選んだ場合にだけ本文を編集します。原稿ファイルには書き込みません。")
-        let diff = NSHostingView(rootView: AssistReviewDiff(review: review,
-            boundaryNote: "行番号と行末は選択範囲内です。改行を削除すると選択外の行とつながることがあります。"))
+        let diff = NSHostingView(rootView: ExpandableAssistDiff(expanded: session?.writingOptions.assistDiffExpanded ?? true, content: AssistReviewDiff(review: review,
+            boundaryNote: "行番号と行末は選択範囲内です。改行を削除すると選択外の行とつながることがあります。")))
         diff.sizingOptions = []
         let cancel = NSButton(title: "キャンセル", target: self, action: #selector(dismiss(_:)))
         cancel.keyEquivalent = "\u{1B}"
@@ -387,5 +387,15 @@ final class WorkspaceAssistController: NSObject {
                            "The System model does not support the current language settings.",
                            "いまのげんごせっていではSystemもでるをつかえません。")
         }
+    }
+}
+
+private struct ExpandableAssistDiff: View {
+    @State var expanded: Bool
+    let content: AssistReviewDiff
+
+    var body: some View {
+        DisclosureGroup("候補の差分", isExpanded: $expanded) { content }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

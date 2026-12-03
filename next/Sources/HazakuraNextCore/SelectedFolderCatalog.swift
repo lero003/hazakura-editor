@@ -529,10 +529,20 @@ public struct SelectedFolderCatalog: Sendable {
         guard entry.version.matches(file.version) else { return .failure(.fileChanged) }
         guard file.name.utf8.elementsEqual(id) else { return .failure(.nameMismatch) }
         guard SelectedFileURL.isLocalAbsolute(folder) else { return .failure(.invalidFolderURL) }
-        let url = folder.appendingPathComponent(entry.name, isDirectory: false)
-        guard let destination = try? SelectedTextCopyWriter.Destination(url),
+        // File providers may list precomposed UTF-8. Appending a filesystem path component
+        // can decompose it even when the selected directory contains the original spelling.
+        guard let url = Self.listedChildURL(entry.name, in: folder),
+              let destination = try? SelectedTextCopyWriter.Destination(url),
               destination.leaf.utf8.elementsEqual(id) else { return .failure(.invalidDestinationURL) }
         return .success(url)
+    }
+
+    package static func listedChildURL(_ name: String, in folder: URL) -> URL? {
+        guard SelectedFileURL.isLocalAbsolute(folder), !name.isEmpty, name != ".", name != "..",
+              !name.utf8.contains(0), !name.utf8.contains(47),
+              let leaf = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        let base = folder.absoluteString
+        return URL(string: base + (base.hasSuffix("/") ? "" : "/") + leaf)
     }
 
     /// Fixed, non-identifying reasons; never includes a URL, filename, or system error.

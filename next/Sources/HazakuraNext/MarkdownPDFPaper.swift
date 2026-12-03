@@ -30,23 +30,23 @@ enum MarkdownPDFPaper {
     static let layoutScript = "(\(layout))(null)"
 
     static let figureLayoutScript = """
-        const image = document.images[0];
-        const figure = image?.parentElement;
-        const source = image?.getAttribute('src');
-        if (document.images.length !== 1 || document.querySelectorAll('figure').length !== 1 ||
-            figure?.localName !== 'figure' || figure.parentElement !== document.body || figure.childNodes.length !== 1 ||
-            image.hasAttribute('srcset') || !source?.startsWith('data:image/png;base64,iVBORw0KGgo'))
+        const images = Array.from(document.images);
+        if (images.length !== sizes.length || document.querySelectorAll('figure').length !== sizes.length)
             return 'figureUnavailable';
-        try { await image.decode(); } catch { return 'figureUnavailable'; }
-        if (!image.complete || image.currentSrc !== source ||
-            image.naturalWidth <= 0 || image.naturalHeight <= 0 ||
-            image.naturalWidth !== expectedWidth || image.naturalHeight !== expectedHeight)
-            return 'figureUnavailable';
-        return (\(layout))(image);
+        for (const [index, image] of images.entries()) {
+            const figure = image.parentElement, source = image.getAttribute('src');
+            if (figure?.localName !== 'figure' || figure.parentElement !== document.body || figure.childNodes.length !== 1 ||
+                image.hasAttribute('srcset') || !source?.startsWith('data:image/png;base64,iVBORw0KGgo'))
+                return 'figureUnavailable';
+            try { await image.decode(); } catch { return 'figureUnavailable'; }
+            if (!image.complete || image.currentSrc !== source ||
+                image.naturalWidth !== sizes[index][0] || image.naturalHeight !== sizes[index][1]) return 'figureUnavailable';
+        }
+        return (\(layout))(images);
         """
 
     private static let layout = """
-        (image) => {
+        (images) => {
             const width = \(Int(tile.width)), height = \(Int(tile.height));
             const stride = \(Int(paper.width)), pageLimit = \(pageLimit);
             const inset = \(inkInset), flowWidth = width - 2 * inset, flowHeight = height - 2 * inset;
@@ -61,7 +61,7 @@ enum MarkdownPDFPaper {
                    separates no content, so leave the paper inset as the end margin. */
                 body > :last-child { margin-block-end:0 }
             `;
-            if (image) {
+            if (images) {
                 style.textContent += `
                     figure { display:flow-root; margin:0; break-inside:avoid; break-inside:avoid-column }
                     figure > img { display:block; width:auto; height:auto;
@@ -69,7 +69,7 @@ enum MarkdownPDFPaper {
                 `;
             }
             document.head.append(style);
-            if (image) {
+            for (const image of images || []) {
                 // A replaced element should be atomic, but require one actual fragment
                 // for it and its wrapper rather than relying on WebKit's break hints.
                 const figureRects = image.parentElement.getClientRects();

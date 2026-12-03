@@ -61,7 +61,16 @@ struct ScratchWorkspaceView: View {
     }
 
     private var openLanguage: WorkspaceMenuLanguage { session.openOperationLanguage ?? .japanese }
-    private var theme: HazakuraTheme { HazakuraTheme(colorScheme: colorScheme) }
+    private var materialTint: Double {
+        switch session.writingOptions.materialStrength {
+        case .clear: 0
+        case .normal: 0.05
+        case .quiet: 0.38
+        case .off: 1
+        }
+    }
+
+    private var theme: HazakuraTheme { HazakuraTheme(colorScheme: colorScheme, choice: session.paletteChoice) }
     private var selectedTab: ScratchTabs.Tab? { session.tabs.selectedTab }
 
     var body: some View {
@@ -141,11 +150,11 @@ struct ScratchWorkspaceView: View {
         }
         .frame(minWidth: 720, minHeight: 480)
         .background {
-            if reduceTransparency {
+            if reduceTransparency || session.writingOptions.materialStrength == .off {
                 theme.windowBackground
             } else {
-                WorkspaceWindowMaterial()
-                    .overlay(theme.navigation.opacity(0.18))
+                WorkspaceWindowMaterial(strength: session.writingOptions.materialStrength)
+                    .overlay(theme.navigation.opacity(materialTint))
                     .accessibilityHidden(true)
             }
         }
@@ -159,8 +168,15 @@ struct ScratchWorkspaceView: View {
                     .background(theme.paper)
             }
         }
-        .hazakuraTheme(colorScheme)
+        .hazakuraTheme(colorScheme, choice: session.paletteChoice)
         .ignoresSafeArea(.container, edges: .top)
+        .task(id: session.writingOptions.automaticBackups) {
+            guard session.writingOptions.automaticBackups else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                await session.checkpointAutomaticBackup()
+            }
+        }
         .task(id: openID) {
             if let openID { await presentRequestedOpen(openID) }
         }
@@ -409,7 +425,11 @@ struct ScratchWorkspaceView: View {
         .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
             if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
         })) { request in
-            AppearanceSettingsView(session: session, request: request)
+            AppearanceSettingsView(session: session, request: request, sizes: (editorTextSize, previewTextSize, workspacePoints)) { editor, preview, workspace in
+                editorTextSize = editor
+                previewPoints = preview
+                workspacePoints = workspace
+            }
                 .hazakuraSheet()
         }
         .sheet(item: Binding(get: { session.bookPreviewRequest }, set: { book in
@@ -743,10 +763,11 @@ struct ScratchWorkspaceView: View {
                 return try await chooseOpenAccess(panel) { session.isOpeningForEditing(id) }
             }
         } else {
-            await session.openSelectedFile(id) { encoding in
+            var displayURL: URL?
+            await session.openSelectedFile(id, displayURL: { displayURL }) { encoding in
                 let language = openLanguage
                 let purpose: OpenPurpose = session.isReopeningFile(id) ? .reopen(encoding, language) : .open(encoding, language)
-                return try await readThroughOpenPanel(for: purpose, beforeRead: {
+                return try await readThroughOpenPanel(for: purpose, selectedURL: { displayURL = $0 }, beforeRead: {
                     session.beginOpenRead(id)
                 }) { session.openRequest == id }
             }
@@ -834,7 +855,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private func readThroughOpenPanel(
-        for purpose: OpenPurpose, comparisonID: UUID? = nil,
+        for purpose: OpenPurpose, comparisonID: UUID? = nil, selectedURL: (URL) -> Void = { _ in },
         beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
     ) async throws -> SelectedTextFile? {
         let panel = Self.makeTextFilePanel()
@@ -891,6 +912,7 @@ struct ScratchWorkspaceView: View {
         }
         return try await withChosenOpenURL(panel, comparisonID: comparisonID, isCurrent: isCurrent) { url in
             guard beforeRead() else { throw CancellationError() }
+            selectedURL(url)
             if let legacyEncoding {
                 return try await SelectedTextFile.read(from: url, legacyEncoding: legacyEncoding)
             }
@@ -1265,6 +1287,13 @@ struct ScratchWorkspaceView: View {
                     "Save as \(encodingName). Existing files won’t be overwritten. After saving, ⌘S in this tab will save to the new file.",
                     "\(encodingName)であたらしいふぁいるにほぞんします。いまあるふぁいるはうわがきしません。このたぶでは、つぎから⌘Sであたらしいふぁいるにほぞんします。"
                 )
+                if let code = session.unboundOriginalCode(for: request.attempt.documentID) {
+                    panel.message = language.title(
+                        "原本の保存先を確認できないため、別名で保存してください（\(code)）。原本はそのまま残ります。",
+                        "Choose a new name to save your changes. The original location could not be verified (\(code)).",
+                        "もとのほぞんさきをかくにんできないため、べつのなまえでほぞんしてください（\(code)）。"
+                    )
+                }
                 panel.nameFieldStringValue = priorOriginal.name
             } else {
                 panel.title = language.title("原稿を保存", "Save Draft", "げんこうをほぞん")
@@ -1416,6 +1445,11 @@ struct ScratchWorkspaceView: View {
             }
         }
         .frame(maxWidth: 210, alignment: .leading)
+        .contextMenu {
+            if let tab = selectedTab {
+                CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 
@@ -1964,6 +1998,7 @@ struct ScratchWorkspaceView: View {
             return tab.isComparisonSnapshot ? "読み取り専用 — 比較時のディスク版" : "読み取り専用 — 開いた時点の原文"
         }
         if session.tabs.selectedTabIsDirty { return "未保存の変更があります" }
+        if session.unboundOriginalCode(for: tab.id) != nil { return "変更なし" }
         if tab.originalSaveBaseline != nil { return "原本に保存済み" }
         return "新しい原稿"
     }
@@ -2235,6 +2270,12 @@ struct ScratchWorkspaceView: View {
 
     private var overflowMenu: some View {
         Menu {
+            if session.canRequestAppearanceSettings {
+                Button("設定…", systemImage: "gearshape") { session.requestAppearanceSettings() }
+            }
+            if let tab = selectedTab {
+                CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
+            }
             Button(session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…") {
                 if session.supportsEditableOriginals {
                     session.requestOpenForEditing()
@@ -2359,6 +2400,9 @@ struct ScratchWorkspaceView: View {
             .help(closeTitle)
             .disabled(!session.canRequestTabClose)
         }
+        .contextMenu {
+            CopyFilePathAction(path: session.fullPath(for: tab.id), language: language)
+        }
         .background {
             if isSelected {
                 Color.clear.workspaceToolSurface(radius: 10, selected: true)
@@ -2467,6 +2511,9 @@ struct ScratchWorkspaceView: View {
                 .restoringInitialPosition { [source = tab.document.source] in
                     session.takeInitialEditorPosition(for: id, source: source)
                 }
+                .displayPreferences(.init(wraps: session.writingOptions.wraps, invisibles: session.writingOptions.invisibleCharacters,
+                                          spelling: session.writingOptions.spelling, tabWidth: session.writingOptions.tabWidth,
+                                          focusSize: session.writingOptions.focusSize, typewriter: session.writingOptions.typewriter, ink: NSColor(theme.text)))
                 .onNativeEditLimitExceeded { session.reportNativeEditLimit($0, for: id) }
                 .overlay {
                     if isSelected, !tab.isReadOnly, tab.document.source.isEmpty,

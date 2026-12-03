@@ -87,6 +87,7 @@ final class WorkspaceSession {
         fileprivate var epubDetails: EPUBDetails?
         // A consent token, not a file URL, security scope, or a retained raster.
         fileprivate var workspaceFigureTargetID: UUID? = nil
+        fileprivate var includesManuscriptImages = false
 
         var waitsForBookMetadata: Bool { phase == .waitingForBookMetadata }
         var waitsForDestination: Bool { phase == .waitingForDestination }
@@ -612,6 +613,11 @@ final class WorkspaceSession {
             for id in copyWrittenRevisions.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 copyWrittenRevisions[id] = nil
             }
+            let liveIDs = Set(tabs.tabs.map(\.id))
+            backedUpRevisions = backedUpRevisions.filter { liveIDs.contains($0.key) }
+            manuscriptImages.retainDocuments(liveIDs)
+            for id in openedPaths.keys where !liveIDs.contains(id) { openedPaths[id] = nil }
+            for id in originalLocationCodes.keys where !liveIDs.contains(id) { originalLocationCodes[id] = nil }
             for id in selectedOriginalAccess.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 selectedOriginalAccess[id] = nil
                 originalAccessNeedsReselection.remove(id)
@@ -677,6 +683,47 @@ final class WorkspaceSession {
         var forEditing = false
         var droppedAccess: SelectedOpenAccess? = nil
         var conflictID: UUID? = nil
+    }
+
+    // Presentation hints only; neither a path copied by the user nor a support code grants write access.
+    let manuscriptImages = ManuscriptImages()
+    func mediaBase(for id: UUID) -> URL? {
+        selectedOriginalAccess[id]?.url ?? openedPaths[id].map { URL(filePath: $0) }
+    }
+
+    /// A workspace selection grants access to its own image references while its scope is held.
+    func imageOptions(for reference: ManuscriptImages.Reference, document: UUID) -> WritingOptions {
+        var options = writingOptions
+        if case .local(let image) = reference, let root = sidebarRootAccess?.url,
+           let manuscript = mediaBase(for: document) {
+            let directory = root.path(percentEncoded: false)
+            let prefix = directory.hasSuffix("/") ? directory : directory + "/"
+            if manuscript.path(percentEncoded: false).utf8.starts(with: prefix.utf8),
+               image.path(percentEncoded: false).utf8.starts(with: prefix.utf8) {
+                options.allowExternalFiles = true
+            }
+        }
+        return options
+    }
+
+    private var openedPaths: [UUID: String] = [:]
+    private var originalLocationCodes: [UUID: String] = [:]
+
+    func fullPath(for id: UUID) -> String? {
+        selectedOriginalAccess[id]?.url.path(percentEncoded: false) ?? openedPaths[id]
+    }
+
+    func unboundOriginalCode(for id: UUID) -> String? {
+        selectedOriginalAccess[id] == nil ? originalLocationCodes[id] : nil
+    }
+
+    func sidebarPath(named name: String, reportID: UUID) -> String? {
+        guard let report = sidebarFolderCatalog, report.id == reportID,
+              sidebarFolderURLs.count == sidebarFolderTrail.count,
+              report.catalog.entries.contains(where: { SourceEquality.matches($0.name, name) }) ||
+                  report.catalog.subfolders.contains(where: { SourceEquality.matches($0.name, name) }),
+              let parent = sidebarFolderURLs.last else { return nil }
+        return SelectedFolderCatalog.listedChildURL(name, in: parent)?.path(percentEncoded: false)
     }
 
     private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
@@ -913,7 +960,8 @@ final class WorkspaceSession {
     private var latestAppliedAssist: AssistNativeReview.Receipt?
     private(set) var appliedAssistReview: AppliedAssistReview?
     // Window-local presentation, independent of the selected document and its recovery state.
-    private(set) var isLMode = false
+    private(set) var writingOptions: WritingOptions
+    var isLMode: Bool { writingOptions.lMode }
     private(set) var isZenMode = false
     private var hiddenSidePanes: Set<SidePane>
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
@@ -1115,6 +1163,7 @@ final class WorkspaceSession {
         self.coreAIManagementAccess = coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        self.writingOptions = appearanceStore?.writingOptions() ?? .init()
         self.recentWorkspaceStore = recentWorkspaceStore
         recentWorkspace = recentWorkspaceStore?.load()
         self.onMenuLanguageChange = onMenuLanguageChange
@@ -1438,7 +1487,8 @@ final class WorkspaceSession {
 
     func toggleLMode() {
         guard canToggleLMode else { return }
-        isLMode.toggle()
+        writingOptions.lMode.toggle()
+        appearanceStore?.saveWritingOptions(writingOptions)
     }
 
     var canToggleZenMode: Bool {
@@ -1473,6 +1523,10 @@ final class WorkspaceSession {
 
     func toggleSidePane(_ pane: SidePane) {
         guard canToggleSidePane else { return }
+        toggleVisiblePane(pane)
+    }
+
+    private func toggleVisiblePane(_ pane: SidePane) {
         if hiddenSidePanes.remove(pane) == nil {
             hiddenSidePanes.insert(pane)
             switch pane {
@@ -1526,7 +1580,7 @@ final class WorkspaceSession {
     }
 
     enum Appearance: Int, CaseIterable {
-        case system, light, dark
+        case system, light, dark, yakou, shokou, edohigan, shinkai, crt
 
         var title: String { menuTitle(in: .japanese) }
 
@@ -1535,13 +1589,23 @@ final class WorkspaceSession {
             case .system: language.title("システム設定に従う", "Follow System Settings", "しすてむのせっていにしたがう")
             case .light: language.title("ライト", "Light", "らいと")
             case .dark: language.title("ダーク", "Dark", "だーく")
+            case .yakou: language.title("夜光", "Yakou", "よるひかり")
+            case .shokou: language.title("曙光", "Shokou", "あけぼのひかり")
+            case .edohigan: language.title("江戸彼岸", "Edohigan", "えどひがん")
+            case .shinkai: language.title("深海", "Shinkai", "しんかい")
+            case .crt: language.title("CRT", "CRT", "しーあーるてぃー")
             }
         }
     }
 
-    // The explicit window override is the only state. Effective appearance may be inherited.
+    private(set) var paletteChoice: Appearance = .system
+
     var appearance: Appearance {
-        switch window?.appearance?.name {
+        switch paletteChoice {
+        case .system, .light, .dark: break
+        default: return paletteChoice
+        }
+        return switch window?.appearance?.name {
         case .aqua: .light
         case .darkAqua: .dark
         default: .system
@@ -1565,6 +1629,12 @@ final class WorkspaceSession {
         let id = UUID()
         let management: CoreAIModelManagement
         let language: WorkspaceMenuLanguage
+    }
+
+    func modelManagementForSettings(_ id: UUID) -> CoreAIModelManagement? {
+        guard appearanceSettingsRequest?.id == id, let coreAIManagementAccess,
+              recovery != nil, !recoveryUnavailable, assistSystemCoordinator?.hasCoreAI == true else { return nil }
+        return CoreAIModelManagement(access: coreAIManagementAccess)
     }
 
     var canRequestCoreAIManagement: Bool {
@@ -1600,7 +1670,8 @@ final class WorkspaceSession {
 
     func confirmAppearanceSettings(
         _ id: UUID, choice: Appearance, readerTextSize: MarkdownReaderTextSize, hiddenSidePanes: Set<SidePane>,
-        menuLanguage: WorkspaceMenuLanguage? = nil, resettingPreferences: Bool = false
+        menuLanguage: WorkspaceMenuLanguage? = nil, resettingPreferences: Bool = false, writing: WritingOptions? = nil,
+        showsCurrentPreview: Bool? = nil
     ) -> Bool {
         guard let request = appearanceSettingsRequest, request.id == id, let appearanceStore, let window,
               !tabs.isComposing, !hasNativeMarkedText else { return false }
@@ -1624,6 +1695,18 @@ final class WorkspaceSession {
                 appearanceStore.saveMenuLanguage(language)
             }
         }
+        if var writing {
+            writing.tabWidth = [2, 4, 8].contains(writing.tabWidth) ? writing.tabWidth : 2
+            writing.focusSize = WorkspaceTextSizeControl.clamped(writing.focusSize)
+            if writing.allowExternalFiles != writingOptions.allowExternalFiles || writing.allowHTTPSImages != writingOptions.allowHTTPSImages {
+                manuscriptImages.reset()
+            }
+            writingOptions = writing
+            appearanceStore.saveWritingOptions(writing)
+        }
+        if let showsCurrentPreview, !isZenMode, showsSidePane(.preview) != showsCurrentPreview {
+            toggleVisiblePane(.preview)
+        }
         dismissAppearanceSettings(id)
         if language != request.initialMenuLanguage { onMenuLanguageChange() }
         return true
@@ -1632,7 +1715,7 @@ final class WorkspaceSession {
     // Called while constructing a new window, before any editor interaction. Never writes preferences.
     func restoreAppearance() {
         guard let window, let appearanceStore else { return }
-        Self.applyAppearance(appearanceStore.load(), to: window)
+        applyAppearance(appearanceStore.load(), to: window)
     }
 
     func setAppearance(_ choice: Appearance) {
@@ -1642,21 +1725,22 @@ final class WorkspaceSession {
 
     @discardableResult
     private func applyAndSaveAppearance(_ choice: Appearance, to window: NSWindow) -> Bool {
-        guard Self.applyAppearance(choice, to: window) else { return false }
+        guard applyAppearance(choice, to: window) else { return false }
         appearanceStore?.save(choice)
         return true
     }
 
     @discardableResult
-    private static func applyAppearance(_ choice: Appearance, to window: NSWindow) -> Bool {
+    private func applyAppearance(_ choice: Appearance, to window: NSWindow) -> Bool {
         switch choice {
         case .system:
             window.appearance = nil
-        case .light, .dark:
-            let name: NSAppearance.Name = choice == .light ? .aqua : .darkAqua
+        case .light, .dark, .yakou, .shokou, .edohigan, .shinkai, .crt:
+            let name: NSAppearance.Name = [.light, .shokou, .edohigan].contains(choice) ? .aqua : .darkAqua
             guard let appearance = NSAppearance(named: name) else { return false }
             window.appearance = appearance
         }
+        paletteChoice = choice
         return true
     }
 
@@ -2749,10 +2833,30 @@ final class WorkspaceSession {
         return output
     }
 
-    func loadSavedHistory(_ id: UUID, earlierFiles: Bool) async throws -> [SavedVersionHistory.Entry]? {
+    func loadSavedHistory(_ id: UUID, earlierFiles: Bool, automatic: Bool = false) async throws -> [SavedVersionHistory.Entry]? {
         try await performSavedHistoryOperation(id) { store, panel, _ in
+            if automatic { return try await store.automaticArchive.versions(for: panel.key) }
             if earlierFiles { return try await store.earlierFiles(at: panel.key) }
             return try await store.versions(for: panel.key)
+        }
+    }
+
+    private(set) var automaticBackupNotice: String?
+    private var backedUpRevisions: [UUID: UInt64] = [:]
+
+    func checkpointAutomaticBackup() async {
+        guard writingOptions.automaticBackups, !Task.isCancelled, !isBusy, !tabs.isComposing,
+              !hasNativeMarkedText, !hasUnconfirmedAssistEdit, let store = savedVersionHistoryStore?.automaticArchive,
+              let tab = tabs.selectedTab, tab.isDirty, !tab.isReadOnly,
+              let association = selectedOriginalAccess[tab.id], let version = tab.originalSaveBaseline?.version,
+              unverifiedOriginalSaves[tab.id] == nil, backedUpRevisions[tab.id] != tab.document.revision,
+              let key = try? SavedVersionHistory.DocumentKey(exactFileURL: association.url, version: version) else { return }
+        do {
+            _ = try await store.record(tab.document.source, for: key, at: .now)
+            if selectedOriginalAccess[tab.id] === association { backedUpRevisions[tab.id] = tab.document.revision }
+            automaticBackupNotice = nil
+        } catch is CancellationError { } catch {
+            automaticBackupNotice = "直近の自動バックアップを記録できませんでした。"
         }
     }
 
@@ -2775,11 +2879,12 @@ final class WorkspaceSession {
         }
     }
 
-    func compareSavedHistory(_ entryID: UUID, earlierFiles: Bool, for panelID: UUID) async throws -> LineDiff.Result? {
+    func compareSavedHistory(_ entryID: UUID, earlierFiles: Bool, automatic: Bool = false, for panelID: UUID) async throws -> LineDiff.Result? {
         guard savedHistoryPanel?.id == panelID, activeSavedHistoryOperationID == nil else { return nil }
         reviewedSavedHistoryRestore = nil
         let result: (LineDiff.Result, SavedHistoryRestore?)? = try await performSavedHistoryOperation(panelID) { store, panel, tab in
-            let entries = if earlierFiles { try await store.earlierFiles(at: panel.key) }
+            let entries = if automatic { try await store.automaticArchive.versions(for: panel.key) }
+                          else if earlierFiles { try await store.earlierFiles(at: panel.key) }
                           else { try await store.versions(for: panel.key) }
             guard savedHistoryPanel?.id == panelID, matchesSavedHistoryPanel(panel),
                   let entry = entries.first(where: { $0.id == entryID }) else { return nil }
@@ -3331,6 +3436,7 @@ final class WorkspaceSession {
                                               language: language)
             } else {
                 opened = tabs.openReadOnly(result.file)
+                if let opened { openedPaths[opened] = result.url.path(percentEncoded: false) }
                 if opened == nil {
                     fileNotice = language.title("開けませんでした。別のタブを閉じてからお試しください。",
                                                 "Close another tab before opening this file.",
@@ -4138,15 +4244,15 @@ final class WorkspaceSession {
             case .failure(let refusal)?:
                 // The observed bytes and original baseline are not permissions. Keep the
                 // editor writable, but do not invent a URL or retain an unverified grant.
-                guard openEditableOriginal(result.file, access: nil, language: opening.language) != nil else { return }
-                let code = refusal.code
-                fileNotice = opening.language.title(
-                    "原本の保存先未確認〔\(code)〕。原稿は編集できます。原本に保存するには、ファイルを選び直してください。⌘Sでは別の名前で保存できます。",
-                    "Original save location unverified〔\(code)〕. You can edit this manuscript. Select the original again to save to it, or press Command-S to save under a new name.",
-                    "もとのほぞんさきはみかくにんです〔\(code)〕。げんこうはへんしゅうできます。もとのふぁいるにほぞんするにはえらびなおしてください。⌘Sではべつのなまえでほぞんできます。"
-                )
+                guard let id = openEditableOriginal(result.file, access: nil, language: opening.language) else { return }
+                originalLocationCodes[id] = refusal.code
+                if let folder = result.folderAccess?.url {
+                    openedPaths[id] = SelectedFolderCatalog.listedChildURL(opening.entry.name, in: folder)?.path(percentEncoded: false)
+                }
             case nil:
-                _ = tabs.openReadOnly(result.file)
+                if let id = tabs.openReadOnly(result.file), let folder = result.folderAccess?.url {
+                    openedPaths[id] = SelectedFolderCatalog.listedChildURL(opening.entry.name, in: folder)?.path(percentEncoded: false)
+                }
             }
         } catch is CancellationError {
             // A cancelled picker/read never creates a tab or a failure notice.
@@ -4740,6 +4846,7 @@ final class WorkspaceSession {
             let current = try SavedVersionHistory.DocumentKey(exactFileURL: original, version: saved.version)
             guard previous == transition.previous, current == transition.current else { return true }
             _ = try await store.carryForward(transition)
+            _ = try await store.automaticArchive.carryForward(transition)
             return false
         } catch {
             return true
@@ -5214,10 +5321,13 @@ final class WorkspaceSession {
     }
 
     func requestExport(_ format: ExportFormat) {
-        requestExport(format, workspaceFigureTargetID: nil)
+        let includesImages = appearanceStore != nil && writingOptions.embedImages
+        let target = includesImages ? displayedWorkspaceImage?.target : nil
+        requestExport(format, workspaceFigureTargetID: target.flatMap { matchesWorkspaceImage($0) ? $0.id : nil },
+                      includesManuscriptImages: includesImages)
     }
 
-    private func requestExport(_ format: ExportFormat, workspaceFigureTargetID: UUID?) {
+    private func requestExport(_ format: ExportFormat, workspaceFigureTargetID: UUID?, includesManuscriptImages: Bool = false) {
         guard canExport, let selected = tabs.selectedTab else { return }
         exitNotice = nil
         let language = savedMenuLanguage
@@ -5232,7 +5342,8 @@ final class WorkspaceSession {
         fileNotice = nil
         exportRequest = ExportRequest(format: format, language: language, input: .document(
             id: selected.id, revision: selected.document.revision, source: source
-        ), phase: format == .epub ? .waitingForMetadata : .picking, workspaceFigureTargetID: workspaceFigureTargetID)
+        ), phase: format == .epub ? .waitingForMetadata : .picking, workspaceFigureTargetID: workspaceFigureTargetID,
+           includesManuscriptImages: includesManuscriptImages)
     }
 
     var epubMetadataRequestID: UUID? {
@@ -5348,10 +5459,41 @@ final class WorkspaceSession {
             await renderAndWriteExport(request, to: destination, render: {
                 try await operations.renderBookEPUB(book.sources, details.metadata, details.cover)
             }, write: operations.writeEPUB)
-        case .document(_, _, let source):
+        case .document(let documentID, _, let source):
+            func captures() async throws -> [MarkdownHTMLExport.CapturedImage] {
+                guard request.includesManuscriptImages, source.contains("!"),
+                      sidebarRootAccess != nil || writingOptions.allowExternalFiles || writingOptions.allowHTTPSImages ||
+                          manuscriptImages.hasSelections(for: documentID) else { return [] }
+                guard case .rendered(let blocks) = try await MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true) else {
+                    return []
+                }
+                var captures: [MarkdownHTMLExport.CapturedImage] = []
+                var decodedBytes = 0
+                for (index, block) in blocks.enumerated() {
+                    try Task.checkCancellation()
+                    guard let run = block.runs.first, let destination = run.imageDestination,
+                          let ref = ManuscriptImages.Reference(destination, manuscript: mediaBase(for: documentID)) else { continue }
+                    guard validateExportSource(request) else { throw CancellationError() }
+                    let image: CGImage?
+                    if let id = request.workspaceFigureTargetID, let selected = currentWorkspaceFigure(id),
+                       selected.target.blockIndex == index, selected.target.leaf == run.siblingImage {
+                        image = selected.image
+                    } else {
+                        image = try await manuscriptImages.read(ref, for: documentID, options: imageOptions(for: ref, document: documentID))
+                    }
+                    if let image {
+                        decodedBytes += image.bytesPerRow * image.height
+                        guard captures.count < 16, decodedBytes <= 32 * 1024 * 1024 else { throw MarkdownHTMLExport.ExportError.tooLarge }
+                        captures.append(.init(blockIndex: index, destination: destination, image: image))
+                    }
+                }
+                return captures
+            }
             switch request.format {
             case .html:
                 await renderAndWriteExport(request, to: destination, render: {
+                    let images = try await captures()
+                    if !images.isEmpty { return try await MarkdownHTMLExport.render(source: source, captures: images) }
                     if let targetID = request.workspaceFigureTargetID {
                         guard let figure = self.currentWorkspaceFigure(targetID) else { throw CancellationError() }
                         return try await operations.renderHTMLIncludingFigure(source, figure.target.blockIndex,
@@ -5361,6 +5503,8 @@ final class WorkspaceSession {
                 }, write: operations.writeHTML)
             case .pdf:
                 await renderAndWriteExport(request, to: destination, render: {
+                    let images = try await captures()
+                    if !images.isEmpty { return try await MarkdownPDFExport.render(source: source, captures: images) }
                     if let targetID = request.workspaceFigureTargetID {
                         guard let figure = self.currentWorkspaceFigure(targetID) else { throw CancellationError() }
                         return try await operations.renderPDFIncludingFigure(source, figure.target.blockIndex,
@@ -5371,6 +5515,8 @@ final class WorkspaceSession {
             case .epub:
                 guard let details = request.epubDetails else { return }
                 await renderAndWriteExport(request, to: destination, render: {
+                    let images = try await captures()
+                    if !images.isEmpty { return try await MarkdownEPUBExport.render(source: source, metadata: details.metadata, cover: details.cover, captures: images) }
                     if let targetID = request.workspaceFigureTargetID {
                         guard let figure = self.currentWorkspaceFigure(targetID) else { throw CancellationError() }
                         return try await operations.renderEPUBIncludingFigure(
@@ -6136,6 +6282,7 @@ final class WorkspaceSession {
                 }
                 if let opened = forEditing
                     ? openEditableOriginal(file, access: access, language: language) : tabs.openReadOnly(file) {
+                    if !forEditing { openedPaths[opened] = access.url.path(percentEncoded: false) }
                     firstSelected = firstSelected ?? opened
                     // Subsequent reads never take the eventual focus away from the first delivered manuscript.
                     if let firstSelected { tabs.select(firstSelected) }
@@ -6297,10 +6444,10 @@ final class WorkspaceSession {
     }
 
     func openSelectedFile(
-        _ request: UUID, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
+        _ request: UUID, displayURL: () -> URL? = { nil }, read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedTextFile?
     ) async {
         guard !isOpeningForEditing(request), !isOpeningDroppedFile(request), !isOpeningLatestAfterConflict(request) else { return }
-        await finishOpen(request) { encoding in
+        await finishOpen(request, displayURL: displayURL) { encoding in
             guard let file = try await read(encoding) else { return nil }
             return (file, nil)
         }
@@ -6379,7 +6526,7 @@ final class WorkspaceSession {
     }
 
     private func finishOpen(
-        _ request: UUID,
+        _ request: UUID, displayURL: () -> URL? = { nil },
         read: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> (SelectedTextFile, SelectedOpenAccess?)?
     ) async {
         guard let pendingOpen, pendingOpen.id == request, activeOpen == nil else { return }
@@ -6462,7 +6609,10 @@ final class WorkspaceSession {
                     )
                     return
                 }
-            } else if tabs.openReadOnly(file) == nil {
+                if let id = tabs.selectedID { openedPaths[id] = displayURL()?.path(percentEncoded: false) }
+            } else if let opened = tabs.openReadOnly(file) {
+                openedPaths[opened] = (access?.url ?? displayURL())?.path(percentEncoded: false)
+            } else {
                 fileNotice = language.title("開けませんでした。別のタブを閉じてから、もう一度お試しください。",
                                             "Could not open the file. Close another tab and try again.",
                                             "ひらけませんでした。べつのたぶをとじてから、もういちどおためしください。")

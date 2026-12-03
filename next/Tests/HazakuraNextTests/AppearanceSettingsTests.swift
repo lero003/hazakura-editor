@@ -7,6 +7,30 @@ import Testing
 
 @MainActor
 struct AppearanceSettingsTests {
+    @Test func writingAndMediaChoicesPersistOnlyOnSave() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        session.requestAppearanceSettings()
+        let cancelled = try #require(session.appearanceSettingsRequest)
+        session.dismissAppearanceSettings(cancelled.id)
+        #expect(!store.writingOptions().allowHTTPSImages)
+        session.requestAppearanceSettings()
+        let request = try #require(session.appearanceSettingsRequest)
+        var options = WritingOptions()
+        options.allowHTTPSImages = true
+        options.livePreview = false
+        options.tabWidth = 8
+        options.embedImages = false
+        #expect(session.confirmAppearanceSettings(request.id, choice: .yakou, readerTextSize: request.initialReaderTextSize,
+                    hiddenSidePanes: request.initialHiddenSidePanes, writing: options, showsCurrentPreview: false))
+        #expect(session.writingOptions == options)
+        #expect(store.writingOptions() == options && store.load() == .yakou)
+        #expect(!session.showsSidePane(.preview))
+        #expect(fixture.window.appearance?.name == .darkAqua)
+    }
+
     @Test func explicitApprovalAppliesAndPersistsChoiceAndSystemReset() throws {
         var record = ["appearance": "light", "readerTextSize": "large", "unrelated": "keep",
                       "documentsPaneVisibility": "hidden"]

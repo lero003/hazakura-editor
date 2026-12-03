@@ -7,7 +7,7 @@ struct SavedVersionHistoryView: View {
     let panel: WorkspaceSession.SavedHistoryPanel
 
     private enum Scope: Equatable {
-        case exactFile, earlierFiles
+        case exactFile, earlierFiles, automatic
     }
 
     private struct Version: Identifiable {
@@ -142,6 +142,8 @@ struct SavedVersionHistoryView: View {
                 Button(language.title("保存済みの版を記録", "Record Last Confirmed Saved Version",
                                       "ほぞんずみの はんを きろく")) { start(.record) }
                     .disabled(!isCurrent || operation != nil || exactVersions == nil)
+            } else if scope == .automatic {
+                Text("自動バックアップ").font(.headline)
             } else {
                 earlierFilesBanner
             }
@@ -245,10 +247,10 @@ struct SavedVersionHistoryView: View {
                     Button(language.title("一覧に戻る", "Back to Records", "いちらんに もどる")) {
                         self.comparison = nil
                     }
-                    if comparison.scope == .exactFile {
+                    if comparison.scope != .earlierFiles {
                         restoreButton(for: comparison.version.id)
                     }
-                } else if scope == .earlierFiles {
+                } else if scope != .exactFile {
                     Button(language.title("このファイルの記録に戻る", "Back to This File’s Records", "この ふぁいるの きろくに もどる")) {
                         guard operation == nil else { return }
                         earlierVersions = nil
@@ -257,6 +259,12 @@ struct SavedVersionHistoryView: View {
                     }
                     .disabled(operation != nil)
                 } else {
+                    Button("自動バックアップ") {
+                        scope = .automatic
+                        earlierVersions = nil
+                        start(.load(.automatic))
+                    }
+                    .disabled(!isCurrent || operation != nil)
                     Button(language.title("以前この場所にあったファイルの記録を見る…", "View Records of Earlier Files at This Location…",
                                           "いぜん この ばしょに あった ふぁいるの きろくを みる…")) {
                         confirmsEarlierFiles = true
@@ -300,7 +308,7 @@ struct SavedVersionHistoryView: View {
     }
 
     private func canRestore(_ entryID: UUID) -> Bool {
-        isCurrent && operation == nil && comparison?.scope == .exactFile && comparison?.version.id == entryID
+        isCurrent && operation == nil && comparison?.scope != .earlierFiles && comparison?.version.id == entryID
             && session.canRestoreSavedHistory(entryID, for: panel.id)
     }
 
@@ -356,7 +364,7 @@ struct SavedVersionHistoryView: View {
         do {
             switch requested.command {
             case .load(let requestedScope):
-                let entries = try await session.loadSavedHistory(panel.id, earlierFiles: requestedScope == .earlierFiles)
+                let entries = try await session.loadSavedHistory(panel.id, earlierFiles: requestedScope == .earlierFiles, automatic: requestedScope == .automatic)
                 guard canPublish() else { return }
                 guard let entries else { notice = unavailable; return }
                 let versions = entries.map(Version.init)
@@ -369,7 +377,7 @@ struct SavedVersionHistoryView: View {
                 notice = language.title("確認済みの保存版が履歴にあります。", "The confirmed saved version is in history.",
                                         "たしかめた ほぞんばんが りれきに あります。")
             case .compare(let version, let requestedScope):
-                let diff = try await session.compareSavedHistory(version.id, earlierFiles: requestedScope == .earlierFiles, for: panel.id)
+                let diff = try await session.compareSavedHistory(version.id, earlierFiles: requestedScope == .earlierFiles, automatic: requestedScope == .automatic, for: panel.id)
                 guard canPublish() else { return }
                 guard let diff else { notice = unavailable; return }
                 comparison = Comparison(version: version, scope: requestedScope, diff: diff)

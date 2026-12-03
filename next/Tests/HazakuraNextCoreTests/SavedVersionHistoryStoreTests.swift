@@ -8,6 +8,22 @@ struct SavedVersionHistoryStoreTests {
     private typealias DocumentKey = SavedVersionHistory.DocumentKey
     private static let time = Date(timeIntervalSinceReferenceDate: 123_456)
 
+    @Test func automaticRecordsRotateWithoutEvictingExplicitSavedVersions() async throws {
+        try await Self.withFixture { directory in
+            let key = try Self.key(1)
+            let manual = SavedVersionHistoryStore(directory: directory)
+            _ = try await manual.record("手動版", for: key, at: Self.time)
+            let automatic = manual.automaticArchive
+            for index in 0...SavedVersionHistory.automaticEntriesPerDocument {
+                _ = try await automatic.record("編集中 \(index)", for: key, at: Self.time)
+            }
+            let versions = try await automatic.versions(for: key)
+            #expect(versions.count == SavedVersionHistory.automaticEntriesPerDocument)
+            #expect(versions.last?.source == "編集中 1")
+            #expect(try await manual.versions(for: key).map(\.source) == ["手動版"])
+        }
+    }
+
     @Test func reopensExactUTF8AndDeduplicatesOnlyTheLatestVersionForThatKey() async throws {
         try await Self.withFixture { directory in
             let key = try Self.key(1)

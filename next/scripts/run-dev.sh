@@ -36,7 +36,11 @@ case "$mode" in
         ;;
 esac
 if [[ "$mode" == --build-sandbox-preview || "$mode" == --build-sandbox-save-preview || "$mode" == --build-device-qa ]]; then
-    sign_options+=(--entitlements "$project/Resources/SandboxPreview.entitlements")
+    if [[ "$mode" == --build-device-qa ]]; then
+        sign_options+=(--entitlements "$project/Resources/ManuscriptEditor.entitlements")
+    else
+        sign_options+=(--entitlements "$project/Resources/SandboxPreview.entitlements")
+    fi
 fi
 app="$bin_dir/$bundle_name.app"
 mkdir -p "$app/Contents/MacOS"

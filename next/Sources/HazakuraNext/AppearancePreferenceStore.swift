@@ -18,11 +18,26 @@ struct AppearancePreferenceStore {
         domain = suiteName
     }
 
+    func writingOptions() -> WritingOptions {
+        guard let data = defaults.persistentDomain(forName: domain)?["writingOptions.v1"] as? Data,
+              let options = try? JSONDecoder().decode(WritingOptions.self, from: data) else { return .init() }
+        return options
+    }
+
+    func saveWritingOptions(_ options: WritingOptions) {
+        if let data = try? JSONEncoder().encode(options) { defaults.set(data, forKey: "writingOptions.v1") }
+    }
+
     func load() -> WorkspaceSession.Appearance {
         // No fallback search or migration from a different domain; unknown values are not rewritten on load.
         switch defaults.persistentDomain(forName: domain)?[Self.key] as? String {
         case "light": .light
         case "dark": .dark
+        case "yakou": .yakou
+        case "shokou": .shokou
+        case "edohigan": .edohigan
+        case "shinkai": .shinkai
+        case "crt": .crt
         default: .system
         }
     }
@@ -32,6 +47,11 @@ struct AppearancePreferenceStore {
         case .system: defaults.removeObject(forKey: Self.key)
         case .light: defaults.set("light", forKey: Self.key)
         case .dark: defaults.set("dark", forKey: Self.key)
+        case .yakou: defaults.set("yakou", forKey: Self.key)
+        case .shokou: defaults.set("shokou", forKey: Self.key)
+        case .edohigan: defaults.set("edohigan", forKey: Self.key)
+        case .shinkai: defaults.set("shinkai", forKey: Self.key)
+        case .crt: defaults.set("crt", forKey: Self.key)
         }
     }
 
@@ -77,5 +97,26 @@ struct AppearancePreferenceStore {
         case .documents: "documentsPaneVisibility"
         case .preview: "previewPaneVisibility"
         }
+    }
+}
+
+struct WritingOptions: Codable, Equatable {
+    var livePreview = true
+    var wraps = true
+    var invisibleCharacters = false
+    var spelling = false
+    var tabWidth = 2
+    var focusSize = 18.0
+    var typewriter = false
+    var lMode = false
+    var materialStrength = MaterialStrength.normal
+    var automaticBackups = false
+    var assistDiffExpanded = true
+    var allowExternalFiles = false
+    var allowHTTPSImages = false
+    var embedImages = true
+
+    enum MaterialStrength: String, Codable {
+        case off, quiet, normal, clear
     }
 }

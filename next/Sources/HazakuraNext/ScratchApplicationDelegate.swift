@@ -156,7 +156,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         window.titlebarAppearsTransparent = true
         window.styleMask.insert(.fullSizeContentView)
         window.isMovableByWindowBackground = true
-        window.backgroundColor = .windowBackgroundColor
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.contentMinSize = NSSize(width: 720, height: 480)
         window.contentViewController = NSHostingController(rootView: ScratchWorkspaceView(session: session))
         window.setContentSize(NSSize(width: 1_280, height: 820))

@@ -1548,10 +1548,9 @@ struct WorkspaceFolderCatalogTests {
             // The read was verified, but no folder grant survives this result.
             .init(file: observed, folderAccess: nil)
         }
-        let notice = try #require(session.fileNotice)
-        #expect(notice.hasPrefix("原本の保存先未確認〔F02〕。"))
-        #expect(notice.contains(file.lastPathComponent) == false)
-        #expect(notice.contains(folder.path) == false)
+        #expect(session.fileNotice == nil)
+        let id = try #require(session.tabs.selectedID)
+        #expect(session.unboundOriginalCode(for: id) == "F02")
         return observed
     }
 

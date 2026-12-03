@@ -88,9 +88,15 @@ enum MarkdownEPUBExport {
         return try buildSingleArchive(blocks, metadata: metadata, cover: cover, bodyFigure: (blockIndex, figure))
     }
 
+    @concurrent static func render(source: String, metadata: Metadata, cover: EPUBCover?,
+                                    captures: [MarkdownHTMLExport.CapturedImage]) async throws -> Data {
+        let (blocks, assets) = try await MarkdownHTMLExport.prepareAssets(source: source, captures: captures)
+        return try buildSingleArchive(blocks, metadata: metadata, cover: cover, assets: assets)
+    }
+
     private static func buildSingleArchive(
         _ blocks: [MarkdownPreview.Block], metadata: Metadata, cover: EPUBCover?,
-        bodyFigure: (blockIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
+        assets: [MarkdownHTMLExport.RasterAsset] = [], bodyFigure: (blockIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
     ) throws -> Data {
         try Task.checkCancellation()
         let outline = MarkdownPreviewOutline(blocks: blocks)
@@ -111,7 +117,7 @@ enum MarkdownEPUBExport {
             }
             // Keep the original global indices so only the selected paragraph can embed the figure.
             return Chapter(label: label, blocks: blocks[chapter.range])
-        }, metadata: metadata, cover: cover, bodyFigure: chapterFigure)
+        }, metadata: metadata, cover: cover, assets: assets, bodyFigure: chapterFigure)
     }
 
     @concurrent
@@ -141,7 +147,7 @@ enum MarkdownEPUBExport {
 
     private static func buildArchive(
         _ chapters: [Chapter], metadata: Metadata, cover: EPUBCover?,
-        bodyFigure: (chapterIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
+        assets: [MarkdownHTMLExport.RasterAsset] = [], bodyFigure: (chapterIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
     ) throws -> Data {
         try Task.checkCancellation()
         guard !chapters.isEmpty else { throw ExportError.emptyDocument }
@@ -169,6 +175,10 @@ enum MarkdownEPUBExport {
                 """
             spineItems += "<itemref idref=\"cover\" />\n"
         }
+        for asset in assets {
+            entries.append((contentDirectory + asset.href, asset.png))
+            manifestItems += "<item id=\"image-\(asset.index)\" href=\"\(asset.href)\" media-type=\"image/png\" />\n"
+        }
         if let bodyFigure {
             let href = MarkdownHTMLExport.EPUBBodyFigure.href
             entries.append((EPUBStoredArchive.bodyFigurePath, bodyFigure.figure.png))
@@ -183,6 +193,8 @@ enum MarkdownEPUBExport {
             let escapedLabel = try MarkdownHTMLExport.escapedXMLText(chapter.label)
             let body = if let bodyFigure, bodyFigure.chapterIndex == index {
                 try MarkdownHTMLExport.renderXHTMLFragment(chapter.blocks, figure: bodyFigure.figure)
+            } else if !assets.isEmpty && !chapter.blocks.isEmpty {
+                try MarkdownHTMLExport.renderXHTMLFragment(chapter.blocks, assets: assets)
             } else if chapter.blocks.isEmpty {
                 "<p>表示する本文がありません。</p>"
             } else {

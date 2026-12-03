@@ -228,6 +228,35 @@ struct WorkspaceSavedHistoryTests {
         }
     }
 
+    @Test func automaticBackupCapturesOnlyCommittedDirtyEditsAndLeavesOriginalIntact() async throws {
+        try await withFixture { fixture in
+            let domain = "dev.hazakura.editor.test.auto-backup." + UUID().uuidString
+            defer { UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain) }
+            let prefs = try #require(AppearancePreferenceStore(suiteName: domain))
+            var choices = WritingOptions()
+            choices.automaticBackups = true
+            prefs.saveWritingOptions(choices)
+            let session = WorkspaceSession(source: "", recovery: fixture.queue, appearanceStore: prefs,
+                                           savedVersionHistoryStore: fixture.history)
+            session.window = fixture.window
+            let id = try await openForEditing(fixture.file, in: session)
+            #expect(session.fullPath(for: id) == fixture.file.path)
+            await session.checkpointAutomaticBackup()
+            session.applyCommittedSource("未保存の原稿", to: id)
+            session.tabs.setComposing(true, in: id)
+            await session.checkpointAutomaticBackup()
+            #expect(!FileManager.default.fileExists(atPath: fixture.historyDirectory.appending(path: "automatic.manifest").path))
+            session.tabs.setComposing(false, in: id)
+            await session.checkpointAutomaticBackup()
+            await session.checkpointAutomaticBackup()
+            session.requestSavedHistory()
+            let panel = try #require(session.savedHistoryPanel)
+            let list = try #require(try await session.loadSavedHistory(panel.id, earlierFiles: false, automatic: true))
+            #expect(list.map(\.source) == ["未保存の原稿"])
+            #expect(try Data(contentsOf: fixture.file) == Fixture.savedBytes)
+        }
+    }
+
     private func openForEditing(_ file: URL, in session: WorkspaceSession) async throws -> UUID {
         session.requestOpenForEditing()
         let request = try #require(session.openRequest)

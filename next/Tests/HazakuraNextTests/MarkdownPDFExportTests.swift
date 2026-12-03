@@ -249,6 +249,22 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func twoAuthorizedImagesSurviveHTMLPDFAndEPUBWithoutSourceLocations() async throws {
+        let source = "# 表紙\n\n![海](./assets/wave.png)\n\n![空](https://example.invalid/sky.png)"
+        let captures: [MarkdownHTMLExport.CapturedImage] = [
+            .init(blockIndex: 1, destination: try #require(URL(string: "./assets/wave.png")), image: try figureImage(width: 24, height: 12)),
+            .init(blockIndex: 2, destination: try #require(URL(string: "https://example.invalid/sky.png")), image: try figureImage(width: 32, height: 16)),
+        ]
+        let html = try await MarkdownHTMLExport.render(source: source, captures: captures)
+        #expect(html.components(separatedBy: "data:image/png;base64,").count == 3)
+        #expect(!html.contains("example.invalid") && !html.contains("wave.png"))
+        let pdf = try await MarkdownPDFExport.render(source: source, captures: captures)
+        #expect(PDFDocument(data: pdf)?.pageCount == 1)
+        let epub = try await MarkdownEPUBExport.render(source: source, metadata: .standard, cover: nil, captures: captures)
+        for href in ["image-1.png", "image-2.png"] { #expect(epub.range(of: Data(href.utf8)) != nil) }
+        #expect(epub.range(of: Data("example.invalid".utf8)) == nil)
+    }
+
     private func figureLeaf() throws -> LocalMarkdownImageReference.Leaf {
         let relativeURL = try #require(URL(string: "./figure.png"))
         return try #require(LocalMarkdownImageReference.parse(relativeURL))

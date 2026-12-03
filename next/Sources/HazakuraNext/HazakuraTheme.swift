@@ -4,24 +4,24 @@ import SwiftUI
 ///
 /// Each appearance supplies the same paper, ink, navigation and selection roles.
 struct HazakuraPalette: Sendable {
-    let windowBackground: Color
-    let chrome: Color
-    let navigation: Color
-    let paper: Color
-    let surface: Color
-    let text: Color
-    let mutedText: Color
+    var windowBackground: Color
+    var chrome: Color
+    var navigation: Color
+    var paper: Color
+    var surface: Color
+    var text: Color
+    var mutedText: Color
     let faintText: Color
-    let accent: Color
-    let accentSoft: Color
-    let accentStrong: Color
+    var accent: Color
+    var accentSoft: Color
+    var accentStrong: Color
     let border: Color
     let borderStrong: Color
-    let selection: Color
+    var selection: Color
     let danger: Color
     let warning: Color
-    let statusBar: Color
-    let statusText: Color
+    var statusBar: Color
+    var statusText: Color
     let codeBackground: Color
     let codeText: Color
     let hover: Color
@@ -80,9 +80,34 @@ struct HazakuraTheme {
     let palette: HazakuraPalette
     let colorScheme: ColorScheme
 
-    init(colorScheme: ColorScheme) {
+    init(colorScheme: ColorScheme, choice: WorkspaceSession.Appearance = .system) {
         self.colorScheme = colorScheme
-        self.palette = colorScheme == .dark ? .dark : .light
+        var base: HazakuraPalette = colorScheme == .dark ? .dark : .light
+        let colors: (paper: UInt32, surface: UInt32, ink: UInt32, accent: UInt32, muted: UInt32)?
+        switch choice {
+        case .yakou: colors = (0x1C1D31, 0x15151F, 0xE8E8F4, 0xA090FF, 0xACACCA)
+        case .shokou: colors = (0xF5F8FC, 0xE2ECF5, 0x1C3554, 0x3478AD, 0x526B7F)
+        case .edohigan: colors = (0xFFFCF8, 0xF1E9E4, 0x453735, 0x975B68, 0x746366)
+        case .shinkai: colors = (0x14384A, 0x102D3D, 0xD4ECF2, 0xF2D8A0, 0xACCBD2)
+        case .crt: colors = (0x0D1A11, 0x112316, 0x9BE0A4, 0x5FE06A, 0x8CB793)
+        default: colors = nil
+        }
+        if let colors {
+            base.paper = Color(hex: colors.paper)
+            base.surface = Color(hex: colors.surface)
+            base.windowBackground = base.surface
+            base.chrome = base.surface
+            base.navigation = base.surface
+            base.statusBar = base.surface
+            base.text = Color(hex: colors.ink)
+            base.accent = Color(hex: colors.accent)
+            base.accentStrong = base.accent
+            base.accentSoft = base.accent.opacity(0.16)
+            base.selection = base.accent.opacity(0.45)
+            base.mutedText = Color(hex: colors.muted)
+            base.statusText = base.mutedText
+        }
+        palette = base
     }
 
     var windowBackground: Color { palette.windowBackground }
@@ -121,8 +146,8 @@ extension EnvironmentValues {
 
 extension View {
     /// Installs the shared palette and system tint for this subtree. Sheets inherit it.
-    func hazakuraTheme(_ colorScheme: ColorScheme) -> some View {
-        let theme = HazakuraTheme(colorScheme: colorScheme)
+    func hazakuraTheme(_ colorScheme: ColorScheme, choice: WorkspaceSession.Appearance = .system) -> some View {
+        let theme = HazakuraTheme(colorScheme: colorScheme, choice: choice)
         return environment(\.hazakuraTheme, theme)
             .tint(.accentColor)
             .foregroundStyle(theme.text)
@@ -147,14 +172,20 @@ extension Color {
 
 /// Native behind-window blending lets the window frame and sidebar share the desktop material.
 struct WorkspaceWindowMaterial: NSViewRepresentable {
+    let strength: WritingOptions.MaterialStrength
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .underWindowBackground
+        view.material = .sidebar
+        view.state = .followsWindowActiveState
         view.blendingMode = .behindWindow
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        // The compositor blends the desktop. Preserve a readable sidebar even at the lightest setting.
+        view.alphaValue = switch strength { case .off, .quiet: 1; case .normal: 0.86; case .clear: 0.64 }
+    }
 }
 
 private struct WorkspaceToolSurface: ViewModifier {

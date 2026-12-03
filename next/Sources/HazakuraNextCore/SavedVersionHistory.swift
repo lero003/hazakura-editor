@@ -89,7 +89,11 @@ package struct SavedVersionHistory: Sendable {
     private var records: [Record] = []
     private var totalSourceBytes = 0
 
-    init() {}
+    package static let automaticEntriesPerDocument = 30
+    private let entriesPerDocument: Int
+    init(automatic: Bool = false) {
+        entriesPerDocument = automatic ? Self.automaticEntriesPerDocument : Self.maximumEntriesPerDocument
+    }
 
     /// Newest captured first, irrespective of wall-clock changes.
     func versions(for key: DocumentKey) -> [Entry] {
@@ -123,6 +127,19 @@ package struct SavedVersionHistory: Sendable {
         return true
     }
 
+    /// This is used only for the separate, rotating automatic archive.
+    mutating func makeRoomForAutomaticRecord(_ source: String, for key: DocumentKey) throws {
+        let size = source.utf8.prefix(Self.maximumSourceBytes + 1).count
+        guard size <= Self.maximumSourceBytes else { throw Failure.capacityExceeded }
+        if let last = versions(for: key).first, last.source.utf8.elementsEqual(source.utf8) { return }
+        if versions(for: key).count >= entriesPerDocument, let oldest = versions(for: key).last {
+            remove(oldest.id, for: key)
+        }
+        while records.count >= Self.maximumEntries || totalSourceBytes + size > Self.maximumTotalSourceBytes {
+            totalSourceBytes -= records.removeFirst().sourceBytes
+        }
+    }
+
     /// Rebinds only the exact old key, without merging histories or changing entries or budgets.
     mutating func carryForward(from previous: DocumentKey, to current: DocumentKey) throws -> Bool {
         guard previous.canCarryForward(to: current) else { return false }
@@ -139,7 +156,7 @@ package struct SavedVersionHistory: Sendable {
 
     private mutating func append(_ record: Record) throws {
         guard records.count < Self.maximumEntries,
-              records.lazy.filter({ $0.key == record.key }).count < Self.maximumEntriesPerDocument,
+              records.lazy.filter({ $0.key == record.key }).count < entriesPerDocument,
               record.sourceBytes <= Self.maximumTotalSourceBytes - totalSourceBytes else { throw Failure.capacityExceeded }
         if let location = record.key.location,
            records.contains(where: { $0.key == record.key && $0.key.location != nil && $0.key.location != location }) {
@@ -175,7 +192,7 @@ package struct SavedVersionHistory: Sendable {
         return bytes
     }
 
-    static func decode(_ bytes: Data) throws -> Self {
+    static func decode(_ bytes: Data, automatic: Bool = false) throws -> Self {
         guard (minimumEncodedBytes...maximumEncodedBytes).contains(bytes.count) else { throw Failure.corruptArchive }
         let legacy = bytes.starts(with: legacyMagic)
         if legacy {
@@ -200,7 +217,7 @@ package struct SavedVersionHistory: Sendable {
         }
         let count = try Int(number(UInt32.self))
         guard count <= maximumEntries else { throw Failure.corruptArchive }
-        var archive = Self()
+        var archive = Self(automatic: automatic)
         var ids = Set<UUID>()
         for _ in 0..<count {
             let identity = try Data(take(digestBytes))

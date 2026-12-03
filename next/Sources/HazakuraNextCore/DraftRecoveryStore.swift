@@ -160,13 +160,18 @@ private extension DraftRecoveryStore {
 /// Bounded, unencrypted local backups of already saved or explicitly captured text.
 /// No original URL or access grant reaches the store. It only opens its own private files.
 package actor SavedVersionHistoryStore {
-    private static let manifestName = "versions.manifest"
+    private var manifestName: String { automatic ? "automatic.manifest" : "versions.manifest" }
+    private let automatic: Bool
+    package nonisolated var automaticArchive: SavedVersionHistoryStore {
+        SavedVersionHistoryStore(directory: directory, automatic: true)
+    }
     private static let lockName = "versions.lock"
     private static let stageName = "versions.pending"
     private let directory: URL
 
     /// Use a dedicated leaf under an existing, trusted parent, never a workspace.
-    package init(directory: URL) {
+    package init(directory: URL, automatic: Bool = false) {
+        self.automatic = automatic
         self.directory = directory
     }
 
@@ -177,7 +182,7 @@ package actor SavedVersionHistoryStore {
 
     package func versions(for key: SavedVersionHistory.DocumentKey) async throws -> [SavedVersionHistory.Entry] {
         try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
-            let (history, _) = try Self.readHistory(in: fd)
+            let (history, _) = try self.readHistory(in: fd)
             return history.versions(for: key)
         }
     }
@@ -188,9 +193,9 @@ package actor SavedVersionHistoryStore {
         guard key.hasLocation,
               let fd = try PrivateManifestFiles.openDirectory(directory, localOnly: true, create: false) else { return [] }
         defer { _ = close(fd) }
-        guard try PrivateManifestFiles.namedFile(in: fd, named: Self.manifestName) != nil else { return [] }
+        guard try PrivateManifestFiles.namedFile(in: fd, named: manifestName) != nil else { return [] }
         return try await PrivateManifestFiles.withLock(in: fd, named: Self.lockName, createLock: false, isolation: self) { fd in
-            let (history, _) = try Self.readHistory(in: fd)
+            let (history, _) = try self.readHistory(in: fd)
             return history.earlierFiles(at: key)
         }
     }
@@ -198,10 +203,11 @@ package actor SavedVersionHistoryStore {
     package func record(_ source: String, for key: SavedVersionHistory.DocumentKey,
                         at date: Date) async throws -> SavedVersionHistory.Entry {
         try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
-            var (history, current) = try Self.readHistory(in: fd)
+            var (history, current) = try self.readHistory(in: fd)
             let latest = history.versions(for: key).first?.id
+            if automatic { try history.makeRoomForAutomaticRecord(source, for: key) }
             let entry = try history.record(source, for: key, at: date)
-            if entry.id != latest { try Self.replaceHistory(history, in: fd, current: current) }
+            if entry.id != latest { try self.replaceHistory(history, in: fd, current: current) }
             return entry
         }
     }
@@ -213,11 +219,11 @@ package actor SavedVersionHistoryStore {
         guard let fd = try PrivateManifestFiles.openDirectory(directory, localOnly: true, create: false) else { return false }
         defer { _ = close(fd) }
         // Only probe for presence here; read and validate again under the lock before changing anything.
-        guard try PrivateManifestFiles.namedFile(in: fd, named: Self.manifestName) != nil else { return false }
+        guard try PrivateManifestFiles.namedFile(in: fd, named: manifestName) != nil else { return false }
         return try await PrivateManifestFiles.withLock(in: fd, named: Self.lockName, createLock: false, isolation: self) { fd in
-            var (history, current) = try Self.readHistory(in: fd)
+            var (history, current) = try self.readHistory(in: fd)
             guard try history.carryForward(from: transition.previous, to: transition.current) else { return false }
-            try Self.replaceHistory(history, in: fd, current: current)
+            try self.replaceHistory(history, in: fd, current: current)
             return true
         }
     }
@@ -225,26 +231,26 @@ package actor SavedVersionHistoryStore {
     /// Removes one explicitly chosen entry, without editing the original or a recovery draft.
     package func remove(_ id: UUID, for key: SavedVersionHistory.DocumentKey) async throws -> Bool {
         try await PrivateManifestFiles.withLock(in: directory, named: Self.lockName, localOnly: true, isolation: self) { fd in
-            var (history, current) = try Self.readHistory(in: fd)
+            var (history, current) = try self.readHistory(in: fd)
             guard history.remove(id, for: key) else { return false }
-            try Self.replaceHistory(history, in: fd, current: current)
+            try self.replaceHistory(history, in: fd, current: current)
             return true
         }
     }
 
-    private static func readHistory(in directoryFD: Int32) throws -> (SavedVersionHistory, SelectedTextFile.Version?) {
+    private func readHistory(in directoryFD: Int32) throws -> (SavedVersionHistory, SelectedTextFile.Version?) {
         let size = SavedVersionHistory.minimumEncodedBytes...SavedVersionHistory.maximumEncodedBytes
         guard let file = try PrivateManifestFiles.read(in: directoryFD, named: manifestName, size: size) else {
-            return (SavedVersionHistory(), nil)
+            return (SavedVersionHistory(automatic: automatic), nil)
         }
-        let history = try SavedVersionHistory.decode(file.bytes)
+        let history = try SavedVersionHistory.decode(file.bytes, automatic: automatic)
         try Task.checkCancellation()
         return (history, file.version)
     }
 
-    private static func replaceHistory(_ history: SavedVersionHistory, in directoryFD: Int32,
+    private func replaceHistory(_ history: SavedVersionHistory, in directoryFD: Int32,
                                        current: SelectedTextFile.Version?) throws {
-        try PrivateManifestFiles.replace(in: directoryFD, named: manifestName, stage: stageName,
+        try PrivateManifestFiles.replace(in: directoryFD, named: manifestName, stage: Self.stageName,
                                          with: history.encoded(), publication: .ifUnchanged(current))
     }
 }

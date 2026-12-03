@@ -26,6 +26,25 @@ struct TextKitEditorTests {
         #expect(textView.smartInsertDeleteEnabled == false)
     }
 
+    @Test func displayPreferencesPreserveSourceSelectionAndUndoAcrossWrapChanges() throws {
+        let source = "あ\tい う\n" + String(repeating: "日本語", count: 80)
+        let scroll = TextKitEditor.makeScrollView(initialText: source, coordinator: nil)
+        let text = try #require(scroll.documentView as? NSTextView)
+        let selection = NSRange(location: 2, length: 1)
+        text.setSelectedRange(selection)
+        for wraps in [false, true] {
+            TextKitEditor.setDisplayPreferences(.init(wraps: wraps, invisibles: true, spelling: true, tabWidth: 8,
+                                                       focusSize: 26, typewriter: false), in: scroll)
+            #expect(text.textContainer?.widthTracksTextView == wraps)
+            #expect(scroll.hasHorizontalScroller == !wraps)
+            #expect(text.isContinuousSpellCheckingEnabled)
+            #expect((text.defaultParagraphStyle?.defaultTabInterval ?? 0) > 0)
+            #expect(text.selectedRange() == selection)
+            #expect(text.string.utf8.elementsEqual(source.utf8))
+            #expect(text.undoManager?.canUndo != true)
+        }
+    }
+
     @Test
     func presentationTextSizeChangesWithoutTouchingSourceOrSelection() throws {
         let source = "# 見出し\n本文です。\n"

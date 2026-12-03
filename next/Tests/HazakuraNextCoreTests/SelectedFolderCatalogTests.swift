@@ -1184,6 +1184,28 @@ struct SelectedFolderCatalogTests {
         }
     }
 
+    @Test func composedProviderFilenameRemainsByteExactForOriginalSave() async throws {
+        try await withFixture { folder in
+            // File providers can list NFC names. Avoid Foundation's decomposition when seeding the fixture.
+            let name = "見本ガ.md"
+            let fd = open(folder.path + "/" + name, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            try #require(fd >= 0)
+            close(fd)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let entry = try #require(catalog.entries.first)
+            #expect(entry.id == Data(name.utf8))
+            let file = try await catalog.readEntry(entry.id, from: folder)
+            let url = try catalog.resolveOriginalURL(for: entry.id, in: folder, reading: file).get()
+            #expect(try Data(SelectedTextCopyWriter.Destination(url).leaf.utf8) == entry.id)
+            guard case .saved(let updated) = try await OriginalFileWriter.save(source: "追記", baseline: file, at: url),
+                  case .saved = try await OriginalFileWriter.save(source: "二度目", baseline: updated, at: url) else {
+                Issue.record("保存後の原本を確認できませんでした")
+                return
+            }
+            #expect(try String(contentsOf: url, encoding: .utf8) == "二度目")
+        }
+    }
+
     @Test(arguments: ["原稿.md", "Cafe\u{0301}.md", "原稿 # 50%.md", "原稿 %2F.md"])
     func originalURLPreservesTheSelectedParentAndExactListedLeaf(_ leaf: String) async throws {
         try await withFixture { root in

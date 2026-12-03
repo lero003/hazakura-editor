@@ -77,7 +77,7 @@ require_value() {
 }
 
 entitlements="$work/expected.entitlements"
-/usr/bin/install -m 600 "$project/Resources/SandboxPreview.entitlements" "$entitlements"
+/usr/bin/install -m 600 "$project/Resources/ManuscriptEditor.entitlements" "$entitlements"
 if [[ "$static" == false ]]; then
     /usr/bin/install -m 600 "$profile" "$work/embedded.provisionprofile"
     profile_plist="$work/profile.plist"
@@ -166,11 +166,12 @@ actual_entitlements="$work/actual.entitlements"
 /usr/bin/codesign -d --xml --entitlements - "$app" > "$actual_entitlements" 2>/dev/null
 require_value 'com\.apple\.security\.app-sandbox' bool "$actual_entitlements" true
 require_value 'com\.apple\.security\.files\.user-selected\.read-write' bool "$actual_entitlements" true
+require_value 'com\.apple\.security\.network\.client' bool "$actual_entitlements" true
 if [[ "$static" == true ]]; then
-    expected_count=2
+    expected_count=3
     /usr/bin/codesign -dvv "$app" 2>&1 | /usr/bin/awk '/^Signature=adhoc$/ { found++ } END { exit !(found == 1) }' || fail 'expected ad-hoc signature'
 else
-    expected_count=4
+    expected_count=5
     apple_requirement='anchor apple generic and identifier "dev.hazakura.editor"'
     /usr/bin/codesign --verify --deep --strict -R="$apple_requirement" "$app" || fail 'app is not Apple-anchored for the expected identifier'
     require_value 'com\.apple\.application-identifier' string "$actual_entitlements" "$team.$bundle_id"

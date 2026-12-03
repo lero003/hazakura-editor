@@ -30,6 +30,14 @@ enum MarkdownPDFExport {
             .run(html: html, didStartCapture: didStartCapture)
     }
 
+    static func render(source: String, captures: [MarkdownHTMLExport.CapturedImage]) async throws -> Data {
+        guard source.utf8.count <= MarkdownPreview.standardInputByteLimit else {
+            throw MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)
+        }
+        let html = try await MarkdownHTMLExport.render(source: source, captures: captures)
+        return try await Capture(figureSizes: captures.map { [$0.image.width, $0.image.height] }).run(html: html)
+    }
+
     static func renderIncludingFigure(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> Data {
@@ -37,7 +45,7 @@ enum MarkdownPDFExport {
             source: source, blockIndex: blockIndex, leaf: leaf, image: image
         )
         try Task.checkCancellation()
-        return try await Capture(figureSize: (image.width, image.height)).run(html: html)
+        return try await Capture(figureSizes: [[image.width, image.height]]).run(html: html)
     }
 
     nonisolated static func validateByteEnvelope(_ data: Data) throws {
@@ -53,7 +61,7 @@ enum MarkdownPDFExport {
     private final class Capture: NSObject, WKNavigationDelegate {
         private let clock = ContinuousClock()
         private nonisolated let cancelled = Mutex(false)
-        private let figureSize: (width: Int, height: Int)?
+        private let figureSizes: [[Int]]
         private let assemblePaper: MarkdownPDFPaper.Assembly
         private let didRequestTile: @MainActor (Int) -> Void
         private var paperTask: Task<Void, Never>?
@@ -66,11 +74,11 @@ enum MarkdownPDFExport {
         private var watchdog: Task<Void, Never>?
 
         init(
-            figureSize: (width: Int, height: Int)? = nil,
+            figureSizes: [[Int]] = [],
             assemblePaper: @escaping MarkdownPDFPaper.Assembly = { try await MarkdownPDFPaper.assemble($0) },
             didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }
         ) {
-            self.figureSize = figureSize
+            self.figureSizes = figureSizes
             self.assemblePaper = assemblePaper
             self.didRequestTile = didRequestTile
         }
@@ -141,11 +149,11 @@ enum MarkdownPDFExport {
             guard canAdvance(), let navigation, navigation === self.navigation,
                   webView.url?.absoluteString == "about:blank" else { return }
             self.navigation = nil
-            if let figureSize {
+            if !figureSizes.isEmpty {
                 // PNG decode and layout share the existing watchdog and run only in the client world.
                 webView.callAsyncJavaScript(
                     MarkdownPDFPaper.figureLayoutScript,
-                    arguments: ["expectedWidth": figureSize.width, "expectedHeight": figureSize.height],
+                    arguments: ["sizes": figureSizes],
                     in: nil, in: .defaultClient
                 ) { [weak self] result in
                     self?.capturePaper(measurement: result)

@@ -55,7 +55,7 @@ package enum MarkdownHTMLExport {
         let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
         let selected = try selectedFigure(in: blocks[...], at: blockIndex, leaf: leaf)
         let png = try encodePNG(image)
-        return try renderDocument(blocks, figure: Figure(blockIndex: blockIndex, alt: selected.alt, media: .embeddedPNG(png)))
+        return try renderDocument(blocks, figures: [Figure(blockIndex: blockIndex, alt: selected.alt, media: .embeddedPNG(png))])
     }
 
     private static func selectedFigure(
@@ -70,9 +70,61 @@ package enum MarkdownHTMLExport {
         return selected
     }
 
+    package struct CapturedImage: Sendable {
+        package let blockIndex: Int
+        package let destination: URL
+        package let image: CGImage
+
+        package init(blockIndex: Int, destination: URL, image: CGImage) {
+            self.blockIndex = blockIndex
+            self.destination = destination
+            self.image = image
+        }
+    }
+
+    package struct RasterAsset: Sendable {
+        package let index: Int
+        package let alt: String
+        package let png: Data
+        package var href: String { "image-\(index).png" }
+    }
+
+    @concurrent package static func prepareAssets(source: String, captures: [CapturedImage]) async throws
+        -> (blocks: [MarkdownPreview.Block], assets: [RasterAsset]) {
+        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
+        guard captures.count <= 16 else { throw ExportError.tooLarge }
+        var assets: [RasterAsset] = []
+        var bytes = 0
+        for capture in captures {
+            guard blocks.indices.contains(capture.blockIndex), let run = blocks[capture.blockIndex].runs.first,
+                  run.imageDestination?.absoluteString.utf8.elementsEqual(capture.destination.absoluteString.utf8) == true,
+                  let alt = run.imageAlt, !assets.contains(where: { $0.index == capture.blockIndex }) else {
+                throw ExportError.figureMismatch
+            }
+            let png = try encodePNG(capture.image)
+            bytes += png.count
+            guard bytes <= 8 * 1024 * 1024 else { throw ExportError.tooLarge }
+            assets.append(RasterAsset(index: capture.blockIndex, alt: alt, png: png))
+        }
+        return (blocks, assets)
+    }
+
+    @concurrent package static func render(source: String, captures: [CapturedImage]) async throws -> String {
+        let (blocks, assets) = try await prepareAssets(source: source, captures: captures)
+        let figures = assets.map { Figure(blockIndex: $0.index, alt: $0.alt, media: .embeddedPNG($0.png)) }
+        return try renderDocument(blocks, figures: figures)
+    }
+
+    package static func renderXHTMLFragment(_ blocks: ArraySlice<MarkdownPreview.Block>, assets: [RasterAsset]) throws -> String {
+        var output = Output(xhtml: true)
+        let figures = assets.map { Figure(blockIndex: $0.index, alt: $0.alt, media: .epubAsset($0.href)) }
+        try appendBlocks(blocks, figures: figures, to: &output)
+        return try output.finish()
+    }
+
     private struct Figure {
         enum Media {
-            case embeddedPNG(Data), epubBody
+            case embeddedPNG(Data), epubBody, epubAsset(String)
         }
 
         let blockIndex: Int
@@ -150,7 +202,7 @@ package enum MarkdownHTMLExport {
         return try renderDocument(blocks)
     }
 
-    private static func renderDocument(_ blocks: [MarkdownPreview.Block], figure: Figure? = nil) throws -> String {
+    private static func renderDocument(_ blocks: [MarkdownPreview.Block], figures: [Figure] = []) throws -> String {
         var output = Output()
         // Preserve projected whitespace (including hard breaks) without author-supplied CSS.
         try output.appendMarkup("""
@@ -160,7 +212,7 @@ package enum MarkdownHTMLExport {
             <meta charset="utf-8">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none';
             """)
-        if figure != nil { try output.appendMarkup(" img-src data:;") }
+        if !figures.isEmpty { try output.appendMarkup(" img-src data:;") }
         try output.appendMarkup("""
              style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -169,7 +221,7 @@ package enum MarkdownHTMLExport {
 
             """)
         try output.appendMarkup(blockStyles)
-        if figure != nil { try output.appendMarkup("\nfigure img { max-width: 100%; height: auto }") }
+        if !figures.isEmpty { try output.appendMarkup("\nfigure img { max-width: 100%; height: auto }") }
         try output.appendMarkup("""
 
             </style>
@@ -177,7 +229,7 @@ package enum MarkdownHTMLExport {
             <body>
 
             """)
-        try appendBlocks(blocks[...], figure: figure, to: &output)
+        try appendBlocks(blocks[...], figures: figures, to: &output)
         try output.appendMarkup("</body>\n</html>\n")
         return try output.finish()
     }
@@ -222,7 +274,7 @@ package enum MarkdownHTMLExport {
 
     private static func renderXHTMLFragment(_ blocks: ArraySlice<MarkdownPreview.Block>, renderedFigure: Figure?) throws -> String {
         var output = Output(xhtml: true)
-        try appendBlocks(blocks, figure: renderedFigure, to: &output)
+        try appendBlocks(blocks, figures: renderedFigure.map { [$0] } ?? [], to: &output)
         return try output.finish()
     }
 
@@ -234,16 +286,17 @@ package enum MarkdownHTMLExport {
     }
 
     private static func appendBlocks(
-        _ blocks: ArraySlice<MarkdownPreview.Block>, figure: Figure? = nil, to output: inout Output
+        _ blocks: ArraySlice<MarkdownPreview.Block>, figures: [Figure] = [], to output: inout Output
     ) throws {
         var open: [MarkdownPreview.Container] = []
         for index in blocks.indices {
             try Task.checkCancellation()
             let block = blocks[index]
             try adjustWrappers(&open, to: block.containers, output: &output)
-            if let figure, index == figure.blockIndex {
+            if let figure = figures.first(where: { $0.blockIndex == index }) {
                 switch figure.media {
                 case .embeddedPNG(let png): try output.appendPNGFigure(png, alt: figure.alt)
+                case .epubAsset(let href): try output.appendEPUBBodyFigure(alt: figure.alt, href: href)
                 case .epubBody: try output.appendEPUBBodyFigure(alt: figure.alt)
                 }
             } else {
@@ -387,9 +440,9 @@ package enum MarkdownHTMLExport {
             try appendMarkup("\"></figure>\n")
         }
 
-        fileprivate mutating func appendEPUBBodyFigure(alt: String) throws {
+        fileprivate mutating func appendEPUBBodyFigure(alt: String, href: String = EPUBBodyFigure.href) throws {
             try appendMarkup("<figure><img src=\"")
-            try appendText(EPUBBodyFigure.href)
+            try appendText(href)
             try appendMarkup("\" alt=\"")
             try appendText(alt, xmlAttribute: true)
             try appendMarkup("\" /></figure>\n")
