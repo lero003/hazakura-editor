@@ -290,10 +290,14 @@ public enum SelectedTextCopyWriter {
         return bytes
     }
 
-    static func openParent(_ path: String) throws -> Int32 {
+    static func openParent(
+        _ path: String, classifyOpenFailure: (Int32) -> (any Error)? = { _ in nil }
+    ) throws -> Int32 {
         let fd = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else {
-            switch errno {
+            let code = errno
+            if let failure = classifyOpenFailure(code) { throw failure }
+            switch code {
             case ELOOP, ENOENT, ENOTDIR, ENAMETOOLONG: throw WriteError.invalidLocation
             default: throw WriteError.accessDenied
             }

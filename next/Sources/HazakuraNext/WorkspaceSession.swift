@@ -577,6 +577,7 @@ final class WorkspaceSession {
             }
             for id in selectedOriginalAccess.keys where !tabs.tabs.contains(where: { $0.id == id }) {
                 selectedOriginalAccess[id] = nil
+                originalAccessNeedsReselection.remove(id)
                 unverifiedOriginalSaves[id] = nil
                 originalSaveConflicts[id] = nil
             }
@@ -641,6 +642,9 @@ final class WorkspaceSession {
     }
 
     private var selectedOriginalAccess: [UUID: SelectedOpenAccess] = [:]
+    // A confirmed pre-replacement access refusal makes only this binding eligible
+    // for an explicit fresh picker grant. Keep the old path reserved in the meantime.
+    private var originalAccessNeedsReselection: Set<UUID> = []
     struct OriginalSaveConflict {
         let id: UUID
         let language: WorkspaceMenuLanguage
@@ -4347,6 +4351,7 @@ final class WorkspaceSession {
                 return
             }
             selectedOriginalAccess[attempt.documentID] = access
+            originalAccessNeedsReselection.remove(attempt.documentID)
             if displayedWorkspaceImage?.target.revision.documentID == attempt.documentID { discardWorkspaceImage() }
             copyWrittenRevisions[attempt.documentID] = nil
             if attempt.priorOriginal != nil {
@@ -4518,6 +4523,7 @@ final class WorkspaceSession {
             // Cancellation is offered during recovery preparation only. A replacement may
             // already have committed by the time the writer returns.
             canCancelOriginalSave = false
+            originalAccessNeedsReselection.remove(id)
             do {
                 // The same selection is held through the actual writer, even if the window detaches.
                 let receipt = try await write(attempt, access.url)
@@ -4594,8 +4600,24 @@ final class WorkspaceSession {
                     )
                 }
             } catch {
-                guard window === owner else { return }
-                if case .legacyJapanese = attempt.baseline.format.encoding,
+                guard window === owner, originalSaveAttemptID == attempt.id,
+                      selectedOriginalAccess[id] === access else { return }
+                if error as? OriginalFileWriter.SaveError == .selectionAccessDenied {
+                    if attempt.baseline.hasObservedParent {
+                        originalAccessNeedsReselection.insert(id)
+                        fileNotice = language.title(
+                            "原本にアクセスできなかったため、保存していません。原本を開き直してアクセスを取り直すか、別の名前で保存してください。",
+                            "The original was not saved because access was denied. Open the original again to renew access, or save under a new name.",
+                            "もとのふぁいるにあくせすできず、ほぞんしていません。もとのふぁいるをひらきなおすか、べつのなまえでほぞんしてください。"
+                        )
+                    } else {
+                        fileNotice = language.title(
+                            "原本にアクセスできなかったため、保存していません。アクセスを確認して再試行するか、別の名前で保存してください。",
+                            "The original was not saved because access was denied. Check access before trying again, or save under a new name.",
+                            "もとのふぁいるにあくせすできず、ほぞんしていません。けんげんをたしかめてやりなおすか、べつのなまえでほぞんしてください。"
+                        )
+                    }
+                } else if case .legacyJapanese = attempt.baseline.format.encoding,
                    error as? SelectedTextCopyWriter.WriteError == .invalidText {
                     let encoding = attempt.baseline.format.encoding.displayName(in: language)
                     fileNotice = language.title(
@@ -5886,6 +5908,7 @@ final class WorkspaceSession {
                 return
             }
             selectedOriginalAccess[id] = nil
+            originalAccessNeedsReselection.remove(id)
             selectedOriginalAccess[latestID] = access
             originalSaveConflicts[id] = nil
             fileNotice = language.title("ディスクの最新版を編集用に開きました。手元の原稿は保存先を持たない別タブに残っています。",
@@ -5964,42 +5987,52 @@ final class WorkspaceSession {
         return id
     }
 
-    /// A new, explicit picker grant can reattach an unbound original only when
-    /// the same exact leaf and parent object still contain the pinned file version.
-    /// A refusal never replaces the live draft or updates the old save baseline.
-    private func tryReattachOriginalAccess(_ file: SelectedTextFile, access: SelectedOpenAccess,
-                                           request: UUID, owner: NSWindow?, language: WorkspaceMenuLanguage) async -> Bool {
-        guard let existing = tabs.tabs.first(where: { tab in
-            selectedOriginalAccess[tab.id] == nil &&
-                tab.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true
-        }), let baseline = existing.originalSaveBaseline else { return false }
+    /// Only a direct file picker may attach a new grant, never a successful read
+    /// by itself. A denied old grant remains reserved until this check succeeds.
+    private func confirmOriginalAccess(_ file: SelectedTextFile, access: SelectedOpenAccess, for tab: ScratchTabs.Tab,
+                                       replacing previous: SelectedOpenAccess?, request: UUID, owner: NSWindow?,
+                                       language: WorkspaceMenuLanguage) async {
+        guard let baseline = tab.originalSaveBaseline else { return }
+        let generation = firstSaveWindowGeneration
+        let selectedID = tabs.selectedID
+        func matchesPickedVersion(_ picked: SelectedTextFile) -> Bool {
+            baseline.version == picked.version && baseline.originalBytes == picked.originalBytes &&
+                baseline.format.encoding == picked.format.encoding && SourceEquality.matches(baseline.name, picked.name)
+        }
         let verified: SelectedTextFile?
-        if baseline.version == file.version, baseline.originalBytes == file.originalBytes,
-           baseline.format.encoding == file.format.encoding, SourceEquality.matches(baseline.name, file.name),
-           baseline.hasObservedParent, file.hasObservedParent {
-            // Read against the held baseline so the reader revalidates the folder
-            // identity as well as the filename and descriptor under the new grant.
+        let pathMatches = previous.map { SourceEquality.matches($0.url.path, access.url.path) } ?? true
+        if baseline.hasObservedParent, file.hasObservedParent, matchesPickedVersion(file),
+           pathMatches {
+            // Recheck the observed parent, exact leaf and pinned file under the new grant.
             verified = try? await SelectedTextFile.readLatest(from: access.url, matching: baseline)
         } else {
             verified = nil
         }
-        guard !Task.isCancelled, window === owner, canContinueOpen(request) else { return true }
-        guard selectedOriginalAccess[existing.id] == nil, unverifiedOriginalSaves[existing.id] == nil,
-              let live = tabs.tabs.first(where: { $0.id == existing.id })?.originalSaveBaseline,
-              live.version == baseline.version, live.originalBytes == baseline.originalBytes,
-              let verified, verified.version == baseline.version, verified.originalBytes == baseline.originalBytes,
-              !selectedOriginalAccess.values.contains(where: { SourceEquality.matches($0.url.path, access.url.path) }),
-              tabs.select(existing.id) else {
+        guard !Task.isCancelled, firstSaveWindowGeneration == generation, window === owner,
+              window?.attachedSheet == nil, canContinueOpen(request) else { return }
+        guard tabs.selectedID == selectedID, selectedOriginalAccess[tab.id] === previous,
+              previous == nil || originalAccessNeedsReselection.contains(tab.id),
+              unverifiedOriginalSaves[tab.id] == nil,
+              let liveTab = tabs.tabs.first(where: { $0.id == tab.id }), liveTab.document.revision == tab.document.revision,
+              let live = liveTab.originalSaveBaseline, matchesPickedVersion(live),
+              let verified, matchesPickedVersion(verified),
+              !selectedOriginalAccess.contains(where: { id, held in
+                  id != tab.id && SourceEquality.matches(held.url.path, access.url.path)
+              }), tabs.select(tab.id) else {
             fileNotice = language.title(
                 "開いたときと同じ原本と版を確認できなかったため、保存先は変更していません。編集中の原稿は別の名前で保存できます。",
                 "Could not confirm the same original and version. The save location is unchanged. You can save your edits under a new name.",
                 "おなじふぁいるとばんをかくにんできなかったため、ほぞんさきはかえていません。べつのなまえでほぞんできます。"
             )
-            return true
+            return
         }
-        selectedOriginalAccess[existing.id] = access
-        fileNotice = nil
-        return true
+        selectedOriginalAccess[tab.id] = access
+        originalAccessNeedsReselection.remove(tab.id)
+        fileNotice = previous == nil ? nil : language.title(
+            "原本を選び直しました。まだ保存していません。⌘Sで保存を試してください。",
+            "The original was selected again. Nothing has been saved yet. Press Command-S to retry saving.",
+            "もとのふぁいるをえらびなおしました。まだほぞんしていません。⌘Sでもういちどほぞんをためしてください。"
+        )
     }
 
     private func finishOpen(
@@ -6019,12 +6052,20 @@ final class WorkspaceSession {
             // The editor may have regained focus and started composing during the read.
             guard let (file, access) = try await read(pendingOpen.legacyEncoding),
                   window === owner, canContinueOpen(request) else { return }
+            let choseDirectly = pendingOpen.forEditing && pendingOpen.droppedAccess == nil &&
+                pendingOpen.conflictID == nil && supportsEditableOriginals
             if pendingOpen.forEditing, let access, supportsEditableOriginals,
                let existing = tabs.tabs.first(where: { tab in
                    guard let held = selectedOriginalAccess[tab.id] else { return false }
                    return SourceEquality.matches(held.url.path, access.url.path)
                }), let baseline = existing.originalSaveBaseline {
-                // Reuse the native editor without touching its save baseline or retained access.
+                if choseDirectly, originalAccessNeedsReselection.contains(existing.id),
+                   let previous = selectedOriginalAccess[existing.id] {
+                    await confirmOriginalAccess(file, access: access, for: existing, replacing: previous,
+                                                request: request, owner: owner, language: language)
+                    return
+                }
+                // Otherwise reuse the native editor without changing its baseline or grant.
                 guard baseline.workspaceTabFingerprint == file.workspaceTabFingerprint,
                       baseline.format.encoding == file.format.encoding else {
                     fileNotice = language.title(
@@ -6040,9 +6081,14 @@ final class WorkspaceSession {
                 }
                 return
             }
-            if pendingOpen.forEditing, pendingOpen.droppedAccess == nil, pendingOpen.conflictID == nil,
-               supportsEditableOriginals, let access,
-               await tryReattachOriginalAccess(file, access: access, request: request, owner: owner, language: language) { return }
+            if choseDirectly, let access, let unbound = tabs.tabs.first(where: { tab in
+                selectedOriginalAccess[tab.id] == nil &&
+                    tab.originalSaveBaseline?.version.identifiesSameObject(as: file.version) == true
+            }) {
+                await confirmOriginalAccess(file, access: access, for: unbound, replacing: nil,
+                                            request: request, owner: owner, language: language)
+                return
+            }
             guard admitSourceToEditor(file.source, language: language) else { return }
             if pendingOpen.forEditing {
                 guard let access, supportsEditableOriginals else { return }

@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import HazakuraNextCore
+import HazakuraNextEditor
 import Testing
 @testable import HazakuraNext
 
@@ -230,6 +231,248 @@ struct WorkspaceOriginalSaveTests {
             #expect(session.tabs.tabs.map(\.id) == ids)
             #expect(session.fileNotice?.contains("別のタブを閉じ") == true)
         }
+    }
+
+    @Test func reselectingTheExactOriginalAfterDeniedAccessOnlyReattachesTheGrant() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        _ = NSApplication.shared
+        let window = RegrantTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        let initialGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: initialGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(baseline.hasObservedParent && initialGrant.access != nil)
+        let ids = session.tabs.tabs.map(\.id)
+        let id = tab.id
+        let source = tab.document.source
+        let coordinator = TextKitEditor(initialText: source, documentID: id, canEdit: { session.canEditSource },
+                                        onCompositionChange: { session.tabs.setComposing($0, in: id) }) { text in
+            session.applyCommittedSource(text, to: id)
+        }.makeCoordinator()
+        let scroll = TextKitEditor.makeScrollView(initialText: source, documentID: id, coordinator: coordinator)
+        let editor = try #require(scroll.documentView as? NSTextView)
+        let undo = try #require(editor.undoManager)
+        window.contentView = scroll
+        defer {
+            window.contentView = nil
+            withExtendedLifetime(coordinator) {}
+        }
+        try #require(window.makeFirstResponder(editor) && window.firstResponder === editor)
+        editor.setSelectedRange(NSRange(location: 0, length: "原本".utf16.count))
+        try #require(session.canDecorateSelectedMarkdown)
+        session.decorateSelectedMarkdown(.bold)
+        let edited = "**原本**\r\n次の行\n"
+        let selection = editor.selectedRange()
+        try #require(editor.string.utf8.elementsEqual(edited.utf8) && undo.canUndo)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let failed = try #require(session.requestOriginalSave { attempt, url in
+            try #require(attempt.documentID == id && attempt.draft == draft && url == fixture.file)
+            #expect(try await store.drafts() == [draft])
+            throw OriginalFileWriter.SaveError.selectionAccessDenied
+        })
+        await failed.value
+        let failureNotice = try #require(session.fileNotice)
+        #expect(failureNotice.contains("保存していません"))
+        #expect(failureNotice.contains("原本を開き直してアクセスを取り直す"))
+        #expect(initialGrant.access != nil, "A failed save must keep its existing association.")
+        #expect(session.canSaveOriginal && session.canSaveDocument)
+        #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+
+        let beforeReselect = Set(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path))
+        let renewedGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: renewedGrant)
+        #expect(initialGrant.access == nil && renewedGrant.access != nil)
+        let renewedNotice = try #require(session.fileNotice)
+        #expect(renewedNotice.contains("原本を選び直しました。まだ保存していません。"))
+        #expect(renewedNotice.contains("⌘S"))
+        #expect(session.tabs.selectedID == id && session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(editor.string.utf8.elementsEqual(edited.utf8))
+        #expect(editor.selectedRange() == selection && editor.undoManager === undo)
+        #expect(session.isSavingOriginal == false && session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)) == beforeReselect)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+
+        try #require(undo.canUndo)
+        undo.undo()
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+        try #require(undo.canRedo)
+        undo.redo()
+        #expect(session.tabs.selectedTab?.document.source.utf8.elementsEqual(edited.utf8) == true)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(edited.utf8))
+        #expect(session.tabs.selectedID == id && session.tabs.selectedTab?.isDirty == false)
+        #expect(session.tabs.recoveryDraft(for: id) == nil)
+        #expect(try await store.drafts().isEmpty)
+    }
+
+    @Test func aTransientAccessDenialStillPermitsAnExplicitSaveWithoutReselecting() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let initialGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: initialGrant)
+        let id = try #require(session.tabs.selectedID)
+        let edited = "追記した原稿\r\n"
+        session.applyCommittedSource(edited, to: id)
+        await (try #require(session.requestOriginalSave { _, _ in
+            throw OriginalFileWriter.SaveError.selectionAccessDenied
+        })).value
+        try #require(initialGrant.access != nil && session.canSaveDocument)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data(edited.utf8))
+        #expect(try await store.drafts().isEmpty)
+
+        let duplicate = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: duplicate)
+        #expect(initialGrant.access != nil && duplicate.access == nil, "Success must clear earlier regrant eligibility.")
+        #expect(session.tabs.selectedID == id && session.fileNotice == nil)
+    }
+
+    enum RefusedOriginalReselection: CaseIterable, Sendable {
+        case cancelled, stale, bytesChanged, versionOnlyChanged, otherPath, replacedParentAtSamePath
+    }
+
+    @Test(arguments: RefusedOriginalReselection.allCases)
+    func deniedOriginalAccessDoesNotAcceptAnUnmatchedOrCancelledSelection(_ scenario: RefusedOriginalReselection) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let parent = fixture.directory.appending(path: "原本の親", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let file = parent.appending(path: fixture.file.lastPathComponent)
+        try fixture.originalBytes.write(to: file, options: .withoutOverwriting)
+        let otherParent = fixture.directory.appending(path: "別の親", directoryHint: .isDirectory)
+        let otherFile = otherParent.appending(path: file.lastPathComponent)
+        if scenario == .otherPath || scenario == .replacedParentAtSamePath {
+            try FileManager.default.createDirectory(at: otherParent, withIntermediateDirectories: false)
+            // Create the alias before capturing the baseline so the file version itself can match.
+            try FileManager.default.linkItem(at: file, to: otherFile)
+        }
+        let picked = scenario == .otherPath ? otherFile : file
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let oldGrant = AccessLifetime()
+        try await reselect(file, in: session, tracking: oldGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(baseline.hasObservedParent && oldGrant.access != nil)
+        let ids = session.tabs.tabs.map(\.id)
+        session.applyCommittedSource("手元の変更\r\n", to: tab.id)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+        await (try #require(session.requestOriginalSave { _, _ in
+            throw OriginalFileWriter.SaveError.selectionAccessDenied
+        })).value
+        var diskBytes = fixture.originalBytes
+        switch scenario {
+        case .bytesChanged:
+            let appended = Data("外部からの追記\n".utf8)
+            let handle = try FileHandle(forWritingTo: file)
+            _ = try handle.seekToEnd()
+            try handle.write(contentsOf: appended)
+            try handle.close()
+            diskBytes.append(appended)
+        case .versionOnlyChanged:
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            let mtime = try #require(attributes[.modificationDate] as? Date)
+            // Move mtime forward to avoid also moving birthtime backward on APFS.
+            try FileManager.default.setAttributes([.modificationDate: mtime.addingTimeInterval(120)],
+                                                  ofItemAtPath: file.path)
+        case .replacedParentAtSamePath:
+            let retired = fixture.directory.appending(path: "元の親", directoryHint: .isDirectory)
+            // Moving whole directories preserves the leaf's hard-linked identity and file version.
+            try FileManager.default.moveItem(at: parent, to: retired)
+            try FileManager.default.moveItem(at: otherParent, to: parent)
+        case .otherPath, .cancelled, .stale:
+            break
+        }
+        let selectedFile = try await SelectedTextFile.readForEditing(from: picked)
+        try #require(selectedFile.hasObservedParent && selectedFile.version.identifiesSameObject(as: baseline.version))
+        try #require((selectedFile.version == baseline.version) == (scenario != .bytesChanged && scenario != .versionOnlyChanged))
+        try #require(selectedFile.originalBytes == diskBytes)
+
+        let rejectedGrant = AccessLifetime()
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request) { _ in
+            if scenario == .cancelled { return nil }
+            if scenario == .stale { session.cancelOpen(request) }
+            return rejectedGrant.selection(for: picked)
+        }
+        #expect(oldGrant.access != nil && rejectedGrant.access == nil)
+        #expect(session.fileNotice?.contains("原本を選び直しました") != true)
+        if scenario == .bytesChanged || scenario == .versionOnlyChanged || scenario == .replacedParentAtSamePath {
+            #expect(session.fileNotice?.contains("保存先は変更していません") == true)
+        }
+        #expect(session.tabs.selectedID == tab.id && session.tabs.tabs.map(\.id) == ids)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+        #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(session.isSavingOriginal == false && session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try Data(contentsOf: file) == diskBytes)
+        #expect(try Data(contentsOf: picked) == diskBytes)
+    }
+
+    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .unsupportedMetadata])
+    func otherSaveFailuresDoNotAllowAReselectionToRefreshTheGrant(_ failure: OriginalFileWriter.SaveError) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        let oldGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: oldGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(oldGrant.access != nil && tab.originalSaveBaseline?.hasObservedParent == true)
+        session.applyCommittedSource("手元の変更\r\n", to: tab.id)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+        await (try #require(session.requestOriginalSave { _, _ in throw failure })).value
+        #expect(session.fileNotice?.contains("アクセスを取り直す") != true)
+
+        let duplicate = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: duplicate)
+        #expect(oldGrant.access != nil && duplicate.access == nil)
+        #expect(session.fileNotice == nil)
+        #expect(session.tabs.selectedID == tab.id && session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(session.firstSaveRequest == nil && session.saveCopyRequest == nil)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
+    private final class RegrantTestWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isVisible: Bool { true }
+    }
+
+    private final class AccessLifetime {
+        weak var access: SelectedOpenAccess?
+
+        func selection(for url: URL) -> SelectedOpenAccess {
+            let selected = SelectedOpenAccess(url: url, needsStop: false)
+            access = selected
+            return selected
+        }
+    }
+
+    private func reselect(_ file: URL, in session: WorkspaceSession, tracking grant: AccessLifetime) async throws {
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request) { _ in grant.selection(for: file) }
     }
 
     @Test(arguments: [false, true])

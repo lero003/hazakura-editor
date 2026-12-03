@@ -37,6 +37,8 @@ package enum OriginalFileWriter {
 
     package enum SaveError: Error, Equatable {
         case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
+        /// The first selected-path lookup or open was denied, before coordination or staging.
+        case selectionAccessDenied
     }
 
     private typealias Copy = SelectedTextCopyWriter
@@ -73,14 +75,17 @@ package enum OriginalFileWriter {
         let proposed = try Copy.encode(source, encoding: baseline.format.encoding)
         // Reject missing, redirected, remote and dataless selections before
         // asking Foundation to coordinate any access to the selected name.
-        let parent = try Copy.openParent(destination.parentPath)
+        // Only the initial named access can report a selection access denial.
+        let parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: {
+            initialSelectionAccessError($0)
+        })
         defer { _ = close(parent) }
         let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
         if let selectedParent = baseline.selectedParentVersion {
             guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
                   destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return .conflict }
         }
-        let original = try openRegular(destination.leaf, in: parent)
+        let original = try openInitialOriginal(destination.leaf, in: parent)
         defer { _ = close(original) }
         let opened = try info(original)
         var volume = statfs()
@@ -255,14 +260,23 @@ package enum OriginalFileWriter {
         }
     }
 
-    private static func openRegular(_ name: String, in directory: Int32) throws -> Int32 {
+    static func initialSelectionAccessError(_ code: Int32) -> SaveError? {
+        switch code {
+        case EACCES, EPERM: .selectionAccessDenied
+        default: nil
+        }
+    }
+
+    private static func openInitialOriginal(_ name: String, in directory: Int32) throws -> Int32 {
         var named = stat()
-        guard fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
-              named.st_mode & S_IFMT == S_IFREG, named.st_flags & UInt32(SF_DATALESS) == 0 else {
+        guard fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 else {
+            throw initialSelectionAccessError(errno) ?? SaveError.accessDenied
+        }
+        guard named.st_mode & S_IFMT == S_IFREG, named.st_flags & UInt32(SF_DATALESS) == 0 else {
             throw SaveError.accessDenied
         }
         let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
-        guard fd >= 0 else { throw SaveError.accessDenied }
+        guard fd >= 0 else { throw initialSelectionAccessError(errno) ?? SaveError.accessDenied }
         return fd
     }
 

@@ -157,6 +157,62 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test(arguments: [EACCES, EPERM])
+    func classifiesOnlyInitialPermissionErrnoAsSelectionAccessDenied(_ code: Int32) {
+        #expect(OriginalFileWriter.initialSelectionAccessError(code) == .selectionAccessDenied)
+    }
+
+    @Test(arguments: [ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, EINTR, EIO, ENOSPC, EROFS])
+    func otherInitialErrnosDoNotImplySelectionAccessDenial(_ code: Int32) {
+        #expect(OriginalFileWriter.initialSelectionAccessError(code) == nil)
+    }
+
+    enum InitialAccessCheck: CaseIterable {
+        case parentOpen, originalStat, originalOpen
+    }
+
+    @Test(arguments: InitialAccessCheck.allCases)
+    func initialPermissionDenialDoesNotReachStaging(_ check: InitialAccessCheck) async throws {
+        try await withOriginal { url, baseline in
+            let parentPath = url.deletingLastPathComponent().path
+            let (path, restricted, restored): (String, mode_t, mode_t) = switch check {
+            case .parentOpen: (parentPath, 0o300, 0o700) // No directory read.
+            case .originalStat: (parentPath, 0o400, 0o700) // Open is allowed; lookup is not.
+            case .originalOpen: (url.path, 0o000, 0o640) // Lookup is allowed; file read is not.
+            }
+            do {
+                try #require(chmod(path, restricted) == 0)
+                defer { #expect(chmod(path, restored) == 0) }
+                #expect(throws: OriginalFileWriter.SaveError.selectionAccessDenied) {
+                    try OriginalFileWriter.save(source: "書き込まない", baseline: baseline, at: url,
+                                                beforeFinalCheck: { Issue.record("Unexpected staging") },
+                                                afterReplacement: { Issue.record("Unexpected exchange") })
+                }
+            }
+            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func permissionDenialReopeningParentAfterStagingKeepsTheOrdinaryError() async throws {
+        try await withOriginal { url, baseline in
+            let parentPath = url.deletingLastPathComponent().path
+            do {
+                defer { #expect(chmod(parentPath, 0o700) == 0) }
+                #expect(throws: SelectedTextCopyWriter.WriteError.accessDenied) {
+                    try OriginalFileWriter.save(source: "書き込まない", baseline: baseline, at: url, beforeFinalCheck: {
+                        // Break only the later open for reading; keep the stage removable via the already open fd.
+                        try #require(chmod(parentPath, 0o300) == 0)
+                    }, afterReplacement: { Issue.record("Unexpected exchange") })
+                }
+            }
+            let finalBytes = try Data(contentsOf: url)
+            let finalNames = try Self.names(nextTo: url)
+            #expect(finalBytes == baseline.originalBytes)
+            #expect(finalNames == [url.lastPathComponent])
+        }
+    }
+
     @Test func readOnlyOriginalFailsWithoutTryingToReplaceIt() async throws {
         try await withOriginal { url, _ in
             try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: url.path)
