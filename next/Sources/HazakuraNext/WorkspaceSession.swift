@@ -145,6 +145,14 @@ final class WorkspaceSession {
         let language: WorkspaceMenuLanguage
         var diskSource: DiskSource = .picker
 
+        var initialSheetDiffPair: ComparisonLineDiffPair? {
+            guard presentation == .sheet else { return nil }
+            switch diskSource {
+            case .saveConflict, .captured: return .baselineToDisk
+            case .picker, .retainedOriginal: return nil
+            }
+        }
+
         var initialPaneDiffPair: ComparisonLineDiffPair {
             if case .retainedOriginal = diskSource { return .diskToDraft }
             return .baselineToDisk
@@ -157,6 +165,7 @@ final class WorkspaceSession {
         fileprivate let revision: UInt64
         let comparison: OriginalFileComparison
         let language: WorkspaceMenuLanguage
+        let initialSheetDiffPair: ComparisonLineDiffPair?
         let initialPaneDiffPair: ComparisonLineDiffPair
         let diskTabRejection: EditorSourceAdmission.Rejection?
     }
@@ -2911,6 +2920,7 @@ final class WorkspaceSession {
             guard canFinishOriginalComparison(request) else { return }
             let report = ComparisonReport(id: id, documentID: request.documentID,
                                           revision: request.revision, comparison: comparison, language: request.language,
+                                          initialSheetDiffPair: request.initialSheetDiffPair,
                                           initialPaneDiffPair: request.initialPaneDiffPair,
                                           diskTabRejection: comparison.diskStatus == .modified
                                               ? EditorSourceAdmission.rejection(for: comparison.disk.source) : nil)

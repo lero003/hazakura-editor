@@ -7,9 +7,15 @@ struct OriginalFileComparisonView: View {
     private var comparison: OriginalFileComparison { report.comparison }
     private var language: WorkspaceMenuLanguage { report.language }
     @Environment(\.dismiss) private var dismiss
-    @State private var mode: Mode = .versions
+    @State private var mode: Mode
 
     private enum Mode: Hashable { case versions, difference }
+
+    init(session: WorkspaceSession, report: WorkspaceSession.ComparisonReport) {
+        self.session = session
+        self.report = report
+        _mode = State(initialValue: report.initialSheetDiffPair == nil ? .versions : .difference)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -42,7 +48,9 @@ struct OriginalFileComparisonView: View {
                         draftSource: comparison.draftSource, language: language
                     )
                 case .difference:
-                    ComparisonLineDiffPane(comparison: comparison, language: language)
+                    ComparisonLineDiffPane(comparison: comparison,
+                                           initialPair: report.initialSheetDiffPair ?? .baselineToDraft,
+                                           language: language)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

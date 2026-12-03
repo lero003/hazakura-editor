@@ -1491,6 +1491,7 @@ struct WorkspaceOriginalSaveTests {
             return nil
         }
         let report = try #require(session.comparisonReport)
+        #expect(report.initialSheetDiffPair == .baselineToDisk)
         #expect(report.comparison.diskStatus == .modified)
         #expect(report.comparison.disk.originalBytes == outside + later)
         #expect(report.comparison.draftSource == draft.source)

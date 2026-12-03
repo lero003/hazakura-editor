@@ -87,6 +87,8 @@ struct WorkspaceOriginalComparisonTests {
             let report = try #require(inPane ? session.paneComparisonReport : session.comparisonReport)
             if inPane {
                 #expect(report.initialPaneDiffPair == .baselineToDisk)
+            } else {
+                #expect(report.initialSheetDiffPair == nil)
             }
             #expect(report.language == language)
             #expect(session.originalComparisonLanguage(for: id) == nil)

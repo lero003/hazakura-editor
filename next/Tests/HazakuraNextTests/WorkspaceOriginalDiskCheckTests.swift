@@ -50,6 +50,7 @@ struct WorkspaceOriginalDiskCheckTests {
             await session.readOriginalComparison(comparisonID, using: unexpectedPicker)
             let report = try #require(session.comparisonReport)
             #expect(report.id == comparisonID)
+            #expect(report.initialSheetDiffPair == .baselineToDisk)
             #expect(report.comparison.diskStatus == .modified)
             #expect(report.comparison.baseline.version == baseline.version)
             #expect(report.comparison.baseline.originalBytes == baseline.originalBytes)
