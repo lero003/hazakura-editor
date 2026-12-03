@@ -120,6 +120,10 @@ package enum AssistCoreAIManagedPack {
             let info = identity(pack)
             guard info.id.utf8.elementsEqual(packID.utf8) else { throw AcquisitionError.unexpectedPack }
             guard info.version == expectedVersion else { throw AcquisitionError.versionMismatch }
+            // The caller's earlier status is only an observation. Recheck in the
+            // service's execution slot; the observation and SDK request are not atomic.
+            let beforeRequest = try await inspectLocalStatus(isSupported: true, readStatus: readStatus)
+            guard beforeRequest == .notLocallyReported else { throw AcquisitionError.notConfirmed }
             try Task.checkCancellation()
             try await ensureAvailable(pack)
             // Task cancellation invalidates the result; it does not certify that the OS stopped transferring.

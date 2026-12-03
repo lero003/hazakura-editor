@@ -51,6 +51,14 @@ final class WorkspaceAssistController: NSObject {
     var canPresentAppliedReview: Bool { run == nil || canRetireDiscardedRun }
 
     func request(backend: AssistGenerationRequest.Backend = .systemDefault) {
+        request(backend: backend, instruction: "")
+    }
+
+    func requestConciseSystemRewrite() {
+        request(backend: .systemDefault, instruction: "意味・事実・語り口を保ち、重複や回りくどい表現を減らして短く整えてください。")
+    }
+
+    private func request(backend: AssistGenerationRequest.Backend, instruction: String) {
         guard canRequest(backend: backend), let session, let host = session.window, host.isKeyWindow, host.isVisible,
               let coordinator = session.assistSystemCoordinator else { return }
         if let run {
@@ -73,7 +81,7 @@ final class WorkspaceAssistController: NSObject {
             current.task = Task { [weak self, weak current, weak host] in
                 guard let handoff = current?.handoff else { return }
                 do {
-                    let review = try await handoff.prepareWorkspaceReview(backend: backend, instruction: "", deadline: deadline)
+                    let review = try await handoff.prepareWorkspaceReview(backend: backend, instruction: instruction, deadline: deadline)
                     try Task.checkCancellation()
                     guard let self, let current, run === current else { return }
                     guard let host, session.window === host, host.isVisible else {

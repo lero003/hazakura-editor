@@ -460,6 +460,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                 ? language.title("選択範囲を System で整える", "Refine Selection with System", "えらんだぶんを System でととのえる")
                 : language.title("選択範囲を自然な文に整える（オンデバイス）", "Refine Selection (On Device)", "えらんだぶんをしぜんにととのえる（おんでばいす）")
             addCommand(systemTitle, #selector(requestSystemAssist(_:)), "", to: edit)
+            let conciseSystemTitle = hasCoreAI
+                ? language.title("選択範囲を System で短く整える", "Shorten Selection with System", "えらんだぶんを System でみじかくととのえる")
+                : language.title("選択範囲を短く整える（オンデバイス）", "Shorten Selection (On Device)", "えらんだぶんをみじかくととのえる（おんでばいす）")
+            addCommand(conciseSystemTitle, #selector(requestConciseSystemAssist(_:)), "", to: edit)
             if hasCoreAI {
                 addCommand(language.title("選択範囲を Core AI で整える（Gemma 4 E4B v2）",
                                           "Refine Selection with Core AI (Gemma 4 E4B v2)",
@@ -629,6 +633,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         guard menuSession != nil else { return }
         workspaceAssist?.request()
     }
+    @objc private func requestConciseSystemAssist(_ sender: Any?) {
+        guard menuSession != nil else { return }
+        workspaceAssist?.requestConciseSystemRewrite()
+    }
     @objc private func requestCoreAIAssist(_ sender: Any?) {
         guard menuSession != nil else { return }
         workspaceAssist?.request(backend: .coreAI(.gemma4E4BProviderV2))
@@ -714,7 +722,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         case #selector(previewBook(_:)): menuSession?.canPreviewBook == true
         case #selector(previewWorkspaceBook(_:)): menuSession?.canPreviewWorkspaceBook == true
         case #selector(showAssistReviewSample(_:)): menuSession?.canOpenAssistReviewSample == true
-        case #selector(requestSystemAssist(_:)): menuSession != nil && workspaceAssist?.canRequest == true
+        case #selector(requestSystemAssist(_:)), #selector(requestConciseSystemAssist(_:)):
+            menuSession != nil && workspaceAssist?.canRequest == true
         case #selector(requestCoreAIAssist(_:)):
             menuSession != nil && workspaceAssist?.canRequest(backend: .coreAI(.gemma4E4BProviderV2)) == true
         case #selector(stopSystemAssist(_:)): menuSession != nil && workspaceAssist?.canStop == true

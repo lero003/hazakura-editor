@@ -256,6 +256,62 @@ struct AssistReviewHandoffTests {
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func systemConcisePresetUsesFixedInstructionAndTheExistingReview(_ concise: Bool) async throws {
+        let requests = AsyncStream<AssistGenerationRequest>.makeStream()
+        let presentations = AsyncStream<Void>.makeStream()
+        defer { requests.continuation.finish(); presentations.continuation.finish() }
+        let candidate = "短い文"
+        let generation = AssistGenerationCoordinator(backends: .init(system: { job in
+            requests.continuation.yield(job)
+            return .init(requestID: job.requestID, result: .success(candidate))
+        }, coreAI: { _, _, _ in
+            Issue.record("The System preset cannot call Core AI.")
+            return nil
+        }))
+        let checkpoints = CheckpointRecorder()
+        let recovery = checkpoints.makeQueue()
+        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
+        let host = fixture.window
+        let controller = WorkspaceAssistController(session: fixture.session)
+        defer { controller.abandon(); host.contentView = nil }
+        host.reportsVisible = true
+        host.onSimulatedSheetBegin = { presentations.continuation.yield(()) }
+        try #require(controller.canRequest)
+        if concise { controller.requestConciseSystemRewrite() } else { controller.request() }
+        for await _ in presentations.stream { break }
+        requests.continuation.finish()
+        var received = requests.stream.makeAsyncIterator()
+        let first = await received.next()
+        let job = try #require(first)
+        let extra = await received.next()
+        #expect(extra == nil)
+        #expect(job.backend == .systemDefault && job.operation == .rewrite)
+        #expect(job.selectedSource.utf8.elementsEqual("古い文".utf8))
+        #expect(job.instruction == (concise ? "意味・事実・語り口を保ち、重複や回りくどい表現を減らして短く整えてください。" : ""))
+        fixture.expectUnchanged()
+        #expect(await checkpoints.writes.isEmpty)
+
+        let sheet = try #require(host.attachedSheet)
+        let layout = try #require(sheet.contentView as? NSStackView)
+        let row = try #require(layout.arrangedSubviews.compactMap { $0 as? NSStackView }.first)
+        let approve = try #require(row.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.keyEquivalent.isEmpty })
+        try sendButtonAction(approve)
+        try #require(host.endSheetResponses == [.OK])
+        fixture.endSimulatedSheet() // A normal AppKit dismissal restores the editor before the deferred callback.
+        await drainControllerCompletion()
+        let applied = "前\r\n" + candidate + "\n後ろ"
+        #expect(fixture.editor.string.utf8.elementsEqual(applied.utf8))
+        await recovery.waitForCurrentWorker()
+        #expect(await checkpoints.writes.map(\.source) == [applied])
+        let undo = try #require(fixture.editor.undoManager)
+        try #require(undo.canUndo)
+        undo.undo()
+        await recovery.waitForCurrentWorker()
+        #expect(fixture.editor.string.utf8.elementsEqual(Fixture.source.utf8))
+        #expect(await checkpoints.writes.map(\.source) == [applied, Fixture.source])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func workspaceControllerRetainsCloseWhenCompletionLeavesSheetAttached(_ detachesLater: Bool) async throws {
         let checkpoints = CheckpointRecorder()
         let recovery = checkpoints.makeQueue()
