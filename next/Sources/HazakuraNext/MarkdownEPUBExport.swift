@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import HazakuraNextCore
 
@@ -73,8 +74,34 @@ enum MarkdownEPUBExport {
     @concurrent
     static func render(source: String, metadata: Metadata, cover: EPUBCover?) async throws -> Data {
         let blocks = try await MarkdownHTMLExport.projectedBlocksForSingleEPUB(source: source)
+        return try buildSingleArchive(blocks, metadata: metadata, cover: cover)
+    }
+
+    @concurrent
+    static func renderIncludingFigure(
+        source: String, metadata: Metadata, cover: EPUBCover?, blockIndex: Int,
+        leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> Data {
+        let (blocks, figure) = try await MarkdownHTMLExport.prepareSingleEPUBWithFigure(
+            source: source, blockIndex: blockIndex, leaf: leaf, image: image
+        )
+        return try buildSingleArchive(blocks, metadata: metadata, cover: cover, bodyFigure: (blockIndex, figure))
+    }
+
+    private static func buildSingleArchive(
+        _ blocks: [MarkdownPreview.Block], metadata: Metadata, cover: EPUBCover?,
+        bodyFigure: (blockIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
+    ) throws -> Data {
+        try Task.checkCancellation()
         let outline = MarkdownPreviewOutline(blocks: blocks)
-        let chapters = MarkdownReaderChapters(blocks: blocks, outline: outline).chapters
+        let projection = MarkdownReaderChapters(blocks: blocks, outline: outline)
+        let chapters = projection.chapters
+        let chapterFigure = try bodyFigure.map { bodyFigure in
+            guard let chapterIndex = projection.chapterIndex(containing: bodyFigure.blockIndex) else {
+                throw MarkdownHTMLExport.ExportError.figureMismatch
+            }
+            return (chapterIndex: chapterIndex, figure: bodyFigure.figure)
+        }
         return try buildArchive(chapters.enumerated().map { index, chapter in
             let label: String
             if let heading = chapter.heading {
@@ -82,8 +109,9 @@ enum MarkdownEPUBExport {
             } else {
                 label = chapters.count == 1 ? "本文" : "前書き"
             }
+            // Keep the original global indices so only the selected paragraph can embed the figure.
             return Chapter(label: label, blocks: blocks[chapter.range])
-        }, metadata: metadata, cover: cover)
+        }, metadata: metadata, cover: cover, bodyFigure: chapterFigure)
     }
 
     @concurrent
@@ -111,7 +139,10 @@ enum MarkdownEPUBExport {
         let blocks: ArraySlice<MarkdownPreview.Block>
     }
 
-    private static func buildArchive(_ chapters: [Chapter], metadata: Metadata, cover: EPUBCover?) throws -> Data {
+    private static func buildArchive(
+        _ chapters: [Chapter], metadata: Metadata, cover: EPUBCover?,
+        bodyFigure: (chapterIndex: Int, figure: MarkdownHTMLExport.EPUBBodyFigure)? = nil
+    ) throws -> Data {
         try Task.checkCancellation()
         guard !chapters.isEmpty else { throw ExportError.emptyDocument }
         guard chapters.count <= chapterLimit else { throw ExportError.tooManyChapters }
@@ -138,6 +169,11 @@ enum MarkdownEPUBExport {
                 """
             spineItems += "<itemref idref=\"cover\" />\n"
         }
+        if let bodyFigure {
+            let href = MarkdownHTMLExport.EPUBBodyFigure.href
+            entries.append((EPUBStoredArchive.bodyFigurePath, bodyFigure.figure.png))
+            manifestItems += "<item id=\"body-figure\" href=\"\(href)\" media-type=\"image/png\" />\n"
+        }
         for (index, chapter) in chapters.enumerated() {
             try Task.checkCancellation()
             // The path, manifest ID, spine reference, and nav target must agree.
@@ -145,7 +181,9 @@ enum MarkdownEPUBExport {
             let id = "chapter-\(index + 1)"
             let href = id + ".xhtml"
             let escapedLabel = try MarkdownHTMLExport.escapedXMLText(chapter.label)
-            let body = if chapter.blocks.isEmpty {
+            let body = if let bodyFigure, bodyFigure.chapterIndex == index {
+                try MarkdownHTMLExport.renderXHTMLFragment(chapter.blocks, figure: bodyFigure.figure)
+            } else if chapter.blocks.isEmpty {
                 "<p>表示する本文がありません。</p>"
             } else {
                 try MarkdownHTMLExport.renderXHTMLFragment(chapter.blocks)

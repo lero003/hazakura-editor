@@ -13,7 +13,7 @@ struct WorkspaceFigureHTMLExportTests {
             let session = workspace.session
             try #require(session.canExport)
             #expect(session.hasWorkspaceFigureForExport(for: workspace.revision) == false)
-            #expect(session.canExportWorkspaceFigure(.html, for: workspace.revision) == false)
+            #expect(session.canExportWorkspaceFigure(for: workspace.revision) == false)
 
             session.requestWorkspaceFigureExport(.html, for: workspace.revision)
 
@@ -148,10 +148,7 @@ struct WorkspaceFigureHTMLExportTests {
         try await withWorkspace { workspace in
             let session = workspace.session
             let raster = try await workspace.installRaster()
-            try #require(session.canExportWorkspaceFigure(.pdf, for: workspace.revision))
-            #expect(!session.canExportWorkspaceFigure(.epub, for: workspace.revision))
-            session.requestWorkspaceFigureExport(.epub, for: workspace.revision)
-            #expect(session.exportRequest == nil)
+            try #require(session.canExportWorkspaceFigure(for: workspace.revision))
 
             let plain = Data("synthetic plain renderer".utf8)
             let withFigure = Data("synthetic figure renderer".utf8)
@@ -183,6 +180,65 @@ struct WorkspaceFigureHTMLExportTests {
             }
             #expect(session.exportRequest == nil)
             #expect(try Data(contentsOf: output) == plain)
+            try await workspace.expectPreserved()
+        }
+    }
+
+    enum EPUBTiming: CaseIterable, Sendable { case current, beforeMetadata, afterMetadata, afterRender }
+
+    @Test(arguments: EPUBTiming.allCases)
+    func epubBodyFigureStaysSeparateFromMetadataAndIsRechecked(_ timing: EPUBTiming) async throws {
+        try await withWorkspace { workspace in
+            let session = workspace.session
+            let raster = try await workspace.installRaster()
+            let output = workspace.figureOutput.deletingLastPathComponent().appending(path: "body-figure.epub")
+            session.requestWorkspaceFigureExport(.epub, for: workspace.revision)
+            let id = try #require(session.epubMetadataRequestID)
+            #expect(session.exportPickerID == nil)
+            if timing == .beforeMetadata {
+                workspace.invalidate(.reopenedPane)
+                #expect(!session.confirmEPUBMetadata(id, metadata: .standard))
+                #expect(session.exportRequest == nil)
+                #expect(!FileManager.default.fileExists(atPath: output.path))
+                try await workspace.expectPreserved()
+                return
+            }
+            let confirmed = session.confirmEPUBMetadata(id, metadata: .standard)
+            try #require(confirmed)
+            if timing == .afterMetadata {
+                workspace.invalidate(.reopenedPane)
+                session.startPickingEPUBExport(id)
+                #expect(session.exportRequest == nil)
+                #expect(!FileManager.default.fileExists(atPath: output.path))
+                try await workspace.expectPreserved()
+                return
+            }
+            session.startPickingEPUBExport(id)
+            try #require(session.exportDestinationRequest(id)?.id == id)
+            let index = workspace.blockIndex
+            let reference = workspace.leaf
+            let sourceBytes = Data(Workspace.draftSource.utf8)
+            let exported = Data("synthetic EPUB output".utf8)
+            var operations = WorkspaceSession.ExportOperations()
+            operations.renderEPUB = { _, _, _ in
+                Issue.record("The dedicated EPUB action must not silently omit the figure.")
+                throw CancellationError()
+            }
+            operations.renderEPUBIncludingFigure = { source, _, cover, block, leaf, image in
+                #expect(Data(source.utf8) == sourceBytes)
+                #expect(cover == nil && block == index && leaf == reference && image === raster)
+                if timing == .afterRender { await workspace.invalidate(.reopenedPane) }
+                return exported
+            }
+            operations.writeEPUB = { data, url in try data.write(to: url, options: .withoutOverwriting) }
+            await session.writeRequestedExport(id, to: output, using: operations)
+            #expect(session.exportRequest == nil)
+            if timing == .current {
+                #expect(try Data(contentsOf: output) == exported)
+                #expect(session.completedExport?.id == id)
+            } else {
+                #expect(!FileManager.default.fileExists(atPath: output.path))
+            }
             try await workspace.expectPreserved()
         }
     }
@@ -297,7 +353,7 @@ struct WorkspaceFigureHTMLExportTests {
 
         func requestFigureExport(sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
             try #require(session.hasWorkspaceFigureForExport(for: revision), sourceLocation: sourceLocation)
-            try #require(session.canExportWorkspaceFigure(.html, for: revision), sourceLocation: sourceLocation)
+            try #require(session.canExportWorkspaceFigure(for: revision), sourceLocation: sourceLocation)
             session.requestWorkspaceFigureExport(.html, for: revision)
             let request = try #require(session.exportRequest, sourceLocation: sourceLocation)
             try #require(request.format == .html && session.exportPickerID == request.id, sourceLocation: sourceLocation)

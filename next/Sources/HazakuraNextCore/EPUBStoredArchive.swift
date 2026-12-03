@@ -11,6 +11,7 @@ package enum EPUBStoredArchive {
 
     // Up to 128 chapters, container.xml, the OPF, the nav, and an optional cover page and image.
     private static let entryLimit = 128 + 3 + 2
+    package static let bodyFigurePath = "EPUB/" + MarkdownHTMLExport.EPUBBodyFigure.href
     private static let pathByteLimit = 255
     private static let localHeaderSize = 30
     private static let centralHeaderSize = 46
@@ -31,7 +32,12 @@ package enum EPUBStoredArchive {
     /// Inserts the required `mimetype` first. Callers supply the remaining generated paths in order.
     package static func build(entries: [(path: String, data: Data)]) throws -> Data {
         try Task.checkCancellation()
-        guard entries.count <= entryLimit else { throw ArchiveError.tooManyEntries }
+        // Only the fixed body figure asset may use the extra slot. It still counts
+        // toward the same byte, path, and uniqueness checks as every other entry.
+        guard entries.count <= entryLimit
+                || (entries.count == entryLimit + 1 && entries.contains { $0.path == bodyFigurePath }) else {
+            throw ArchiveError.tooManyEntries
+        }
 
         let mimetype = Entry(name: mimetypeName, data: mimetypeData)
         var validated = [mimetype]

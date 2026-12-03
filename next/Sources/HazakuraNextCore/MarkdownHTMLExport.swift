@@ -53,19 +53,58 @@ package enum MarkdownHTMLExport {
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> String {
         let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
+        let selected = try selectedFigure(in: blocks[...], at: blockIndex, leaf: leaf)
+        let png = try encodePNG(image)
+        return try renderDocument(blocks, figure: Figure(blockIndex: blockIndex, alt: selected.alt, media: .embeddedPNG(png)))
+    }
+
+    private static func selectedFigure(
+        in blocks: ArraySlice<MarkdownPreview.Block>, at blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf
+    ) throws -> MarkdownPreview.SiblingFigure {
+        try Task.checkCancellation()
         guard blocks.indices.contains(blockIndex), blocks[blockIndex].kind == .paragraph,
               blocks[blockIndex].containers.isEmpty, blocks[blockIndex].runs.count == 1,
               let selected = blocks[blockIndex].runs.first?.siblingFigure, selected.leaf == leaf else {
             throw ExportError.figureMismatch
         }
-        let png = try encodePNG(image)
-        return try renderDocument(blocks, figure: Figure(blockIndex: blockIndex, alt: selected.alt, png: png))
+        return selected
     }
 
     private struct Figure {
+        enum Media {
+            case embeddedPNG(Data), epubBody
+        }
+
         let blockIndex: Int
         let alt: String
-        let png: Data
+        let media: Media
+    }
+
+    package struct EPUBBodyFigure: Sendable {
+        package static let href = "body-figure.png"
+        package let png: Data
+        private let blockIndex: Int
+        private let selection: MarkdownPreview.SiblingFigure
+
+        private init(blockIndex: Int, selection: MarkdownPreview.SiblingFigure, png: Data) {
+            self.blockIndex = blockIndex
+            self.selection = selection
+            self.png = png
+        }
+
+        fileprivate static func prepare(
+            in blocks: ArraySlice<MarkdownPreview.Block>, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+        ) throws -> Self {
+            let selected = try selectedFigure(in: blocks, at: blockIndex, leaf: leaf)
+            return Self(blockIndex: blockIndex, selection: selected, png: try encodePNG(image))
+        }
+
+        fileprivate func validate(in blocks: ArraySlice<MarkdownPreview.Block>) throws -> (blockIndex: Int, alt: String) {
+            // Chapter slices must preserve the original index and the selected standalone image.
+            let selected = try selectedFigure(in: blocks, at: blockIndex, leaf: selection.leaf)
+            guard selected.alt.utf8.elementsEqual(selection.alt.utf8) else { throw ExportError.figureMismatch }
+            return (blockIndex, selected.alt)
+        }
     }
 
     private final class PNGBuffer {
@@ -153,6 +192,16 @@ package enum MarkdownHTMLExport {
         try await requireBlocks(MarkdownPreview.renderForSingleEPUBExport(source))
     }
 
+    /// Prepares one selected raster alongside the bounded single-manuscript projection.
+    @concurrent
+    package static func prepareSingleEPUBWithFigure(
+        source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> (blocks: [MarkdownPreview.Block], figure: EPUBBodyFigure) {
+        let blocks = try await requireBlocks(MarkdownPreview.renderForSingleEPUBExport(source, includesSiblingImages: true))
+        let figure = try EPUBBodyFigure.prepare(in: blocks[...], blockIndex: blockIndex, leaf: leaf, image: image)
+        return (blocks, figure)
+    }
+
     private static func requireBlocks(_ preview: MarkdownPreview.Result) throws -> [MarkdownPreview.Block] {
         try Task.checkCancellation()
         switch preview {
@@ -162,8 +211,18 @@ package enum MarkdownHTMLExport {
     }
 
     package static func renderXHTMLFragment(_ blocks: ArraySlice<MarkdownPreview.Block>) throws -> String {
+        try renderXHTMLFragment(blocks, renderedFigure: nil)
+    }
+
+    /// Only call this for the chapter that contains the selected block's original index.
+    package static func renderXHTMLFragment(_ blocks: ArraySlice<MarkdownPreview.Block>, figure: EPUBBodyFigure) throws -> String {
+        let (blockIndex, alt) = try figure.validate(in: blocks)
+        return try renderXHTMLFragment(blocks, renderedFigure: Figure(blockIndex: blockIndex, alt: alt, media: .epubBody))
+    }
+
+    private static func renderXHTMLFragment(_ blocks: ArraySlice<MarkdownPreview.Block>, renderedFigure: Figure?) throws -> String {
         var output = Output(xhtml: true)
-        try appendBlocks(blocks, to: &output)
+        try appendBlocks(blocks, figure: renderedFigure, to: &output)
         return try output.finish()
     }
 
@@ -183,7 +242,10 @@ package enum MarkdownHTMLExport {
             let block = blocks[index]
             try adjustWrappers(&open, to: block.containers, output: &output)
             if let figure, index == figure.blockIndex {
-                try output.appendPNGFigure(figure.png, alt: figure.alt)
+                switch figure.media {
+                case .embeddedPNG(let png): try output.appendPNGFigure(png, alt: figure.alt)
+                case .epubBody: try output.appendEPUBBodyFigure(alt: figure.alt)
+                }
             } else {
                 try appendBlock(block, to: &output)
             }
@@ -325,11 +387,22 @@ package enum MarkdownHTMLExport {
             try appendMarkup("\"></figure>\n")
         }
 
-        mutating func appendText(_ text: String) throws {
+        fileprivate mutating func appendEPUBBodyFigure(alt: String) throws {
+            try appendMarkup("<figure><img src=\"")
+            try appendText(EPUBBodyFigure.href)
+            try appendMarkup("\" alt=\"")
+            try appendText(alt, xmlAttribute: true)
+            try appendMarkup("\" /></figure>\n")
+        }
+
+        mutating func appendText(_ text: String, xmlAttribute: Bool = false) throws {
             if xhtml {
                 for (index, scalar) in text.unicodeScalars.enumerated() {
                     if index.isMultiple(of: 1_024) { try Task.checkCancellation() }
                     switch scalar.value {
+                    // Character references preserve attribute whitespace through XML normalization.
+                    case 9 where xmlAttribute: try appendMarkup("&#9;")
+                    case 10 where xmlAttribute: try appendMarkup("&#10;")
                     case 0...127: try appendTextByte(UInt8(scalar.value))
                     case 0xFFFE, 0xFFFF: try appendMarkup("&#xfffd;")
                     default:

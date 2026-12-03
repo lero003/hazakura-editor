@@ -1029,6 +1029,7 @@ private struct WorkspaceMarkdownResultView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         figureExportButton(.html)
                         figureExportButton(.pdf)
+                        figureExportButton(.epub)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -1063,7 +1064,7 @@ private struct WorkspaceMarkdownResultView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .disabled(!session.canExportWorkspaceFigure(format, for: revision))
+        .disabled(!session.canExportWorkspaceFigure(for: revision))
     }
 
     private func previewMessage(_ text: String, symbol: String, offersReader: Bool = false) -> some View {

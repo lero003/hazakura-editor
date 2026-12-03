@@ -107,6 +107,9 @@ final class WorkspaceSession {
             MarkdownPDFExport.renderIncludingFigure
         var writePDF: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writePDF
         var renderEPUB: @Sendable (String, MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.render
+        var renderEPUBIncludingFigure: @Sendable (
+            String, MarkdownEPUBExport.Metadata, EPUBCover?, Int, LocalMarkdownImageReference.Leaf, CGImage
+        ) async throws -> Data = MarkdownEPUBExport.renderIncludingFigure
         var writeEPUB: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writeEPUB
         var renderBookEPUB: @Sendable ([MarkdownBookPreview.Source], MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.renderBook
     }
@@ -4765,14 +4768,13 @@ final class WorkspaceSession {
         return matchesWorkspaceImage(displayed.target)
     }
 
-    func canExportWorkspaceFigure(_ format: ExportFormat, for revision: MarkdownPreviewRevision) -> Bool {
-        guard format == .html || format == .pdf, canExport,
-              let window, window.isKeyWindow, window.isVisible else { return false }
+    func canExportWorkspaceFigure(for revision: MarkdownPreviewRevision) -> Bool {
+        guard canExport, let window, window.isKeyWindow, window.isVisible else { return false }
         return hasWorkspaceFigureForExport(for: revision)
     }
 
     func requestWorkspaceFigureExport(_ format: ExportFormat, for revision: MarkdownPreviewRevision) {
-        guard canExportWorkspaceFigure(format, for: revision), let displayed = displayedWorkspaceImage else { return }
+        guard canExportWorkspaceFigure(for: revision), let displayed = displayedWorkspaceImage else { return }
         requestExport(format, workspaceFigureTargetID: displayed.target.id)
     }
 
@@ -4934,7 +4936,13 @@ final class WorkspaceSession {
             case .epub:
                 guard let details = request.epubDetails else { return }
                 await renderAndWriteExport(request, to: destination, render: {
-                    try await operations.renderEPUB(source, details.metadata, details.cover)
+                    if let targetID = request.workspaceFigureTargetID {
+                        guard let figure = self.currentWorkspaceFigure(targetID) else { throw CancellationError() }
+                        return try await operations.renderEPUBIncludingFigure(
+                            source, details.metadata, details.cover, figure.target.blockIndex, figure.target.leaf, figure.image
+                        )
+                    }
+                    return try await operations.renderEPUB(source, details.metadata, details.cover)
                 }, write: operations.writeEPUB)
             }
         }
@@ -5038,7 +5046,7 @@ final class WorkspaceSession {
             return false
         }
         if let targetID = request.workspaceFigureTargetID,
-           ((request.format != .html && request.format != .pdf) || window?.isVisible != true || currentWorkspaceFigure(targetID) == nil) {
+           (window?.isVisible != true || currentWorkspaceFigure(targetID) == nil) {
             fileNotice = request.failure(language.title(
                 "右プレビューの図版が変わったため、保存していません。もう一度お試しください。",
                 "The figure in the right preview changed. Nothing was saved. Try again.",

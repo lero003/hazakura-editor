@@ -143,9 +143,9 @@ package enum MarkdownPreview {
 
     /// Single-manuscript EPUB is explicit and independent of the open-tab Book budget.
     @concurrent
-    static func renderForSingleEPUBExport(_ source: String) async throws -> Result {
+    static func renderForSingleEPUBExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
         try projectBounded(source, byteLimit: singleEPUBExportByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false)
+                           includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
     }
 
     private static func projectBounded(

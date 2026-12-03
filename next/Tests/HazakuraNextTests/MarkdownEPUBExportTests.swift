@@ -1,9 +1,14 @@
+import CoreGraphics
 import Foundation
 @testable import HazakuraNext
 import HazakuraNextCore
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 
 struct MarkdownEPUBExportTests {
+    private let figureSourceComment = "FixtureFigureOriginalComment"
+
     @Test func buildsEPUB3FromReaderChapterRangesInOrder() async throws {
         let files = try await exportedFiles("""
             前書き
@@ -154,6 +159,199 @@ struct MarkdownEPUBExportTests {
         #expect(try nodes("img", in: chapter).isEmpty)
         let chapterBytes = try #require(files["EPUB/chapter-1.xhtml"])
         #expect(chapterBytes.range(of: Data("never-read".utf8)) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func embedsOnlyTheSelectedFigureInItsChapterAndKeepsTheCoverSeparate(_ withCover: Bool) async throws {
+        let source = """
+            前書き
+
+            # 第一章
+
+            ![先の参照](./unstored-figure.jpg)
+
+            # 第二章
+
+            本文の前
+
+            ![リモート](https://example.invalid/unstored-figure.jpg)
+
+            ![挿絵 &quot; onerror=&quot;表示 &amp; &#60;x&#62; &#39;](unstored-figure.jpg)
+
+            本文の後
+            """
+        let metadata = try MarkdownEPUBExport.Metadata(title: "試験用の本", language: .japanese)
+        let cover = withCover ? try await preparedCover() : nil
+        let archive = try await MarkdownEPUBExport.renderIncludingFigure(
+            source: source, metadata: metadata, cover: cover, blockIndex: 6,
+            leaf: figureLeaf(), image: figureRaster()
+        )
+        let files = try storedFiles(archive)
+        let chapterIDs = ["chapter-1", "chapter-2", "chapter-3"]
+        let chapterHrefs = chapterIDs.map { $0 + ".xhtml" }
+        let coverHrefs = withCover ? ["cover.xhtml", "cover.jpg"] : []
+        let manifestHrefs = ["nav.xhtml", "body-figure.png"] + chapterHrefs + coverHrefs
+        let expectedPaths = ["mimetype", "META-INF/container.xml", "EPUB/package.opf"]
+            + manifestHrefs.map { "EPUB/" + $0 }
+        #expect(Set(files.keys) == Set(expectedPaths))
+        #expect(EPUBStoredArchive.hasMimetypePrefix(archive))
+
+        let png = try #require(files["EPUB/body-figure.png"])
+        #expect(png.count <= 1_024 * 1_024)
+        #expect(png.range(of: Data(figureSourceComment.utf8)) == nil)
+        let image = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        #expect(CGImageSourceGetType(image) as String? == UTType.png.identifier)
+        #expect(CGImageSourceGetCount(image) == 1)
+        #expect(exifComment(in: image) == nil)
+        let raster = try #require(CGImageSourceCreateImageAtIndex(image, 0, nil))
+        #expect(raster.width == 23 && raster.height == 11)
+
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        let manifest = try nodes("item", in: package).compactMap { $0 as? XMLElement }
+        #expect(manifest.count == manifestHrefs.count)
+        #expect(Set(manifest.compactMap { $0.attribute(forName: "href")?.stringValue }) == Set(manifestHrefs))
+        let manifestIDs = manifest.compactMap { $0.attribute(forName: "id")?.stringValue }
+        #expect(Set(manifestIDs) == Set(["nav", "body-figure"] + chapterIDs + (withCover ? ["cover", "cover-image"] : [])))
+        let xhtmlIDs = ["nav"] + chapterIDs + (withCover ? ["cover"] : [])
+        for id in xhtmlIDs {
+            let item = try #require(manifest.first { $0.attribute(forName: "id")?.stringValue == id })
+            #expect(item.attribute(forName: "href")?.stringValue == id + ".xhtml")
+            #expect(item.attribute(forName: "media-type")?.stringValue == "application/xhtml+xml")
+            #expect(item.attribute(forName: "properties")?.stringValue == (id == "nav" ? "nav" : nil))
+        }
+        let figureItem = try #require(manifest.first { $0.attribute(forName: "id")?.stringValue == "body-figure" })
+        #expect(figureItem.attribute(forName: "href")?.stringValue == "body-figure.png")
+        #expect(figureItem.attribute(forName: "media-type")?.stringValue == "image/png")
+        #expect(figureItem.attribute(forName: "properties") == nil)
+        let coverItems = manifest.filter { $0.attribute(forName: "properties")?.stringValue == "cover-image" }
+        #expect(coverItems.compactMap { $0.attribute(forName: "href")?.stringValue } == (withCover ? ["cover.jpg"] : []))
+        let spine = try nodes("itemref", in: package).compactMap { ($0 as? XMLElement)?.attribute(forName: "idref")?.stringValue }
+        #expect(spine == (withCover ? ["cover"] : []) + chapterIDs)
+
+        let nav = try document("EPUB/nav.xhtml", in: files)
+        let navLinks = try nodes("a", in: nav).compactMap { $0 as? XMLElement }
+        #expect(navLinks.compactMap { $0.attribute(forName: "href")?.stringValue } == chapterHrefs)
+        #expect(navLinks.map(\.stringValue) == ["前書き", "第一章", "第二章"])
+        #expect(try nodes("img", in: nav).isEmpty)
+        if let cover {
+            let coverItem = try #require(coverItems.first)
+            #expect(coverItem.attribute(forName: "id")?.stringValue == "cover-image")
+            #expect(coverItem.attribute(forName: "media-type")?.stringValue == "image/jpeg")
+            #expect(files["EPUB/cover.jpg"] == cover.jpeg)
+            let coverPage = try document("EPUB/cover.xhtml", in: files)
+            let images = try nodes("img", in: coverPage).compactMap { $0 as? XMLElement }
+            #expect(images.count == 1)
+            #expect(images.first?.attribute(forName: "src")?.stringValue == "cover.jpg")
+            #expect(images.first?.attribute(forName: "alt")?.stringValue == "表紙")
+        }
+
+        let intro = try document("EPUB/chapter-1.xhtml", in: files)
+        let first = try document("EPUB/chapter-2.xhtml", in: files)
+        for chapter in [intro, first] {
+            #expect(try nodes("img", in: chapter).isEmpty)
+            #expect(try chapter.nodes(forXPath: "//*[@href or @src or @srcset]").isEmpty)
+        }
+        #expect(try nodes("p", in: first).map(\.stringValue) == ["［画像：先の参照］"])
+        let second = try document("EPUB/chapter-3.xhtml", in: files)
+        let body = try second.nodes(forXPath: "//*[local-name()='body']/*")
+        #expect(body.map(\.localName) == ["h1", "p", "p", "figure", "p"])
+        #expect(try nodes("p", in: second).map(\.stringValue) == ["本文の前", "［画像：リモート］", "本文の後"])
+        let images = try nodes("img", in: second)
+        try #require(images.count == 1)
+        let figure = try #require(images.first as? XMLElement)
+        #expect(figure.parent?.localName == "figure")
+        #expect(figure.attribute(forName: "src")?.stringValue == "body-figure.png")
+        #expect(figure.attribute(forName: "alt")?.stringValue == "挿絵 \" onerror=\"表示 & <x> '")
+        #expect(Set((figure.attributes ?? []).compactMap(\.name)) == ["src", "alt"])
+        #expect(try second.nodes(forXPath: "//*[@href or @src or @srcset or @onerror]").count == 1)
+        #expect(try nodes("x", in: second).isEmpty)
+        for path in expectedPaths where path.hasSuffix(".xml") || path.hasSuffix(".opf") || path.hasSuffix(".xhtml") {
+            let xml = String(decoding: try #require(files[path]), as: UTF8.self)
+            #expect(xml.contains("unstored-figure.jpg") == false)
+            #expect(xml.contains("example.invalid") == false)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func ordinarySingleAndBookExportsKeepTheEligibleReferenceAsText(_ book: Bool) async throws {
+        let source = "# 見出し\n\n![図版](./unstored-figure.jpg)"
+        let data = if book {
+            try await MarkdownEPUBExport.renderBook(sources: [manuscript(source), manuscript("次の原稿")])
+        } else {
+            try await MarkdownEPUBExport.render(source: source)
+        }
+        let files = try storedFiles(data)
+        let chapterPaths = book ? ["EPUB/chapter-1.xhtml", "EPUB/chapter-2.xhtml"] : ["EPUB/chapter-1.xhtml"]
+        #expect(Set(files.keys) == Set(["mimetype", "META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml"] + chapterPaths))
+        let package = try document("EPUB/package.opf", in: files, namespace: "http://www.idpf.org/2007/opf")
+        let items = try nodes("item", in: package).compactMap { $0 as? XMLElement }
+        #expect(items.allSatisfy { $0.attribute(forName: "media-type")?.stringValue == "application/xhtml+xml" })
+        for path in chapterPaths {
+            let chapter = try document(path, in: files)
+            #expect(try nodes("img", in: chapter).isEmpty)
+            #expect(try nodes("figure", in: chapter).isEmpty)
+        }
+        let first = try document("EPUB/chapter-1.xhtml", in: files)
+        #expect(try nodes("p", in: first).map(\.stringValue) == ["［画像：図版］"])
+    }
+
+    @Test(arguments: [0, 1, 3, 4])
+    func refusesAnUnmatchedPositionRatherThanEmbeddingAnotherOccurrence(_ blockIndex: Int) async throws {
+        let source = """
+            本文
+
+            ![リモート](https://example.invalid/unstored-figure.jpg)
+
+            ![図版](./unstored-figure.jpg)
+
+            ![別の図版](./other.png)
+            """
+        let leaf = try figureLeaf()
+        let image = try figureRaster()
+        await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
+            try await MarkdownEPUBExport.renderIncludingFigure(
+                source: source, metadata: .standard, cover: nil, blockIndex: blockIndex, leaf: leaf, image: image
+            )
+        }
+    }
+
+    @Test func figureAndCoverFitAtTheSingleManuscriptByteAndChapterLimits() async throws {
+        let start = "# 先頭\n\n"
+        let rest = "\n\n" + String(repeating: "# 章\n\n", count: 126)
+            + "# 最終章\n\n![図版](./unstored-figure.jpg)\n\n末尾"
+        let limit = 256 * 1_024
+        let (count, remainder) = (limit - start.utf8.count - rest.utf8.count).quotientAndRemainder(dividingBy: 3)
+        let source = start + String(repeating: "桜", count: count) + String(repeating: "a", count: remainder) + rest
+        try #require(source.utf8.count == limit)
+        let cover = try await preparedCover()
+        let leaf = try figureLeaf()
+        let image = try figureRaster()
+        // Initial heading/body, 126 intervening headings, final heading, then the figure.
+        let blockIndex = 129
+        let archive = try await MarkdownEPUBExport.renderIncludingFigure(
+            source: source, metadata: .standard, cover: cover, blockIndex: blockIndex, leaf: leaf, image: image
+        )
+        let files = try storedFiles(archive)
+        let chapterPaths = (1...128).map { "EPUB/chapter-\($0).xhtml" }
+        #expect(Set(files.keys) == Set(["mimetype", "META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml",
+                                       "EPUB/cover.xhtml", "EPUB/cover.jpg", "EPUB/body-figure.png"] + chapterPaths))
+        #expect(files.count == 135)
+        #expect(archive.count <= 16 * 1_024 * 1_024)
+        let last = try document("EPUB/chapter-128.xhtml", in: files)
+        let figure = try #require(nodes("img", in: last).first as? XMLElement)
+        #expect(figure.attribute(forName: "src")?.stringValue == "body-figure.png")
+        #expect(try nodes("p", in: last).map(\.stringValue) == ["末尾"])
+        await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
+            try await MarkdownEPUBExport.renderIncludingFigure(
+                source: source + "!", metadata: .standard, cover: cover, blockIndex: blockIndex, leaf: leaf, image: image
+            )
+        }
+        let tooManyChapters = start + "本文" + rest + "\n\n# 129章目"
+        await #expect(throws: MarkdownEPUBExport.ExportError.tooManyChapters) {
+            try await MarkdownEPUBExport.renderIncludingFigure(
+                source: tooManyChapters, metadata: .standard, cover: cover, blockIndex: blockIndex, leaf: leaf, image: image
+            )
+        }
     }
 
     @Test func omitsABlankCreatorAndUsesTheSelectedEnglishTag() async throws {
@@ -428,6 +626,30 @@ struct MarkdownEPUBExportTests {
         }
     }
 
+    private func figureLeaf() throws -> LocalMarkdownImageReference.Leaf {
+        let url = try #require(URL(string: "./unstored-figure.jpg"))
+        return try #require(LocalMarkdownImageReference.parse(url))
+    }
+
+    private func figureRaster() throws -> CGImage {
+        let jpeg = try EPUBCoverTests.raster(width: 23, height: 11, type: .jpeg, properties: [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: figureSourceComment],
+        ])
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        try #require(exifComment(in: source) == figureSourceComment)
+        return try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    }
+
+    private func exifComment(in source: CGImageSource) -> String? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        return exif?[kCGImagePropertyExifUserComment] as? String
+    }
+
+    private func preparedCover() async throws -> EPUBCover {
+        try await EPUBCover.prepare(EPUBCoverTests.raster(width: 64, height: 96, type: .png))
+    }
+
     private func manuscript(_ text: String, title: String = "原稿.md") -> MarkdownBookPreview.Source {
         MarkdownBookPreview.Source(id: UUID(), title: title, text: text)
     }
@@ -448,7 +670,7 @@ struct MarkdownEPUBExportTests {
         try storedFiles(try await MarkdownEPUBExport.render(source: source))
     }
 
-    /// Extract stored local entries (ZIP metadata and CRCs are verified in archive tests).
+    /// Extract stored entries and match them to the ZIP directory (CRCs are verified in archive tests).
     private func storedFiles(_ archive: Data) throws -> [String: Data] {
         func uint16(_ offset: Int) -> Int {
             Int(archive.withUnsafeBytes { UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt16.self)) })
@@ -458,6 +680,7 @@ struct MarkdownEPUBExportTests {
         }
         var offset = 0
         var files: [String: Data] = [:]
+        var localOffsets: [String: Int] = [:]
         while offset + 30 <= archive.count, uint32(offset) == 0x04034B50 {
             try #require(uint16(offset + 8) == 0) // Stored, not compressed.
             let pathStart = offset + 30
@@ -468,8 +691,32 @@ struct MarkdownEPUBExportTests {
             let path = String(decoding: archive[pathStart..<pathEnd], as: UTF8.self)
             try #require(files[path] == nil)
             files[path] = Data(archive[dataStart..<dataEnd])
+            localOffsets[path] = offset
             offset = dataEnd
         }
+
+        let directoryStart = offset
+        let endRecord = archive.count - 22
+        try #require(offset <= endRecord)
+        try #require(uint32(endRecord) == 0x06054B50)
+        #expect(uint16(endRecord + 8) == files.count)
+        #expect(uint16(endRecord + 10) == files.count)
+        #expect(uint32(endRecord + 12) == endRecord - directoryStart)
+        #expect(uint32(endRecord + 16) == directoryStart)
+        #expect(uint16(endRecord + 20) == 0)
+        for _ in 0..<files.count {
+            let pathStart = offset + 46
+            try #require(pathStart <= endRecord && uint32(offset) == 0x02014B50)
+            let pathEnd = pathStart + uint16(offset + 28)
+            let next = pathEnd + uint16(offset + 30) + uint16(offset + 32)
+            try #require(next <= endRecord)
+            let path = String(decoding: archive[pathStart..<pathEnd], as: UTF8.self)
+            let recordedOffset = localOffsets.removeValue(forKey: path)
+            let localOffset = try #require(recordedOffset)
+            #expect(uint32(offset + 42) == localOffset)
+            offset = next
+        }
+        #expect(offset == endRecord)
         return files
     }
 }
