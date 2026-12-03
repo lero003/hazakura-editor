@@ -1024,6 +1024,26 @@ private struct WorkspaceMarkdownResultView: View {
                 .padding(.bottom, 40)
                 .textSelection(.enabled)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if session.hasWorkspaceFigureForHTMLExport(for: revision) {
+                    Button {
+                        session.requestWorkspaceFigureHTMLExport(for: revision)
+                    } label: {
+                        Text(language.title("図版を含めてHTMLを書き出す…", "Export HTML with Figure…",
+                                            "ずはんをふくめてHTMLをかきだす…"))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!session.canExportWorkspaceFigureHTML(for: revision))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.paper)
+                    .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
+                }
+            }
         case .unavailable(.inputTooLarge), .unavailable(.tooManyBlocks), .unavailable(.tooComplex):
             previewMessage(language.title(
                 "このペインのプレビュー上限を超えています。原文は編集ペインでも確認できます。",

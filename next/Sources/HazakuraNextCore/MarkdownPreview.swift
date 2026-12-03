@@ -73,8 +73,15 @@ package enum MarkdownPreview {
         package let strong: Bool
         package let code: Bool
         package let strikethrough: Bool
+        fileprivate(set) var siblingFigure: SiblingFigure? = nil
         /// Inert name only, available to opted-in projections for a later explicit file selection.
-        package fileprivate(set) var siblingImage: LocalMarkdownImageReference.Leaf? = nil
+        package var siblingImage: LocalMarkdownImageReference.Leaf? { siblingFigure?.leaf }
+    }
+
+    /// Inert metadata for one standalone image, independent of the display fallback.
+    struct SiblingFigure: Sendable, Equatable {
+        let leaf: LocalMarkdownImageReference.Leaf
+        let alt: String
     }
 
     package static let standardInputByteLimit = 128 * 1_024
@@ -127,11 +134,11 @@ package enum MarkdownPreview {
                            includesQuoteMarkers: false, includesSiblingImages: true)
     }
 
-    /// Only standalone HTML opts into this budget. All projection work limits still apply.
+    /// Only standalone HTML opts into this budget. Sibling metadata is for the separate figure export.
     @concurrent
-    static func renderForHTMLExport(_ source: String) async throws -> Result {
+    static func renderForHTMLExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
         try projectBounded(source, byteLimit: htmlExportByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false)
+                           includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
     }
 
     /// Single-manuscript EPUB is explicit and independent of the open-tab Book budget.
@@ -242,16 +249,17 @@ package enum MarkdownPreview {
                         headingSpans[blockIndex] = nil
                     }
                 }
-                var projected = displayRun(run, in: parsed, inline: inline)
+                var siblingImage: LocalMarkdownImageReference.Leaf?
                 if includesSiblingImages, kind == .paragraph, blocks[blockIndex].containers.isEmpty {
-                    // This first slice shows only an image on its own, not embedded inline content.
-                    // A subsequent run disqualifies the whole paragraph, keeping the original text.
+                    // Only an image on its own qualifies. A subsequent run disqualifies the
+                    // whole paragraph without changing its projected display text.
                     if blocks[blockIndex].runs.isEmpty, inline.isEmpty, run.link == nil, let destination = run.imageURL {
-                        projected.siblingImage = LocalMarkdownImageReference.parse(destination)
+                        siblingImage = LocalMarkdownImageReference.parse(destination)
                     } else if blocks[blockIndex].runs.count == 1 {
-                        blocks[blockIndex].runs[0].siblingImage = nil
+                        blocks[blockIndex].runs[0].siblingFigure = nil
                     }
                 }
+                let projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage)
                 if includesQuoteMarkers, kind == .paragraph, components.count == 2,
                    case .blockQuote = components[1].kind {
                     // A second run, including a synthetic line break, disqualifies the paragraph.
@@ -648,10 +656,12 @@ package enum MarkdownPreview {
     private static func displayRun(
         _ run: AttributedString.Runs.Run,
         in parsed: AttributedString,
-        inline: InlinePresentationIntent
+        inline: InlinePresentationIntent,
+        siblingImage: LocalMarkdownImageReference.Leaf? = nil
     ) -> Run {
         var text = ""
         var style = inline
+        var siblingFigure: SiblingFigure?
         if inline.contains(.inlineHTML) {
             text = "［HTML非表示］"
             style = []
@@ -659,13 +669,15 @@ package enum MarkdownPreview {
             // A Foundation run can end inside a grapheme cluster. Preserve its exact scalars.
             text.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
             if run.imageURL != nil {
-                text = text.isEmpty || text == "\u{FFFC}" ? "［画像］" : "［画像：\(text)］"
+                let alt = text == "\u{FFFC}" ? "" : text
+                if let siblingImage { siblingFigure = SiblingFigure(leaf: siblingImage, alt: alt) }
+                text = alt.isEmpty ? "［画像］" : "［画像：\(alt)］"
                 style = []
             }
             // Deliberately ignore link destinations; even an autolink is just visible text.
         }
         return Run(text: text, emphasis: style.contains(.emphasized), strong: style.contains(.stronglyEmphasized),
-                   code: style.contains(.code), strikethrough: style.contains(.strikethrough))
+                   code: style.contains(.code), strikethrough: style.contains(.strikethrough), siblingFigure: siblingFigure)
     }
 }
 

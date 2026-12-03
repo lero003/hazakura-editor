@@ -1,10 +1,17 @@
-/// Serializes only the safe preview projection, without access to URLs, parser attributes, or files.
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Serializes the safe preview projection, with at most one explicitly supplied raster and no file access.
 package enum MarkdownHTMLExport {
     // The generated UTF-8 budget is independent of the selected text file size.
     static let outputByteLimit = 2 * 1024 * 1024
+    private static let figurePNGByteLimit = 1 * 1024 * 1024
+    private static let figureSideLimit = 1_600
 
     package enum ExportError: Error, Equatable {
-        case unavailable(MarkdownPreview.Limit), tooLarge
+        case unavailable(MarkdownPreview.Limit), tooLarge, figureMismatch, figureUnavailable
     }
 
     // Fixed by the renderer; no styles or attributes are taken from the source.
@@ -20,6 +27,63 @@ package enum MarkdownHTMLExport {
         return try renderDocument(blocks)
     }
 
+    /// Embeds only the previously selected, decoded raster at its exact projected position.
+    @concurrent
+    package static func renderIncludingFigure(
+        source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> String {
+        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
+        guard blocks.indices.contains(blockIndex), blocks[blockIndex].kind == .paragraph,
+              blocks[blockIndex].containers.isEmpty, blocks[blockIndex].runs.count == 1,
+              let selected = blocks[blockIndex].runs.first?.siblingFigure, selected.leaf == leaf else {
+            throw ExportError.figureMismatch
+        }
+        let png = try encodePNG(image)
+        return try renderDocument(blocks, figure: Figure(blockIndex: blockIndex, alt: selected.alt, png: png))
+    }
+
+    private struct Figure {
+        let blockIndex: Int
+        let alt: String
+        let png: Data
+    }
+
+    private final class PNGBuffer {
+        var data = Data()
+        var exceededLimit = false
+    }
+
+    private static func encodePNG(_ image: CGImage) throws -> Data {
+        try Task.checkCancellation()
+        guard (1...figureSideLimit).contains(image.width), (1...figureSideLimit).contains(image.height) else {
+            throw ExportError.figureUnavailable
+        }
+
+        // Encode only the canonical raster, never the original file bytes or metadata dictionaries.
+        let output = PNGBuffer()
+        return try withExtendedLifetime(output) {
+            var callbacks = CGDataConsumerCallbacks(putBytes: { info, bytes, count in
+                guard let info else { return 0 }
+                let output = Unmanaged<PNGBuffer>.fromOpaque(info).takeUnretainedValue()
+                guard !output.exceededLimit else { return 0 }
+                guard count <= MarkdownHTMLExport.figurePNGByteLimit - output.data.count else {
+                    output.exceededLimit = true
+                    return 0
+                }
+                output.data.append(bytes.assumingMemoryBound(to: UInt8.self), count: count)
+                return count
+            }, releaseConsumer: nil)
+            guard let consumer = CGDataConsumer(info: Unmanaged.passUnretained(output).toOpaque(), cbks: &callbacks),
+                  let destination = CGImageDestinationCreateWithDataConsumer(consumer, UTType.png.identifier as CFString, 1, nil)
+            else { throw ExportError.figureUnavailable }
+            CGImageDestinationAddImage(destination, image, nil)
+            let encoded = CGImageDestinationFinalize(destination)
+            try Task.checkCancellation()
+            guard encoded, !output.exceededLimit, !output.data.isEmpty else { throw ExportError.figureUnavailable }
+            return output.data
+        }
+    }
+
     /// PDF layout and capture retain the smaller projection budget.
     @concurrent
     package static func renderForPDF(source: String) async throws -> String {
@@ -27,7 +91,7 @@ package enum MarkdownHTMLExport {
         return try renderDocument(blocks)
     }
 
-    private static func renderDocument(_ blocks: [MarkdownPreview.Block]) throws -> String {
+    private static func renderDocument(_ blocks: [MarkdownPreview.Block], figure: Figure? = nil) throws -> String {
         var output = Output()
         // Preserve projected whitespace (including hard breaks) without author-supplied CSS.
         try output.appendMarkup("""
@@ -35,13 +99,18 @@ package enum MarkdownHTMLExport {
             <html>
             <head>
             <meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none';
+            """)
+        if figure != nil { try output.appendMarkup(" img-src data:;") }
+        try output.appendMarkup("""
+             style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>Hazakura Editor</title>
             <style>
 
             """)
         try output.appendMarkup(blockStyles)
+        if figure != nil { try output.appendMarkup("\nfigure img { max-width: 100%; height: auto }") }
         try output.appendMarkup("""
 
             </style>
@@ -49,7 +118,7 @@ package enum MarkdownHTMLExport {
             <body>
 
             """)
-        try appendBlocks(blocks[...], to: &output)
+        try appendBlocks(blocks[...], figure: figure, to: &output)
         try output.appendMarkup("</body>\n</html>\n")
         return try output.finish()
     }
@@ -85,12 +154,19 @@ package enum MarkdownHTMLExport {
         return try output.finish()
     }
 
-    private static func appendBlocks(_ blocks: ArraySlice<MarkdownPreview.Block>, to output: inout Output) throws {
+    private static func appendBlocks(
+        _ blocks: ArraySlice<MarkdownPreview.Block>, figure: Figure? = nil, to output: inout Output
+    ) throws {
         var open: [MarkdownPreview.Container] = []
-        for block in blocks {
+        for index in blocks.indices {
             try Task.checkCancellation()
+            let block = blocks[index]
             try adjustWrappers(&open, to: block.containers, output: &output)
-            try appendBlock(block, to: &output)
+            if let figure, index == figure.blockIndex {
+                try output.appendPNGFigure(figure.png, alt: figure.alt)
+            } else {
+                try appendBlock(block, to: &output)
+            }
         }
         try adjustWrappers(&open, to: [], output: &output)
     }
@@ -217,6 +293,16 @@ package enum MarkdownHTMLExport {
         mutating func appendMarkup(_ markup: StaticString) throws {
             try requireSpace(for: markup.utf8CodeUnitCount)
             markup.withUTF8Buffer { bytes.append(contentsOf: $0) }
+        }
+
+        fileprivate mutating func appendPNGFigure(_ png: Data, alt: String) throws {
+            try appendMarkup("<figure><img src=\"data:image/png;base64,")
+            // The payload is generated by the fixed PNG encoder, not by Markdown.
+            try requireSpace(for: ((png.count + 2) / 3) * 4)
+            bytes.append(contentsOf: png.base64EncodedData())
+            try appendMarkup("\" alt=\"")
+            try appendText(alt) // Uses the same escaping for both kinds of quotes.
+            try appendMarkup("\"></figure>\n")
         }
 
         mutating func appendText(_ text: String) throws {
