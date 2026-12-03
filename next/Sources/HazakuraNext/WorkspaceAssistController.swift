@@ -348,6 +348,10 @@ final class WorkspaceAssistController: NSObject {
                            "Core AIをつかえません。もでるのじゅんびと、このMacでつかえるかをたしかめてください。Systemにはかってにきりかえません。")
         case AssistGenerationResponse.Failure.systemUnavailable(let reason) where backend == .systemDefault:
             systemUnavailableNotice(reason, language: language)
+        case AssistGenerationResponse.Failure.systemContextLimit where backend == .systemDefault:
+            language.title("Systemが一度に扱える量を超えました。選択範囲や追加の指示を短くして、もう一度お試しください。",
+                           "This is more than System can process at once. Try a shorter selection or a shorter instruction.",
+                           "Systemがいちどにあつかえるりょうをこえました。せんたくはんいや、ついかのしじをみじかくして、もういちどおためしください。")
         case AssistGenerationResponse.Failure.unavailable:
             language.title("Systemモデルは利用できません。Apple Intelligenceの対応機種・設定・モデルの準備・言語を確認してください。",
                            "System is unavailable. Check your Mac, Apple Intelligence settings, model readiness, and language.",

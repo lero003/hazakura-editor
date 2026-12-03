@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 @testable import HazakuraNext
 import HazakuraNextCore
 import Testing
@@ -112,6 +113,29 @@ struct AssistSystemBackendTests {
             }
             #expect(response.requestID == request.requestID)
             #expect(response.result == .failure(.interrupted))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func contextWindowLimitIsLocalAndDoesNotRetry(cancelDuringResponse: Bool) async throws {
+        let request = try generationRequest()
+
+        await confirmation("One responder call") { responded in
+            async let generation = AssistSystemBackend.generate(request, status: { .available }) { _ in
+                responded()
+                if cancelDuringResponse { withUnsafeCurrentTask { $0?.cancel() } }
+                throw LanguageModelSession.GenerationError.exceededContextWindowSize(
+                    .init(debugDescription: "Synthetic context window limit")
+                )
+            }
+            let response = await generation
+            let expected: AssistGenerationResponse.Failure = cancelDuringResponse ? .cancelled : .systemContextLimit
+            #expect(response.requestID == request.requestID)
+            #expect(response.result == .failure(expected))
+            if !cancelDuringResponse {
+                #expect(AssistCoreAIWorkerFrame.encodeResponse(response) == nil)
+                #expect(AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: UUID()) == nil)
+            }
         }
     }
 

@@ -51,7 +51,7 @@ package enum AssistCoreAIWorkerFrame {
         case .failure(.interrupted): frame.append(2)
         case .failure(.timedOut): frame.append(3)
         case .failure(.cancelled): frame.append(4)
-        case .failure(.systemUnavailable): return nil
+        case .failure(.systemUnavailable), .failure(.systemContextLimit): return nil
         }
         return frame
     }

@@ -33,7 +33,7 @@ package struct AssistGenerationResponse: Sendable {
     package enum Failure: Error, Equatable {
         case unavailable, interrupted, timedOut, cancelled
         /// Local System adapter only. Not a Core AI transport status.
-        case systemUnavailable(SystemUnavailableReason)
+        case systemUnavailable(SystemUnavailableReason), systemContextLimit
     }
 
     package let requestID: UUID

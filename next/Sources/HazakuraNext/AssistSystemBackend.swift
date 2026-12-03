@@ -67,6 +67,8 @@ enum AssistSystemBackend {
             return .init(requestID: request.requestID, result: .success(candidate))
         } catch is CancellationError {
             return failure(.cancelled)
+        } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
+            return failure(Task.isCancelled ? .cancelled : .systemContextLimit)
         } catch {
             return failure(Task.isCancelled ? .cancelled : .interrupted)
         }
