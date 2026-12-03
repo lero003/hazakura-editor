@@ -14,6 +14,8 @@ struct AssistProposalFlowTests {
         let request = try flow.begin(tabs: tabs, editorSource: source, selection: range)
         let instruction = String(repeating: "文", count: 681) + "\t\r\nx "
         try #require(instruction.utf8.count == 2_048)
+        #expect(AssistProposalFlow.instructionByteLimit == 2_048)
+        #expect(AssistProposalFlow.validatesInstruction(instruction))
 
         let generation = try request.generationRequest(instruction: instruction)
         #expect(generation.requestID == request.id)
@@ -27,6 +29,13 @@ struct AssistProposalFlowTests {
         #expect(tabs.recoveryDrafts.isEmpty)
     }
 
+    @Test nonisolated func instructionValidationPreservesEmptyAndNonASCIIInputs() {
+        #expect(AssistProposalFlow.validatesInstruction(""))
+        #expect(AssistProposalFlow.validatesInstruction(" \t\r\n"))
+        // The legacy check is for ASCII control bytes, not all Unicode control scalars.
+        #expect(AssistProposalFlow.validatesInstruction("指示\u{0085}"))
+    }
+
     @Test(arguments: [String(repeating: "文", count: 682) + "abc", "指示\u{00}", "指示\u{0B}", "指示\u{1F}", "指示\u{7F}"])
     func invalidInstructionDoesNotProduceAGenerationRequest(_ instruction: String) throws {
         let source = "原稿"
@@ -35,6 +44,7 @@ struct AssistProposalFlowTests {
         let flow = AssistProposalFlow()
         let request = try flow.begin(tabs: tabs, editorSource: source, selection: range)
 
+        #expect(AssistProposalFlow.validatesInstruction(instruction) == false)
         #expect(throws: AssistProposalFlow.FlowError.invalidInstruction) {
             _ = try request.generationRequest(instruction: instruction)
         }

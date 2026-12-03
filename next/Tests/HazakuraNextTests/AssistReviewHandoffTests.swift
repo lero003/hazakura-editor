@@ -311,6 +311,130 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.map(\.source) == [applied, Fixture.source])
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func explicitSystemInstructionSendsOnlyTheSelectionPinnedBeforeTheSheet() async throws {
+        let jobs = AsyncStream<AssistGenerationRequest>.makeStream()
+        let sheets = AsyncStream<Void>.makeStream()
+        defer { jobs.continuation.finish(); sheets.continuation.finish() }
+        let generation = AssistGenerationCoordinator(backend: { job in
+            jobs.continuation.yield(job)
+            return .init(requestID: job.requestID, result: .success("新しい文"))
+        })
+        let recorder = CheckpointRecorder()
+        let fixture = try Fixture(recovery: recorder.makeQueue(), assistSystemCoordinator: generation)
+        let window = fixture.window
+        window.reportsVisible = true
+        let controller = WorkspaceAssistController(session: fixture.session)
+        defer { controller.abandon(); window.contentView = nil }
+        controller.requestSystemInstruction()
+        let sheet = try #require(window.attachedSheet)
+        #expect(!generation.isBusy && !controller.canStop)
+        #expect(window.endSheetResponses.isEmpty)
+        try #require(sheet.defaultButtonCell == nil)
+        let controls = try instructionControls(in: sheet)
+        let instruction = "ことばを保つ e\u{0301}\n短くしてください。"
+        controls.text.string = instruction
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: controls.text)
+        // A selection move is not a new request target.
+        fixture.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        window.onSimulatedSheetBegin = { sheets.continuation.yield(()) }
+        try sendButtonAction(controls.generate)
+        try #require(window.endSheetResponses == [.OK])
+        #expect(!generation.isBusy)
+        fixture.endSimulatedSheet()
+        for await _ in sheets.stream { break }
+        jobs.continuation.finish()
+        var received = jobs.stream.makeAsyncIterator()
+        let offered = await received.next()
+        let job = try #require(offered)
+        #expect(job.backend == .systemDefault && job.operation == .rewrite)
+        #expect(job.selectedSource.utf8.elementsEqual("古い文".utf8))
+        #expect(job.instruction.utf8.elementsEqual(instruction.utf8))
+        let extra = await received.next()
+        #expect(extra == nil)
+        try #require(window.attachedSheet !== sheet)
+        fixture.expectUnchanged()
+        #expect(await recorder.writes.isEmpty)
+    }
+
+    enum InstructionRefusal: CaseIterable, Sendable { case cancel, unapprovedOK, staleTab, stillAttached }
+
+    @Test(.timeLimit(.minutes(1)), arguments: InstructionRefusal.allCases)
+    func cancelledOrUnverifiedInstructionsCannotStartGeneration(_ refusal: InstructionRefusal) async throws {
+        let generation = AssistGenerationCoordinator(backend: { _ in
+            Issue.record("Only an approved and detached, live instruction may generate.")
+            return nil
+        })
+        let recorder = CheckpointRecorder()
+        let fixture = try Fixture(recovery: recorder.makeQueue(), assistSystemCoordinator: generation)
+        let window = fixture.window
+        window.reportsVisible = true
+        let controller = WorkspaceAssistController(session: fixture.session)
+        defer { controller.abandon(); window.contentView = nil }
+        controller.requestSystemInstruction()
+        let sheet = try #require(window.attachedSheet)
+        let controls = try instructionControls(in: sheet)
+        controls.text.string = "口調を保って短く"
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: controls.text)
+        switch refusal {
+        case .cancel:
+            try sendButtonAction(controls.cancel)
+        case .unapprovedOK:
+            window.endSheet(sheet, returnCode: .OK)
+            fixture.endSimulatedSheet()
+        case .staleTab:
+            fixture.session.tabs.newTab()
+            try sendButtonAction(controls.generate)
+            fixture.endSimulatedSheet()
+        case .stillAttached:
+            try sendButtonAction(controls.generate)
+            await drainControllerCompletion()
+            #expect(window.attachedSheet === sheet)
+            #expect(!controls.generate.isEnabled && controls.cancel.isEnabled)
+            try sendButtonAction(controls.cancel)
+        }
+        await drainControllerCompletion()
+        #expect(window.attachedSheet == nil && !generation.isBusy && !controller.canStop)
+        #expect(fixture.editor.string.utf8.elementsEqual(Fixture.source.utf8))
+        #expect(await recorder.writes.isEmpty)
+    }
+
+    @Test func instructionInputRejectsUnconfirmedTextAndOverBudgetBytes() throws {
+        var responses: [NSApplication.ModalResponse] = []
+        let sheet = WorkspaceAssistInstructionSheet(language: .japanese) { responses.append($0) }
+        #expect(!sheet.generateButton.isEnabled)
+        sheet.textView.string = "   \n"
+        #expect(!sheet.generateButton.isEnabled)
+        let atLimit = String(repeating: "花", count: 682) + "ab"
+        sheet.textView.string = atLimit + "c"
+        #expect(!sheet.generateButton.isEnabled)
+        #expect(sheet.textView.string.utf8.count == 2_049)
+        sheet.textView.string = "短く"
+        sheet.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        sheet.textView.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0),
+                                    replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(sheet.textView.hasMarkedText())
+        #expect(!sheet.generateButton.isEnabled)
+        try sendButtonAction(sheet.generateButton)
+        try sendButtonAction(sheet.cancelButton)
+        #expect(responses.isEmpty && sheet.textView.hasMarkedText())
+        sheet.textView.unmarkText()
+        sheet.textView.string = atLimit
+        try #require(sheet.generateButton.isEnabled)
+        try sendButtonAction(sheet.generateButton)
+        #expect(responses == [.OK] && sheet.submittedInstruction == atLimit)
+    }
+
+    private func instructionControls(in sheet: NSWindow) throws -> (text: NSTextView, generate: NSButton, cancel: NSButton) {
+        func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants(of:)) }
+        let views = descendants(of: try #require(sheet.contentView))
+        let text = try #require(views.compactMap { $0 as? NSTextView }.first)
+        let buttons = views.compactMap { $0 as? NSButton }
+        let cancel = try #require(buttons.first { $0.keyEquivalent == "\u{1B}" })
+        let generate = try #require(buttons.first { $0 !== cancel })
+        return (text, generate, cancel)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func workspaceControllerRetainsCloseWhenCompletionLeavesSheetAttached(_ detachesLater: Bool) async throws {
         let checkpoints = CheckpointRecorder()

@@ -45,6 +45,14 @@ package final class AssistProposalFlow {
         case busy, inactive, staleTarget, unreviewable, invalidInstruction, mismatchedResponse
     }
 
+    nonisolated package static let instructionByteLimit = 2_048
+
+    nonisolated package static func validatesInstruction(_ instruction: String) -> Bool {
+        let bytes = instruction.utf8.prefix(instructionByteLimit + 1)
+        return bytes.count <= instructionByteLimit
+            && !bytes.contains { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }
+    }
+
     package struct Request: Sendable {
         package let id: UUID
         fileprivate let target: AssistProposalTarget
@@ -52,9 +60,7 @@ package final class AssistProposalFlow {
         package func generationRequest(
             backend: AssistGenerationRequest.Backend = .syntheticFixture, instruction: String = ""
         ) throws -> AssistGenerationRequest {
-            let limit = 2_048
-            let bytes = instruction.utf8.prefix(limit + 1)
-            guard bytes.count <= limit, !bytes.contains(where: { ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13) || $0 == 127 }) else {
+            guard AssistProposalFlow.validatesInstruction(instruction) else {
                 throw FlowError.invalidInstruction
             }
             return AssistGenerationRequest(requestID: id, backend: backend, selectedSource: target.selectedSource,

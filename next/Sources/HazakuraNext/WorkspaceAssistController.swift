@@ -19,6 +19,11 @@ final class WorkspaceAssistController: NSObject {
         let handoff: AssistReviewHandoff
         var task: Task<Void, Never>?
         var sheet: Sheet?
+        var instructionSheet: WorkspaceAssistInstructionSheet?
+        weak var instructionHost: NSWindow?
+        var instructionDecision: NSApplication.ModalResponse?
+        var instructionCompleting = false
+        var instructionDiscarded = false
         var isClosing = false
         var isCompleting = false
         var canOnlyClose = false
@@ -43,8 +48,10 @@ final class WorkspaceAssistController: NSObject {
 
     private var canRetireDiscardedRun: Bool {
         // A close-only sheet can detach after the original callback has already been consumed.
-        guard let run, run.canOnlyClose, let sheet = run.sheet, let host = session?.window else { return false }
-        return host.attachedSheet == nil && sheet.window.sheetParent == nil
+        guard let run, let host = session?.window, host.attachedSheet == nil else { return false }
+        if run.instructionDiscarded, let sheet = run.instructionSheet { return sheet.window.sheetParent == nil }
+        guard run.canOnlyClose, let sheet = run.sheet else { return false }
+        return sheet.window.sheetParent == nil
     }
 
     var canStop: Bool { run?.task != nil }
@@ -59,45 +66,120 @@ final class WorkspaceAssistController: NSObject {
     }
 
     private func request(backend: AssistGenerationRequest.Backend, instruction: String) {
+        guard let (current, host) = beginRun(backend: backend) else { return }
+        startGeneration(current, in: host, backend: backend, instruction: instruction)
+    }
+
+    func requestSystemInstruction() {
+        // Capture the review before AppKit gives focus to the instruction field.
+        guard let session, let (current, host) = beginRun(backend: .systemDefault) else { return }
+        let sheet = WorkspaceAssistInstructionSheet(language: session.savedMenuLanguage) { [weak self, weak current, weak host] response in
+            guard let current, let host else { return }
+            self?.endInstruction(current, in: host, response: response)
+        }
+        current.instructionSheet = sheet
+        current.instructionHost = host
+        session.assistSystemNotice = nil
+        host.beginSheet(sheet.window) { [weak self, weak current, weak host] response in
+            guard let current, let host else { return }
+            self?.instructionDidEnd(current, in: host, response: response)
+        }
+        if run === current, !current.instructionCompleting, host.attachedSheet !== sheet.window, sheet.window.sheetParent !== host {
+            finish(current, notice: nil)
+        }
+    }
+
+    private func endInstruction(_ current: Run, in host: NSWindow, response: NSApplication.ModalResponse) {
+        guard run === current, let sheet = current.instructionSheet, !current.instructionCompleting,
+              host.attachedSheet === sheet.window || sheet.window.sheetParent === host else { return }
+        if current.instructionDiscarded {
+            guard response == .cancel else { return }
+            host.endSheet(sheet.window, returnCode: .cancel)
+            // The original completion may already have been consumed.
+            instructionDidEnd(current, in: host, response: .cancel)
+            return
+        }
+        guard current.instructionDecision == nil else { return }
+        current.instructionDecision = response
+        host.endSheet(sheet.window, returnCode: response)
+    }
+
+    private func instructionDidEnd(_ current: Run, in host: NSWindow, response: NSApplication.ModalResponse) {
+        guard run === current, let sheet = current.instructionSheet, !current.instructionCompleting else { return }
+        current.instructionCompleting = true
+        DispatchQueue.main.async { [weak self, weak current, weak host] in
+            guard let self, let current, run === current else { return }
+            guard let host else { finish(current, notice: nil); return }
+            if host.attachedSheet === sheet.window || sheet.window.sheetParent === host {
+                current.handoff.cancel()
+                current.instructionDiscarded = true
+                current.instructionCompleting = false
+                sheet.discard()
+                return
+            }
+            guard !current.instructionDiscarded, response == .OK, current.instructionDecision == .OK,
+                  let instruction = sheet.submittedInstruction, AssistProposalFlow.validatesInstruction(instruction),
+                  session?.window === host, host.isVisible, host.isKeyWindow,
+                  host.attachedSheet == nil, sheet.window.sheetParent == nil else {
+                finish(current, notice: nil)
+                return
+            }
+            current.instructionSheet = nil
+            current.instructionHost = nil
+            startGeneration(current, in: host, backend: .systemDefault, instruction: instruction)
+        }
+    }
+
+    private func beginRun(backend: AssistGenerationRequest.Backend) -> (Run, NSWindow)? {
         guard canRequest(backend: backend), let session, let host = session.window, host.isKeyWindow, host.isVisible,
-              let coordinator = session.assistSystemCoordinator else { return }
+              let coordinator = session.assistSystemCoordinator else { return nil }
         if let run {
-            guard canRetireDiscardedRun else { return }
+            guard canRetireDiscardedRun else { return nil }
             finish(run, notice: nil)
         }
         guard !coordinator.isBusy else {
             session.assistSystemNotice = "前の処理が終了してから、もう一度お試しください。"
-            return
+            return nil
         }
         do {
             let current = Run(try AssistReviewHandoff.beginWorkspace(in: session))
             run = current
-            let language = session.savedMenuLanguage
-            session.assistSystemNotice = language.title(
-                "選択範囲の候補を生成しています…「編集」メニューから中止できます。",
-                "Generating a suggestion for the selection… To stop, use the Edit menu.",
-                "えらんだぶんのこうほをつくっています…「へんしゅう」からやめられます。")
-            let deadline = ContinuousClock().now.advanced(by: .seconds(30))
-            current.task = Task { [weak self, weak current, weak host] in
-                guard let handoff = current?.handoff else { return }
-                do {
-                    let review = try await handoff.prepareWorkspaceReview(backend: backend, instruction: instruction, deadline: deadline)
-                    try Task.checkCancellation()
-                    guard let self, let current, run === current else { return }
-                    guard let host, session.window === host, host.isVisible else {
-                        finish(current, notice: "元の編集画面を確認できないため、候補を破棄しました。")
-                        return
-                    }
-                    current.task = nil
-                    try handoff.present(review)
-                    show(review, in: host, for: current)
-                } catch {
-                    guard let self, let current, run === current else { return }
-                    finish(current, notice: Self.generationNotice(for: error, backend: backend, language: language))
-                }
-            }
+            return (current, host)
         } catch {
             session.assistSystemNotice = "本文の変換を終え、整えたい範囲を一つ選んでください。選択範囲の上限は16 KiBです。"
+            return nil
+        }
+    }
+
+    private func startGeneration(_ current: Run, in host: NSWindow, backend: AssistGenerationRequest.Backend, instruction: String) {
+        guard run === current, let session, session.window === host,
+              session.assistSystemCoordinator?.isBusy == false else {
+            finish(current, notice: "前の処理が終了してから、もう一度お試しください。")
+            return
+        }
+        let language = session.savedMenuLanguage
+        session.assistSystemNotice = language.title(
+            "選択範囲の候補を生成しています…「編集」メニューから中止できます。",
+            "Generating a suggestion for the selection… To stop, use the Edit menu.",
+            "えらんだぶんのこうほをつくっています…「へんしゅう」からやめられます。")
+        let deadline = ContinuousClock().now.advanced(by: .seconds(30))
+        current.task = Task { [weak self, weak current, weak host] in
+            guard let handoff = current?.handoff else { return }
+            do {
+                let review = try await handoff.prepareWorkspaceReview(backend: backend, instruction: instruction, deadline: deadline)
+                try Task.checkCancellation()
+                guard let self, let current, run === current else { return }
+                guard let host, session.window === host, host.isVisible else {
+                    finish(current, notice: "元の編集画面を確認できないため、候補を破棄しました。")
+                    return
+                }
+                current.task = nil
+                try handoff.present(review)
+                show(review, in: host, for: current)
+            } catch {
+                guard let self, let current, run === current else { return }
+                finish(current, notice: Self.generationNotice(for: error, backend: backend, language: language))
+            }
         }
     }
 
@@ -243,6 +325,12 @@ final class WorkspaceAssistController: NSObject {
         run = nil
         current.handoff.cancel()
         current.task?.cancel()
+        if let sheet = current.instructionSheet, let host = current.instructionHost {
+            sheet.discard()
+            if host.attachedSheet === sheet.window || sheet.window.sheetParent === host {
+                host.endSheet(sheet.window, returnCode: .cancel)
+            }
+        }
         session?.assistSystemNotice = notice
     }
 
