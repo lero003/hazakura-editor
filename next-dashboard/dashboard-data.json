@@ -1927,7 +1927,7 @@
     },
     "executiveSummary": {
       "primaryDevelopmentPhase": "Phase 1（エディタ基盤）＋ Phase 2（Safe Editor）が主軸。Phase 3・4は独立試作として先行並走。",
-      "biggestChallenge": "自動テスト（549件）は高水準で通過しているが、原本への上書き保存・競合解決が未実装であり、かつ実機GUI・日本語IME・強制終了復旧・サンドボックス権限の実機受け入れ（明細項目）が0件のまま残っていること。",
+      "biggestChallenge": "原本保存・救出の補助確認と、実機GUI・日本語IME・強制終了復旧・サンドボックス権限の正式受け入れは別判定。実機受け入れの明細は未測定。",
       "criticalSafetyAlerts": [
         {
           "severity": "critical",
@@ -1936,8 +1936,8 @@
         },
         {
           "severity": "critical",
-          "title": "原本への明示保存と競合解決が未実装",
-          "detail": "現在は「コピーを保存…（新規ファイルのみ）」と OriginalSavePreflight（読み取り専用検証コア）まで。既存ファイルの置換書き込み・外部変更衝突解決・セキュリティスコープの永続復元が未接続。"
+          "title": "P0の原本保存・救出は補助確認のみ",
+          "detail": "コンテナ内・LaunchServices配送・合成APFS実マウントの結果は課題欄に分離。通常アプリの選択操作、実クラウド・物理媒体・共有での受け入れは未測定。"
         },
         {
           "severity": "warning",
@@ -3604,16 +3604,16 @@
         "id": "issue-original-save-conflict",
         "priority": "P0",
         "origin": "roadmap_official",
-        "title": "原本への明示保存（上書き）と外部競合解決の実装",
-        "summary": "現在読み取り専用コア（OriginalSavePreflight）に留まっている原本保存を、協調しない外部更新や途中失敗・異常終了でも旧版と編集版を失わないプロトコルとUIへ接続する。",
-        "whyRemaining": "docs/handoff.md の通り、NSFileCoordinatorやrenameatx_np単体では非協調外部更新を完全ロックできないため、安全契約を慎重に詰めている段階。",
-        "doneCriteria": "既存ファイルへの明示保存、衝突検出時の別名保存/再比較/強制上書き拒否、合成異常系テスト通過、実機保存受け入れ完了。",
+        "title": "ファイルアクセス：原本保存・救出の補助確認と未測定範囲",
+        "summary": "補助確認のみ｜【App Sandbox コンテナ内】原本へ2回連続保存。競合・親の書込み拒否で原本と復旧を保全し、別の親へのコピーで救出。【別IDのLaunchServices配送】ファイルのみは読めても親を開けず、原本保存を交換前に拒否（S06相当）。親フォルダを明示配送すると原本保存に成功。【合成APFSの実マウント】読取り専用（RO）・所有権無視は読めても原本保存と新規保存を拒否。書込み可能（RW）では両方成功。",
+        "whyRemaining": "実際のNSOpenPanelでの選択、Finder・Dockから開く操作、Google Drive・iCloud Drive、物理外付け（APFS・exFAT）・SMBは未測定。補助確認は正式受け入れ・配布・フェーズ移行の判定に使わない。",
+        "doneCriteria": "S6aでファイル単独選択と親フォルダ選択を比較し、P0のA〜Gで入口・媒体ごとの保存可否と、拒否時の原本・編集・復旧の保全を記録する。",
         "dependencies": [
           "issue-device-acceptance"
         ],
         "relatedRefs": [
-          "next/Sources/HazakuraNextCore/OriginalSavePreflight.swift",
-          "docs/handoff.md"
+          "https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/next-native-file-access-p0.md",
+          "https://github.com/lero003/hazakura-editor/blob/next-native-editor/docs/next-native-acceptance-record.md#p0-file-access-evidence"
         ],
         "ownerType": "both",
         "parallelizable": false,
