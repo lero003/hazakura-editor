@@ -2914,9 +2914,12 @@ final class WorkspaceSession {
                       let access = selectedOriginalAccess[request.documentID] else { return }
                 do {
                     defer { withExtendedLifetime(access) {} }
-                    disk = try await SelectedTextFile.readLatest(from: access.url, matching: request.baseline)
+                    disk = try await readRetainedOriginal(request, access: access, readLatest: readLatest)
                 } catch is CancellationError {
                     return
+                } catch SelectedTextFile.ReadError.notDownloaded {
+                    // Selecting the same offline file again does not make its bytes available.
+                    throw SelectedTextFile.ReadError.notDownloaded
                 } catch {
                     // A replacement, or a file no longer readable through the retained
                     // access, still requires an explicit selection before comparison.
@@ -2948,7 +2951,9 @@ final class WorkspaceSession {
         } catch {
             guard canFinishOriginalComparison(request) else { return }
             let language = request.language
-            if case .retainedOriginal = request.diskSource {
+            if request.diskSource.dependsOnOriginalContext, error as? SelectedTextFile.ReadError == .notDownloaded {
+                fileNotice = Self.originalComparisonNotDownloadedNotice(language)
+            } else if case .retainedOriginal = request.diskSource {
                 fileNotice = language.title(
                     "同じ原本を確認できませんでした。必要なら「ファイル」→「原本の版を比較…」で比較先を選んでください。",
                     "Could not verify the same original. If needed, use File → Compare Original Versions… to choose a file to compare.",
@@ -3013,10 +3018,22 @@ final class WorkspaceSession {
             return
         } catch {
             guard retainedOriginalComparisonTab(request, access: access) != nil else { return }
+            if error as? SelectedTextFile.ReadError == .notDownloaded {
+                publish(Self.originalComparisonNotDownloadedNotice(language))
+                return
+            }
             publish(language.title("同じ原本の変更を確認できませんでした。必要なら原本を選び直してください。",
                                    "Could not verify changes to the same original. Select the original again if needed.",
                                    "おなじげんぽんのへんこうをかくにんできませんでした。ひつようならげんぽんをえらびなおしてください。"))
         }
+    }
+
+    private static func originalComparisonNotDownloadedNotice(_ language: WorkspaceMenuLanguage) -> String {
+        language.title(
+            "原本の本文はまだダウンロードされていません。Finderで原本を取得し、完了してから同じ操作をもう一度行ってください。",
+            "The original’s contents have not been downloaded. Download the original in Finder, then repeat this command.",
+            "もとのふぁいるのほんぶんはまだだうんろーどされていません。Finderでとり、おわってからおなじそうさをもういちどおこなってください。"
+        )
     }
 
     @concurrent private nonisolated static func compareOriginal(

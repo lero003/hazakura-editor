@@ -1535,6 +1535,59 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.selectedOriginalSaveConflict?.id == latestConflict.id)
     }
 
+    @Test func conflictComparisonDoesNotAskForSelectionWhenTheOriginalIsNotDownloaded() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別原稿", recovery: queue)
+        let id = try await openForEditing(fixture.file, in: session)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        session.applyCommittedSource("未保存の推敲\r\n", to: id)
+        let draft = try #require(session.tabs.recoveryDraft(for: id))
+        let append = Data("外部からの追記\n".utf8)
+        do {
+            let handle = try FileHandle(forWritingTo: fixture.file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: append)
+        }
+        let disk = try await SelectedTextFile.read(from: fixture.file)
+        try #require(disk.identity == baseline.identity)
+        try #require(disk.originalBytes == fixture.originalBytes + append)
+        await (try #require(session.requestOriginalSave())).value
+        let conflict = try #require(session.selectedOriginalSaveConflict)
+        session.performOriginalSaveConflictAction(.compare, conflictID: conflict.id)
+        let request = try #require(session.comparisonRequestID)
+
+        var retainedReads: [URL] = []
+        var pickerCalls = 0
+        var comparisonCalls = 0
+        await session.readOriginalComparison(request, using: { _ in
+            pickerCalls += 1
+            return nil
+        }, compare: { baseline, disk, draft in
+            comparisonCalls += 1
+            return OriginalFileComparison(baseline: baseline, disk: disk, draftSource: draft)
+        }, readLatest: { url, _ in
+            retainedReads.append(url)
+            throw SelectedTextFile.ReadError.notDownloaded
+        })
+
+        #expect(retainedReads == [fixture.file])
+        #expect(pickerCalls == 0 && comparisonCalls == 0)
+        #expect(session.fileNotice?.contains("Finder") == true)
+        #expect(session.comparisonRequestID == nil && session.comparisonReport == nil)
+        #expect(session.selectedOriginalSaveConflict?.id == conflict.id)
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.originalBytes == baseline.originalBytes)
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(try Data(contentsOf: fixture.file) == disk.originalBytes)
+    }
+
     @Test func conflictComparisonRequiresExplicitSelectionForAReplacement() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
