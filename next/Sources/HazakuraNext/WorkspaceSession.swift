@@ -473,7 +473,7 @@ final class WorkspaceSession {
                 initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
                 switch currentFileNotice {
-                case .reopenedDiskChange, .originalSaveFinder: currentFileNotice = nil
+                case .reopenedDiskChange, .originalSaveFinder, .originalSaveCopy: currentFileNotice = nil
                 default: break
                 }
                 if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext {
@@ -568,8 +568,10 @@ final class WorkspaceSession {
             if case .reopenedDiskChange(let change) = currentFileNotice, !matchesReopenedDiskChange(change) {
                 currentFileNotice = nil
             }
-            if case .originalSaveFinder(let notice) = currentFileNotice, matchingOriginalSaveAccess(for: notice) == nil {
-                currentFileNotice = nil
+            switch currentFileNotice {
+            case .originalSaveFinder(let notice), .originalSaveCopy(let notice):
+                if matchingOriginalSaveAccess(for: notice) == nil { currentFileNotice = nil }
+            default: break
             }
             if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext,
                tabs.selectedID != request.documentID || tabs.selectedTab?.document.revision != request.revision || tabs.isComposing {
@@ -921,7 +923,7 @@ final class WorkspaceSession {
         fileprivate let message: String
     }
 
-    struct OriginalSaveFinderNotice {
+    struct OriginalSaveFollowUpNotice {
         let id: UUID
         let language: WorkspaceMenuLanguage
         fileprivate let documentID: UUID
@@ -932,7 +934,8 @@ final class WorkspaceSession {
 
     private enum FileNotice {
         case ordinary(String)
-        case originalSaveFinder(OriginalSaveFinderNotice)
+        case originalSaveFinder(OriginalSaveFollowUpNotice)
+        case originalSaveCopy(OriginalSaveFollowUpNotice)
         case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
@@ -947,7 +950,7 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
-            case .originalSaveFinder(let notice):
+            case .originalSaveFinder(let notice), .originalSaveCopy(let notice):
                 return matchingOriginalSaveAccess(for: notice) != nil ? notice.message : nil
             case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
@@ -975,13 +978,13 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
-    private func matchingOriginalSaveAccess(for notice: OriginalSaveFinderNotice) -> SelectedOpenAccess? {
+    private func matchingOriginalSaveAccess(for notice: OriginalSaveFollowUpNotice) -> SelectedOpenAccess? {
         guard tabs.selectedID == notice.documentID, let access = selectedOriginalAccess[notice.documentID],
               ObjectIdentifier(access) == notice.accessID else { return nil }
         return access
     }
 
-    var originalSaveFinderNotice: OriginalSaveFinderNotice? {
+    var originalSaveFinderNotice: OriginalSaveFollowUpNotice? {
         // A refused save is still worth reporting after further input. The
         // optional Finder action, however, belongs to the attempted revision.
         guard case .originalSaveFinder(let notice) = currentFileNotice,
@@ -992,6 +995,23 @@ final class WorkspaceSession {
 
     var canRevealOriginalSaveInFinder: Bool {
         originalSaveFinderNotice != nil && exitNotice == nil && canStartPresentationAction
+    }
+
+    var originalSaveCopyNotice: OriginalSaveFollowUpNotice? {
+        guard case .originalSaveCopy(let notice) = currentFileNotice,
+              matchingOriginalSaveAccess(for: notice) != nil else { return nil }
+        return notice
+    }
+
+    var canRequestOriginalSaveCopy: Bool {
+        originalSaveCopyNotice != nil && exitNotice == nil && canSaveCopy
+    }
+
+    func requestOriginalSaveCopy(_ id: UUID) {
+        guard let window, window.isKeyWindow, window.isVisible, canRequestOriginalSaveCopy,
+              originalSaveCopyNotice?.id == id else { return }
+        // Independent copy of the active, committed draft; never retry the original write.
+        requestSaveCopy()
     }
 
     func revealOriginalSaveInFinder(_ id: UUID,
@@ -4818,11 +4838,11 @@ final class WorkspaceSession {
                     }
                     let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                  language: language)
-                    if failure == .materializationUnavailable, case .none = followUp {
-                        let notice = OriginalSaveFinderNotice(id: attempt.id, language: language, documentID: id,
+                    if case .none = followUp, failure == .materializationUnavailable || failure == .parentAccessDenied {
+                        let notice = OriginalSaveFollowUpNotice(id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
                         if matchingOriginalSaveAccess(for: notice) != nil {
-                            currentFileNotice = .originalSaveFinder(notice)
+                            currentFileNotice = failure == .parentAccessDenied ? .originalSaveCopy(notice) : .originalSaveFinder(notice)
                         }
                     } else {
                         fileNotice = message

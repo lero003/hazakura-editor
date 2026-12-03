@@ -515,6 +515,55 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
+    @Test func parentAccessRefusalOffersACopyOfTheLatestCommittedSource() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "別の原稿", recovery: queue)
+        _ = NSApplication.shared
+        let window = RegrantTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        defer { withExtendedLifetime(window) {} }
+        let heldGrant = AccessLifetime()
+        try await reselect(fixture.file, in: session, tracking: heldGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(heldGrant.access != nil)
+        session.applyCommittedSource("保存を試した本文\r\n", to: tab.id)
+        await (try #require(session.requestOriginalSave { _, _ in
+            throw OriginalFileWriter.SaveError.parentAccessDenied
+        })).value
+
+        #expect(session.fileNotice?.hasSuffix("[S06]") == true)
+        let noticeID = try #require(session.originalSaveCopyNotice?.id)
+        #expect(session.canRequestOriginalSaveCopy)
+        session.requestOriginalSaveCopy(UUID())
+        #expect(session.saveCopyRequest == nil)
+        #expect(session.originalSaveCopyNotice?.id == noticeID)
+
+        let latestSource = "拒否のあとに確定した本文 か\u{3099}\r\n"
+        session.applyCommittedSource(latestSource, to: tab.id)
+        #expect(session.canRequestOriginalSaveCopy)
+        #expect(session.originalSaveCopyNotice?.id == noticeID)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+        session.requestOriginalSaveCopy(noticeID)
+        let copy = try #require(session.saveCopyRequest)
+        #expect(copy.documentID == tab.id && copy.source.utf8.elementsEqual(latestSource.utf8))
+        #expect(copy.isAssistRescue == false && session.firstSaveRequest == nil)
+        session.cancelSaveCopy(copy.id)
+
+        #expect(session.saveCopyRequest == nil)
+        #expect(session.tabs.selectedID == tab.id && heldGrant.access != nil)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+        await queue.waitForCurrentWorker()
+        #expect(try await store.drafts() == [draft])
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
     @Test(arguments: [false, true])
     func materializationRefusalRevealsOnlyTheCurrentSelectedOriginalInFinder(editedDuringWrite: Bool) async throws {
         let fixture = try Fixture()
