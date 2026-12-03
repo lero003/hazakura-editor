@@ -1025,18 +1025,13 @@ private struct WorkspaceMarkdownResultView: View {
                 .textSelection(.enabled)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if session.hasWorkspaceFigureForHTMLExport(for: revision) {
-                    Button {
-                        session.requestWorkspaceFigureHTMLExport(for: revision)
-                    } label: {
-                        Text(language.title("図版を含めてHTMLを書き出す…", "Export HTML with Figure…",
-                                            "ずはんをふくめてHTMLをかきだす…"))
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                if session.hasWorkspaceFigureForExport(for: revision) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        figureExportButton(.html)
+                        figureExportButton(.pdf)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!session.canExportWorkspaceFigureHTML(for: revision))
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1057,6 +1052,18 @@ private struct WorkspaceMarkdownResultView: View {
                 "Markdownをよみとれませんでした。げんぶんはへんしゅうぺいんでかくにんできます。"
             ), symbol: "exclamationmark.triangle")
         }
+    }
+
+    private func figureExportButton(_ format: WorkspaceSession.ExportFormat) -> some View {
+        Button {
+            session.requestWorkspaceFigureExport(format, for: revision)
+        } label: {
+            Text(language.title("図版を含めて\(format.name)を書き出す…", "Export \(format.name) with Figure…",
+                                "ずはんをふくめて\(format.name)をかきだす…"))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(!session.canExportWorkspaceFigure(format, for: revision))
     }
 
     private func previewMessage(_ text: String, symbol: String, offersReader: Bool = false) -> some View {

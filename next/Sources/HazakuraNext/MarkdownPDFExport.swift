@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import HazakuraNextCore
 import Synchronization
@@ -29,6 +30,16 @@ enum MarkdownPDFExport {
             .run(html: html, didStartCapture: didStartCapture)
     }
 
+    static func renderIncludingFigure(
+        source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> Data {
+        let html = try await MarkdownHTMLExport.renderForPDFIncludingFigure(
+            source: source, blockIndex: blockIndex, leaf: leaf, image: image
+        )
+        try Task.checkCancellation()
+        return try await Capture(figureSize: (image.width, image.height)).run(html: html)
+    }
+
     nonisolated static func validateByteEnvelope(_ data: Data) throws {
         guard data.count <= SelectedTextCopyWriter.pdfByteLimit else {
             throw MarkdownPDFExportError.pdfTooLarge
@@ -42,6 +53,7 @@ enum MarkdownPDFExport {
     private final class Capture: NSObject, WKNavigationDelegate {
         private let clock = ContinuousClock()
         private nonisolated let cancelled = Mutex(false)
+        private let figureSize: (width: Int, height: Int)?
         private let assemblePaper: MarkdownPDFPaper.Assembly
         private let didRequestTile: @MainActor (Int) -> Void
         private var paperTask: Task<Void, Never>?
@@ -53,12 +65,17 @@ enum MarkdownPDFExport {
         private var deadline: ContinuousClock.Instant?
         private var watchdog: Task<Void, Never>?
 
-        init(assemblePaper: @escaping MarkdownPDFPaper.Assembly, didRequestTile: @escaping @MainActor (Int) -> Void) {
+        init(
+            figureSize: (width: Int, height: Int)? = nil,
+            assemblePaper: @escaping MarkdownPDFPaper.Assembly = { try await MarkdownPDFPaper.assemble($0) },
+            didRequestTile: @escaping @MainActor (Int) -> Void = { _ in }
+        ) {
+            self.figureSize = figureSize
             self.assemblePaper = assemblePaper
             self.didRequestTile = didRequestTile
         }
 
-        func run(html: String, didStartCapture: @MainActor () -> Void) async throws -> Data {
+        func run(html: String, didStartCapture: @MainActor () -> Void = {}) async throws -> Data {
             try await withTaskCancellationHandler {
                 do {
                     let data = try await withCheckedThrowingContinuation { continuation in
@@ -124,8 +141,19 @@ enum MarkdownPDFExport {
             guard canAdvance(), let navigation, navigation === self.navigation,
                   webView.url?.absoluteString == "about:blank" else { return }
             self.navigation = nil
-            webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
-                self?.capturePaper(measurement: result)
+            if let figureSize {
+                // PNG decode and layout share the existing watchdog and run only in the client world.
+                webView.callAsyncJavaScript(
+                    MarkdownPDFPaper.figureLayoutScript,
+                    arguments: ["expectedWidth": figureSize.width, "expectedHeight": figureSize.height],
+                    in: nil, in: .defaultClient
+                ) { [weak self] result in
+                    self?.capturePaper(measurement: result)
+                }
+            } else {
+                webView.evaluateJavaScript(MarkdownPDFPaper.layoutScript, in: nil, in: .defaultClient) { [weak self] result in
+                    self?.capturePaper(measurement: result)
+                }
             }
         }
 

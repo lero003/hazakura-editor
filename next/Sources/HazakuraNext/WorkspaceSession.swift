@@ -103,6 +103,8 @@ final class WorkspaceSession {
             MarkdownHTMLExport.renderIncludingFigure
         var writeHTML: @Sendable (String, URL) async throws -> Void = SelectedTextCopyWriter.writeHTML
         var renderPDF: @MainActor (String) async throws -> Data = MarkdownPDFExport.render
+        var renderPDFIncludingFigure: @MainActor (String, Int, LocalMarkdownImageReference.Leaf, CGImage) async throws -> Data =
+            MarkdownPDFExport.renderIncludingFigure
         var writePDF: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writePDF
         var renderEPUB: @Sendable (String, MarkdownEPUBExport.Metadata, EPUBCover?) async throws -> Data = MarkdownEPUBExport.render
         var writeEPUB: @Sendable (Data, URL) async throws -> Void = SelectedTextCopyWriter.writeEPUB
@@ -4758,19 +4760,20 @@ final class WorkspaceSession {
         selectInFinder(export.destination)
     }
 
-    func hasWorkspaceFigureForHTMLExport(for revision: MarkdownPreviewRevision) -> Bool {
+    func hasWorkspaceFigureForExport(for revision: MarkdownPreviewRevision) -> Bool {
         guard let displayed = displayedWorkspaceImage, displayed.target.revision == revision else { return false }
         return matchesWorkspaceImage(displayed.target)
     }
 
-    func canExportWorkspaceFigureHTML(for revision: MarkdownPreviewRevision) -> Bool {
-        guard canExport, let window, window.isKeyWindow, window.isVisible else { return false }
-        return hasWorkspaceFigureForHTMLExport(for: revision)
+    func canExportWorkspaceFigure(_ format: ExportFormat, for revision: MarkdownPreviewRevision) -> Bool {
+        guard format == .html || format == .pdf, canExport,
+              let window, window.isKeyWindow, window.isVisible else { return false }
+        return hasWorkspaceFigureForExport(for: revision)
     }
 
-    func requestWorkspaceFigureHTMLExport(for revision: MarkdownPreviewRevision) {
-        guard canExportWorkspaceFigureHTML(for: revision), let displayed = displayedWorkspaceImage else { return }
-        requestExport(.html, workspaceFigureTargetID: displayed.target.id)
+    func requestWorkspaceFigureExport(_ format: ExportFormat, for revision: MarkdownPreviewRevision) {
+        guard canExportWorkspaceFigure(format, for: revision), let displayed = displayedWorkspaceImage else { return }
+        requestExport(format, workspaceFigureTargetID: displayed.target.id)
     }
 
     func requestExport(_ format: ExportFormat) {
@@ -4921,7 +4924,12 @@ final class WorkspaceSession {
                 }, write: operations.writeHTML)
             case .pdf:
                 await renderAndWriteExport(request, to: destination, render: {
-                    try await operations.renderPDF(source)
+                    if let targetID = request.workspaceFigureTargetID {
+                        guard let figure = self.currentWorkspaceFigure(targetID) else { throw CancellationError() }
+                        return try await operations.renderPDFIncludingFigure(source, figure.target.blockIndex,
+                                                                              figure.target.leaf, figure.image)
+                    }
+                    return try await operations.renderPDF(source)
                 }, write: operations.writePDF)
             case .epub:
                 guard let details = request.epubDetails else { return }
@@ -5030,7 +5038,7 @@ final class WorkspaceSession {
             return false
         }
         if let targetID = request.workspaceFigureTargetID,
-           (request.format != .html || window?.isVisible != true || currentWorkspaceFigure(targetID) == nil) {
+           ((request.format != .html && request.format != .pdf) || window?.isVisible != true || currentWorkspaceFigure(targetID) == nil) {
             fileNotice = request.failure(language.title(
                 "右プレビューの図版が変わったため、保存していません。もう一度お試しください。",
                 "The figure in the right preview changed. Nothing was saved. Try again.",
@@ -5064,9 +5072,9 @@ final class WorkspaceSession {
                                   "Could not verify the figure’s location in the draft. Select it again in the right preview.",
                                   "げんこうのずはんのいちをかくにんできません。みぎのぷれびゅーでえらびなおしてください。")
         case .figureUnavailable:
-            return language.title("図版を上限内のPNGに変換できません。図版なしのHTMLでも書き出せます。",
-                                  "Could not encode the figure as a PNG within the limit. You can export HTML without the figure.",
-                                  "ずはんをじょうげんないのPNGにできません。ずはんなしのHTMLでもかきだせます。")
+            return language.title("図版を上限内のPNGに変換できません。図版なしの\(format.name)でも書き出せます。",
+                                  "Could not encode the figure as a PNG within the limit. You can export \(format.name) without the figure.",
+                                  "ずはんをじょうげんないのPNGにできません。ずはんなしの\(format.name)でもかきだせます。")
         case .tooLarge:
             if format == .html {
                 return language.title("生成したHTMLが書き出しの上限を超えています。",
@@ -5087,6 +5095,11 @@ final class WorkspaceSession {
             }
             if let rejection = error as? MarkdownPDFPaper.LayoutRejection {
                 if rejection == .pageLimit { return pageLimitMessage() }
+                if rejection == .figureUnavailable || rejection == .figureBounds {
+                    return language.title("図版をページ内に配置できません。図版なしのPDFでも書き出せます。",
+                                          "Could not place the figure on a page. You can export PDF without the figure.",
+                                          "ずはんをぺーじのなかにおけません。ずはんなしのPDFでもかきだせます。")
+                }
                 return language.title("原稿の描画範囲が書き出しの上限を超えています。",
                                       "The draft layout exceeds the export limit.",
                                       "げんこうをえがくはんいがかきだしのじょうげんをこえています。")

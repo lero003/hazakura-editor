@@ -18,6 +18,7 @@ enum MarkdownPDFPaper {
         case listMarker, fragmentLimit, invalidGeometry, pageLimit, horizontalBounds, verticalBounds
         case codeHorizontalBounds, codeVerticalBounds, tableRowHeight, skippedPage
         case documentScrollWidth, documentScrollHeight, documentScrollBothAxes
+        case figureUnavailable, figureBounds
     }
 
     static func captureRect(at index: Int) -> CGRect {
@@ -26,8 +27,26 @@ enum MarkdownPDFPaper {
 
     // The only input is our inert, escaped HTML projection. Keep the fixed style
     // and geometry check in the same isolated-world evaluation before capture.
-    static let layoutScript = """
-        (() => {
+    static let layoutScript = "(\(layout))(null)"
+
+    static let figureLayoutScript = """
+        const image = document.images[0];
+        const figure = image?.parentElement;
+        const source = image?.getAttribute('src');
+        if (document.images.length !== 1 || document.querySelectorAll('figure').length !== 1 ||
+            figure?.localName !== 'figure' || figure.parentElement !== document.body || figure.childNodes.length !== 1 ||
+            image.hasAttribute('srcset') || !source?.startsWith('data:image/png;base64,iVBORw0KGgo'))
+            return 'figureUnavailable';
+        try { await image.decode(); } catch { return 'figureUnavailable'; }
+        if (!image.complete || image.currentSrc !== source ||
+            image.naturalWidth <= 0 || image.naturalHeight <= 0 ||
+            image.naturalWidth !== expectedWidth || image.naturalHeight !== expectedHeight)
+            return 'figureUnavailable';
+        return (\(layout))(image);
+        """
+
+    private static let layout = """
+        (image) => {
             const width = \(Int(tile.width)), height = \(Int(tile.height));
             const stride = \(Int(paper.width)), pageLimit = \(pageLimit);
             const inset = \(inkInset), flowWidth = width - 2 * inset, flowHeight = height - 2 * inset;
@@ -42,7 +61,32 @@ enum MarkdownPDFPaper {
                    separates no content, so leave the paper inset as the end margin. */
                 body > :last-child { margin-block-end:0 }
             `;
+            if (image) {
+                style.textContent += `
+                    figure { display:flow-root; margin:0; break-inside:avoid; break-inside:avoid-column }
+                    figure > img { display:block; width:auto; height:auto;
+                                   max-width:${flowWidth}px; max-height:${flowHeight}px }
+                `;
+            }
             document.head.append(style);
+            if (image) {
+                // A replaced element should be atomic, but require one actual fragment
+                // for it and its wrapper rather than relying on WebKit's break hints.
+                const figureRects = image.parentElement.getClientRects();
+                const imageRects = image.getClientRects();
+                if (figureRects.length !== 1 || imageRects.length !== 1) return 'figureBounds';
+                const outer = figureRects[0], inner = imageRects[0];
+                if (![outer, inner].every(rect => rect.width > 0 && rect.height > 0 &&
+                    [rect.left, rect.right, rect.top, rect.bottom].every(Number.isFinite))) return 'figureBounds';
+                // The walker below checks both against the paper inset. Containment
+                // here ensures they are on the same page and the image is not clipped.
+                if (inner.left < outer.left || inner.right > outer.right ||
+                    inner.top < outer.top || inner.bottom > outer.bottom) return 'figureBounds';
+                const scale = Math.min(1, flowWidth / image.naturalWidth, flowHeight / image.naturalHeight);
+                // Allow subpixel rounding in the dimensions, never in the tile bounds.
+                if (Math.abs(inner.width - image.naturalWidth * scale) > 1/32 ||
+                    Math.abs(inner.height - image.naturalHeight * scale) > 1/32) return 'figureBounds';
+            }
             // Outside list markers do not appear in text ranges or scrollWidth.
             if (Array.from(document.querySelectorAll('li[value]')).some(item => item.value < -99 || item.value > 999))
                 return 'listMarker';
@@ -91,7 +135,7 @@ enum MarkdownPDFPaper {
             if (tooWide) return tooTall ? 'documentScrollBothAxes' : 'documentScrollWidth';
             if (tooTall) return 'documentScrollHeight';
             return count;
-        })()
+        }
         """
 
     typealias Assembly = @MainActor ([Data]) async throws -> Data

@@ -172,6 +172,151 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func paperMovesAnEntireFigurePastThePageBoundary() async throws {
+        let prefix = Array(repeating: "Body paragraph", count: 14) + ["PrefixTailMarker"]
+        let reference = "![FigureAltMarker](./figure.png)"
+        let source = (prefix + [reference, "AfterFigureMarker"]).joined(separator: "\n\n")
+        let leaf = try figureLeaf()
+        let image = try figureImage(width: 180, height: 480)
+        let data = try await MarkdownPDFExport.renderIncludingFigure(
+            source: source, blockIndex: prefix.count, leaf: leaf, image: image
+        )
+        let document = try #require(PDFDocument(data: data))
+        try #require(document.pageCount == 2)
+        let firstPage = try #require(document.page(at: 0))
+        let secondPage = try #require(document.page(at: 1))
+        let lastPrefix = try #require(document.findString("PrefixTailMarker", withOptions: []).first)
+        let prefixInk = lastPrefix.bounds(for: firstPage)
+        // Even ignoring the bottom margin, an unshifted figure following this
+        // text would cross the first page's bottom. Do not test an easy fit.
+        #expect(prefixInk.minY > 0 && prefixInk.minY < CGFloat(image.height))
+        #expect(secondPage.string?.contains("AfterFigureMarker") == true)
+        #expect(firstPage.annotations.isEmpty && secondPage.annotations.isEmpty)
+        #expect(try figureBands(of: firstPage).allSatisfy { $0.count == 0 })
+
+        let bands = try figureBands(of: secondPage)
+        try #require(bands.allSatisfy { $0.count > 0 }, "All three figure bands must be visible on page 2.")
+        let paperInterior = CGRect(x: 52, y: 52, width: 491, height: 738)
+        let width = image.width, bandHeight = image.height / bands.count
+        for (name, band) in zip(["top red", "middle green", "bottom blue"], bands) {
+            let bounds = band.bounds
+            #expect(paperInterior.contains(bounds), "\(name): \(bounds)")
+            // Allow a pixel or two at interpolated edges, but reject slivers,
+            // cropped corners, unexpected scaling, and duplicated bands.
+            #expect(abs(bounds.width - CGFloat(width)) <= 2, "\(name): \(bounds)")
+            #expect(abs(bounds.height - CGFloat(bandHeight)) <= 2, "\(name): \(bounds)")
+            #expect(band.count >= (width - 2) * (bandHeight - 2), "\(name): \(band.count) pixels")
+        }
+        for (upper, lower) in zip(bands, bands.dropFirst()) {
+            #expect(abs(upper.bounds.minY - lower.bounds.maxY) <= 2)
+            #expect(abs(upper.bounds.minX - lower.bounds.minX) <= 2)
+        }
+
+        // A single-page negative control uses the same source but no opt-in.
+        let plain = try await MarkdownPDFExport.render(source: source)
+        let plainDocument = try #require(PDFDocument(data: plain))
+        try #require(plainDocument.pageCount == 1)
+        let plainPage = try #require(plainDocument.page(at: 0))
+        #expect(plainPage.string?.contains("FigureAltMarker") == true)
+        #expect(try figureBands(of: plainPage).allSatisfy { $0.count == 0 })
+    }
+
+    @Test func figurePaperRejectsMismatchAndBudgetViolations() async throws {
+        let reference = "![FigureAltMarker](./figure.png)"
+        let leaf = try figureLeaf()
+        let image = try figureImage(width: 3, height: 3)
+        await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
+            try await MarkdownPDFExport.renderIncludingFigure(
+                source: "Text\n\n" + reference, blockIndex: 0, leaf: leaf, image: image
+            )
+        }
+        await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
+            try await MarkdownPDFExport.renderIncludingFigure(
+                source: "![Other](./other.png)", blockIndex: 0, leaf: leaf, image: image
+            )
+        }
+        let oversized = reference + "\n\n" + String(repeating: "é", count: 65_536)
+        await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
+            try await MarkdownPDFExport.renderIncludingFigure(
+                source: oversized, blockIndex: 0, leaf: leaf, image: image
+            )
+        }
+        let tooWide = try figureImage(width: 1_601, height: 3)
+        await #expect(throws: MarkdownHTMLExport.ExportError.figureUnavailable) {
+            try await MarkdownPDFExport.renderIncludingFigure(
+                source: reference, blockIndex: 0, leaf: leaf, image: tooWide
+            )
+        }
+    }
+
+    private func figureLeaf() throws -> LocalMarkdownImageReference.Leaf {
+        let relativeURL = try #require(URL(string: "./figure.png"))
+        return try #require(LocalMarkdownImageReference.parse(relativeURL))
+    }
+
+    private func figureImage(width: Int, height: Int) throws -> CGImage {
+        let context = try rgbaBitmap(width: width, height: height)
+        let band = CGFloat(height) / 3
+        for (index, color) in [CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1),
+                               CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1),
+                               CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)].enumerated() {
+            context.setFillColor(color)
+            context.fill(CGRect(x: 0, y: CGFloat(2 - index) * band, width: CGFloat(width), height: band))
+        }
+        return try #require(context.makeImage())
+    }
+
+    private func rgbaBitmap(width: Int, height: Int) throws -> CGContext {
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        return try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                          | CGBitmapInfo.byteOrder32Big.rawValue))
+    }
+
+    private struct FigureBand {
+        var count = 0
+        private var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
+
+        var bounds: CGRect {
+            count == 0 ? .null : CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
+
+        mutating func include(x: Int, y: Int) {
+            count += 1
+            minX = min(minX, x)
+            minY = min(minY, y)
+            maxX = max(maxX, x)
+            maxY = max(maxY, y)
+        }
+    }
+
+    private func figureBands(of page: PDFPage) throws -> [FigureBand] {
+        let bounds = page.bounds(for: .mediaBox)
+        try #require(bounds == CGRect(x: 0, y: 0, width: 595, height: 842))
+        let width = Int(bounds.width), height = Int(bounds.height)
+        let context = try rgbaBitmap(width: width, height: height)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(bounds)
+        context.drawPDFPage(try #require(page.pageRef))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        var bands = Array(repeating: FigureBand(), count: 3)
+        for row in 0..<height {
+            for x in 0..<width {
+                let offset = row * context.bytesPerRow + x * 4
+                let r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2]
+                let index: Int
+                // Use channel thresholds to tolerate the HTML/PDF color conversion.
+                if r > 192 && g < 64 && b < 64 { index = 0 }
+                else if g > 192 && r < 64 && b < 64 { index = 1 }
+                else if b > 192 && r < 64 && g < 64 { index = 2 }
+                else { continue }
+                bands[index].include(x: x, y: height - 1 - row)
+            }
+        }
+        return bands
+    }
+
     private func inkBounds(of page: PDFPage) throws -> CGRect {
         let bounds = page.bounds(for: .mediaBox)
         try #require(bounds == CGRect(x: 0, y: 0, width: 595, height: 842))

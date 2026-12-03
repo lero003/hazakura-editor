@@ -21,7 +21,9 @@ struct MarkdownHTMLFigureExportTests {
         let leaf = try imageLeaf()
         let image = try makeImage(width: 1_600, height: 1)
         let html = try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 3, leaf: leaf, image: image)
+        let pdfHTML = try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: source, blockIndex: 3, leaf: leaf, image: image)
 
+        #expect(pdfHTML == html)
         #expect(html.contains("default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"))
         #expect(html.contains("<h1>見出し</h1>\n<p>［画像：最初の参照］</p>\n<p>［画像：リモート］</p>\n<figure>"))
         #expect(html.contains(#"alt="挿絵 &quot; onerror=&quot;表示 &amp; &lt;x&gt; &#39;""#))
@@ -50,6 +52,9 @@ struct MarkdownHTMLFigureExportTests {
             await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
                 try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: index, leaf: leaf, image: image)
             }
+            await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
+                try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: source, blockIndex: index, leaf: leaf, image: image)
+            }
         }
         let html = try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 1, leaf: leaf, image: image)
         #expect(html.contains(#"alt="""#))
@@ -71,6 +76,9 @@ struct MarkdownHTMLFigureExportTests {
         let image = try makeImage()
         await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
             try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
+        }
+        await #expect(throws: MarkdownHTMLExport.ExportError.figureMismatch) {
+            try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
         }
     }
 
@@ -104,6 +112,29 @@ struct MarkdownHTMLFigureExportTests {
         }
     }
 
+    @Test func pdfFigureRetainsThe128KiBUTF8InputLimit() async throws {
+        let reference = "![](./document-secret.jpg)\n\n"
+        let ending = "\n\n最終段落"
+        let limit = 128 * 1_024
+        let paddingBytes = limit - reference.utf8.count - ending.utf8.count
+        let source = reference + String(repeating: "桜", count: paddingBytes / 3)
+            + String(repeating: "a", count: paddingBytes % 3) + ending
+        let leaf = try imageLeaf()
+        let image = try makeImage()
+
+        try #require(source.utf8.count == limit)
+        let pdfHTML = try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
+        #expect(pdfHTML.contains("<figure>"))
+        #expect(pdfHTML.hasSuffix("<p>最終段落</p>\n</body>\n</html>\n"))
+
+        let overLimit = source + "!"
+        await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
+            try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: overLimit, blockIndex: 0, leaf: leaf, image: image)
+        }
+        let html = try await MarkdownHTMLExport.renderIncludingFigure(source: overLimit, blockIndex: 0, leaf: leaf, image: image)
+        #expect(html.contains("<figure>"))
+    }
+
     @Test func rejectsDimensionsOrPNGBytesBeyondTheirOwnLimits() async throws {
         let source = "![](./document-secret.jpg)"
         let leaf = try imageLeaf()
@@ -112,6 +143,9 @@ struct MarkdownHTMLFigureExportTests {
         for image in [tooWide, oversizedPNG] {
             await #expect(throws: MarkdownHTMLExport.ExportError.figureUnavailable) {
                 try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
+            }
+            await #expect(throws: MarkdownHTMLExport.ExportError.figureUnavailable) {
+                try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
             }
         }
     }

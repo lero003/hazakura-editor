@@ -12,10 +12,10 @@ struct WorkspaceFigureHTMLExportTests {
         try await withWorkspace { workspace in
             let session = workspace.session
             try #require(session.canExport)
-            #expect(session.hasWorkspaceFigureForHTMLExport(for: workspace.revision) == false)
-            #expect(session.canExportWorkspaceFigureHTML(for: workspace.revision) == false)
+            #expect(session.hasWorkspaceFigureForExport(for: workspace.revision) == false)
+            #expect(session.canExportWorkspaceFigure(.html, for: workspace.revision) == false)
 
-            session.requestWorkspaceFigureHTMLExport(for: workspace.revision)
+            session.requestWorkspaceFigureExport(.html, for: workspace.revision)
 
             #expect(session.exportRequest == nil && session.exportPickerID == nil)
             #expect(session.imagePreviewRequest == nil)
@@ -108,7 +108,7 @@ struct WorkspaceFigureHTMLExportTests {
             }
 
             #expect(workspace.currentRaster == nil)
-            #expect(session.hasWorkspaceFigureForHTMLExport(for: workspace.revision) == false)
+            #expect(session.hasWorkspaceFigureForExport(for: workspace.revision) == false)
             #expect(session.exportRequest == nil && session.completedExport == nil)
             #expect(FileManager.default.fileExists(atPath: workspace.figureOutput.path) == false)
             try await workspace.expectPreserved(sourceWasEdited: change == .sourceRevision)
@@ -139,6 +139,50 @@ struct WorkspaceFigureHTMLExportTests {
             }
             #expect(session.exportRequest == nil && session.completedExport == nil && session.isBusy == false)
             #expect(FileManager.default.fileExists(atPath: workspace.figureOutput.path) == false)
+            try await workspace.expectPreserved()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func onlyExplicitPDFExportUsesTheHeldFigure(invalidateDuringRendering: Bool) async throws {
+        try await withWorkspace { workspace in
+            let session = workspace.session
+            let raster = try await workspace.installRaster()
+            try #require(session.canExportWorkspaceFigure(.pdf, for: workspace.revision))
+            #expect(!session.canExportWorkspaceFigure(.epub, for: workspace.revision))
+            session.requestWorkspaceFigureExport(.epub, for: workspace.revision)
+            #expect(session.exportRequest == nil)
+
+            let plain = Data("synthetic plain renderer".utf8)
+            let withFigure = Data("synthetic figure renderer".utf8)
+            let output = workspace.figureOutput.deletingLastPathComponent().appending(path: "figure.pdf")
+            var operations = WorkspaceSession.ExportOperations()
+            operations.renderPDF = { _ in plain }
+            operations.renderPDFIncludingFigure = { source, block, leaf, image in
+                #expect(Data(source.utf8) == Data(Workspace.draftSource.utf8))
+                #expect(block == workspace.blockIndex && leaf == workspace.leaf && image === raster)
+                if invalidateDuringRendering { workspace.invalidate(.reopenedPane) }
+                return withFigure
+            }
+            // Only the workspace routing is under test here; PDF pixels are covered in the WebKit suite.
+            operations.writePDF = { data, url in try data.write(to: url, options: .withoutOverwriting) }
+            session.requestExport(.pdf)
+            let ordinaryID = try #require(session.exportPickerID)
+            await session.writeRequestedExport(ordinaryID, to: output, using: operations)
+            #expect(try Data(contentsOf: output) == plain)
+            let figureOutput = output.deletingLastPathComponent().appending(path: "with-figure.pdf")
+            session.requestWorkspaceFigureExport(.pdf, for: workspace.revision)
+            let id = try #require(session.exportPickerID)
+            try #require(session.exportDestinationRequest(id)?.id == id)
+            await session.writeRequestedExport(id, to: figureOutput, using: operations)
+            if invalidateDuringRendering {
+                #expect(!FileManager.default.fileExists(atPath: figureOutput.path))
+            } else {
+                #expect(try Data(contentsOf: figureOutput) == withFigure)
+                #expect(session.completedExport?.id == id)
+            }
+            #expect(session.exportRequest == nil)
+            #expect(try Data(contentsOf: output) == plain)
             try await workspace.expectPreserved()
         }
     }
@@ -252,9 +296,9 @@ struct WorkspaceFigureHTMLExportTests {
         }
 
         func requestFigureExport(sourceLocation: SourceLocation = #_sourceLocation) throws -> UUID {
-            try #require(session.hasWorkspaceFigureForHTMLExport(for: revision), sourceLocation: sourceLocation)
-            try #require(session.canExportWorkspaceFigureHTML(for: revision), sourceLocation: sourceLocation)
-            session.requestWorkspaceFigureHTMLExport(for: revision)
+            try #require(session.hasWorkspaceFigureForExport(for: revision), sourceLocation: sourceLocation)
+            try #require(session.canExportWorkspaceFigure(.html, for: revision), sourceLocation: sourceLocation)
+            session.requestWorkspaceFigureExport(.html, for: revision)
             let request = try #require(session.exportRequest, sourceLocation: sourceLocation)
             try #require(request.format == .html && session.exportPickerID == request.id, sourceLocation: sourceLocation)
             return request.id

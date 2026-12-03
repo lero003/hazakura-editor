@@ -32,6 +32,26 @@ package enum MarkdownHTMLExport {
     package static func renderIncludingFigure(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> String {
+        try await renderFigureDocument(source: source, blockIndex: blockIndex, leaf: leaf, image: image)
+    }
+
+    /// Retains PDF's smaller input budget before entering the shared figure projection.
+    @concurrent
+    package static func renderForPDFIncludingFigure(
+        source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let limit = MarkdownPreview.standardInputByteLimit
+        let admitted = source.utf8.prefix(limit + 1).count <= limit
+        try Task.checkCancellation()
+        guard admitted else { throw ExportError.unavailable(.inputTooLarge) }
+        return try await renderFigureDocument(source: source, blockIndex: blockIndex, leaf: leaf, image: image)
+    }
+
+    @concurrent
+    private static func renderFigureDocument(
+        source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
+    ) async throws -> String {
         let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
         guard blocks.indices.contains(blockIndex), blocks[blockIndex].kind == .paragraph,
               blocks[blockIndex].containers.isEmpty, blocks[blockIndex].runs.count == 1,
