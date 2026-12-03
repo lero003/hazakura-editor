@@ -67,6 +67,26 @@ struct WorkspaceHTMLExportTests {
         #expect(session.fileNotice?.contains("書き出しました") == true)
     }
 
+    @Test func missingOptionalImageLeavesTheManuscriptExportable() async throws {
+        let domain = "dev.hazakura.tests." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let store = try #require(AppearancePreferenceStore(suiteName: domain))
+        var options = WritingOptions()
+        options.allowExternalFiles = true
+        store.saveWritingOptions(options)
+        let source = "# 本文\n\n![挿絵](/synthetic/missing.png)"
+        let session = WorkspaceSession(source: source, appearanceStore: store)
+        session.requestExport(.html)
+        let id = try #require(session.exportRequest?.id)
+        let probe = HTMLExportProbe()
+        await session.writeRequestedExport(id, to: destination, using: .init(writeHTML: { await probe.recordWrite($0, $1) }))
+        let written = String(decoding: await probe.writes.first?.bytes ?? Data(), as: UTF8.self)
+        #expect(written.contains("本文"))
+        #expect(written.contains("挿絵"))
+        #expect(session.completedExport?.id == id)
+        #expect(session.fileNotice?.contains("1件") == true)
+    }
+
     @Test func finderHandoffUsesOnlyTheCurrentSuccessfulExport() async throws {
         let session = WorkspaceSession(source: "# 初稿")
         let documentID = try #require(session.tabs.selectedID)

@@ -999,7 +999,7 @@ final class WorkspaceSession {
         let id: UUID
         let language: WorkspaceMenuLanguage
         fileprivate let destination: URL
-        fileprivate let message: String
+        fileprivate var message: String
     }
 
     struct OriginalSaveFollowUpNotice {
@@ -5460,6 +5460,7 @@ final class WorkspaceSession {
                 try await operations.renderBookEPUB(book.sources, details.metadata, details.cover)
             }, write: operations.writeEPUB)
         case .document(let documentID, _, let source):
+            var unreadableImages = 0
             func captures() async throws -> [MarkdownHTMLExport.CapturedImage] {
                 guard request.includesManuscriptImages, source.contains("!"),
                       sidebarRootAccess != nil || writingOptions.allowExternalFiles || writingOptions.allowHTTPSImages ||
@@ -5479,7 +5480,14 @@ final class WorkspaceSession {
                        selected.target.blockIndex == index, selected.target.leaf == run.siblingImage {
                         image = selected.image
                     } else {
-                        image = try await manuscriptImages.read(ref, for: documentID, options: imageOptions(for: ref, document: documentID))
+                        do {
+                            image = try await manuscriptImages.read(ref, for: documentID, options: imageOptions(for: ref, document: documentID))
+                        } catch {
+                            try Task.checkCancellation()
+                            if error is CancellationError { throw error }
+                            unreadableImages += 1
+                            continue
+                        }
                     }
                     if let image {
                         decodedBytes += image.bytesPerRow * image.height
@@ -5525,6 +5533,14 @@ final class WorkspaceSession {
                     }
                     return try await operations.renderEPUB(source, details.metadata, details.cover)
                 }, write: operations.writeEPUB)
+            }
+            if unreadableImages > 0, var result = completedExport, result.id == id {
+                result.message += language.title(
+                    " 読み込めない画像が\(unreadableImages)件あり、代替テキストを使用しました。",
+                    " Used alternative text for \(unreadableImages) unavailable image(s).",
+                    " よみこめないがぞう\(unreadableImages)けんを、せつめいぶんでかきだしました。"
+                )
+                currentFileNotice = .completedExport(result)
             }
         }
     }
