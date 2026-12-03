@@ -18,6 +18,8 @@ jobs:
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
       PROBE_TEST_FILTER: '^HazakuraNextModelProbeTests\.'
       FULL_RECOVERY_FIRST_SAVE_TEST: '^HazakuraNextTests\.WorkspaceFirstSaveTests/firstSaveFromFullRecoveryStoreRequiresTheRestoredBytesToBeUnchanged\('
+      # Match through () without an end anchor: runtime test IDs can carry a suffix.
+      SAVED_HISTORY_CONCURRENCY_TEST: '^HazakuraNextCoreTests\.SavedVersionHistoryStoreTests/concurrentInstancesPreserveEveryCommittedVersion\(\)'
       # These suites use real anonymous XPC endpoints in-process (no models or signed services).
       XPC_TEST_SUITES: 'AssistCoreAIExternalAssetTransferTests AssistCoreAIExternalXPCExecutionTests AssistCoreAIManagedMutationClientTests AssistCoreAIManagedStatusClientTests AssistCoreAIXPCClientTests AssistCoreAIXPCServiceListenerTests'
     steps:
@@ -49,6 +51,7 @@ jobs:
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
             $0 ~ ENVIRON["FULL_RECOVERY_FIRST_SAVE_TEST"] { fullRecoveryFirstSave = 1 }
+            $0 ~ ENVIRON["SAVED_HISTORY_CONCURRENCY_TEST"] { savedHistoryConcurrency++ }
             {
               for (i = 1; i <= xpcCount; i++) {
                 if (index($0, "HazakuraNextCoreTests." xpcSuites[i] "/") == 1) xpcFound[i] = 1
@@ -59,13 +62,16 @@ jobs:
               if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
               if (!command) print "No model probe command tests discovered." > "/dev/stderr"
               if (!fullRecoveryFirstSave) print "No first save test from a full recovery store discovered." > "/dev/stderr"
+              if (savedHistoryConcurrency != 1) {
+                printf "Expected exactly one saved version history concurrency test; found %d.\n", savedHistoryConcurrency > "/dev/stderr"
+              }
               for (i = 1; i <= xpcCount; i++) {
                 if (!xpcFound[i]) {
                   print "No tests discovered for " xpcSuites[i] "." > "/dev/stderr"
                   missingXPC = 1
                 }
               }
-              if (!pdf || !deadline || !command || !fullRecoveryFirstSave || !xpcCount || missingXPC) exit 1
+              if (!pdf || !deadline || !command || !fullRecoveryFirstSave || savedHistoryConcurrency != 1 || !xpcCount || missingXPC) exit 1
             }
           '
           printf 'XPC_TEST_FILTER=^HazakuraNextCoreTests\\.(%s)/\n' "${XPC_TEST_SUITES// /|}" >> "$GITHUB_ENV"
@@ -83,9 +89,13 @@ jobs:
       - name: Run the full recovery store first-save test sequentially in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --no-parallel --filter "$FULL_RECOVERY_FIRST_SAVE_TEST"
+      # Keep concurrent history writes off the parallel test path.
+      - name: Run the saved version history concurrency test in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST"
+        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$FULL_RECOVERY_FIRST_SAVE_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
