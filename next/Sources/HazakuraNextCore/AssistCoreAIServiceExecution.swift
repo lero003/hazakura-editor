@@ -41,6 +41,17 @@ enum AssistCoreAIServiceExecution {
         })
     }
 
+    /// For an authenticated, configured service without a Background Assets
+    /// context. It stages and verifies only the received descriptors before
+    /// starting its fixed worker. There is no URL, registration or manager input.
+    static func makeHostManagedTransferOwner(privateStageParent: URL) -> AssistCoreAIXPCExecutionOwner {
+        makeOwner(withStagedPayload: { _ in
+            throw AssistCoreAIManagedPack.VerificationError.unconfiguredVersion
+        }, receivedAssetStageParent: privateStageParent, runWorker: { job, root in
+            await AssistCoreAIWorkerSupervisor.run(job, inVerifiedPrivateRoot: root)
+        })
+    }
+
     /// Use only in a process that already owns the registration's read scope.
     /// This does not transfer a bookmark, source URL, or file grant to XPC.
     static func externalStaging(

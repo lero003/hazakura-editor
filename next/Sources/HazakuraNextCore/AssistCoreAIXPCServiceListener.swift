@@ -22,8 +22,19 @@ package enum AssistCoreAIXPCServiceListener {
         return try makeListener(owner: owner)
     }
 
-    private static func makeListener(owner: AssistCoreAIXPCExecutionOwner) throws -> XPCListener {
-        let connections = Connections()
+    /// For a service bootstrapped from verified distribution configuration only.
+    /// The service does not own an asset manager or a user registration. Its
+    /// peers may submit only the fixed read-only descriptor set for generation.
+    @available(macOS 27.2, *)
+    package static func makeHostManagedTransferListener(privateStageParent: URL) throws -> XPCListener {
+        let owner = AssistCoreAIServiceExecution.makeHostManagedTransferOwner(privateStageParent: privateStageParent)
+        let connections = Connections(externalTransferPins: AssistCoreAIManagedPayload.pinnedFiles,
+                                      requestPolicy: .hostManagedTransferOnly)
+        return try makeListener(owner: owner, connections: connections)
+    }
+
+    private static func makeListener(owner: AssistCoreAIXPCExecutionOwner,
+                                     connections: Connections = Connections()) throws -> XPCListener {
         let host = XPCPeerRequirement.isFromSameTeam(andMatchesSigningIdentifier: hostID)
         return try XPCListener(service: serviceID, requirement: host) { incoming in
             connections.accept(incoming, owner: owner) { inactiveSession in
@@ -41,10 +52,12 @@ package enum AssistCoreAIXPCServiceListener {
         private static let capacity = 4
         private let entries = Mutex<[UUID: Entry]>([:])
         private let externalTransferPins: [AssistCoreAIManagedPayload.FilePin]?
+        private let requestPolicy: AssistCoreAIXPCServiceSession.RequestPolicy
 
-        // The named service leaves this off. Synthetic listeners may opt in.
-        init(externalTransferPins: [AssistCoreAIManagedPayload.FilePin]? = nil) {
+        init(externalTransferPins: [AssistCoreAIManagedPayload.FilePin]? = nil,
+             requestPolicy: AssistCoreAIXPCServiceSession.RequestPolicy = .defaultRequests) {
             self.externalTransferPins = externalTransferPins
+            self.requestPolicy = requestPolicy
         }
 
         func accept(
@@ -62,7 +75,7 @@ package enum AssistCoreAIXPCServiceListener {
                 configure(inactiveSession)
                 entries.withLock { $0[id] = .accepted(inactiveSession) }
                 let handler = AssistCoreAIXPCServiceSession(owner: owner, externalTransferPins: externalTransferPins,
-                                                             sendManagedStatus: {
+                                                             requestPolicy: requestPolicy, sendManagedStatus: {
                     [weak inactiveSession] status, id, nonce in
                     let message = AssistCoreAIXPCMessage.encodeManagedStatusReply(status, requestID: id,
                                                                                  sessionNonce: nonce)

@@ -137,6 +137,64 @@ struct AssistCoreAIExternalXPCExecutionTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func hostManagedTransferOnlyRejectsDirectJobsAndLifecycleButAdmitsThePinnedTransfer() async throws {
+        let fixture = try Fixture(payload: .pinned)
+        let job = makeJob()
+        let nonce = UUID()
+        let candidate = "合成候補"
+        let owner = AssistCoreAIServiceExecution.makeOwner(withStagedPayload: { _ in
+            Issue.record("A transfer-only session must not stage through a local manager")
+            return .failure(.interrupted)
+        }, receivedAssetStageParent: fixture.destination, runWorker: { accepted, root in
+            #expect(accepted.requestID == job.requestID)
+            #expect(root.deletingLastPathComponent().path == fixture.destination.path)
+            do {
+                let bytes = try fixture.readStagedBytes(in: root)
+                #expect(bytes == fixture.pinnedBytes)
+                return .success(candidate)
+            } catch {
+                Issue.record("Could not read the pinned receiver stage: \(error)")
+                return .failure(.interrupted)
+            }
+        })
+        let replies = AsyncStream<AssistGenerationResponse>.makeStream()
+        defer { replies.continuation.finish() }
+        let session = AssistCoreAIXPCServiceSession(
+            owner: owner, externalTransferPins: fixture.pins, requestPolicy: .hostManagedTransferOnly,
+            beginExecutionTransaction: { {} },
+            sendManagedStatus: { _, _, _ in Issue.record("Transfer-only session sent a lifecycle status") },
+            sendManagedMutation: { _, _, _, _ in Issue.record("Transfer-only session sent a lifecycle mutation result") }
+        ) { response, confirmedNonce in
+            #expect(confirmedNonce == nonce)
+            #expect(fixture.stageIsEmpty, "The receiver stage must be removed before completion")
+            replies.continuation.yield(response)
+        }
+        defer { session.disconnect() }
+        let probe = XPCDictionary(Message.makeConfirmationProbe(nonce: nonce))
+        let confirmation = try #require(session.handleIncomingRequest(probe))
+        try #require(confirmation.withUnsafeUnderlyingDictionary { Message.matchesConfirmationReply($0, nonce: nonce) })
+
+        let rejected = [
+            try #require(Message.encodeRequest(makeJob())),
+            Message.encodeManagedStatusRequest(requestID: UUID(), sessionNonce: nonce),
+            Message.encodeManagedMutationRequest(.acquire, requestID: UUID(), sessionNonce: nonce),
+            Message.encodeManagedMutationRequest(.remove, requestID: UUID(), sessionNonce: nonce),
+        ]
+        for request in rejected {
+            #expect(session.handleIncomingRequest(XPCDictionary(request)) == nil)
+            try #require(session.hasAdmittedRequest == false)
+        }
+
+        let transfer = XPCDictionary(try fixture.generation(job, nonce: nonce))
+        #expect(session.handleIncomingRequest(transfer) == nil)
+        try #require(session.hasAdmittedRequest)
+        var responses = replies.stream.makeAsyncIterator()
+        let response = try #require(await responses.next())
+        #expect(response.requestID == job.requestID)
+        #expect(response.result == .success(candidate))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func matchingCancellationKeepsStageAndSlotUntilWorkerReturns() async throws {
         let fixture = try Fixture(payload: .pinned)
         let first = makeJob()

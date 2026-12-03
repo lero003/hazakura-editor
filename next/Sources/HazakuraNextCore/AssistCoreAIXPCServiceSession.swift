@@ -11,6 +11,11 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
         AssistCoreAIXPCMessage.ManagedMutation, AssistCoreAIXPCMessage.ManagedMutationOutcome, UUID, UUID
     ) -> Void
 
+    enum RequestPolicy: Sendable, Equatable {
+        case defaultRequests
+        case hostManagedTransferOnly
+    }
+
     private enum Request {
         case generate(AssistCoreAIJob, AssistCoreAIXPCExecutionOwner.Source)
         case inspectPack(UUID, SendManagedStatus)
@@ -38,6 +43,7 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     private let state = Mutex<State>(.awaitingConfirmation)
     private let owner: AssistCoreAIXPCExecutionOwner
     private let externalTransferPins: [AssistCoreAIManagedPayload.FilePin]?
+    private let requestPolicy: RequestPolicy
     private let beginExecutionTransaction: @Sendable () -> (@Sendable () -> Void)
     private let sendManagedStatus: SendManagedStatus?
     private let sendManagedMutation: SendManagedMutation?
@@ -53,10 +59,12 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
 
     convenience init(owner: AssistCoreAIXPCExecutionOwner,
                      externalTransferPins: [AssistCoreAIManagedPayload.FilePin]?,
+                     requestPolicy: RequestPolicy = .defaultRequests,
                      sendManagedStatus: SendManagedStatus? = nil,
                      sendManagedMutation: SendManagedMutation? = nil,
                      sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
-        self.init(owner: owner, externalTransferPins: externalTransferPins, beginExecutionTransaction: {
+        self.init(owner: owner, externalTransferPins: externalTransferPins, requestPolicy: requestPolicy,
+                  beginExecutionTransaction: {
             xpc_transaction_begin()
             return { xpc_transaction_end() }
         }, sendManagedStatus: sendManagedStatus, sendManagedMutation: sendManagedMutation,
@@ -66,12 +74,14 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
     // Tests can observe the lifetime without relying on launchd idle-exit timing.
     init(owner: AssistCoreAIXPCExecutionOwner,
          externalTransferPins: [AssistCoreAIManagedPayload.FilePin]? = nil,
+         requestPolicy: RequestPolicy = .defaultRequests,
          beginExecutionTransaction: @escaping @Sendable () -> (@Sendable () -> Void),
          sendManagedStatus: SendManagedStatus? = nil,
          sendManagedMutation: SendManagedMutation? = nil,
          sendCompletion: @escaping @Sendable (AssistGenerationResponse, UUID) -> Void) {
         self.owner = owner
         self.externalTransferPins = externalTransferPins
+        self.requestPolicy = requestPolicy
         self.beginExecutionTransaction = beginExecutionTransaction
         self.sendManagedStatus = sendManagedStatus
         self.sendManagedMutation = sendManagedMutation
@@ -99,8 +109,9 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                     state = .confirmed(nonce)
                     return XPCDictionary(reply)
                 case .confirmed(let nonce):
+                    let allowsDefaultRequests = requestPolicy == .defaultRequests
                     let request: Request
-                    if let job = AssistCoreAIXPCMessage.decodeRequest(message) {
+                    if allowsDefaultRequests, let job = AssistCoreAIXPCMessage.decodeRequest(message) {
                         request = .generate(job, .managed)
                     } else if let externalTransferPins,
                               let transferred = AssistCoreAIExternalAssetTransfer.decodeGeneration(
@@ -108,10 +119,10 @@ package final class AssistCoreAIXPCServiceSession: XPCPeerHandler {
                               ) {
                         // Transfer only owned copies, never the received XPC envelope.
                         request = .generate(transferred.job, .transferred(transferred.assets))
-                    } else if let sendManagedStatus,
+                    } else if allowsDefaultRequests, let sendManagedStatus,
                               let id = AssistCoreAIXPCMessage.decodeManagedStatusRequest(message, sessionNonce: nonce) {
                         request = .inspectPack(id, sendManagedStatus)
-                    } else if let sendManagedMutation,
+                    } else if allowsDefaultRequests, let sendManagedMutation,
                               let mutation = AssistCoreAIXPCMessage.decodeManagedMutationRequest(message, sessionNonce: nonce) {
                         request = .mutatePack(mutation.action, mutation.id, sendManagedMutation)
                     } else {
