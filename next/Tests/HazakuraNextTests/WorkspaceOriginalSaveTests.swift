@@ -515,6 +515,54 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
+    @Test func materializationRefusalRevealsOnlyTheCurrentSelectedOriginalInFinder() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = fixture.directory.appending(path: "桜%2F原稿 #1.md")
+        try fixture.originalBytes.write(to: original, options: .withoutOverwriting)
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let session = WorkspaceSession(source: "別の原稿", recovery: RecoveryCheckpointQueue(store: store))
+        _ = NSApplication.shared
+        let window = RegrantTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        defer { withExtendedLifetime(window) {} }
+        let otherID = try #require(session.tabs.selectedID)
+        let heldGrant = AccessLifetime()
+        try await reselect(original, in: session, tracking: heldGrant)
+        let tab = try #require(session.tabs.selectedTab)
+        let baseline = try #require(tab.originalSaveBaseline)
+        try #require(tab.id != otherID && heldGrant.access != nil)
+        session.applyCommittedSource("手元の追記\r\n", to: tab.id)
+        let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+
+        await (try #require(session.requestOriginalSave { _, _ in
+            throw OriginalFileWriter.SaveError.materializationUnavailable
+        })).value
+        #expect(session.fileNotice?.hasSuffix("[S07]") == true)
+        let notice = try #require(session.originalSaveFinderNotice)
+        var revealed: [URL] = []
+        let selectInFinder: @MainActor (URL) -> Void = { revealed.append($0) }
+        session.revealOriginalSaveInFinder(UUID(), selectInFinder: selectInFinder)
+        #expect(revealed.isEmpty)
+        session.revealOriginalSaveInFinder(notice.id, selectInFinder: selectInFinder)
+        #expect(revealed.map { $0.path(percentEncoded: false) } == [original.path(percentEncoded: false)])
+
+        session.selectTab(otherID)
+        try #require(session.tabs.selectedID == otherID)
+        #expect(session.originalSaveFinderNotice == nil)
+        session.selectTab(tab.id)
+        try #require(session.tabs.selectedID == tab.id)
+        #expect(session.originalSaveFinderNotice == nil)
+        session.revealOriginalSaveInFinder(notice.id, selectInFinder: selectInFinder)
+        #expect(revealed.count == 1)
+        #expect(heldGrant.access != nil)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+        #expect(try await store.drafts() == [draft])
+        #expect(try Data(contentsOf: original) == fixture.originalBytes)
+    }
+
     private final class RegrantTestWindow: NSWindow {
         override var isKeyWindow: Bool { true }
         override var isVisible: Bool { true }

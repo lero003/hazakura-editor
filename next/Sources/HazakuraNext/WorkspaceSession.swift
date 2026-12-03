@@ -466,7 +466,10 @@ final class WorkspaceSession {
                 workspaceTabHistoryTarget = nil
                 initialEditorPositions.removeAll()
                 originalSaveConflicts.removeAll()
-                if case .reopenedDiskChange = currentFileNotice { currentFileNotice = nil }
+                switch currentFileNotice {
+                case .reopenedDiskChange, .originalSaveFinder: currentFileNotice = nil
+                default: break
+                }
                 if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext {
                     cancelOriginalComparison(request.id)
                 }
@@ -557,6 +560,9 @@ final class WorkspaceSession {
                 if !removed.isEmpty { deferredEditorIDs.subtract(removed) }
             }
             if case .reopenedDiskChange(let change) = currentFileNotice, !matchesReopenedDiskChange(change) {
+                currentFileNotice = nil
+            }
+            if case .originalSaveFinder(let notice) = currentFileNotice, originalSaveFinderAccess(for: notice) == nil {
                 currentFileNotice = nil
             }
             if let request = comparisonRequest, request.diskSource.dependsOnOriginalContext,
@@ -909,8 +915,18 @@ final class WorkspaceSession {
         fileprivate let message: String
     }
 
+    struct OriginalSaveFinderNotice {
+        let id: UUID
+        let language: WorkspaceMenuLanguage
+        fileprivate let documentID: UUID
+        fileprivate let revision: UInt64
+        fileprivate let accessID: ObjectIdentifier
+        fileprivate let message: String
+    }
+
     private enum FileNotice {
         case ordinary(String)
+        case originalSaveFinder(OriginalSaveFinderNotice)
         case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
@@ -925,6 +941,8 @@ final class WorkspaceSession {
         get {
             switch currentFileNotice {
             case .ordinary(let message), .blockedByComposition(let message): return message
+            case .originalSaveFinder(let notice):
+                return originalSaveFinderAccess(for: notice) != nil ? notice.message : nil
             case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
                 guard matchesReopenedDiskChange(change) else { return nil }
@@ -951,6 +969,33 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
+    private func originalSaveFinderAccess(for notice: OriginalSaveFinderNotice) -> SelectedOpenAccess? {
+        guard let tab = tabs.selectedTab, tab.id == notice.documentID, tab.document.revision == notice.revision,
+              let access = selectedOriginalAccess[tab.id], ObjectIdentifier(access) == notice.accessID else { return nil }
+        return access
+    }
+
+    var originalSaveFinderNotice: OriginalSaveFinderNotice? {
+        guard case .originalSaveFinder(let notice) = currentFileNotice,
+              originalSaveFinderAccess(for: notice) != nil else { return nil }
+        return notice
+    }
+
+    var canRevealOriginalSaveInFinder: Bool {
+        originalSaveFinderNotice != nil && exitNotice == nil && canStartPresentationAction
+    }
+
+    func revealOriginalSaveInFinder(_ id: UUID,
+        selectInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    ) {
+        guard let window, window.isKeyWindow, window.isVisible, canRevealOriginalSaveInFinder,
+              let notice = originalSaveFinderNotice, notice.id == id,
+              let access = originalSaveFinderAccess(for: notice) else { return }
+        // Hand Finder the selected location, not a claim about the file currently there.
+        // Do not read, open, download or rebind the original as part of revealing it.
+        selectInFinder(access.url)
+    }
+
     var reopenedDiskChange: ReopenedDiskChange? {
         guard case .reopenedDiskChange(let change) = currentFileNotice,
               matchesReopenedDiskChange(change) else { return nil }
@@ -4727,8 +4772,17 @@ final class WorkspaceSession {
                     if failure == .selectionAccessDenied, hasObservedParent {
                         originalAccessNeedsReselection.insert(id)
                     }
-                    fileNotice = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
-                                                                language: language)
+                    let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
+                                                                 language: language)
+                    if failure == .materializationUnavailable, case .none = followUp {
+                        let notice = OriginalSaveFinderNotice(id: attempt.id, language: language, documentID: id,
+                            revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
+                        if originalSaveFinderAccess(for: notice) != nil {
+                            currentFileNotice = .originalSaveFinder(notice)
+                        }
+                    } else {
+                        fileNotice = message
+                    }
                 } else if error as? SelectedTextCopyWriter.WriteError == .accessDenied {
                     fileNotice = Self.originalSaveRefusalNotice(.accessDenied, hasObservedParent: attempt.baseline.hasObservedParent,
                                                                 language: language)

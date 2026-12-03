@@ -1728,6 +1728,12 @@ struct ScratchWorkspaceView: View {
                 guard session.tabComparisonRequestID == tabComparisonID else { return }
                 session.dismissTabComparison(tabComparisonID)
             }
+        } else if session.exitNotice == nil, let notice = session.originalSaveFinderNotice {
+            HazakuraInlineAction(title: notice.language.title("原本の場所をFinderで表示", "Show Original Location in Finder",
+                                                               "もとのばしょをFinderでひょうじ"),
+                                 isDisabled: !session.canRevealOriginalSaveInFinder) {
+                session.revealOriginalSaveInFinder(notice.id)
+            }
         } else if session.exitNotice == nil, let export = session.completedExport {
             HazakuraInlineAction(title: export.language.title("Finderで表示", "Show in Finder", "Finderでひょうじ"),
                                  isDisabled: !session.canRevealExport) {
