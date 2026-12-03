@@ -7,11 +7,21 @@ Last reviewed: 2026-12-01（第二世代の比較基準と着手順）
 
 ## Active Queue
 
-**最優先 P0 — ファイルを開く・編集する・保存する。** オーナー報告ではGoogle Drive上のファイルが「原本の保存先を確認できなかったため、読み取り専用」で開いた。[ファイルアクセスP0](next-native-file-access-p0.md)を作業の正本とし、読めた本文の編集・復旧と、原本との関連情報・書込み許可・競合検証を分ける。原本保存の検証・権限を緩めず、再選択、別名保存、選択した未取得ファイルの読取り、クラウド／共有／外部媒体の保存方式を順に検証する。左ペインの保存先未照合には固定理由コードを追加し、同じ一覧行が未取得の場合にはFinderでの取得後に一覧を取り直すよう案内する。下記の機能追加とv5候補の確定より優先する。
+**目標は、日常の主要操作が一通り成立し、UI/UXを横断レビューできる通常の統合開発 `.app`。** [統合ビルドの完了条件](next-native-candidate-plan.md#integrated-development-build)で区切る。第一世代との全機能一致は求めない。通常操作を止める制限は、権限・実体と版の照合・外部競合・原稿と復旧・IMEを維持したまま、操作が成立する経路に置き換える。確認は、上書き先の意図が曖昧な場合や競合など、利用者の判断が必要なときに限る。
 
-次の判定は、[補助試験の記録](next-native-acceptance-record.md#p0-file-access-evidence)と混ぜず、[S6a](next-native-acceptance.md#s6a-sandbox-original-save)でファイル単独と親フォルダを選んだ場合の差を記録すること。その後、[P0のA〜G](next-native-file-access-p0.md)に沿ってGoogle DriveとiCloud Driveを別々に確認する。左ペインで読めた原稿を編集できるか、`⌘S` の行き先、通知コード `F01`〜`F09`／`S01`〜`S06`、原本・復旧の前後を記録する。実原稿のパス・名前・本文は不要。
+| 優先 | 統合開発版で通す主要操作 |
+|---|---|
+| 1 | 原稿を開く → 編集 → 同じ原本に `⌘S` → 必要なら別名保存・比較・復旧。ローカルと実クラウドを分けて確認する。 |
+| 2 | 通常の編集面からLocal Assist／Core AIへ明示依頼 → 差分確認 → 採用・破棄・Undo。構成に必要な署名・モデルの照合は維持する。 |
+| 3 | 画像参照を入れてプレビューし、Markdownの基本操作を同じ編集面で使う。 |
+| 4 | 保存版をバックアップとして残す → Non-Git Diffで比較 → 必要なら未保存の編集として戻す。L ModeとReaderで読み返し、編集へ戻る。 |
+| 横断 | 試作由来の選択範囲・上限・確認を、日常操作を阻むものから見直す。重大な阻害がない特殊ケース・追加性能調整・補助試験・資料精緻化は後工程。 |
 
-**当面は第二世代の統合開発ビルドを優先する。** オーナーが通常アプリで製品全体を触り、UI・UXを横断的に見直せるところで機能開発を区切る。[統合ビルドの完了条件](next-native-candidate-plan.md#integrated-development-build)。主要操作と基本安全性が揃った段階で、第一世代の署名設定を再利用する macOS TestFlight 5.0.0 の内部テストに向けて準備する。正式実機受け入れ、Appleへの送信・配信、製品公開・世代交代は別判定。作業は [ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71) の `next-native-editor` に集約し、第一世代レーンと `main` は変更しない。
+[ファイルアクセスP0](next-native-file-access-p0.md)の合成検証はこれ以上の前提にせず、[実機確認票](next-native-p0-owner-check.md)のローカル2経路とGoogle Driveを先に観測する。iCloud Drive、実ピッカー・IME・媒体・実モデルも実機項目として記録し、結果を待つ間に通常版の統合を進める。ただしデータ喪失・意図しない上書き・復旧不能は先に直す。macOS TestFlight 5.0.0の正式受け入れ、署名・Apple送信・配信・公開・移行は別判断。作業は[ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71)の `next-native-editor` に集約し、第一世代レーンと `main` は変更しない。
+
+**次の作業:** 通常開発版でまずローカルの `⌘O` → 編集 → 同じ原本への `⌘S` 2回 → 開き直しを通す。特別な検証版の結果で代用しない。並行して、既に通常版につながるSystemの依頼・採用・Undoに続き、Core AIの[サービス起動口](../next/Sources/HazakuraNextCoreAIService/CoreAIServiceMain.swift)が未構成で止まる箇所を、既存の署名・固定パック・隔離の条件内で接続する。設定や署名を確認できない構成は利用不可のままにし、通常の編集・保存は動かす。閲覧導線では、狭いウィンドウで右プレビューが非表示なのに「読む」が選択済みで押しても進まない箇所を、権限や編集面を変えずに到達できる導線へ直す。
+
+### これまでの統合準備と証拠（着手順ではない）
 
 1. **ビルド・CIを回復する。** PRと対象SHAを照合し、失敗・取消・待機を区別する。横断本文検索画面のIR生成停止は、`2b596d77` の[ホストNext Native](https://github.com/lero003/hazakura-editor/actions/runs/46973979063)で既存の全試験・静的バンドル検証まで通過した。その後 `4866df30` の[ホストNext Native](https://github.com/lero003/hazakura-editor/actions/runs/46977246086)で、合成モデル比較が残りのAppKit試験と同時にタイムアウトした。プローブ全体を独立プロセスに分離し、`0121e80a` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46981079628)は全段成功した。同じSHAの[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46981093089)で合成XPCの期限ケースがピアでの受信を観測できず失敗した。匿名接続を使う6スイートを別プロセスで直列化し、全件通過をローカルで確認した。`bc837127` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/46986521557)で、匿名XPC分離を含む全段のホスト成功を確認した。PRジョブは別判定。`9b0ea375` の[pushジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47004562164)で保存版履歴の並行記録試験が `.lockContended`。同じコードの `310cce18` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47005368772)は成功。保存版履歴の並行記録1試験だけを残りの試験群から分離する。製品のロック期限、2ストア・8書込みの試験内並行、照合条件、別の実ロック競合試験は維持する。ローカルでは対象の実行が1回で、分割の合計1,609件に欠落がないことを確認した。`108d9319` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47007158981)は分割後に成功。`f415fef8` の[PRジョブ](https://github.com/lero003/hazakura-editor/actions/runs/47010426224)では、残りの試験群でAssistのシート待機と実行期限判定が失敗した。製品の期限を変更する前に試験負荷と時計を切り分ける。ローカルとホスト、pushとPRの結果を分けて記録する。
 
