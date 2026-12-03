@@ -515,7 +515,8 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
     }
 
-    @Test func parentAccessRefusalOffersACopyOfTheLatestCommittedSource() async throws {
+    @Test(arguments: [false, true])
+    func parentAccessRefusalOffersACopyOfTheLatestCommittedSource(viaTabClose: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -533,9 +534,17 @@ struct WorkspaceOriginalSaveTests {
         let baseline = try #require(tab.originalSaveBaseline)
         try #require(heldGrant.access != nil)
         session.applyCommittedSource("保存を試した本文\r\n", to: tab.id)
-        await (try #require(session.requestOriginalSave { _, _ in
+        let writer: @MainActor (ScratchTabs.OriginalSaveAttempt, URL) async throws -> OriginalFileWriter.Receipt = { _, _ in
             throw OriginalFileWriter.SaveError.parentAccessDenied
-        })).value
+        }
+        let save: Task<Void, Never>?
+        if viaTabClose {
+            let close = try #require(session.prepareTabClose())
+            save = session.saveAndCloseTab(close, writeOriginal: writer)
+        } else {
+            save = session.requestOriginalSave(write: writer)
+        }
+        await (try #require(save)).value
 
         #expect(session.fileNotice?.hasSuffix("[S06]") == true)
         let noticeID = try #require(session.originalSaveCopyNotice?.id)
@@ -553,6 +562,7 @@ struct WorkspaceOriginalSaveTests {
         let copy = try #require(session.saveCopyRequest)
         #expect(copy.documentID == tab.id && copy.source.utf8.elementsEqual(latestSource.utf8))
         #expect(copy.isAssistRescue == false && session.firstSaveRequest == nil)
+        #expect(session.tabs.selectedID == tab.id, "Requesting a copy must leave the original tab open.")
         session.cancelSaveCopy(copy.id)
 
         #expect(session.saveCopyRequest == nil)

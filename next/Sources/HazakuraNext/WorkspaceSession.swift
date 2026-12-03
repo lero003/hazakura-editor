@@ -4838,13 +4838,14 @@ final class WorkspaceSession {
                     }
                     let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                  language: language)
-                    if case .none = followUp, failure == .materializationUnavailable || failure == .parentAccessDenied {
+                    switch (followUp, failure) {
+                    case (.none, .materializationUnavailable), (.none, .parentAccessDenied), (.closeTab, .parentAccessDenied):
                         let notice = OriginalSaveFollowUpNotice(id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
                         if matchingOriginalSaveAccess(for: notice) != nil {
                             currentFileNotice = failure == .parentAccessDenied ? .originalSaveCopy(notice) : .originalSaveFinder(notice)
                         }
-                    } else {
+                    default:
                         fileNotice = message
                     }
                 } else if error as? SelectedTextCopyWriter.WriteError == .accessDenied {
