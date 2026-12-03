@@ -144,6 +144,11 @@ final class WorkspaceSession {
         let draftSource: String
         let language: WorkspaceMenuLanguage
         var diskSource: DiskSource = .picker
+
+        var initialPaneDiffPair: ComparisonLineDiffPair {
+            if case .retainedOriginal = diskSource { return .diskToDraft }
+            return .baselineToDisk
+        }
     }
 
     struct ComparisonReport: Identifiable {
@@ -152,6 +157,7 @@ final class WorkspaceSession {
         fileprivate let revision: UInt64
         let comparison: OriginalFileComparison
         let language: WorkspaceMenuLanguage
+        let initialPaneDiffPair: ComparisonLineDiffPair
         let diskTabRejection: EditorSourceAdmission.Rejection?
     }
 
@@ -2882,6 +2888,7 @@ final class WorkspaceSession {
             guard canFinishOriginalComparison(request) else { return }
             let report = ComparisonReport(id: id, documentID: request.documentID,
                                           revision: request.revision, comparison: comparison, language: request.language,
+                                          initialPaneDiffPair: request.initialPaneDiffPair,
                                           diskTabRejection: comparison.diskStatus == .modified
                                               ? EditorSourceAdmission.rejection(for: comparison.disk.source) : nil)
             switch request.presentation {

@@ -92,9 +92,9 @@ struct OriginalComparisonSummary: View {
                 let original = before.displayName(in: language)
                 let disk = selected.displayName(in: language)
                 Text(language.title(
-                    "文字コードまたはBOMが異なります（基準版：\(original)、今回選択：\(disk)）。",
-                    "The text encoding or BOM differs (baseline: \(original); selected disk version: \(disk)).",
-                    "もじこーどかBOMがちがいます（きじゅんばん：\(original)、こんかいえらんだはん：\(disk)）。"
+                    "文字コードまたはBOMが異なります（基準版：\(original)、ディスク版：\(disk)）。",
+                    "The text encoding or BOM differs (baseline: \(original); disk version: \(disk)).",
+                    "もじこーどかBOMがちがいます（きじゅんばん：\(original)、でぃすくばん：\(disk)）。"
                 ))
             }
             switch comparison.draftByteStatus {
@@ -134,15 +134,15 @@ struct OriginalComparisonSummary: View {
         switch comparison.diskStatus {
         case .unchanged:
             language.title(
-                "今回選択したディスク版は、基準版の原本と一致します。",
-                "The selected disk version matches the original baseline.",
-                "こんかいえらんだでぃすくばんは、きじゅんばんのもとのげんこうとおなじです。"
+                "比較したディスク版は、基準版と一致します。",
+                "The compared disk version matches the baseline.",
+                "くらべたでぃすくばんは、きじゅんばんとおなじです。"
             )
         case .modified:
             language.title(
-                "今回選択したディスク版は、基準版の原本から変わっています。",
-                "The selected disk version differs from the original baseline.",
-                "こんかいえらんだでぃすくばんは、きじゅんばんのもとのげんこうとちがいます。"
+                "比較したディスク版は、基準版から変わっています。",
+                "The compared disk version differs from the baseline.",
+                "くらべたでぃすくばんは、きじゅんばんとちがいます。"
             )
         case .differentIdentity:
             language.title(
@@ -185,12 +185,12 @@ struct ComparisonLineDiffPane: View {
     @State private var pair: ComparisonLineDiffPair
     @State private var completed: (pair: ComparisonLineDiffPair, result: LineDiff.Result)?
 
-    init(comparison: OriginalFileComparison, compact: Bool = false, language: WorkspaceMenuLanguage) {
+    init(comparison: OriginalFileComparison, compact: Bool = false,
+         initialPair: ComparisonLineDiffPair = .baselineToDraft, language: WorkspaceMenuLanguage) {
         self.comparison = comparison
         self.compact = compact
         self.language = language
-        // When comparing from the workspace, start with the file just selected.
-        _pair = State(initialValue: compact ? .baselineToDisk : .baselineToDraft)
+        _pair = State(initialValue: initialPair)
     }
 
     var body: some View {
@@ -253,7 +253,7 @@ private struct ComparisonVersionPreview: View {
         VStack(alignment: .leading, spacing: 12) {
             Picker(language.title("表示する版", "Version to Read", "よむはん"), selection: $version) {
                 Text(language.title("基準版の原文", "Baseline", "きじゅんばんのげんぶん")).tag(Version.baseline)
-                Text(language.title("今回選択したディスク版", "Selected Disk Version", "こんかいえらんだでぃすくばん")).tag(Version.disk)
+                Text(language.title("比較時点のディスク版", "Disk Version at Comparison", "くらべたときのでぃすくばん")).tag(Version.disk)
                 Text(language.title("比較時点の編集版", "Draft at Comparison", "くらべたときのへんしゅうばん")).tag(Version.draft)
             }
             .pickerStyle(.segmented)

@@ -85,6 +85,9 @@ struct WorkspaceOriginalComparisonTests {
                 return try await SelectedTextFile.read(from: url)
             }
             let report = try #require(inPane ? session.paneComparisonReport : session.comparisonReport)
+            if inPane {
+                #expect(report.initialPaneDiffPair == .baselineToDisk)
+            }
             #expect(report.language == language)
             #expect(session.originalComparisonLanguage(for: id) == nil)
             #expect(report.comparison.draftSource.utf8.elementsEqual(draft.utf8))

@@ -103,6 +103,10 @@ struct WorkspaceOriginalDiskCheckTests {
                 #expect(report.comparison.disk.version == observed.version)
                 #expect(report.comparison.disk.originalBytes == updatedBytes)
                 #expect(report.comparison.draftSource == source)
+                #expect(report.initialPaneDiffPair == .diskToDraft)
+                let sides = report.initialPaneDiffPair.sources(in: report.comparison)
+                #expect(sides.before.utf8.elementsEqual(observed.source.utf8))
+                #expect(sides.after.utf8.elementsEqual(source.utf8))
             }
             #expect(session.tabs.selectedID == tab.id && session.tabs.tabs.map(\.id) == tabIDs)
             #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)

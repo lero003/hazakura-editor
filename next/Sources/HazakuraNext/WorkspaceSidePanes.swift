@@ -865,7 +865,8 @@ private struct WorkspaceOriginalComparisonPane: View {
             Rectangle().fill(theme.border).frame(height: 1)
             switch mode {
             case .lines:
-                ComparisonLineDiffPane(comparison: report.comparison, compact: true, language: language)
+                ComparisonLineDiffPane(comparison: report.comparison, compact: true,
+                                       initialPair: report.initialPaneDiffPair, language: language)
             case .summary:
                 ScrollView { OriginalComparisonSummary(comparison: report.comparison, language: language) }
             }
