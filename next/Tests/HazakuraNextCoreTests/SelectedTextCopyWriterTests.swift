@@ -387,6 +387,135 @@ struct SelectedTextCopyWriterTests {
         }
     }
 
+    @Test func firstSaveParentSyncFailureLeavesTheNewFileWithoutRebindingTheOriginal() async throws {
+        try await withFixture { folder in
+            let original = folder.appendingPathComponent("original.md")
+            let destination = folder.appendingPathComponent("new.md")
+            let originalBytes = Data("既存原稿\r\n".utf8)
+            let newSource = "編集後の本文\r\n"
+            let expected = Data(newSource.utf8)
+            try originalBytes.write(to: original)
+            let baseline = try await SelectedTextFile.read(from: original)
+            var tabs = ScratchTabs(source: "")
+            let editableID = tabs.openEditable(baseline)
+            let id = try #require(editableID)
+            tabs.applyCommittedSource(newSource, to: id)
+            let attempt = try #require(tabs.prepareFirstSave(for: id, replacingBinding: true))
+            var syncCount = 0
+
+            let receipt = try SelectedTextCopyWriter.writeFirstSave(
+                attempt, to: destination, afterPublication: {}, syncPublishedParent: { parent in
+                syncCount += 1
+                var published = stat()
+                #expect(fstatat(parent, destination.lastPathComponent, &published, AT_SYMLINK_NOFOLLOW) == 0)
+                #expect(try Data(contentsOf: destination) == expected)
+                throw WriteError.accessDenied
+            })
+
+            #expect(syncCount == 1)
+            #expect(receipt.attemptID == attempt.id)
+            #expect(receipt.destination == destination)
+            guard case .unverifiedAfterPublication = receipt.outcome else {
+                Issue.record("Expected a failed directory sync to leave the publication unverified")
+                return
+            }
+            let recorded = tabs.recordFirstSave(attempt, receipt: receipt)
+            #expect(recorded == false)
+            #expect(tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+            #expect(tabs.selectedTabIsDirty)
+            #expect(tabs.recoveryDraft(for: id) == attempt.draft)
+            #expect(try Data(contentsOf: original) == originalBytes)
+            #expect(try Data(contentsOf: destination) == expected)
+            #expect(try entries(in: folder) == [original.lastPathComponent, destination.lastPathComponent])
+        }
+    }
+
+    @Test func firstSaveSyncUsesThePinnedParentEvenWhenThePostPublicationHookThrows() async throws {
+        try await withFixture { folder in
+            let parent = folder.appendingPathComponent("parent", isDirectory: true)
+            let moved = folder.appendingPathComponent("moved", isDirectory: true)
+            let destination = parent.appendingPathComponent("draft.md")
+            let movedFile = moved.appendingPathComponent(destination.lastPathComponent)
+            let files = FileManager.default
+            try files.createDirectory(at: parent, withIntermediateDirectories: false)
+            var chosen = stat()
+            try #require(lstat(parent.path(percentEncoded: false), &chosen) == 0)
+            let attempt = try firstSaveAttempt(source: "公開済み\n")
+            var syncCount = 0
+
+            let receipt = try SelectedTextCopyWriter.writeFirstSave(attempt, to: destination, afterPublication: {
+                try files.moveItem(at: parent, to: moved)
+                try files.createDirectory(at: parent, withIntermediateDirectories: false)
+                throw WriteError.accessDenied
+            }, syncPublishedParent: { parentFD in
+                syncCount += 1
+                var pinned = stat()
+                try #require(fstat(parentFD, &pinned) == 0)
+                #expect(pinned.st_dev == chosen.st_dev)
+                #expect(pinned.st_ino == chosen.st_ino)
+                var published = stat()
+                #expect(fstatat(parentFD, destination.lastPathComponent, &published, AT_SYMLINK_NOFOLLOW) == 0)
+            })
+
+            #expect(syncCount == 1)
+            guard case .unverifiedAfterPublication = receipt.outcome else {
+                Issue.record("Expected a post-publication hook failure to leave the publication unverified")
+                return
+            }
+            #expect(try Data(contentsOf: movedFile) == Data(attempt.source.utf8))
+            #expect(try entries(in: moved) == [destination.lastPathComponent])
+            #expect(try entries(in: parent).isEmpty)
+        }
+    }
+
+    @Test func firstSaveCancellationAfterPublicationDoesNotSkipParentSync() async throws {
+        try await withFixture { folder in
+            let destination = folder.appendingPathComponent("cancelled.md")
+            let attempt = try firstSaveAttempt(source: "公開済み\n")
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    var syncCount = 0
+                    let receipt = try SelectedTextCopyWriter.writeFirstSave(attempt, to: destination, afterPublication: {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    }, syncPublishedParent: { _ in
+                        syncCount += 1
+                        #expect(Task.isCancelled)
+                    })
+                    #expect(syncCount == 1)
+                    guard case .unverifiedAfterPublication = receipt.outcome else {
+                        Issue.record("Expected cancellation after publication to leave the publication unverified")
+                        return
+                    }
+                }
+                try await group.waitForAll()
+            }
+            #expect(try Data(contentsOf: destination) == Data(attempt.source.utf8))
+            #expect(try entries(in: folder) == [destination.lastPathComponent])
+        }
+    }
+
+    @Test func firstSaveDoesNotSyncOrClobberAnOccupiedDestination() async throws {
+        try await withFixture { folder in
+            let destination = folder.appendingPathComponent("existing.md")
+            let original = Data("既存原稿\r\n".utf8)
+            try original.write(to: destination)
+            let baseline = try await SelectedTextFile.read(from: destination)
+            let attempt = try firstSaveAttempt(source: "上書きしない\n")
+
+            #expect(throws: WriteError.alreadyExists) {
+                try SelectedTextCopyWriter.writeFirstSave(attempt, to: destination, afterPublication: {
+                    Issue.record("Unexpected publication over an existing file")
+                }, syncPublishedParent: { _ in
+                    Issue.record("Unexpected sync without publication")
+                })
+            }
+            let reopened = try await SelectedTextFile.read(from: destination)
+            #expect(reopened.version == baseline.version)
+            #expect(reopened.originalBytes == original)
+            #expect(try entries(in: folder) == [destination.lastPathComponent])
+        }
+    }
+
     @Test func preCancelledWriteDoesNotCreateADestinationOrStage() async throws {
         try await withFixture { folder in
             let destination = folder.appendingPathComponent("cancelled.txt")
@@ -402,6 +531,13 @@ struct SelectedTextCopyWriterTests {
             let remaining = try entries(in: folder)
             #expect(remaining.isEmpty)
         }
+    }
+
+    private func firstSaveAttempt(source: String) throws -> ScratchTabs.FirstSaveAttempt {
+        var tabs = ScratchTabs(source: "")
+        let id = try #require(tabs.selectedID)
+        tabs.applyCommittedSource(source, to: id)
+        return try #require(tabs.prepareFirstSave(for: id))
     }
 
     private func entries(in folder: URL) throws -> Set<String> {

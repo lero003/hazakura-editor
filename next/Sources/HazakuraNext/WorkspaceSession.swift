@@ -4342,9 +4342,18 @@ final class WorkspaceSession {
             let receipt = try await writer(attempt, access.url)
             guard firstSaveWindowGeneration == generation, firstSaveRequest?.id == id,
                   selectedOriginalAccess[attempt.documentID] === priorAccess else { return }
+            let matchesReceipt = receipt.attemptID == attempt.id &&
+                receipt.destination.absoluteString.utf8.elementsEqual(access.url.absoluteString.utf8)
+            if matchesReceipt, case .unverifiedAfterPublication = receipt.outcome {
+                fileNotice = language.title(
+                    "新しいファイルの保存結果を確認できません。選んだ場所にファイルが残っている場合があります。原稿とタブの保存先はそのままです。",
+                    "Could not verify the new file. A file may already exist at the selected destination. The draft and its save location are unchanged.",
+                    "あたらしいふぁいるのほぞんけっかをかくにんできません。えらんだばしょにふぁいるがのこっているばあいがあります。げんこうとたぶのほぞんさきはそのままです。"
+                )
+                return
+            }
             guard attempt.priorOriginal == nil || tabs.selectedID == attempt.documentID,
-                  receipt.destination.absoluteString.utf8.elementsEqual(access.url.absoluteString.utf8),
-                  tabs.recordFirstSave(attempt, receipt: receipt) else {
+                  matchesReceipt, tabs.recordFirstSave(attempt, receipt: receipt) else {
                 fileNotice = language.title("新しいファイルの保存結果を確認できません。原稿とタブの保存先は変更していません。選んだ場所を確認してください。",
                                             "Could not verify the new file. The draft and its save location are unchanged. Check the selected destination.",
                                             "あたらしいふぁいるをかくにんできません。げんこうとたぶのほぞんさきはかえていません。えらんだばしょをかくにんしてください。")

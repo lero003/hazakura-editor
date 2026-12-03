@@ -36,16 +36,23 @@ public enum SelectedTextCopyWriter {
         try writeFirstSave(attempt, to: url, afterPublication: {})
     }
 
-    // Per-write test seam to exercise verification after the exclusive rename.
-    static func writeFirstSave(
-        _ attempt: ScratchTabs.FirstSaveAttempt, to url: URL, afterPublication: () throws -> Void
+    // Per-write test seam to exercise synchronization and verification after the exclusive rename.
+    package static func writeFirstSave(
+        _ attempt: ScratchTabs.FirstSaveAttempt, to url: URL, afterPublication: () throws -> Void,
+        syncPublishedParent: (Int32) throws -> Void = { fd in
+            guard Darwin.fsync(fd) == 0 else { throw WriteError.accessDenied }
+        }
     ) throws -> FirstSaveReceipt {
         try Task.checkCancellation()
         let destination = try Destination(url)
         let bytes = try encode(attempt.source, encoding: attempt.encoding)
         let outcome: FirstSaveReceipt.Outcome = try publishNewFile(bytes, to: destination, stageAccess: O_RDWR) { publication in
+            // Publication is already visible. Attempt the directory sync even if the
+            // observation hook fails or cancellation has been requested.
+            let observation = Result { try afterPublication() }
             do {
-                try afterPublication()
+                try syncPublishedParent(publication.parent)
+                try observation.get()
                 let saved = try verifiedFirstSave(publication, at: destination, bytes: bytes, encoding: attempt.encoding)
                 try Task.checkCancellation()
                 return .saved(saved)
@@ -115,7 +122,9 @@ public enum SelectedTextCopyWriter {
     }
 
     private struct Publication {
-        let stage: Int32 // Valid only while the publication callback runs.
+        // Both descriptors are valid only while the publication callback runs.
+        let stage: Int32
+        let parent: Int32
         let stagedInfo: stat
         let parentInfo: stat
     }
@@ -177,9 +186,9 @@ public enum SelectedTextCopyWriter {
             throw WriteError.accessDenied
         }
         committed = true
-        // Inspect while the same descriptor is still pinned. Copy/export does not
+        // Inspect while both descriptors are still pinned. Copy/export does not
         // report cancellation or close errors after the new copy is visible.
-        return inspect(Publication(stage: stage, stagedInfo: stageInfo, parentInfo: parentInfo))
+        return inspect(Publication(stage: stage, parent: parent, stagedInfo: stageInfo, parentInfo: parentInfo))
     }
 
     private static func verifiedFirstSave(

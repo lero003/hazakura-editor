@@ -331,6 +331,36 @@ struct WorkspaceFirstSaveTests {
         #expect(session.firstSaveRequest == nil && session.pendingDiscard == nil && session.isBusy == false)
     }
 
+    @Test func firstSaveAndCloseKeepsTheUntitledDraftWhenParentSyncFails() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let session = fixture.session
+        let id = try #require(session.tabs.selectedID)
+        let source = "# か\u{3099}\r\n本文\n末尾\r"
+        // Do not enqueue an edit checkpoint: this save must protect the captured draft itself.
+        let committed = session.tabs.applyCommittedSource(source, to: id)
+        let draft = try #require(committed)
+        let close = try #require(session.prepareTabClose())
+        let original = session.saveAndCloseTab(close)
+        #expect(original == nil)
+        await original?.value
+        let request = try #require(session.firstSaveRequest)
+        try #require(request.attempt.draft == draft)
+
+        await session.writeRequestedFirstSave(request.id, to: fixture.access, using: writeWithUnconfirmedParentSync)
+
+        #expect(try Data(contentsOf: fixture.file) == Data(source.utf8))
+        let tab = try #require(session.tabs.selectedTab)
+        #expect(tab.id == id)
+        #expect(tab.originalSaveBaseline == nil && tab.isDirty)
+        #expect(tab.document.revision == draft.revision)
+        #expect(Data(tab.document.source.utf8) == Data(source.utf8))
+        #expect(session.tabs.recoveryDraft(for: id) == draft)
+        #expect(try await fixture.store.drafts() == [draft])
+        #expect(session.firstSaveRequest == nil && session.pendingDiscard == nil && session.isBusy == false)
+        #expect(session.fileNotice?.contains("選んだ場所にファイルが残っている場合があります") == true)
+    }
+
     @Test func firstSaveAndCloseDoesNotCloseOverNewerCommittedInput() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -554,7 +584,8 @@ struct WorkspaceFirstSaveTests {
     }
 
     enum SaveAsRejection: CaseIterable, Sendable {
-        case cancelled, originalPath, existingFile, permissionDenied, unverifiedPublication, differentReceiptDestination
+        case cancelled, originalPath, existingFile, permissionDenied, unverifiedPublication, unconfirmedParentSync
+        case differentReceiptDestination
     }
 
     @Test(arguments: SaveAsRejection.allCases)
@@ -600,6 +631,10 @@ struct WorkspaceFirstSaveTests {
                     throw SelectedTextCopyWriter.WriteError.accessDenied
                 })
             }
+        case .unconfirmedParentSync:
+            expectedDestinationBytes = editedBytes
+            await session.writeRequestedFirstSave(request, to: fixture.access, using: writeWithUnconfirmedParentSync)
+            #expect(session.fileNotice?.contains("選んだ場所にファイルが残っている場合があります") == true)
         case .differentReceiptDestination:
             let different = fixture.directory.appending(path: "different.txt")
             await session.writeRequestedFirstSave(request, to: fixture.access) { attempt, _ in
@@ -614,8 +649,11 @@ struct WorkspaceFirstSaveTests {
         } else {
             #expect(FileManager.default.fileExists(atPath: fixture.file.path) == false)
         }
-        #expect(session.tabs.selectedID == opened.id)
-        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == prior.version)
+        let tab = try #require(session.tabs.selectedTab)
+        #expect(tab.id == opened.id && tab.isDirty)
+        #expect(tab.originalSaveBaseline?.version == prior.version)
+        #expect(tab.document.revision == draft.revision)
+        #expect(Data(tab.document.source.utf8) == editedBytes)
         #expect(session.tabs.recoveryDraft(for: opened.id) == draft)
         #expect(try await fixture.store.drafts() == [draft])
         #expect(session.firstSaveRequest == nil && session.isBusy == false)
@@ -854,6 +892,21 @@ struct WorkspaceFirstSaveTests {
             Issue.record("Expected a Unicode fixture encoding.")
             throw SelectedTextCopyWriter.WriteError.invalidText
         }
+    }
+
+    private func writeWithUnconfirmedParentSync(
+        _ attempt: ScratchTabs.FirstSaveAttempt, _ url: URL
+    ) async throws -> SelectedTextCopyWriter.FirstSaveReceipt {
+        var syncAttempts = 0
+        let receipt = try SelectedTextCopyWriter.writeFirstSave(
+            attempt, to: url, afterPublication: {}, syncPublishedParent: { _ in
+                syncAttempts += 1
+                #expect(FileManager.default.fileExists(atPath: url.path), "Inject the failure after publication is visible.")
+                throw SelectedTextCopyWriter.WriteError.accessDenied
+            }
+        )
+        #expect(syncAttempts == 1)
+        return receipt
     }
 
     private func unexpectedWriter(_: ScratchTabs.FirstSaveAttempt, _: URL) async throws -> SelectedTextCopyWriter.FirstSaveReceipt {
