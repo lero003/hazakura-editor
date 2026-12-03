@@ -1359,6 +1359,158 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    enum UnboundTabCloseDestination: CaseIterable {
+        case newName, cancelled, originalName
+    }
+
+    @Test(arguments: UnboundTabCloseDestination.allCases)
+    func saveAndCloseFromSidebarWithoutOriginalAccess(_ choice: UnboundTabCloseDestination) async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "保存元.md")
+            let bom = Data([0xEF, 0xBB, 0xBF])
+            let originalBytes = bom + Data("# もとの原稿\r\n".utf8)
+            try originalBytes.write(to: file, options: .withoutOverwriting)
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "別タブ", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let siblingID = try #require(session.tabs.selectedID)
+            let observed = try await openSidebarEntryWithoutOriginalAccess(file, in: session)
+            let tab = try #require(session.tabs.selectedTab)
+            try #require(tab.id != siblingID && tab.originalSaveBaseline?.version == observed.version)
+            let edited = "# か\u{3099}\r\n追記\n末尾\r"
+            session.applyCommittedSource(edited, to: tab.id)
+            let draft = try #require(session.tabs.recoveryDraft(for: tab.id))
+            await queue.waitForCurrentWorker()
+            try #require(session.canSaveOriginal == false)
+            try #require(try await store.drafts() == [draft])
+
+            let close = try #require(session.prepareTabClose())
+            try #require(session.canSaveFromTabClose(close))
+            let originalWrite = session.saveAndCloseTab(close)
+            #expect(originalWrite == nil, "An unbound original must first ask for a new destination.")
+            await originalWrite?.value
+            let request = try #require(session.firstSaveRequest)
+            try #require(session.prepareFirstSaveDestination(request.id) != nil)
+            #expect(request.attempt.documentID == tab.id && request.attempt.draft == draft)
+            #expect(request.attempt.priorOriginal?.version == observed.version)
+            #expect(session.tabs.selectedID == tab.id)
+            let destination = folder.appending(path: "別名.md")
+            #expect(FileManager.default.fileExists(atPath: destination.path) == false)
+            #expect(try Data(contentsOf: file) == originalBytes)
+
+            switch choice {
+            case .newName:
+                let savedBytes = bom + Data(edited.utf8)
+                await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(droppedURL: destination)) { attempt, url in
+                    #expect(try await store.drafts() == [draft])
+                    let receipt = try await SelectedTextCopyWriter.writeFirstSave(attempt, to: url)
+                    #expect(try Data(contentsOf: destination) == savedBytes)
+                    #expect(session.tabs.selectedID == tab.id, "Publication alone must not close the tab before receipt acceptance.")
+                    return receipt
+                }
+                #expect(try Data(contentsOf: destination) == savedBytes)
+                #expect(session.tabs.tabs.map(\.id) == [siblingID] && session.tabs.selectedID == siblingID)
+                #expect(try await store.drafts().isEmpty)
+            case .cancelled:
+                session.cancelFirstSave(request.id)
+                // A stale picker reply cannot publish after cancellation.
+                await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(droppedURL: destination))
+            case .originalName:
+                await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(droppedURL: file))
+            }
+
+            #expect(try Data(contentsOf: file) == originalBytes)
+            #expect(session.firstSaveRequest == nil && session.pendingDiscard == nil && session.isBusy == false)
+            if choice != .newName {
+                #expect(FileManager.default.fileExists(atPath: destination.path) == false)
+                #expect(session.tabs.tabs.map(\.id) == [siblingID, tab.id] && session.tabs.selectedID == tab.id)
+                #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == observed.version)
+                #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
+                #expect(try await store.drafts() == [draft])
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func batchExitSavesUntitledThenUnboundSidebarDraft(cancelUnboundDestination: Bool) async throws {
+        try await withFixture { folder, _ in
+            let file = folder.appending(path: "原稿.md")
+            let store = DraftRecoveryStore(directory: folder.appending(path: ".recovery"))
+            let queue = RecoveryCheckpointQueue(store: store)
+            let session = WorkspaceSession(source: "", recovery: queue)
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            session.window = window
+            let untitledID = try #require(session.tabs.selectedID)
+            let observed = try await openSidebarEntryWithoutOriginalAccess(file, in: session)
+            let unbound = try #require(session.tabs.selectedTab)
+            try #require(unbound.id != untitledID && unbound.originalSaveBaseline?.version == observed.version)
+            let unboundSource = "編集した原稿\r\n"
+            session.applyCommittedSource(unboundSource, to: unbound.id)
+            let unboundDraft = try #require(session.tabs.recoveryDraft(for: unbound.id))
+            try #require(session.canSaveOriginal == false)
+            session.selectTab(untitledID)
+            try #require(session.tabs.selectedID == untitledID)
+            let untitledSource = "未命名の原稿\r\n"
+            session.applyCommittedSource(untitledSource, to: untitledID)
+            let untitledDraft = try #require(session.tabs.recoveryDraft(for: untitledID))
+            await queue.waitForCurrentWorker()
+            let targets = try #require(session.exitSaveTargets)
+            #expect(targets.map(\.id) == [untitledID, unbound.id])
+            #expect(targets.map(\.revision) == [untitledDraft.revision, unboundDraft.revision])
+
+            var replies: [Bool] = []
+            let task = session.saveDraftsBeforeExit(targets) { replies.append($0) }
+            #expect(task == nil, "The batch should wait for the first destination, not start an original writer.")
+            await task?.value
+            let first = try #require(session.firstSaveRequest)
+            try #require(first.attempt.documentID == untitledID && first.attempt.priorOriginal == nil)
+            try #require(session.prepareFirstSaveDestination(first.id) != nil)
+            #expect(replies.isEmpty)
+            let firstDestination = folder.appending(path: "未命名から保存.md")
+            await session.writeRequestedFirstSave(first.id, to: SelectedOpenAccess(droppedURL: firstDestination))
+
+            #expect(replies.isEmpty, "Saving the untitled draft must not finish the batch.")
+            #expect(try Data(contentsOf: firstDestination) == Data(untitledSource.utf8))
+            let second = try #require(session.firstSaveRequest)
+            try #require(second.attempt.documentID == unbound.id && second.attempt.draft == unboundDraft)
+            try #require(session.prepareFirstSaveDestination(second.id) != nil)
+            #expect(second.attempt.priorOriginal?.version == observed.version)
+            #expect(session.tabs.selectedID == unbound.id)
+            let secondDestination = folder.appending(path: "原稿の別名.md")
+            #expect(FileManager.default.fileExists(atPath: secondDestination.path) == false)
+
+            if cancelUnboundDestination {
+                session.cancelFirstSave(second.id)
+                await session.writeRequestedFirstSave(second.id, to: SelectedOpenAccess(droppedURL: secondDestination))
+                #expect(FileManager.default.fileExists(atPath: secondDestination.path) == false)
+                #expect(session.tabs.selectedID == unbound.id)
+                #expect(session.tabs.recoveryDraft(for: unbound.id) == unboundDraft)
+            } else {
+                await session.writeRequestedFirstSave(second.id, to: SelectedOpenAccess(droppedURL: secondDestination)) { attempt, url in
+                    let receipt = try await SelectedTextCopyWriter.writeFirstSave(attempt, to: url)
+                    #expect(replies.isEmpty, "The exit callback must wait for the session to accept the second receipt.")
+                    return receipt
+                }
+                #expect(try Data(contentsOf: secondDestination) == Data(unboundSource.utf8))
+                #expect(session.tabs.selectedID == untitledID, "A successful batch restores the working tab selection.")
+                #expect(session.tabs.recoveryDraft(for: unbound.id) == nil)
+            }
+
+            #expect(replies == [cancelUnboundDestination == false])
+            #expect(session.tabs.tabs.map(\.id) == [untitledID, unbound.id])
+            #expect(session.tabs.recoveryDraft(for: untitledID) == nil)
+            #expect(try Data(contentsOf: file) == observed.originalBytes)
+            #expect(try Data(contentsOf: firstDestination) == Data(untitledSource.utf8))
+            await queue.waitForCurrentWorker()
+            #expect(try await store.drafts() == (cancelUnboundDestination ? [unboundDraft] : []))
+            #expect(session.firstSaveRequest == nil && session.isBusy == false)
+        }
+    }
+
     private func openSidebarEntryWithoutOriginalAccess(_ file: URL, in session: WorkspaceSession) async throws -> SelectedTextFile {
         let folder = file.deletingLastPathComponent()
         let catalog = try await SelectedFolderCatalog.read(from: folder)

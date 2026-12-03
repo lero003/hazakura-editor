@@ -1105,8 +1105,7 @@ final class WorkspaceSession {
         guard let request = pendingDiscard, request.id == id, supportsEditableOriginals,
               !hasExclusiveOperation, !hasUnconfirmedAssistEdit, !hasNativeMarkedText,
               let tab = tabs.selectedTab, !tab.isReadOnly, tabs.draftForDiscard(request.ticket) != nil else { return false }
-        return tab.originalSaveBaseline == nil ||
-            (selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil)
+        return documentSaveRoute(for: tab) != nil
     }
 
     @discardableResult
@@ -1126,11 +1125,16 @@ final class WorkspaceSession {
                                         "じょうたいがかわったため、ほぞんせずにたぶをのこしました。")
             return nil
         }
-        if tabs.selectedTab?.originalSaveBaseline == nil {
-            requestFirstSave(followUp: .closeTab)
+        guard let tab = tabs.selectedTab else { return nil }
+        switch documentSaveRoute(for: tab) {
+        case .newDestination:
+            requestSaveAs(followUp: .closeTab)
+            return nil
+        case .original:
+            return requestOriginalSave(followUp: .closeTab, write: writeOriginal)
+        case nil:
             return nil
         }
-        return requestOriginalSave(followUp: .closeTab, write: writeOriginal)
     }
 
     struct ExitSaveTarget: Equatable {
@@ -1138,16 +1142,14 @@ final class WorkspaceSession {
         let revision: UInt64
     }
 
-    // A batch must cover every dirty tab. Do not silently skip a draft whose
-    // original binding is unavailable or whose last replacement is unverified.
+    // A batch must cover every dirty tab. Ask for a new destination when no
+    // original grant is attached, but never skip or retry an unverified replacement.
     var exitSaveTargets: [ExitSaveTarget]? {
         guard supportsEditableOriginals, !isBusy, !hasUnconfirmedAssistEdit,
               !tabs.isComposing, !hasNativeMarkedText else { return nil }
         let dirtyTabs = tabs.tabs.filter(\.isDirty)
         guard dirtyTabs.allSatisfy({ tab in
-            !tab.isReadOnly && assistCommit?.documentID != tab.id &&
-                (tab.originalSaveBaseline == nil ||
-                 (selectedOriginalAccess[tab.id] != nil && unverifiedOriginalSaves[tab.id] == nil))
+            assistCommit?.documentID != tab.id && documentSaveRoute(for: tab) != nil
         }) else { return nil }
         return dirtyTabs.map { ExitSaveTarget(id: $0.id, revision: $0.document.revision) }
     }
@@ -1200,13 +1202,18 @@ final class WorkspaceSession {
                     stop(after: completed, in: workspace, includeSaveError: true)
                 }
             }
-            if workspace.tabs.selectedTab?.originalSaveBaseline == nil {
-                if workspace.requestFirstSave(followUp: followUp) == nil { stop(after: completed, in: workspace) }
+            switch workspace.tabs.selectedTab.flatMap({ workspace.documentSaveRoute(for: $0) }) {
+            case .newDestination:
+                if workspace.requestSaveAs(followUp: followUp) == nil { stop(after: completed, in: workspace) }
+                return nil
+            case .original:
+                let task = workspace.requestOriginalSave(followUp: followUp)
+                if task == nil { stop(after: completed, in: workspace) }
+                return task
+            case nil:
+                stop(after: completed, in: workspace)
                 return nil
             }
-            let task = workspace.requestOriginalSave(followUp: followUp)
-            if task == nil { stop(after: completed, in: workspace) }
-            return task
         }
         return advance(0, in: self)
     }
@@ -4172,13 +4179,23 @@ final class WorkspaceSession {
                            "りんくではなくふぁいるそのものをえらび、よみとるけんげんがあるかたしかめてください。")
         }
     }
-    var canSaveDocument: Bool {
-        canSaveOriginal || canSaveNewDraft || (needsOriginalAccessForSelectedTab && canSaveAs)
+    private enum DocumentSaveRoute {
+        case newDestination, original
     }
 
-    private var needsOriginalAccessForSelectedTab: Bool {
-        guard let tab = tabs.selectedTab, tab.originalSaveBaseline != nil else { return false }
-        return selectedOriginalAccess[tab.id] == nil
+    /// Editing and recovery do not depend on retaining a write grant. An
+    /// unbound original can only be published to a user-selected new name.
+    private func documentSaveRoute(for tab: ScratchTabs.Tab) -> DocumentSaveRoute? {
+        guard !tab.isReadOnly, unverifiedOriginalSaves[tab.id] == nil else { return nil }
+        return tab.originalSaveBaseline != nil && selectedOriginalAccess[tab.id] != nil ? .original : .newDestination
+    }
+
+    var canSaveDocument: Bool {
+        switch tabs.selectedTab.flatMap({ documentSaveRoute(for: $0) }) {
+        case .newDestination: canSaveAs
+        case .original: canSaveOriginal
+        case nil: false
+        }
     }
 
     private var canSaveNewDraft: Bool {
@@ -4188,12 +4205,10 @@ final class WorkspaceSession {
     }
 
     func requestDocumentSave() {
-        if tabs.selectedTab?.originalSaveBaseline == nil {
-            requestFirstSave()
-        } else if needsOriginalAccessForSelectedTab {
-            requestSaveAs()
-        } else {
-            requestOriginalSave()
+        switch tabs.selectedTab.flatMap({ documentSaveRoute(for: $0) }) {
+        case .newDestination: requestSaveAs()
+        case .original: requestOriginalSave()
+        case nil: break
         }
     }
 
@@ -4211,10 +4226,15 @@ final class WorkspaceSession {
 
     @discardableResult
     func requestSaveAs() -> UUID? {
+        requestSaveAs(followUp: .none)
+    }
+
+    @discardableResult
+    private func requestSaveAs(followUp: SaveFollowUp) -> UUID? {
         guard canSaveAs, let tab = tabs.selectedTab else { return nil }
-        guard tab.originalSaveBaseline != nil else { return requestFirstSave() }
+        guard tab.originalSaveBaseline != nil else { return requestFirstSave(followUp: followUp) }
         guard let attempt = tabs.prepareFirstSave(for: tab.id, replacingBinding: true) else { return nil }
-        return beginNewFileSave(attempt, followUp: .none)
+        return beginNewFileSave(attempt, followUp: followUp)
     }
 
     private func beginNewFileSave(_ attempt: ScratchTabs.FirstSaveAttempt, followUp: SaveFollowUp) -> UUID {
