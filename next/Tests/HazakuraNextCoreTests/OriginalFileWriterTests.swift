@@ -206,6 +206,29 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func initialSavePreflightRestoresThreadPolicyEvenOnFailure(fails: Bool) throws {
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let scope = IOPOL_SCOPE_THREAD
+        let original = getiopolicy_np(type, scope)
+        try #require(original >= 0)
+        try #require(setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_ON) == 0)
+        defer { #expect(setiopolicy_np(type, scope, original) == 0) }
+        let run = {
+            try OriginalFileWriter.withNonMaterializingPreflight {
+                #expect(getiopolicy_np(type, scope) == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                if fails { throw CancellationError() }
+                return "preflight"
+            }
+        }
+        if fails {
+            #expect(throws: CancellationError.self) { _ = try run() }
+        } else {
+            #expect(try run() == "preflight")
+        }
+        #expect(getiopolicy_np(type, scope) == IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+    }
+
     @Test(arguments: [EACCES, EPERM])
     func initialPermissionErrnosDistinguishParentAndSelectedLeaf(_ code: Int32) {
         #expect(OriginalFileWriter.initialParentAccessError(code) == .parentAccessDenied)

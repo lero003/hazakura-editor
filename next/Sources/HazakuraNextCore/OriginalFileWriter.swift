@@ -85,25 +85,34 @@ package enum OriginalFileWriter {
         try Task.checkCancellation()
         let destination = try validatedDestination(url)
         let proposed = try Copy.encode(source, encoding: baseline.format.encoding)
+        // Keep descriptors pinned through coordination, and close them even if policy restoration fails.
+        var parent: Int32 = -1
+        var original: Int32 = -1
+        defer {
+            if original >= 0 { _ = close(original) }
+            if parent >= 0 { _ = close(parent) }
+        }
         // Reject missing, redirected, remote and dataless selections before
         // asking Foundation to coordinate any access to the selected name.
-        let parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: initialParentAccessError)
-        defer { _ = close(parent) }
-        let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
-        if let selectedParent = baseline.selectedParentVersion {
-            guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
-                  destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return .conflict }
+        let parentInfo: stat? = try withNonMaterializingPreflight {
+            parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: initialParentAccessError)
+            let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
+            if let selectedParent = baseline.selectedParentVersion {
+                guard selectedParent.identifiesSameObject(as: .init(parentInfo)),
+                      destination.leaf.utf8.elementsEqual(baseline.name.utf8) else { return nil }
+            }
+            original = try openInitialOriginal(destination.leaf, in: parent)
+            let opened = try info(original)
+            var volume = statfs()
+            guard fstatfs(original, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
+                  volume.f_flags & UInt32(MNT_UNION | MNT_IGNORE_OWNERSHIP) == 0,
+                  opened.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
+            guard opened.st_mode & S_IFMT == S_IFREG, opened.st_flags & UInt32(SF_DATALESS) == 0,
+                  SelectedTextFile.Version(opened) == baseline.version,
+                  try matchesInitialOriginal(baseline.version, name: destination.leaf, in: parent) else { return nil }
+            return parentInfo
         }
-        let original = try openInitialOriginal(destination.leaf, in: parent)
-        defer { _ = close(original) }
-        let opened = try info(original)
-        var volume = statfs()
-        guard fstatfs(original, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
-              volume.f_flags & UInt32(MNT_UNION | MNT_IGNORE_OWNERSHIP) == 0,
-              opened.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
-        guard opened.st_mode & S_IFMT == S_IFREG, opened.st_flags & UInt32(SF_DATALESS) == 0,
-              SelectedTextFile.Version(opened) == baseline.version,
-              matches(baseline.version, name: destination.leaf, in: parent) else { return .conflict }
+        guard let parentInfo else { return .conflict }
         try Task.checkCancellation()
         var error: NSError?
         var result: Result<Outcome, any Error>?
@@ -122,6 +131,21 @@ package enum OriginalFileWriter {
             }
         }
         guard let result else { throw SaveError.coordinationFailed }
+        return try result.get()
+    }
+
+    /// Synchronous so the temporary thread policy never crosses an await or enters coordination.
+    static func withNonMaterializingPreflight<Result>(_ body: () throws -> Result) throws -> Result {
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let scope = IOPOL_SCOPE_THREAD
+        let previous = getiopolicy_np(type, scope)
+        guard previous >= 0 else { throw SaveError.accessDenied }
+        if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF { return try body() }
+        guard setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+            throw SaveError.accessDenied
+        }
+        let result = Swift.Result(catching: body)
+        guard setiopolicy_np(type, scope, previous) == 0 else { throw SaveError.accessDenied }
         return try result.get()
     }
 
@@ -490,6 +514,16 @@ package enum OriginalFileWriter {
         var current = stat()
         return fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0
             && current.st_dev == expected.st_dev && current.st_ino == expected.st_ino && current.st_gen == expected.st_gen
+    }
+
+    private static func matchesInitialOriginal(_ expected: SelectedTextFile.Version, name: String, in parent: Int32) throws -> Bool {
+        var current = stat()
+        guard fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+            // Opting out can make lookup fail even when the opened leaf was materialized.
+            if errno == EDEADLK { throw SaveError.accessDenied }
+            return false
+        }
+        return current.st_mode & S_IFMT == S_IFREG && SelectedTextFile.Version(current) == expected
     }
 
     private static func matches(_ expected: SelectedTextFile.Version, name: String, in parent: Int32) -> Bool {
