@@ -96,6 +96,80 @@ struct WorkspaceMarkdownFormattingTests {
         #expect(!editor.undo.canUndo)
     }
 
+    @Test func continueTaskListInsertsAtFixedCaretWithoutWritingOriginal() async throws {
+        let parent = try #require(Self.canonicalPath(FileManager.default.temporaryDirectory))
+        let fixture = URL(filePath: parent, directoryHint: .isDirectory)
+            .appending(path: "hazakura-list-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { if Self.canonicalPath(fixture) == fixture.path { try? FileManager.default.removeItem(at: fixture) } }
+        let file = fixture.appending(path: "原稿.md")
+        let store = DraftRecoveryStore(directory: fixture.appending(path: "recovery", directoryHint: .isDirectory))
+        let queue = RecoveryCheckpointQueue(store: store)
+        let before = "前\r\n- [x] か\u{3099} 🧑🏽‍💻"
+        let after = "\r\n後"
+        let inserted = "\r\n- [ ] "
+        let source = before + after
+        let updated = before + inserted + after
+        try Data(source.utf8).write(to: file, options: .withoutOverwriting)
+        let session = WorkspaceSession(source: "", recovery: queue)
+        let window = Self.makeWindow()
+        session.window = window
+        session.requestOpenForEditing()
+        let request = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(request, choose: { _ in SelectedOpenAccess(url: file, needsStop: false) })
+        let tab = try #require(session.tabs.selectedTab)
+        try #require(tab.originalSaveBaseline != nil)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        editor.view.setSelectedRange(NSRange(location: before.utf16.count, length: 0))
+        try #require(session.canContinueMarkdownList)
+        session.continueMarkdownList()
+        #expect(editor.view.selectedRange() == NSRange(location: (before + inserted).utf16.count, length: 0))
+        try await expectState(editor, text: updated, queue: queue, store: store)
+        #expect(try Data(contentsOf: file) == Data(source.utf8))
+        try #require(editor.undo.canUndo)
+        editor.undo.undo()
+        try await expectState(editor, text: source, queue: queue, store: store)
+        #expect(!editor.undo.canUndo)
+        #expect(try Data(contentsOf: file) == Data(source.utf8))
+    }
+
+    enum ListRefusal: CaseIterable, Sendable { case selection, nativeComposition, noFocus, middleOfItem }
+
+    @Test(arguments: ListRefusal.allCases)
+    func continueListNeverEditsUnverifiedCaret(_ refusal: ListRefusal) throws {
+        let source = "- 一 花"
+        let session = WorkspaceSession(source: source)
+        let window = Self.makeWindow()
+        session.window = window
+        let tab = try #require(session.tabs.selectedTab)
+        let editor = try Editor(session: session, window: window, tab: tab)
+        defer { editor.detach() }
+        switch refusal {
+        case .selection:
+            editor.view.setSelectedRange(NSRange(location: 2, length: 1))
+        case .nativeComposition:
+            editor.view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+            editor.view.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0),
+                                      replacementRange: NSRange(location: NSNotFound, length: 0))
+            try #require(editor.view.hasMarkedText())
+        case .noFocus:
+            editor.view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+            try #require(window.makeFirstResponder(nil))
+        case .middleOfItem:
+            editor.view.setSelectedRange(NSRange(location: 3, length: 0))
+        }
+        #expect(session.canContinueMarkdownList == (refusal == .middleOfItem))
+        let before = editor.view.string
+        let hadUndo = editor.undo.canUndo
+        session.continueMarkdownList()
+        #expect(Data(editor.view.string.utf8) == Data(before.utf8))
+        #expect(session.tabs.selectedTab?.document.revision == tab.document.revision)
+        #expect(editor.undo.canUndo == hadUndo)
+        if refusal == .nativeComposition { #expect(editor.view.hasMarkedText()) }
+    }
+
     private func expectState(_ editor: Editor, text: String, queue: RecoveryCheckpointQueue,
                              store: DraftRecoveryStore) async throws {
         let tab = try #require(editor.session.tabs.selectedTab)

@@ -5373,6 +5373,38 @@ final class WorkspaceSession {
         })
     }
 
+    var canContinueMarkdownList: Bool {
+        guard canChangeTab, canEditSource, !hasUnconfirmedAssistEdit,
+              let window, window.isVisible, window.isKeyWindow,
+              let tab = tabs.selectedTab, !tab.isReadOnly else { return false }
+        return TextKitEditor.hasExplicitEditCaret(in: window, documentID: tab.id)
+    }
+
+    func continueMarkdownList() {
+        guard canContinueMarkdownList, let window, let tab = tabs.selectedTab,
+              let target = TextKitEditor.captureExplicitEdit(in: window, documentID: tab.id),
+              SourceEquality.matches(target.source, tab.document.source),
+              let range = Range(target.range, in: target.source), range.isEmpty else { return }
+        guard let insertion = MarkdownListContinuation.insertion(in: target.source, at: range.lowerBound) else {
+            fileNotice = savedMenuLanguage.title(
+                "続けたいリスト項目の本文の末尾にカーソルを置いてください。",
+                "Place the cursor at the end of a supported list item with text.",
+                "つづけたいリストこうもくのほんぶんのおわりにカーソルをおいてください。"
+            )
+            return
+        }
+        fileNotice = nil
+        _ = TextKitEditor.applyExplicitEdit(target, in: window, documentID: tab.id, replacement: insertion,
+                                            selectionInReplacement: NSRange(location: insertion.utf16.count, length: 0),
+                                            onLimitExceeded: { self.reportNativeEditLimit($0, for: tab.id) },
+                                            stillCurrent: {
+            self.window === window && window.isVisible && window.isKeyWindow && self.canChangeTab && self.canEditSource
+                && !self.hasUnconfirmedAssistEdit && self.tabs.selectedID == tab.id
+                && self.tabs.selectedTab?.document.revision == tab.document.revision
+                && self.tabs.selectedTab?.isReadOnly == false
+        })
+    }
+
     var canRequestImageInsertion: Bool {
         guard supportsEditableOriginals, canOpenImagePreview, canEditSource,
               let window, window.isVisible, window.isKeyWindow,

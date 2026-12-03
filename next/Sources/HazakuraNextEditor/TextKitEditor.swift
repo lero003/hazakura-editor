@@ -814,6 +814,15 @@ public struct TextKitEditor: NSViewRepresentable {
         return (view, range)
     }
 
+    /// Menu availability only: confirm a single caret without reading the source buffer.
+    @MainActor
+    package static func hasExplicitEditCaret(in window: NSWindow, documentID: UUID) -> Bool {
+        guard let view = window.firstResponder as? MarkdownTextView,
+              view.reviewedEditUndoManager(in: window, for: documentID) != nil,
+              let range = view.selectedRanges.first?.rangeValue else { return false }
+        return range.length == 0 && range.location != NSNotFound
+    }
+
     /// Snapshot the committed source and one native selection or caret in the focused editor.
     /// Callers gate production window visibility and key status.
     package static func captureExplicitEdit(in window: NSWindow, documentID: UUID) -> ExplicitEditTarget? {
