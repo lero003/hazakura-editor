@@ -31,8 +31,11 @@ struct WorkspaceTabComparisonTests {
         await session.openSelectedFileForEditing(openID) { _ in SelectedOpenAccess(url: original, needsStop: false) }
         let originalTab = try #require(session.tabs.selectedTab)
         let baseline = try #require(originalTab.originalSaveBaseline)
-        let before = "共通\r\n手元の版\r\n"
-        let after = "共通\r\n別の下書き\n"
+        let longPrefix = String(repeating: "あ", count: 341) // 1,023 UTF-8 bytes.
+        let beforeTail = "か\u{3099} 手元の版👩🏽‍💻"
+        let afterTail = "か\u{3099} 別の下書き👩🏽‍💻"
+        let before = "共通\r\n" + longPrefix + beforeTail + "\r\n"
+        let after = "共通\r\n" + longPrefix + afterTail + "\n"
         // Seed committed drafts directly so any recovery callback belongs to the comparison.
         let beforeDraft = session.tabs.applyCommittedSource(before, to: originalTab.id)
         let afterDraft = session.tabs.applyCommittedSource(after, to: untitledID)
@@ -59,10 +62,24 @@ struct WorkspaceTabComparisonTests {
             return
         }
         #expect(rows.map(\.kind) == [.unchanged, .removed, .added])
-        #expect(rows.map(\.text) == ["共通", "手元の版", "別の下書き"])
+        #expect(rows.map { Data($0.text.utf8) } == ["共通", longPrefix + beforeTail, longPrefix + afterTail].map { Data($0.utf8) })
         #expect(rows.map(\.ending) == [.crlf, .crlf, .lf])
         #expect(rows.map(\.beforeLine) == [1, 2, nil])
         #expect(rows.map(\.afterLine) == [1, nil, 2])
+        for (row, tail) in zip(rows.dropFirst(), [beforeTail, afterTail]) {
+            let line = row.text
+            let limit = 1_024
+            let first = BoundedTextPreview(source: line, byteLimit: limit)
+            #expect(first.text.utf8.count <= limit)
+            #expect(first.text.utf8.elementsEqual(longPrefix.utf8))
+            let next = try #require(first.nextPageStart)
+            #expect(line.utf8.distance(from: line.utf8.startIndex, to: next) == longPrefix.utf8.count)
+            let continuation = BoundedTextPreview(source: line, byteLimit: limit, startingAt: next)
+            #expect(continuation.text.utf8.count <= limit)
+            #expect(continuation.text.utf8.elementsEqual(tail.utf8))
+            #expect(continuation.nextPageStart == nil && continuation.isTruncated == false)
+            #expect((first.text + continuation.text).utf8.elementsEqual(line.utf8))
+        }
         session.dismissTabComparison(id)
 
         #expect(session.tabComparisonReport == nil)

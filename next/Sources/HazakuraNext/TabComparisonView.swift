@@ -25,7 +25,9 @@ struct TabComparisonView: View {
                 comparisonSide(language.title("比較先", "To", "さき"), title: report.afterTitle)
             }
             Divider()
-            LineDiffView(result: report.diff, language: language, showsReadByVersionHint: false)
+            LineDiffView(result: report.diff, language: language, showsReadByVersionHint: false,
+                         allowsPagingChangedLines: true)
+                .id(report.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
             Button(language.title("閉じる", "Close", "とじる")) { dismiss() }
