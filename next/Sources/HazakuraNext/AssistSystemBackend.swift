@@ -48,7 +48,14 @@ enum AssistSystemBackend {
             guard request.backend == .systemDefault else { return failure(.unavailable) }
             let availability = status()
             try Task.checkCancellation()
-            guard availability == .available else { return failure(.unavailable) }
+            switch availability {
+            case .available: break
+            case .deviceNotEligible: return failure(.systemUnavailable(.deviceNotEligible))
+            case .appleIntelligenceNotEnabled: return failure(.systemUnavailable(.appleIntelligenceNotEnabled))
+            case .modelNotReady: return failure(.systemUnavailable(.modelNotReady))
+            case .localeUnsupported: return failure(.systemUnavailable(.localeUnsupported))
+            case .unavailable: return failure(.unavailable)
+            }
             let candidate = try await respond(prompt(for: request))
             try Task.checkCancellation()
             let limit = AssistProposalTarget.selectionAndCandidateByteLimit

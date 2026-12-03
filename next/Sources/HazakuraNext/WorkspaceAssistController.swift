@@ -346,8 +346,12 @@ final class WorkspaceAssistController: NSObject {
             language.title("Core AIモデルは利用できません。モデルの準備と対応環境を確認してください。Systemには自動で切り替えません。",
                            "Core AI is unavailable. Check that the model is ready and your Mac is supported. System will not be used automatically.",
                            "Core AIをつかえません。もでるのじゅんびと、このMacでつかえるかをたしかめてください。Systemにはかってにきりかえません。")
+        case AssistGenerationResponse.Failure.systemUnavailable(let reason) where backend == .systemDefault:
+            systemUnavailableNotice(reason, language: language)
         case AssistGenerationResponse.Failure.unavailable:
-            "Systemモデルは利用できません。Apple Intelligenceの対応機種・設定・モデルの準備・言語を確認してください。"
+            language.title("Systemモデルは利用できません。Apple Intelligenceの対応機種・設定・モデルの準備・言語を確認してください。",
+                           "System is unavailable. Check your Mac, Apple Intelligence settings, model readiness, and language.",
+                           "Systemをつかえません。このMacのたいおう、Apple Intelligenceのせってい、もでるのじゅんび、げんごをたしかめてください。")
         case AssistGenerationResponse.Failure.timedOut, AssistGenerationSlot.StartError.deadlineElapsed:
             "候補の生成を待つ時間を超えました。処理が終了したら、もう一度お試しください。"
         case AssistGenerationSlot.StartError.busy:
@@ -356,6 +360,28 @@ final class WorkspaceAssistController: NSObject {
             "元の編集画面や原稿の状態が変わったため、候補を破棄しました。"
         default:
             "確認できる差分を作れませんでした。候補は反映していません。"
+        }
+    }
+
+    private static func systemUnavailableNotice(_ reason: AssistGenerationResponse.SystemUnavailableReason,
+                                                language: WorkspaceMenuLanguage) -> String {
+        switch reason {
+        case .deviceNotEligible:
+            language.title("このMacはSystemのオンデバイス推敲に対応していません。",
+                           "This Mac does not support System’s on-device rewriting.",
+                           "このMacではSystemのおんでばいすすいこうをつかえません。")
+        case .appleIntelligenceNotEnabled:
+            language.title("Apple Intelligenceが有効になっていません。使う場合はシステム設定を確認してください。",
+                           "Apple Intelligence is not enabled. Check System Settings if you want to use it.",
+                           "Apple Intelligenceがゆうこうになっていません。つかうばあいはしすてむせっていをたしかめてください。")
+        case .modelNotReady:
+            language.title("Systemモデルの準備ができていません。準備ができたら、もう一度お試しください。",
+                           "The System model is not ready yet. Try again once it’s ready.",
+                           "Systemもでるのじゅんびができていません。じゅんびができたら、もういちどおためしください。")
+        case .localeUnsupported:
+            language.title("現在の言語設定ではSystemモデルを使えません。",
+                           "The System model does not support the current language settings.",
+                           "いまのげんごせっていではSystemもでるをつかえません。")
         }
     }
 }

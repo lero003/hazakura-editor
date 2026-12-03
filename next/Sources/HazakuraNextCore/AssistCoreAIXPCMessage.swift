@@ -130,6 +130,7 @@ package enum AssistCoreAIXPCMessage {
         case .failure(.interrupted): status = .interrupted
         case .failure(.timedOut): status = .timedOut
         case .failure(.cancelled): status = .cancelled
+        case .failure(.systemUnavailable): return nil
         }
         xpc_dictionary_set_uint64(message, "status", status.rawValue)
         return message

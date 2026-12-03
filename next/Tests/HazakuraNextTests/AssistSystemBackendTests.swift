@@ -49,6 +49,14 @@ struct AssistSystemBackendTests {
     ])
     func unavailableStatusDoesNotCallResponder(_ status: AssistSystemBackend.Status) async throws {
         let request = try generationRequest()
+        try #require(status != .available)
+        let expected: AssistGenerationResponse.Failure = switch status {
+        case .deviceNotEligible: .systemUnavailable(.deviceNotEligible)
+        case .appleIntelligenceNotEnabled: .systemUnavailable(.appleIntelligenceNotEnabled)
+        case .modelNotReady: .systemUnavailable(.modelNotReady)
+        case .localeUnsupported: .systemUnavailable(.localeUnsupported)
+        case .unavailable, .available: .unavailable
+        }
 
         await confirmation("No responder call", expectedCount: 0) { responded in
             let response = await AssistSystemBackend.generate(request, status: { status }) { _ in
@@ -56,7 +64,11 @@ struct AssistSystemBackendTests {
                 return "合成候補"
             }
             #expect(response.requestID == request.requestID)
-            #expect(response.result == .failure(.unavailable))
+            #expect(response.result == .failure(expected))
+            if case .systemUnavailable = expected {
+                #expect(AssistCoreAIWorkerFrame.encodeResponse(response) == nil)
+                #expect(AssistCoreAIXPCMessage.encodeCompletion(response, sessionNonce: UUID()) == nil)
+            }
         }
     }
 

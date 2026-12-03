@@ -26,7 +26,15 @@ package struct AssistGenerationRequest: Sendable {
 
 /// Finite response status: no diagnostic strings or editor authority.
 package struct AssistGenerationResponse: Sendable {
-    package enum Failure: Error, Equatable { case unavailable, interrupted, timedOut, cancelled }
+    package enum SystemUnavailableReason: Equatable, Sendable {
+        case deviceNotEligible, appleIntelligenceNotEnabled, modelNotReady, localeUnsupported
+    }
+
+    package enum Failure: Error, Equatable {
+        case unavailable, interrupted, timedOut, cancelled
+        /// Local System adapter only. Not a Core AI transport status.
+        case systemUnavailable(SystemUnavailableReason)
+    }
 
     package let requestID: UUID
     package let result: Result<String, Failure>
