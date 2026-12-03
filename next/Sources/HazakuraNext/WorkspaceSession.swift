@@ -1850,6 +1850,19 @@ final class WorkspaceSession {
         return sources
     }
 
+    func canReturnToBookPreviewSelection(_ id: UUID) -> Bool {
+        bookPreviewRequest?.id == id && confirmedBookInput != nil && exportRequest == nil && sourceReveal == nil &&
+            !tabs.isComposing && !hasNativeMarkedText &&
+            (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true
+    }
+
+    /// Return from a failed render without closing the chapter picker or applying its snapshot.
+    func returnToBookPreviewSelection(_ id: UUID) -> Bool {
+        guard canReturnToBookPreviewSelection(id) else { return false }
+        confirmedBookInput = nil
+        return true
+    }
+
     func dismissBookPreview(_ id: UUID) {
         guard bookPreviewRequest?.id == id else { return }
         bookPreviewRequest = nil

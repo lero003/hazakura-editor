@@ -59,6 +59,59 @@ struct WorkspaceBookPreviewTests {
         #expect(!notice.contains(hidden))
     }
 
+    @Test func aFailedBookRenderCanReturnToTheSameSelectionAndChooseAnotherPair() async throws {
+        let firstSource = "## 最初の原稿\r\n"
+        let lastSource = "## 別の章 か\u{3099}\n"
+        let paragraph = "合成した長い原稿の段落。\n\n"
+        let oversized = String(repeating: paragraph, count: (128 * 1_024) / paragraph.utf8.count + 1)
+        let session = WorkspaceSession(source: firstSource)
+        let first = try #require(session.tabs.selectedID)
+        session.newTab()
+        let tooLarge = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(oversized, to: tooLarge)
+        session.newTab()
+        let last = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(lastSource, to: last)
+        let drafts = session.tabs.recoveryDrafts
+        let tabIDs = session.tabs.tabs.map(\.id)
+
+        session.requestBookPreview()
+        let request = try #require(session.bookPreviewRequest)
+        let id = request.id
+        #expect(session.canReturnToBookPreviewSelection(id) == false)
+        let failing = try #require(session.confirmBookPreview(id, orderedTabIDs: [first, tooLarge]))
+        let failure = try #require(await #expect(throws: MarkdownBookPreview.Failure.self) {
+            _ = try await MarkdownBookPreview.render(failing)
+        })
+        #expect(failure == .unavailable(sectionID: tooLarge, .inputTooLarge))
+
+        let wrongID = UUID()
+        #expect(session.canReturnToBookPreviewSelection(wrongID) == false)
+        #expect(session.returnToBookPreviewSelection(wrongID) == false)
+        session.tabs.setComposing(true, in: last)
+        #expect(session.canReturnToBookPreviewSelection(id) == false)
+        #expect(session.returnToBookPreviewSelection(id) == false)
+        session.tabs.setComposing(false, in: last)
+        try #require(session.canReturnToBookPreviewSelection(id))
+        try #require(session.returnToBookPreviewSelection(id))
+
+        let returned = try #require(session.bookPreviewRequest)
+        #expect(returned.id == id)
+        #expect(returned.choices.map(\.id) == request.choices.map(\.id))
+        #expect(returned.choices.map(\.title) == request.choices.map(\.title))
+        #expect(session.canReturnToBookPreviewSelection(id) == false)
+        #expect(session.prepareBookEPUB(id) == false && session.exportRequest == nil)
+        #expect(session.requestBookReveal(id, chapterID: first, offset: 0) == false)
+        #expect(session.readySourceRevealID == nil)
+
+        let chosen = try #require(session.confirmBookPreview(id, orderedTabIDs: [last, first]))
+        #expect(chosen.map { Data($0.text.utf8) } == [Data(lastSource.utf8), Data(firstSource.utf8)])
+        let sections = try await MarkdownBookPreview.render(chosen)
+        #expect(sections.map(\.id) == [last, first])
+        #expect(session.tabs.selectedID == last && session.tabs.tabs.map(\.id) == tabIDs)
+        #expect(session.tabs.recoveryDrafts == drafts)
+    }
+
     @Test func revealsAHeadingInItsOwnChapterWithoutChangingTheDrafts() async throws {
         let source = "はじめに\r\n\r\n## 春のしおり\r\n"
         let session = WorkspaceSession(source: source)

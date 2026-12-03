@@ -88,13 +88,11 @@ struct BookPreviewView: View {
                 } icon: {
                     Image(systemName: "info.circle")
                 }
-                Text(verbatim: request.language.title(
-                    "選び直すには、この画面を閉じて「表示」メニューから開き直してください。",
-                    "To change your selection, close this view and reopen it from the View menu.",
-                    "えらびなおすには、このがめんをとじて「ひょうじ」めにゅーからひらきなおしてください。"
-                ))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Button(request.language.title("章の選択に戻る", "Back to Chapter Selection", "しょうの せんたくに もどる")) {
+                    guard case .failed = phase, session.returnToBookPreviewSelection(request.id) else { return }
+                    phase = .choosing
+                }
+                .disabled(!session.canReturnToBookPreviewSelection(request.id))
             }
         }
     }
