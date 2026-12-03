@@ -16,8 +16,12 @@ package enum LocalMarkdownImageReference {
     }
 
     package static func make(image: URL, manuscript: URL) throws -> String {
+        try insertion(image: image, manuscript: manuscript).source
+    }
+
+    package static func insertion(image: URL, manuscript: URL) throws -> (source: String, leaf: Leaf) {
         let name = try selectedImageName(image: image, manuscript: manuscript)
-        return "![](./\(name))"
+        return ("![](./\(name))", Leaf(percentEncodedName: name))
     }
 
     package static func parse(_ destination: URL) -> Leaf? {

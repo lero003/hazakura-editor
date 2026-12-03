@@ -1108,6 +1108,21 @@ private struct WorkspaceMarkdownBlockRow: View {
         if block.runs.count == 1, let run = block.runs.first, let leaf = run.siblingImage {
             let image = session.workspaceImage(for: revision, blockIndex: blockIndex, leaf: leaf)
             let caption = Text(verbatim: run.text)
+            let canReuseImage = session.canReuseInsertedWorkspaceImage(leaf, for: revision)
+            let buttonTitle = canReuseImage
+                ? language.title("確認済みの画像を表示", "Show Confirmed Image", "たしかめた がぞうを ひょうじ")
+                : language.title("画像を選んで表示…", "Choose Image to Show…", "がぞうをえらんでひょうじ…")
+            let buttonHint = canReuseImage
+                ? language.title(
+                    "画像を選び直さずに表示します。",
+                    "Show the image without choosing it again.",
+                    "がぞうを えらびなおさずに ひょうじします。"
+                )
+                : language.title(
+                    "原稿と同じフォルダにある参照先の画像を選びます。",
+                    "Choose the referenced image in the same folder as the manuscript.",
+                    "げんこうとおなじふぉるだにある、さんしょうさきのがぞうをえらびます。"
+                )
             VStack(alignment: .leading, spacing: 6) {
                 if let image {
                     Image(image, scale: 1, label: caption)
@@ -1116,18 +1131,14 @@ private struct WorkspaceMarkdownBlockRow: View {
                         .frame(maxHeight: 320)
                 }
                 fallback.accessibilityHidden(image != nil)
-                Button(language.title("画像を選んで表示…", "Choose Image to Show…", "がぞうをえらんでひょうじ…")) {
+                Button(buttonTitle) {
                     session.requestWorkspaceImage(leaf, blockIndex: blockIndex, for: revision)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!session.canOfferWorkspaceImage(for: revision))
                 .accessibilityValue(caption)
-                .accessibilityHint(Text(language.title(
-                    "原稿と同じフォルダにある参照先の画像を選びます。",
-                    "Choose the referenced image in the same folder as the manuscript.",
-                    "げんこうとおなじふぉるだにある、さんしょうさきのがぞうをえらびます。"
-                )))
+                .accessibilityHint(Text(buttonHint))
             }
             .accessibilityElement(children: .contain)
         } else {

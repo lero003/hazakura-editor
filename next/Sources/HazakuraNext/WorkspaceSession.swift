@@ -387,6 +387,14 @@ final class WorkspaceSession {
         var isWorkspaceImage: Bool { workspaceImage != nil }
     }
 
+    private struct InsertedWorkspaceImage {
+        let revision: MarkdownPreviewRevision
+        let leaf: LocalMarkdownImageReference.Leaf
+        weak var association: SelectedOpenAccess?
+        let image: CGImage
+    }
+
+    private var insertedWorkspaceImage: InsertedWorkspaceImage?
     private var displayedWorkspaceImage: (target: WorkspaceImageTarget, image: CGImage)?
 
     struct ImagePreviewReport: Identifiable {
@@ -430,6 +438,7 @@ final class WorkspaceSession {
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
             if oldValue !== window {
+                insertedWorkspaceImage = nil
                 savedHistoryPanel = nil
                 reviewedSavedHistoryRestore = nil
                 pendingSavedHistoryRestore = nil
@@ -603,7 +612,8 @@ final class WorkspaceSession {
                     recentSourceMatches = nil
                 }
             }
-            if displayedWorkspaceImage.map({ !matchesWorkspaceImage($0.target) }) == true ||
+            if insertedWorkspaceImage.map({ !matchesInsertedWorkspaceImage($0) }) == true ||
+                displayedWorkspaceImage.map({ !matchesWorkspaceImage($0.target) }) == true ||
                 imagePreviewRequest?.workspaceImage.map({ !matchesWorkspaceImage($0) }) == true {
                 discardWorkspaceImage()
             }
@@ -1821,7 +1831,23 @@ final class WorkspaceSession {
               let association = workspaceImageAssociation(for: revision), (0..<2_000).contains(blockIndex) else { return }
         let target = WorkspaceImageTarget(revision: revision, blockIndex: blockIndex, leaf: leaf, association: association)
         imagePreviewNotice = nil
-        imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage, workspaceImage: target)
+        if let inserted = insertedWorkspaceImage, canReuseInsertedWorkspaceImage(leaf, for: revision) {
+            insertedWorkspaceImage = nil
+            displayedWorkspaceImage = (target, inserted.image)
+        } else {
+            insertedWorkspaceImage = nil
+            imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage, workspaceImage: target)
+        }
+    }
+
+    func canReuseInsertedWorkspaceImage(_ leaf: LocalMarkdownImageReference.Leaf, for revision: MarkdownPreviewRevision) -> Bool {
+        guard let inserted = insertedWorkspaceImage, inserted.revision == revision, inserted.leaf == leaf else { return false }
+        return matchesInsertedWorkspaceImage(inserted)
+    }
+
+    private func matchesInsertedWorkspaceImage(_ inserted: InsertedWorkspaceImage) -> Bool {
+        guard let association = inserted.association else { return false }
+        return workspaceImageAssociation(for: inserted.revision) === association
     }
 
     private func matchesWorkspaceImage(_ target: WorkspaceImageTarget) -> Bool {
@@ -1838,6 +1864,7 @@ final class WorkspaceSession {
     }
 
     func discardWorkspaceImage() {
+        insertedWorkspaceImage = nil
         displayedWorkspaceImage = nil
         if let request = imagePreviewRequest, request.isWorkspaceImage { dismissImagePreview(request.id) }
     }
@@ -4374,7 +4401,8 @@ final class WorkspaceSession {
             }
             selectedOriginalAccess[attempt.documentID] = access
             originalAccessNeedsReselection.remove(attempt.documentID)
-            if displayedWorkspaceImage?.target.revision.documentID == attempt.documentID { discardWorkspaceImage() }
+            if displayedWorkspaceImage?.target.revision.documentID == attempt.documentID ||
+                insertedWorkspaceImage?.revision.documentID == attempt.documentID { discardWorkspaceImage() }
             copyWrittenRevisions[attempt.documentID] = nil
             if attempt.priorOriginal != nil {
                 originalSaveConflicts[attempt.documentID] = nil
@@ -5626,6 +5654,7 @@ final class WorkspaceSession {
         let insertion = ImageInsertionTarget(documentID: tab.id, revision: tab.document.revision, edit: edit,
                                              association: association)
         guard matchesImageInsertion(insertion, in: window) else { return }
+        insertedWorkspaceImage = nil
         imagePreviewNotice = nil
         imagePreviewRequest = ImagePreviewRequest(language: savedMenuLanguage, insertion: insertion)
     }
@@ -5687,14 +5716,14 @@ final class WorkspaceSession {
             guard !request.isWorkspaceImage else { return }
             // Borrow only the selected image's grant. Do not retain it in a preview or an edit.
             defer { withExtendedLifetime(access) {} }
-            let reference: String?
+            let reference: (source: String, leaf: LocalMarkdownImageReference.Leaf)?
             if let insertion = request.insertion {
                 guard matchesImageInsertion(insertion, in: owner), let association = insertion.association else {
                     noticeImageInsertionChanged(request.language)
                     return
                 }
                 // Refuse an out-of-scope URL before even reading its image bytes.
-                reference = try LocalMarkdownImageReference.make(image: access.url, manuscript: association.url)
+                reference = try LocalMarkdownImageReference.insertion(image: access.url, manuscript: association.url)
             } else {
                 reference = nil
             }
@@ -5711,11 +5740,21 @@ final class WorkspaceSession {
                     return
                 }
                 var exceededLimit = false
-                if !TextKitEditor.applyExplicitEdit(insertion.edit, in: owner, documentID: insertion.documentID,
-                                                    replacement: reference, onLimitExceeded: { rejection in
+                let presentationBeforeEdit = markdownPreviewRevision?.presentationID
+                if TextKitEditor.applyExplicitEdit(insertion.edit, in: owner, documentID: insertion.documentID,
+                                                    replacement: reference.source, onLimitExceeded: { rejection in
                     exceededLimit = true
                     reportNativeEditLimit(rejection, for: insertion.documentID)
-                }, stillCurrent: { targetIsCurrent() }), !exceededLimit, canContinue() {
+                }, stillCurrent: { targetIsCurrent() }) {
+                    // Reuse only in the pane and revision of this exact committed insertion.
+                    if window === owner, let revision = markdownPreviewRevision, revision.documentID == insertion.documentID,
+                       revision.revision == insertion.revision + 1, revision.presentationID == presentationBeforeEdit,
+                       let association = insertion.association, workspaceImageAssociation(for: revision) === association {
+                        displayedWorkspaceImage = nil
+                        insertedWorkspaceImage = InsertedWorkspaceImage(revision: revision, leaf: reference.leaf,
+                                                                        association: association, image: preview.image)
+                    }
+                } else if !exceededLimit, canContinue() {
                     noticeImageInsertionChanged(request.language)
                 }
             } else {

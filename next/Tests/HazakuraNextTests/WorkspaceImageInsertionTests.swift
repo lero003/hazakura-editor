@@ -58,6 +58,64 @@ struct WorkspaceImageInsertionTests {
         #expect(try await files.store.drafts().isEmpty)
     }
 
+    @Test func showingTheInsertedFigureReusesOnlyItsCurrentRasterUntilTheRevisionChanges() async throws {
+        let reference = "![](./%E5%9B%B3%20%23%25.png)"
+        let prefix = "# 合成原稿\n\n\(reference)\n\n"
+        let placeholder = "図版を挿入"
+        let original = prefix + placeholder + "\n"
+        let selection = NSRange(location: prefix.utf16.count, length: placeholder.utf16.count)
+        let files = try Files()
+        defer { files.remove() }
+        let editor = try await files.openEditor(originalBytes: Data(original.utf8), selection: selection)
+        defer { editor.detach() }
+        let session = editor.session
+        session.workspacePreviewLayoutChanged(width: 900)
+
+        let insertion = try editor.requestInsertion()
+        var decoded: LocalImagePreview?
+        await session.openImagePreview(insertion, select: { SelectedOpenAccess(url: files.image, needsStop: false) }, read: { url in
+            let preview = try await LocalImagePreview.read(from: url)
+            decoded = preview
+            return preview
+        })
+        await files.queue.waitForCurrentWorker()
+        let raster = try #require(decoded).image
+        let revision = try #require(session.markdownPreviewRevision)
+        let source = try #require(session.tabs.selectedTab?.document.source)
+        try #require(source == prefix + reference + "\n")
+        guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+            Issue.record("Expected the inserted reference in the workspace preview.")
+            return
+        }
+        let occurrences = blocks.indices.filter { blocks[$0].runs.first?.siblingImage != nil }
+        try #require(occurrences.count == 2)
+        let earlier = occurrences[0]
+        let inserted = occurrences[1]
+        let leaf = try #require(blocks[inserted].runs.first?.siblingImage)
+        try #require(blocks[earlier].runs.first?.siblingImage == leaf)
+        try #require(session.canOfferWorkspaceImage(for: revision))
+        #expect(session.workspaceImage(for: revision, blockIndex: inserted, leaf: leaf) == nil)
+
+        session.requestWorkspaceImage(leaf, blockIndex: inserted, for: revision)
+        #expect(session.imagePreviewRequest == nil)
+        let shown = try #require(session.workspaceImage(for: revision, blockIndex: inserted, leaf: leaf))
+        #expect(shown === raster)
+        #expect(session.workspaceImage(for: revision, blockIndex: earlier, leaf: leaf) == nil)
+
+        try #require(editor.undo.canUndo)
+        editor.undo.undo()
+        #expect(editor.view.string == original)
+        #expect(session.workspaceImage(for: revision, blockIndex: inserted, leaf: leaf) == nil)
+        try #require(editor.undo.canRedo)
+        editor.undo.redo()
+        await files.queue.waitForCurrentWorker()
+        let fresh = try #require(session.markdownPreviewRevision)
+        try #require(fresh != revision && session.tabs.selectedTab?.document.source == source)
+        session.requestWorkspaceImage(leaf, blockIndex: inserted, for: fresh)
+        #expect(session.imagePreviewRequest?.isWorkspaceImage == true)
+        #expect(session.workspaceImage(for: fresh, blockIndex: inserted, leaf: leaf) == nil)
+    }
+
     enum PickerResult: CaseIterable, Sendable { case siblingFolder, cancelled, movedSelection }
 
     @Test(arguments: PickerResult.allCases)
@@ -138,7 +196,7 @@ struct WorkspaceImageInsertionTests {
         let undo: UndoManager
         private let coordinator: TextKitEditor.Coordinator
 
-        init(session: WorkspaceSession, window: SyntheticWindow, tab: ScratchTabs.Tab) throws {
+        init(session: WorkspaceSession, window: SyntheticWindow, tab: ScratchTabs.Tab, selection: NSRange) throws {
             self.session = session
             self.window = window
             let id = tab.id
@@ -155,8 +213,8 @@ struct WorkspaceImageInsertionTests {
             undo = try #require(view.undoManager)
             window.contentView = scroll
             try #require(window.makeFirstResponder(view) && window.firstResponder === view)
-            view.setSelectedRange(Files.selection)
-            try #require(view.selectedRange() == Files.selection && undo.canUndo == false)
+            view.setSelectedRange(selection)
+            try #require(view.selectedRange() == selection && undo.canUndo == false)
         }
 
         func detach() {
@@ -223,11 +281,11 @@ struct WorkspaceImageInsertionTests {
                                                     attributes: [.posixPermissions: 0o700])
         }
 
-        func openEditor() async throws -> Editor {
+        func openEditor(originalBytes: Data = Files.originalBytes, selection: NSRange = Files.selection) async throws -> Editor {
             for folder in [manuscript.deletingLastPathComponent(), siblingImage.deletingLastPathComponent()] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             }
-            try Self.originalBytes.write(to: manuscript, options: .withoutOverwriting)
+            try originalBytes.write(to: manuscript, options: .withoutOverwriting)
             try png.write(to: image, options: .withoutOverwriting)
             try png.write(to: siblingImage, options: .withoutOverwriting)
             let session = WorkspaceSession(source: "合成原稿", recovery: queue)
@@ -242,7 +300,7 @@ struct WorkspaceImageInsertionTests {
             let tab = try #require(session.tabs.selectedTab)
             try #require(tab.originalSaveBaseline != nil && tab.isReadOnly == false)
             try #require(session.canRequestImageInsertion == false, "No native editor is focused yet.")
-            return try Editor(session: session, window: window, tab: tab)
+            return try Editor(session: session, window: window, tab: tab, selection: selection)
         }
 
         func remove() {
