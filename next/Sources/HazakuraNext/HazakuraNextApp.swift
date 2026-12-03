@@ -49,13 +49,13 @@ struct HazakuraNextApp {
             rejectLaunch("権限検証は専用バンドルで行ってください。")
         case .storeCandidate:
             guard isAppleSignedStoreCandidate() else {
-                rejectLaunch("配布用の署名を確認できません。実機確認には専用の確認版を使ってください。")
+                rejectCandidateLaunch("アプリの配布署名を確認できません。入手元からHazakura Editorを再インストールしてください。")
             }
             runCandidate(isStore: true)
         case .deviceQA:
             runCandidate(isStore: false)
         case .rejectCandidateArgument:
-            rejectLaunch("この版は開発用の起動オプションを受け付けません。")
+            rejectCandidateLaunch("この版は開発用の起動オプションを受け付けません。Finderからアプリを開いてください。")
         case .development(let longSample):
             runDevelopment(longSample: longSample)
         }
@@ -64,6 +64,20 @@ struct HazakuraNextApp {
     private static func rejectLaunch(_ message: String) -> Never {
         FileHandle.standardError.write(Data((message + "\n").utf8))
         exit(EXIT_FAILURE)
+    }
+
+    @MainActor private static func rejectCandidateLaunch(_ message: String) -> Never {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.regular)
+        application.finishLaunching()
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Hazakura Editorを起動できません"
+        alert.informativeText = message
+        alert.addButton(withTitle: "終了")
+        application.activate()
+        alert.runModal()
+        rejectLaunch(message)
     }
 
     @MainActor static func makeSandboxPreviewDelegate() -> ScratchApplicationDelegate {
@@ -144,9 +158,9 @@ struct HazakuraNextApp {
                                            isStore: isStore, title: title)
             withExtendedLifetime(launch.lease) { run(delegate: launch.delegate) }
         } catch DraftRecoveryStore.StoreError.lockContended {
-            return
+            rejectCandidateLaunch("復旧領域を使用中です。すでに開いているHazakura Editorを確認してから、もう一度起動してください。")
         } catch {
-            rejectLaunch("第二世代専用の復旧領域を確認できないため起動できません。原稿と既存の設定は変更していません。")
+            rejectCandidateLaunch("第二世代の復旧領域を利用できません。アプリを開き直してください。解決しない場合は、このメッセージを添えてサポートへご連絡ください。")
         }
     }
 

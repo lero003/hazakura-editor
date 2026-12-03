@@ -49,7 +49,7 @@ struct ScratchWorkspaceView: View {
 
     private enum SavePurpose {
         case firstSave(WorkspaceSession.FirstSaveRequest)
-        case copy(SelectedTextFile.Encoding, WorkspaceMenuLanguage)
+        case copy(WorkspaceSession.SaveCopyRequest)
         case assistRescue
         case export(WorkspaceSession.ExportFormat, WorkspaceMenuLanguage)
         case bookEPUB(WorkspaceMenuLanguage)
@@ -218,8 +218,9 @@ struct ScratchWorkspaceView: View {
             if let saveID {
                 defer { session.cancelSaveCopy(saveID) }
                 guard session.prepareSaveCopyDestination(saveID), let request = session.saveCopyRequest else { return }
-                let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request.encoding, request.language)
+                let purpose: SavePurpose = request.isAssistRescue ? .assistRescue : .copy(request)
                 await withSelectedDestination(for: purpose) { destination in
+                    defer { withExtendedLifetime(destination) {} }
                     await session.writeRequestedCopy(saveID, to: destination.url)
                 }
             }
@@ -1310,8 +1311,9 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("保存", "Save", "ほぞん")
             panel.allowedContentTypes = []
             panel.isExtensionHidden = false
-        case let .copy(encoding, language):
-            let encodingName = encoding.displayName(in: language)
+        case let .copy(request):
+            let language = request.language
+            let encodingName = request.encoding.displayName(in: language)
             panel.title = language.title("原稿のコピーを保存", "Save a Copy", "げんこうのこぴーをほぞん")
             panel.message = language.title(
                 "\(encodingName)で保存します。既存のファイルは置き換えません。新しいファイル名を選んでください。",
@@ -1384,26 +1386,40 @@ struct ScratchWorkspaceView: View {
         // or Save As transfers ownership to the same tab for subsequent saves, without a bookmark.
         let access = SelectedOpenAccess(url: destination)
         defer { withExtendedLifetime(access) {} }
-        if case let .firstSave(request) = purpose {
-            guard await savePanelDetached(panel, window: window, isCurrent: { session.firstSaveRequest?.id == request.id }) else {
-                if !Task.isCancelled, session.window === window, window.isVisible,
-                   window.attachedSheet === panel || panel.sheetParent != nil {
-                    session.reportFirstSaveSheetDidNotDetach(request.id)
-                }
+        let language: WorkspaceMenuLanguage
+        let isCurrent: () -> Bool
+        let canChooseParent: () -> Bool
+        switch purpose {
+        case .firstSave(let request):
+            language = request.language
+            isCurrent = { session.firstSaveRequest?.id == request.id }
+            canChooseParent = { session.prepareFirstSaveDestination(request.id) != nil }
+        case .copy(let request):
+            language = request.language
+            isCurrent = { session.saveCopyRequest?.id == request.id }
+            canChooseParent = { session.prepareSaveCopyDestination(request.id) }
+        default:
+            guard !Task.isCancelled, session.window === window, window.isVisible else { return }
+            await write(access)
+            return
+        }
+        guard await savePanelDetached(panel, window: window, isCurrent: isCurrent) else {
+            if case .firstSave(let request) = purpose, !Task.isCancelled, session.window === window, window.isVisible,
+               window.attachedSheet === panel || panel.sheetParent != nil {
+                session.reportFirstSaveSheetDidNotDetach(request.id)
+            }
+            return
+        }
+        if let parent = await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: destination) {
+            guard session.window === window, window.isVisible, canChooseParent() else { return }
+            guard let folder = await chooseSaveFolder(parent, language: language, window: window, isCurrent: isCurrent) else { return }
+            guard SelectedTextCopyWriter.matchesSaveParent(folder.url, of: destination) else {
+                session.reportSaveFolderMismatch(language: language)
                 return
             }
-            if let parent = await SelectedTextCopyWriter.firstSaveParentNeedingAccess(for: destination) {
-                guard session.prepareFirstSaveDestination(request.id) != nil, session.window === window,
-                      window.isVisible, window.isKeyWindow else { return }
-                guard let folder = await chooseSaveFolder(parent, language: request.language, window: window,
-                    isCurrent: { session.firstSaveRequest?.id == request.id }) else { return }
-                guard SelectedTextCopyWriter.matchesSaveParent(folder.url, of: destination) else {
-                    session.reportFirstSaveFolderMismatch(request.id)
-                    return
-                }
-                await write(SelectedOpenAccess(validatedDescendant: destination, retaining: folder))
-                return
-            }
+            guard !Task.isCancelled, session.window === window, window.isVisible, isCurrent() else { return }
+            await write(SelectedOpenAccess(validatedDescendant: destination, retaining: folder))
+            return
         }
         guard !Task.isCancelled, session.window === window, window.isVisible else { return }
         await write(access)
@@ -1825,6 +1841,11 @@ struct ScratchWorkspaceView: View {
             HazakuraInlineAction(title: language.title("比較を中止", "Cancel Comparison", "ひかくをちゅうし")) {
                 guard session.tabComparisonRequestID == tabComparisonID else { return }
                 session.dismissTabComparison(tabComparisonID)
+            }
+        } else if session.exitNotice == nil, let target = session.recoveryCopyTarget {
+            HazakuraInlineAction(title: session.savedMenuLanguage.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"),
+                                 isDisabled: !session.canSaveCopy) {
+                session.requestRecoveryCopy(target)
             }
         } else if session.exitNotice == nil, let notice = session.originalSaveAsNotice {
             HazakuraInlineAction(title: notice.language.saveAsTitle, isDisabled: !session.canSaveAs) {
