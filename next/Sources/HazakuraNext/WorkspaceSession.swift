@@ -938,7 +938,7 @@ final class WorkspaceSession {
         fileprivate let documentID: UUID
         fileprivate let revision: UInt64
         fileprivate let accessID: ObjectIdentifier
-        fileprivate let message: String
+        fileprivate var message: String
     }
 
     private enum FileNotice {
@@ -1252,7 +1252,13 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func saveDraftsBeforeExit(_ targets: [ExitSaveTarget], reply: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never>? {
+    func saveDraftsBeforeExit(
+        _ targets: [ExitSaveTarget],
+        writeOriginal: @escaping @MainActor (ScratchTabs.OriginalSaveAttempt, URL) async throws -> OriginalFileWriter.Receipt = {
+            try await OriginalFileWriter.save($0, at: $1)
+        },
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> Task<Void, Never>? {
         guard !targets.isEmpty else { reply(false); return nil }
         let generation = firstSaveWindowGeneration
         let selectedBeforeSaving = tabs.selectedID
@@ -1264,9 +1270,13 @@ final class WorkspaceSession {
                 let partial = language.title("途中まで保存しました。ウィンドウを閉じず、原稿を開いたままにしました。",
                     "Some drafts were saved. The window remains open.",
                     "とちゅうまでほぞんしました。うぃんどうをとじず、げんこうをひらいたままにしました。")
-                // The exit notice takes precedence over the file notice in the UI.
-                // Preserve actionable errors from the writer, but not prior success messages.
-                if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
+                // Keep a copy action attached to the exact failed tab and grant.
+                // A separate exit notice would hide that action in the workspace.
+                if includeSaveError, var copy = workspace.originalSaveCopyNotice {
+                    copy.message = partial + "\n" + copy.message
+                    workspace.currentFileNotice = .originalSaveCopy(copy)
+                    workspace.exitNotice = nil
+                } else if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
                     workspace.exitNotice = partial + "\n" + details
                 } else {
                     workspace.exitNotice = partial
@@ -1304,7 +1314,7 @@ final class WorkspaceSession {
                 if workspace.requestSaveAs(followUp: followUp) == nil { stop(after: completed, in: workspace) }
                 return nil
             case .original:
-                let task = workspace.requestOriginalSave(followUp: followUp)
+                let task = workspace.requestOriginalSave(followUp: followUp, write: writeOriginal)
                 if task == nil { stop(after: completed, in: workspace) }
                 return task
             case nil:
@@ -4879,7 +4889,7 @@ final class WorkspaceSession {
                     let message = Self.originalSaveRefusalNotice(failure, hasObservedParent: hasObservedParent,
                                                                  language: language)
                     switch (followUp, failure) {
-                    case (.none, .materializationUnavailable), (.none, .parentAccessDenied), (.closeTab, .parentAccessDenied):
+                    case (.none, .materializationUnavailable), (_, .parentAccessDenied):
                         let notice = OriginalSaveFollowUpNotice(id: attempt.id, language: language, documentID: id,
                             revision: attempt.draft.revision, accessID: ObjectIdentifier(access), message: message)
                         if matchingOriginalSaveAccess(for: notice) != nil {

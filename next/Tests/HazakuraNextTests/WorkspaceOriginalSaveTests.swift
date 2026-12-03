@@ -1756,6 +1756,73 @@ struct WorkspaceOriginalSaveTests {
         #expect(persisted.count == 2 && session.tabs.recoveryDrafts.allSatisfy { persisted.contains($0) })
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func partialBatchSaveKeepsTheFailedOriginalCopyActionAvailable() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
+        let queue = RecoveryCheckpointQueue(store: store)
+        let session = WorkspaceSession(source: "", recovery: queue)
+        _ = NSApplication.shared
+        let window = RegrantTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: true)
+        session.window = window
+        defer { withExtendedLifetime(window) {} }
+        let first = try #require(session.tabs.selectedID)
+        let firstSource = "先に保存\r\n"
+        session.applyCommittedSource(firstSource, to: first)
+        let original = try await openForEditing(fixture.file, in: session)
+        let baseline = try #require(session.tabs.selectedTab?.originalSaveBaseline)
+        session.applyCommittedSource("手元の変更 か\u{3099}\r\n", to: original)
+        let failedDraft = try #require(session.tabs.recoveryDraft(for: original))
+        session.newTab()
+        let last = try #require(session.tabs.selectedID)
+        session.applyCommittedSource("まだ保存しない\n", to: last)
+        let lastDraft = try #require(session.tabs.recoveryDraft(for: last))
+        let targets = try #require(session.exitSaveTargets)
+        try #require(targets.map(\.id) == [first, original, last])
+
+        var writes: [UUID] = []
+        var replies: [Bool] = []
+        session.saveDraftsBeforeExit(targets, writeOriginal: { attempt, url in
+            writes.append(attempt.documentID)
+            #expect(url == fixture.file && attempt.draft == failedDraft)
+            throw OriginalFileWriter.SaveError.parentAccessDenied
+        }, reply: { replies.append($0) })
+        let request = try #require(session.firstSaveRequest)
+        try #require(request.attempt.documentID == first)
+        let newFile = fixture.directory.appending(path: "first.md")
+        await session.writeRequestedFirstSave(request.id, to: SelectedOpenAccess(url: newFile, needsStop: false))
+        await session.waitForCurrentOriginalSave()
+        await queue.waitForCurrentWorker()
+
+        #expect(replies == [false] && writes == [original])
+        #expect(session.tabs.selectedID == original && session.firstSaveRequest == nil && !session.isBusy)
+        #expect(try Data(contentsOf: newFile) == Data(firstSource.utf8))
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(session.fileNotice?.contains("途中まで保存しました") == true)
+        #expect(session.fileNotice?.contains("[S06]") == true)
+        let noticeID = try #require(session.originalSaveCopyNotice?.id)
+        try #require(session.canRequestOriginalSaveCopy)
+        session.requestOriginalSaveCopy(noticeID)
+        let copy = try #require(session.saveCopyRequest)
+        #expect(copy.documentID == original && copy.source.utf8.elementsEqual(failedDraft.source.utf8))
+        session.requestOriginalSaveCopy(noticeID)
+        #expect(session.saveCopyRequest?.id == copy.id)
+        session.cancelSaveCopy(copy.id)
+
+        #expect(session.saveCopyRequest == nil && session.firstSaveRequest == nil)
+        #expect(session.tabs.selectedID == original && session.tabs.tabs.map(\.id) == [first, original, last])
+        #expect(session.tabs.selectedTab?.originalSaveBaseline?.version == baseline.version)
+        #expect(session.tabs.recoveryDrafts == [failedDraft, lastDraft])
+        let persisted = try await store.drafts()
+        #expect(persisted.count == 2 && persisted.contains(failedDraft) && persisted.contains(lastDraft))
+        #expect(try Data(contentsOf: newFile) == Data(firstSource.utf8))
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        #expect(replies == [false] && writes == [original])
+    }
+
     @Test(arguments: [false, true])
     func verifiedOriginalSaveClosesOnlyTheConfirmedTab(byteIdentical: Bool) async throws {
         let fixture = try Fixture()
