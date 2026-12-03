@@ -12,6 +12,7 @@ struct OriginalSaveSandboxProbe {
     private enum Failure: String, Error {
         case arguments, container, markerNotDenied, fixture, reader, recovery, copyWriter
         case selectionDenied, policyDenied, coordinationFailed, metadataRejected, replacementFailed, metadataRefusalChangedState
+        case parentMode, parentDenialControl, parentDenialMissing, parentDenialChangedState, parentRestore
         case edit, originalNotVerified, conflict, clobber, copyNotVerified, snapshot, cleanup, unexpected
     }
 
@@ -125,6 +126,84 @@ struct OriginalSaveSandboxProbe {
               attempt.baseline.version == baseline.version else { throw Failure.edit }
         try await recovery.checkpoint(draft)
         guard try await recovery.drafts() == [draft] else { throw Failure.recovery }
+
+        func verifyRestrictedParentState() async throws {
+            let unchanged = try await read(original, expecting: baseline.source)
+            guard unchanged.version == baseline.version, unchanged.originalBytes == baseline.originalBytes,
+                  unchanged.selectedParentVersion?.identifiesSameObject(as: fixtureVersion) == true,
+                  try quarantine(of: leaf, in: fixtureFD) == initialQuarantine,
+                  tabs.selectedID == id, tabs.selectedTabIsDirty, tabs.recoveryDraft(for: id) == draft,
+                  tabs.selectedTab?.originalSaveBaseline?.version == baseline.version,
+                  try await recovery.drafts() == [draft],
+                  matchesPrivateDirectory(fixtureFD, named: directory, in: homeFD, version: fixtureVersion, mode: 0o500),
+                  Set(try FileManager.default.contentsOfDirectory(atPath: parentPath)) == Set([leaf, recoveryName])
+            else { throw Failure.parentDenialChangedState }
+        }
+
+        // Restrict just the pinned, newly made fixture parent. Its child remains writable;
+        // this is a POSIX permission denial inside the container, not a picker-grant test.
+        guard matchesPrivateDirectory(fixtureFD, named: directory, in: homeFD, version: fixtureVersion, mode: 0o700),
+              fchmod(fixtureFD, 0o500) == 0 else { throw Failure.parentMode }
+        var restored = false
+        let denialResult: Result<Void, any Error>
+        do {
+            defer { restored = fchmod(fixtureFD, 0o700) == 0 }
+            do {
+                try await verifyRestrictedParentState()
+                do {
+                    // Prove the exact original can still be opened read/write without writing it.
+                    let fd = openat(fixtureFD, leaf, O_RDWR | fileFlags)
+                    guard fd >= 0 else { throw Failure.parentDenialControl }
+                    defer { _ = close(fd) }
+                    var info = stat()
+                    guard fstat(fd, &info) == 0, Version(info) == baseline.version,
+                          namedVersion(leaf, in: fixtureFD, type: S_IFREG) == baseline.version
+                    else { throw Failure.parentDenialControl }
+                }
+                let controlLeaf = ".hazakura-save-control-" + UUID().uuidString
+                let stageControl = mkdirat(fixtureFD, controlLeaf, 0o700)
+                let stageError = errno
+                guard stageControl < 0, stageError == EACCES || stageError == EPERM
+                else { throw Failure.parentDenialControl }
+                do {
+                    _ = try await OriginalFileWriter.save(attempt, at: original)
+                    throw Failure.parentDenialMissing
+                } catch OriginalFileWriter.SaveError.accessDenied {
+                    // The writer can reject a denied parent during staging.
+                } catch SelectedTextCopyWriter.WriteError.accessDenied {
+                    // The shared parent policy can also reject before staging.
+                }
+                guard let deniedSaveAs = tabs.prepareFirstSave(for: id, replacingBinding: true),
+                      deniedSaveAs.draft == draft else { throw Failure.edit }
+                do {
+                    _ = try await SelectedTextCopyWriter.writeFirstSave(deniedSaveAs, to: copy)
+                    throw Failure.parentDenialMissing
+                } catch SelectedTextCopyWriter.WriteError.accessDenied {
+                    // An unused name in the same parent cannot be published either.
+                }
+                try await verifyRestrictedParentState()
+
+                // Use the same independent copy API as the editor. Keep the original tab dirty and bound.
+                guard matchesPrivateDirectory(recoveryFD, named: recoveryName, in: fixtureFD,
+                                              version: recoveryVersion, mode: 0o700) else { throw Failure.fixture }
+                let backupLeaf = "救出コピー #%." + UUID().uuidString + ".md"
+                let backup = URL(filePath: "\(parentPath)/\(recoveryName)/\(backupLeaf)", directoryHint: .notDirectory)
+                try await SelectedTextCopyWriter.write(source: draft.source, encoding: baseline.format.encoding, to: backup)
+                let rescued = try await read(backup, expecting: draft.source)
+                guard rescued.selectedParentVersion?.identifiesSameObject(as: recoveryVersion) == true,
+                      !rescued.version.identifiesSameObject(as: baseline.version) else { throw Failure.copyNotVerified }
+                guard namedVersion(backupLeaf, in: recoveryFD, type: S_IFREG) == rescued.version,
+                      unlinkat(recoveryFD, backupLeaf, 0) == 0 else { throw Failure.cleanup }
+                try await verifyRestrictedParentState()
+                denialResult = .success(())
+            } catch {
+                denialResult = .failure(error)
+            }
+        }
+        guard restored, matchesPrivateDirectory(fixtureFD, named: directory, in: homeFD,
+                                                version: fixtureVersion, mode: 0o700) else { throw Failure.parentRestore }
+        try denialResult.get()
+
         // A separate POSIX fixture write, not a writer hook or a simulated receipt.
         let external = "# 別の書込み\r\n元の名前で変更済み。\r\n"
         let changed = try writeFixture(external, at: leaf, in: fixtureFD, replacing: baseline.version)
@@ -200,6 +279,15 @@ struct OriginalSaveSandboxProbe {
             throw Failure.fixture
         }
         return (fd, Version(info))
+    }
+
+    private static func matchesPrivateDirectory(_ fd: Int32, named name: String, in parent: Int32,
+                                                version: Version, mode: mode_t) -> Bool {
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(),
+              info.st_mode & 0o7777 == mode else { return false }
+        let pinned = Version(info)
+        return pinned.identifiesSameObject(as: version) && namedVersion(name, in: parent, type: S_IFDIR) == pinned
     }
 
     private static func namedVersion(_ name: String, in parent: Int32, type: mode_t) -> Version? {
