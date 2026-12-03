@@ -289,7 +289,15 @@ package enum OriginalFileWriter {
                   samePlainMetadata(current, staged), sameTime(current.st_mtimespec, staged.st_mtimespec) else {
                 throw SaveError.replacementFailed
             }
-            guard try supportedAttributes(original, displaced) == attributes,
+            let displacedAttributes = try supportedAttributes(original, displaced)
+            var expectedDisplaced = attributes
+            // Moving an unmarked inode into our sandbox-created directory can
+            // attach the same native quarantine stamp that was pinned on creation.
+            if acceptsDisplacedStamp(original: attributes.quarantine, observed: displacedAttributes.quarantine,
+                                     native: initialAttributes.quarantine) {
+                expectedDisplaced.quarantine = displacedAttributes.quarantine
+            }
+            guard displacedAttributes == expectedDisplaced,
                   try supportedAttributes(stage, current) == replacementAttributes else { throw SaveError.unsupportedMetadata }
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
@@ -394,6 +402,10 @@ package enum OriginalFileWriter {
         guard let original else { return true }
         guard let old = localDocumentStamp(original) else { return false }
         return old[0] == new[0] && old[2] == new[2] && !new[1].lexicographicallyPrecedes(old[1])
+    }
+
+    static func acceptsDisplacedStamp(original: Data?, observed: Data?, native: Data?) -> Bool {
+        original == nil && observed == native && native.flatMap(localDocumentStamp) != nil
     }
 
     private static func localDocumentStamp(_ value: Data) -> [Data.SubSequence]? {

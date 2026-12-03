@@ -527,6 +527,17 @@ struct OriginalFileWriterTests {
         #expect(!OriginalFileWriter.canInheritQuarantine(from: Data([255]), onNewFile: later))
     }
 
+    @Test func anUnmarkedDisplacedFileMayGainOnlyThePinnedNativeStamp() {
+        let stamp = Data("0082;65000001;Hazakura;".utf8)
+        let other = Data("0082;65000002;Hazakura;".utf8)
+        let event = Data("0082;65000001;Hazakura;download".utf8)
+        #expect(OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: stamp, native: stamp))
+        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: other, native: stamp))
+        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: other, observed: stamp, native: stamp))
+        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: stamp, observed: nil, native: stamp))
+        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: event, native: event))
+    }
+
     @Test func refusesToReplaceAQuarantinedOriginalWithAnUnquarantinedStage() async throws {
         try await withOriginal { url, _ in
             // Ordinary local test files have no OS-attached quarantine. Only the fixture original gets one.
