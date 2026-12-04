@@ -3,6 +3,12 @@
 Status: 第二世代の内部TestFlight配信と実機検証の記録。
 
 
+## 5.0.0（209）のHTMLプレビュー
+
+2026-12-04、ソース `4163d7f5` のビルド209を既存の内部TestFlightグループに配信した。Quality・Next NativeのCI、署名済みpkgの展開検査、Appleの提出前検証が通過した。App Store Connect上で処理完了、`VALID`、`IN_BETA_TESTING`、内部グループ1件への割当を照合した。
+
+Markdown中のHTML、HTML原稿、READMEのロゴや折りたたみを右ペインで試せる。別IDの検証用アプリでの表示確認は[現状](current-status.md)に記載。TestFlightから更新したビルド209の実機操作は未確認。
+
 ## 5.0.0（208）のApp Store提出候補
 
 既存のmacOSアプリのアップデートとして組み立てる。配布用の言語は日本語と英語、かなは日本語の表示モード。設定・履歴・復旧データの引き継ぎは行わない。公開用説明・更新内容・審査用の試用手順は[提出文案](releases/5.0-app-review.md)にまとめた。
