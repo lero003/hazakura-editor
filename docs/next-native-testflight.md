@@ -2,6 +2,13 @@
 
 Status: 第二世代の内部TestFlight配信と実機検証の記録。
 
+
+## 5.0.0（208）のApp Store提出候補
+
+既存のmacOSアプリのアップデートとして組み立てる。配布用の言語は日本語と英語、かなは日本語の表示モード。設定・履歴・復旧データの引き継ぎは行わない。公開用説明・更新内容・審査用の試用手順は[提出文案](releases/5.0-app-review.md)にまとめた。
+
+モデルは既存のAppleホスト型Gemmaパックv1を使う。候補確認時、App Store Connectの配布レーンで同じ版が `READY_FOR_DISTRIBUTION` だった。エディタはarm64・macOS 26以降、推論サービスとダウンローダーは27.2以降。署名を検証する際には、アプリ本体と推論サービスの `Contents/Resources/PrivacyInfo.xcprivacy` をそれぞれ展開して照合する。
+
 ## 5.0.0（206）の長編書き出しとBIアイコン
 
 2026-12-04、ソース `08f9fd70` の署名済みパッケージがAppleの提出前検証とサーバー処理を通過した。App Store Connectで `VALID`、`IN_BETA_TESTING`、内部グループ1件への割当を確認した。

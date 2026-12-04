@@ -17,6 +17,8 @@ install -m 644 "$(dirname "$service_source")/CoreAI-Notices.txt" "$contents/Reso
 downloader_source="$(bash "$project/scripts/build-core-ai-managed-downloader.sh" "$pack_version" "$version" "$build")"
 install -d -m 755 "$service/Contents/MacOS" "$downloader/Contents/MacOS"
 install -m 755 "$service_source/Contents/MacOS/"{HazakuraNextCoreAIWorker,HazakuraNextCoreAIService} "$service/Contents/MacOS/"
+install -d -m 755 "$service/Contents/Resources"
+install -m 644 "$project/Resources/CoreAIService-PrivacyInfo.xcprivacy" "$service/Contents/Resources/PrivacyInfo.xcprivacy"
 install -m 644 "$service_source/Contents/Info.plist" "$service/Contents/"
 install -m 755 "$downloader_source/Contents/MacOS/HazakuraNextBackgroundDownloader" "$downloader/Contents/MacOS/"
 install -m 644 "$downloader_source/Contents/Info.plist" "$downloader/Contents/"
