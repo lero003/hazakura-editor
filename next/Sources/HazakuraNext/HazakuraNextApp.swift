@@ -166,8 +166,8 @@ struct HazakuraNextApp {
 
     @MainActor static func makeCandidate(home runtimeHome: String, hasSandboxEntitlement: Bool, isStore: Bool, title: String)
         throws -> (delegate: ScratchApplicationDelegate, lease: DraftRecoveryStore.ApplicationSession) {
-        // The published product keeps its Bundle ID. The candidate never reads the previous
-        // generation's defaults, recovery, or app group, even in a previously used container.
+        // The Store identity is shared with v4. Keep editor preferences and recovery separate.
+        // Only Background Assets uses the registered model-delivery group.
         let home = try candidateSandboxHome(runtimeHome, hasSandboxEntitlement, isStore)
         let bundleID = isStore ? storeBundleID : deviceQABundleID
         let directory = home.appending(path: "HazakuraSecondGenerationV5Recovery", directoryHint: .isDirectory)
@@ -177,7 +177,8 @@ struct HazakuraNextApp {
         let history = SavedVersionHistoryStore(directory: home.appending(
             path: "HazakuraSecondGenerationV5SavedVersionHistory", directoryHint: .isDirectory))
         let domain = bundleID + ".second-generation.v5"
-        let assist = AssistGenerationCoordinator(backends: .init(system: { await AssistSystemBackend.generate($0) }))
+        let coreAI = isStore ? CoreAIHostConfiguration.storeIntegration() : nil
+        let assist = AssistGenerationCoordinator(backends: .init(system: { await AssistSystemBackend.generate($0) }, coreAI: coreAI?.generate))
         let delegate = ScratchApplicationDelegate(
             source: isStore ? "" : sample, recovery: recovery,
             bookCompositionStore: BookCompositionStore(suiteName: domain + ".book-composition"),
@@ -185,7 +186,7 @@ struct HazakuraNextApp {
             recentWorkspaceStore: hasEntitlement("com.apple.security.files.bookmarks.app-scope")
                 ? RecentWorkspaceStore(suiteName: domain + ".recent-workspace", scope: .appScoped) : nil,
             savedVersionHistoryStore: history,
-            assistSystemCoordinator: assist,
+            assistSystemCoordinator: assist, coreAIManagementAccess: coreAI?.management,
             windowTitle: title, applicationName: "Hazakura Editor", showsDevelopmentMenu: false
         )
         return (delegate, lease)

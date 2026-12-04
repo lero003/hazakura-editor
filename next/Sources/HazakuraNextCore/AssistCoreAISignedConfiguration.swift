@@ -19,20 +19,28 @@ package enum AssistCoreAISignedConfiguration {
         }
     }
 
-    private static let hostID = AssistCoreAIXPCServiceListener.hostID
-    private static let serviceID = AssistCoreAIXPCServiceListener.serviceID
-    private static let workerID = "dev.hazakura.editor.next.core-ai.worker.dev"
-    private static let downloaderID = "dev.hazakura.editor.next.core-ai.downloader.dev"
-    // Reserved for a separate second-generation managed build, not an Apple registration.
-    private static let managedGroup = "group.dev.hazakura.editor.next.core-ai"
+    enum Lane {
+        case development, store
+
+        static let running: Self = {
+            let id = Bundle.main.bundleIdentifier
+            return id == Lane.store.host || id == Lane.store.service ? .store : .development
+        }()
+        var host: String { self == .store ? "dev.hazakura.editor" : "dev.hazakura.editor.next.dev" }
+        var service: String { self == .store ? "dev.hazakura.editor.core-ai.service" : "dev.hazakura.editor.next.core-ai.service.dev" }
+        var worker: String { self == .store ? "dev.hazakura.editor.core-ai.worker" : "dev.hazakura.editor.next.core-ai.worker.dev" }
+        var downloader: String { self == .store ? "dev.hazakura.editor.background-downloader" : "dev.hazakura.editor.next.core-ai.downloader.dev" }
+        var group: String { self == .store ? "group.dev.hazakura.editor" : "group.dev.hazakura.editor.next.core-ai" }
+    }
     private static let appGroups = "com.apple.security.application-groups"
     private static let sandbox = "com.apple.security.app-sandbox"
     private static let inherit = "com.apple.security.inherit"
 
     package static func matchingPackVersion(host: SignedInfo, service: SignedInfo) -> Int? {
+        let lane: Lane = host.plist["CFBundleIdentifier"] as? String == Lane.store.host ? .store : .development
         guard !host.team.isEmpty, host.team.utf8.elementsEqual(service.team.utf8),
-              host.plist["CFBundleIdentifier"] as? String == hostID,
-              service.plist["CFBundleIdentifier"] as? String == serviceID,
+              host.plist["CFBundleIdentifier"] as? String == lane.host,
+              service.plist["CFBundleIdentifier"] as? String == lane.service,
               service.plist["CFBundlePackageType"] as? String == "XPC!",
               service.plist["XPCService"] as? [String: String] == ["ServiceType": "Application"],
               service.plist["MachServices"] == nil,
@@ -46,20 +54,21 @@ package enum AssistCoreAISignedConfiguration {
         host: SignedInfo, downloader: SignedInfo,
         hostEntitlements: [String: Any], downloaderEntitlements: [String: Any]
     ) -> Bool {
+        let lane: Lane = host.plist["CFBundleIdentifier"] as? String == Lane.store.host ? .store : .development
         guard !host.team.isEmpty, host.team.utf8.elementsEqual(downloader.team.utf8),
-              host.plist["CFBundleIdentifier"] as? String == hostID,
-              host.plist["BAAppGroupID"] as? String == managedGroup,
+              host.plist["CFBundleIdentifier"] as? String == lane.host,
+              host.plist["BAAppGroupID"] as? String == lane.group,
               isTrueBoolean(host.plist["BAHasManagedAssetPacks"]),
               isTrueBoolean(host.plist["BAUsesAppleHosting"]),
               let version = packVersion(host.plist[versionKey]),
               packVersion(downloader.plist[versionKey]) == version,
-              downloader.plist["CFBundleIdentifier"] as? String == downloaderID,
+              downloader.plist["CFBundleIdentifier"] as? String == lane.downloader,
               downloader.plist["CFBundlePackageType"] as? String == "XPC!",
               let attributes = downloader.plist["EXAppExtensionAttributes"] as? [String: Any],
               attributes["EXExtensionPointIdentifier"] as? String == "com.apple.background-asset-downloader-extension"
         else { return false }
         return [hostEntitlements, downloaderEntitlements].allSatisfy {
-            isTrueBoolean($0[sandbox]) && $0[appGroups] as? [String] == [managedGroup]
+            isTrueBoolean($0[sandbox]) && $0[appGroups] as? [String] == [lane.group]
         }
     }
 
@@ -67,10 +76,10 @@ package enum AssistCoreAISignedConfiguration {
         #if arch(arm64)
         let isHost = role == .host
         // Fast rejection only. Trust the secured plists, not this Foundation view.
-        guard #available(macOS 27.2, *), Bundle.main.bundleIdentifier == (isHost ? hostID : serviceID),
+        guard #available(macOS 27.2, *), Bundle.main.bundleIdentifier == (isHost ? Lane.running.host : Lane.running.service),
               packVersion(Bundle.main.infoDictionary?[versionKey]) != nil,
-              let hostRequirement = requirement(for: hostID),
-              let serviceRequirement = requirement(for: serviceID),
+              let hostRequirement = requirement(for: Lane.running.host),
+              let serviceRequirement = requirement(for: Lane.running.service),
               let running = runningStaticCode(requiring: isHost ? hostRequirement : serviceRequirement),
               let runningPath = codePath(running), exactLocalCodePath(runningPath) != nil else { return nil }
 
@@ -80,7 +89,7 @@ package enum AssistCoreAISignedConfiguration {
             .deletingLastPathComponent().deletingLastPathComponent()
         let contents = app.appending(component: "Contents", directoryHint: .isDirectory)
         let services = contents.appending(component: "XPCServices", directoryHint: .isDirectory)
-        let service = services.appending(component: serviceID + ".xpc", directoryHint: .isDirectory)
+        let service = services.appending(component: Lane.running.service + ".xpc", directoryHint: .isDirectory)
         let serviceContents = service.appending(component: "Contents", directoryHint: .isDirectory)
         let hostMacOS = contents.appending(component: "MacOS", directoryHint: .isDirectory)
         let serviceMacOS = serviceContents.appending(component: "MacOS", directoryHint: .isDirectory)
@@ -102,12 +111,14 @@ package enum AssistCoreAISignedConfiguration {
               let hostMetadata = signedMetadata(hostInfo), hostMetadata.plist["CFBundlePackageType"] as? String == "APPL",
               let serviceMetadata = signedMetadata(serviceInfo),
               let version = matchingPackVersion(host: hostMetadata, service: serviceMetadata),
-              signedTrueEntitlements(serviceInfo, exactly: [sandbox]),
-              let workerRequirement = requirement(for: workerID), let workerCode = staticCode(at: worker),
+              acceptsProcessEntitlements(serviceInfo[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+                                         permissions: [sandbox], id: Lane.running.service, team: hostMetadata.team),
+              let workerRequirement = requirement(for: Lane.running.worker), let workerCode = staticCode(at: worker),
               let workerInfo = verifiedInfo(of: workerCode, at: worker, executable: worker, requiring: workerRequirement),
               let workerTeam = workerInfo[kSecCodeInfoTeamIdentifier as String] as? String,
               workerTeam.utf8.elementsEqual(hostMetadata.team.utf8),
-              signedTrueEntitlements(workerInfo, exactly: [sandbox, inherit]) else { return nil }
+              acceptsProcessEntitlements(workerInfo[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+                                         permissions: [sandbox, inherit], id: Lane.running.worker, team: hostMetadata.team) else { return nil }
         if isHost, !verifiedManagedDownloader(in: contents, hostInfo: hostInfo, hostMetadata: hostMetadata) {
             return nil
         }
@@ -125,7 +136,7 @@ package enum AssistCoreAISignedConfiguration {
         let executable = nestedContents.appending(component: "MacOS", directoryHint: .isDirectory)
             .appending(component: "HazakuraNextBackgroundDownloader", directoryHint: .notDirectory)
         guard hasFileType(nestedContents.appending(component: "Info.plist")), isRegularExecutable(executable),
-              let downloaderRequirement = requirement(for: downloaderID), let code = staticCode(at: downloader),
+              let downloaderRequirement = requirement(for: Lane.running.downloader), let code = staticCode(at: downloader),
               let downloaderInfo = verifiedInfo(of: code, at: downloader, executable: executable, requiring: downloaderRequirement),
               let downloaderMetadata = signedMetadata(downloaderInfo),
               let hostEntitlements = hostInfo[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
@@ -193,10 +204,17 @@ package enum AssistCoreAISignedConfiguration {
         return SignedInfo(team: team, plist: plist)
     }
 
-    private static func signedTrueEntitlements(_ info: [String: Any], exactly keys: Set<String>) -> Bool {
-        guard let entitlements = info[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
-              Set(entitlements.keys) == keys else { return false }
-        return entitlements.values.allSatisfy { isTrueBoolean($0) }
+    /// TestFlight can add distribution identity and beta reporting when Apple re-signs code.
+    /// The worker and service must still have exactly their own sandbox permissions.
+    package static func acceptsProcessEntitlements(_ signed: [String: Any]?, permissions: Set<String>,
+                                                   id: String, team: String) -> Bool {
+        guard var values = signed, !team.isEmpty else { return false }
+        if let beta = values.removeValue(forKey: "beta-reports-active"), !isTrueBoolean(beta) { return false }
+        for (key, expected) in [("com.apple.application-identifier", team + "." + id),
+                                ("com.apple.developer.team-identifier", team)] {
+            if let value = values.removeValue(forKey: key), value as? String != expected { return false }
+        }
+        return Set(values.keys) == permissions && values.values.allSatisfy(isTrueBoolean)
     }
 
     private static func isTrueBoolean(_ value: Any?) -> Bool {

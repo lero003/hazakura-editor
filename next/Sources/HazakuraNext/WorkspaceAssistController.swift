@@ -45,6 +45,7 @@ final class WorkspaceAssistController: NSObject {
     func canRequest(backend: AssistGenerationRequest.Backend) -> Bool {
         guard let session, let host = session.window, host.attachedSheet == nil,
               run == nil || canRetireDiscardedRun,
+              backend == .systemDefault || session.writingOptions.coreAIEnabled,
               session.assistSystemCoordinator?.supportsWorkspaceBackend(backend) == true, !session.isBusy, session.canEditSource, !session.hasUnconfirmedAssistEdit, !session.tabs.isComposing,
               let tab = session.tabs.selectedTab, !tab.isReadOnly else { return false }
         return TextKitEditor.hasReviewedSelection(in: host, documentID: tab.id)
@@ -167,7 +168,9 @@ final class WorkspaceAssistController: NSObject {
             "選択範囲の候補を生成しています…「編集」メニューから中止できます。",
             "Generating a suggestion for the selection… To stop, use the Edit menu.",
             "えらんだぶんのこうほをつくっています…「へんしゅう」からやめられます。")
-        let deadline = ContinuousClock().now.advanced(by: .seconds(30))
+        // The managed pack is staged and verified before the isolated worker starts.
+        let timeout: Duration = backend == .systemDefault ? .seconds(30) : .seconds(180)
+        let deadline = ContinuousClock().now.advanced(by: timeout)
         current.task = Task { [weak self, weak current, weak host] in
             guard let handoff = current?.handoff else { return }
             do {

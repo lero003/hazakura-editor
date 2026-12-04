@@ -6,9 +6,10 @@ worker=HazakuraNextCoreAIWorker
 service=HazakuraNextCoreAIService
 target=$runtime
 mode=build
+configuration=debug
 probe_root=
 usage() {
-    printf 'Usage: %s [--target %s|%s | --build-xpc-service | --test | --test-local-model /absolute/private/model-directory]\n' "$0" "$runtime" "$worker"
+    printf 'Usage: %s [--target %s|%s | --build-xpc-service | --build-release-xpc-service | --test | --test-local-model /absolute/private/model-directory]\n' "$0" "$runtime" "$worker"
 }
 fail() {
     printf 'error: %s\n' "$1" >&2
@@ -19,6 +20,7 @@ case "$#:${1:-}" in
     1:--help|1:-h) usage; exit 0 ;;
     1:--test) mode=test ;;
     1:--build-xpc-service) mode=bundle ;;
+    1:--build-release-xpc-service) mode=bundle; configuration=release ;;
     2:--test-local-model)
         mode=probe
         probe_root="$2"
@@ -153,9 +155,9 @@ assemble_service() {
     local bin_dir bundle macos
     local service_id=dev.hazakura.editor.next.core-ai.service.dev
     {
-        swift build "${swiftpm[@]}" --product "$service"
-        swift build "${swiftpm[@]}" --product "$worker"
-        bin_dir="$(swift build "${swiftpm[@]}" --show-bin-path)"
+        swift build "${swiftpm[@]}" -c "$configuration" --product "$service"
+        swift build "${swiftpm[@]}" -c "$configuration" --product "$worker"
+        bin_dir="$(swift build "${swiftpm[@]}" -c "$configuration" --show-bin-path)"
         [[ "$bin_dir" == "$scratch/"* && -d "$bin_dir" ]] || fail 'Unexpected isolated SwiftPM bin path.'
         bundle="$run/$service_id.xpc"
         macos="$bundle/Contents/MacOS"

@@ -238,20 +238,25 @@ struct WorkspaceOpenDocumentsPane: View {
 
     private func documentList(language: WorkspaceMenuLanguage) -> some View {
         LazyVStack(alignment: .leading, spacing: 4) {
-            HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
-                .padding(.horizontal, 6)
-                .padding(.top, 8)
-                .padding(.bottom, 3)
-            if session.tabs.tabs.isEmpty {
-                Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
-                    .font(.system(size: points - 1))
-                    .foregroundStyle(theme.faintText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
+            DisclosureGroup(isExpanded: Binding(get: { session.openDocumentsExpanded },
+                                                set: { session.setOpenDocumentsExpanded($0) })) {
+                if session.tabs.tabs.isEmpty {
+                    Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
+                        .font(.system(size: points - 1))
+                        .foregroundStyle(theme.faintText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                }
+                ForEach(session.tabs.tabs) { tab in
+                    documentButton(for: tab, language: language)
+                }
+            } label: {
+                HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
             }
-            ForEach(session.tabs.tabs) { tab in
-                documentButton(for: tab, language: language)
-            }
+            .padding(.horizontal, 5)
+            .padding(.top, 8)
             if let report = session.sidebarFolderCatalog {
                 folderHeader(report, language: language)
                     .padding(.top, 15)

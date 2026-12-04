@@ -197,22 +197,21 @@ private struct WorkspaceToolSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     let radius: CGFloat
-    let selected: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         if reduceTransparency || contrast == .increased {
-            content.background(selected ? theme.accentSoft : theme.surface, in: shape)
+            content.background(theme.surface, in: shape)
                 .overlay { shape.strokeBorder(theme.borderStrong).allowsHitTesting(false) }
         } else {
-            content.glassEffect(.regular.tint(selected ? theme.selection.opacity(0.32) : nil), in: shape)
+            content.glassEffect(.regular, in: shape)
         }
     }
 }
 
 extension View {
-    func workspaceToolSurface(radius: CGFloat = 16, selected: Bool = false) -> some View {
-        modifier(WorkspaceToolSurface(radius: radius, selected: selected))
+    func workspaceToolSurface(radius: CGFloat = 16) -> some View {
+        modifier(WorkspaceToolSurface(radius: radius))
     }
 }
 
@@ -254,6 +253,7 @@ struct HazakuraIconButton: View {
 struct HazakuraToolbarButton: View {
     let title: String
     var systemImage: String?
+    var iconOnly = false
     var emphasized = false
     var isDisabled = false
     let action: () -> Void
@@ -267,16 +267,19 @@ struct HazakuraToolbarButton: View {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
                 }
-                Text(title)
-                    .font(.system(size: 12.5, weight: emphasized ? .medium : .regular))
+                if !iconOnly {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: emphasized ? .medium : .regular))
+                }
             }
             .padding(.horizontal, 11)
-            .frame(height: 30)
+            .frame(minWidth: iconOnly ? 34 : nil, minHeight: 30)
             .foregroundStyle(emphasized ? theme.accentStrong : theme.text)
             .background(background, in: .capsule)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.45 : 1)
         .onHover { hovering = $0 }

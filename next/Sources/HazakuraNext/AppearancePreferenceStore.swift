@@ -18,6 +18,12 @@ struct AppearancePreferenceStore {
         domain = suiteName
     }
 
+    var openDocumentsExpanded: Bool {
+        defaults.persistentDomain(forName: domain)?["openDocumentsExpanded"] as? Bool ?? true
+    }
+
+    func saveOpenDocumentsExpanded(_ expanded: Bool) { defaults.set(expanded, forKey: "openDocumentsExpanded") }
+
     func writingOptions() -> WritingOptions {
         guard let data = defaults.persistentDomain(forName: domain)?["writingOptions.v1"] as? Data,
               let options = try? JSONDecoder().decode(WritingOptions.self, from: data) else { return .init() }
@@ -112,6 +118,12 @@ struct WritingOptions: Codable, Equatable {
     var materialStrength = MaterialStrength.normal
     var automaticBackups = false
     var assistDiffExpanded = true
+    // Absence in a previously saved settings record means opt-out.
+    private var gemmaEnabled: Bool?
+    var coreAIEnabled: Bool {
+        get { gemmaEnabled == true }
+        set { gemmaEnabled = newValue ? true : nil }
+    }
     var allowExternalFiles = false
     var allowHTTPSImages = false
     var embedImages = true

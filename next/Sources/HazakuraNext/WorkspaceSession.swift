@@ -961,6 +961,12 @@ final class WorkspaceSession {
     private var latestAppliedAssist: AssistNativeReview.Receipt?
     private(set) var appliedAssistReview: AppliedAssistReview?
     // Window-local presentation, independent of the selected document and its recovery state.
+    private(set) var openDocumentsExpanded: Bool
+    func setOpenDocumentsExpanded(_ expanded: Bool) {
+        openDocumentsExpanded = expanded
+        appearanceStore?.saveOpenDocumentsExpanded(expanded)
+    }
+
     private(set) var writingOptions: WritingOptions
     var isLMode: Bool { writingOptions.lMode }
     private(set) var isZenMode = false
@@ -1222,6 +1228,7 @@ final class WorkspaceSession {
         self.coreAIManagementAccess = coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
+        openDocumentsExpanded = appearanceStore?.openDocumentsExpanded ?? true
         self.writingOptions = appearanceStore?.writingOptions() ?? .init()
         self.recentWorkspaceStore = recentWorkspaceStore
         recentWorkspace = recentWorkspaceStore?.load()

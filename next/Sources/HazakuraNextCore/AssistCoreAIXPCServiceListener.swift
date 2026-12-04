@@ -35,8 +35,8 @@ package enum AssistCoreAIXPCServiceListener {
 
     private static func makeListener(owner: AssistCoreAIXPCExecutionOwner,
                                      connections: Connections = Connections()) throws -> XPCListener {
-        let host = XPCPeerRequirement.isFromSameTeam(andMatchesSigningIdentifier: hostID)
-        return try XPCListener(service: serviceID, requirement: host) { incoming in
+        let host = XPCPeerRequirement.isFromSameTeam(andMatchesSigningIdentifier: AssistCoreAISignedConfiguration.Lane.running.host)
+        return try XPCListener(service: AssistCoreAISignedConfiguration.Lane.running.service, requirement: host) { incoming in
             connections.accept(incoming, owner: owner) { inactiveSession in
                 // The listener's requirement is not inherited by accepted sessions.
                 inactiveSession.setPeerRequirement(host)

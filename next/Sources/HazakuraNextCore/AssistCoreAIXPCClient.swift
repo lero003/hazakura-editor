@@ -23,7 +23,7 @@ package enum AssistCoreAIXPCClient {
     private static func connectToService(
         receive: @escaping Receiver, disconnected: @escaping Disconnected
     ) throws -> XPCSession {
-        let serviceID = AssistCoreAIXPCServiceListener.serviceID
+        let serviceID = AssistCoreAISignedConfiguration.Lane.running.service
         return try XPCSession(xpcService: serviceID,
                               requirement: .isFromSameTeam(andMatchesSigningIdentifier: serviceID),
                               incomingMessageHandler: receive, cancellationHandler: disconnected)

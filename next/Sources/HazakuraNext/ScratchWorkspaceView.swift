@@ -1562,16 +1562,11 @@ struct ScratchWorkspaceView: View {
     private func modeSegment(title: String, systemImage: String, isOn: Bool, help: String,
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.system(size: 11.5, weight: isOn ? .medium : .regular))
-            }
-            .foregroundStyle(isOn ? theme.text : theme.mutedText)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: isOn ? .medium : .regular))
+                .foregroundStyle(isOn ? theme.text : theme.mutedText)
+                .frame(width: 36, height: 28)
             .background(isOn ? theme.accentSoft : .clear, in: .capsule)
             .contentShape(.rect)
         }
@@ -1585,7 +1580,7 @@ struct ScratchWorkspaceView: View {
             openMenu
             HazakuraToolbarButton(
                 title: session.isSavingOriginal ? "保存中…" : "保存",
-                systemImage: "square.and.arrow.down",
+                systemImage: "square.and.arrow.down", iconOnly: true,
                 emphasized: session.tabs.selectedTabIsDirty && session.canSaveDocument,
                 isDisabled: !session.canSaveDocument || !session.canOfferTabBarActions
             ) {
@@ -1624,16 +1619,12 @@ struct ScratchWorkspaceView: View {
                     .disabled(!session.canRequestRecentWorkspace)
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .font(.system(size: 12, weight: .medium))
-                Text(language.title("開く", "Open", "ひらく"))
-                    .font(.system(size: 12.5))
-            }
-            .foregroundStyle(theme.text)
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .contentShape(.rect)
+            Label(language.title("開く", "Open", "ひらく"), systemImage: "folder")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14))
+                .foregroundStyle(theme.text)
+                .frame(width: 34, height: 30)
+                .contentShape(.rect)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -1650,16 +1641,12 @@ struct ScratchWorkspaceView: View {
             Button("PDF…") { session.requestExport(.pdf) }
             Button("EPUB…") { session.requestExport(.epub) }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 12, weight: .medium))
-                Text("書き出す")
-                    .font(.system(size: 12.5))
-            }
-            .foregroundStyle(theme.text)
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .contentShape(.rect)
+            Label(session.savedMenuLanguage.title("書き出す", "Export", "かきだす"), systemImage: "square.and.arrow.up")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14))
+                .foregroundStyle(theme.text)
+                .frame(width: 34, height: 30)
+                .contentShape(.rect)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -2425,6 +2412,8 @@ struct ScratchWorkspaceView: View {
         .disabled(!session.canCompareTabs)
     }
 
+    @Environment(\.colorSchemeContrast) private var tabContrast
+
     private func tabButton(for tab: ScratchTabs.Tab) -> some View {
         let isSelected = session.tabs.selectedID == tab.id
         let language = session.savedMenuLanguage
@@ -2479,7 +2468,12 @@ struct ScratchWorkspaceView: View {
         }
         .background {
             if isSelected {
-                Color.clear.workspaceToolSurface(radius: 10, selected: true)
+                RoundedRectangle(cornerRadius: 7).fill(theme.paper)
+                    .overlay {
+                        if tabContrast == .increased {
+                            RoundedRectangle(cornerRadius: 7).strokeBorder(theme.borderStrong)
+                        }
+                    }
             }
         }
     }

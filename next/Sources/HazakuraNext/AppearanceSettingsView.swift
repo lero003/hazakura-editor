@@ -92,9 +92,12 @@ struct AppearanceSettingsView: View {
             Toggle("推敲候補の差分を開いて表示", isOn: $writing.assistDiffExpanded)
             settingsNote(systemModelStatus)
             if session.assistSystemCoordinator?.hasCoreAI == true {
+                Toggle("Gemma 4 E4B でローカル推敲する", isOn: $writing.coreAIEnabled)
+                settingsNote("初回は「モデルを管理…」でモデルを取得します。設定を保存した後、本文を選択して「編集」から推敲できます。")
                 Button("モデルを管理…") { management = session.modelManagementForSettings(request.id) }
+            } else {
+                settingsNote("Gemma 4 E4B の推敲には、Appleシリコン、macOS 27.2以降、モデル配信に対応したビルドが必要です。")
             }
-            settingsNote(session.assistSystemCoordinator?.hasCoreAI == true ? "Core AI は構成済みです。" : "Core AI はこのビルドでは未構成です。")
         }
     }
 

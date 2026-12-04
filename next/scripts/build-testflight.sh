@@ -10,12 +10,13 @@ minimum_os=26.0
 product=HazakuraNext
 app_name='Hazakura Editor.app'
 static=false
+pack_version=''
 build_number=''
 output=''
 
 fail() { printf 'TestFlight: %s\n' "$1" >&2; exit 1; }
 usage() {
-    printf '%s\n' 'Usage: bash next/scripts/build-testflight.sh [--adhoc-static-check] --build-number N --output-dir DIR' >&2
+    printf '%s\n' 'Usage: bash next/scripts/build-testflight.sh [--adhoc-static-check] [--gemma-pack-version N] --build-number N --output-dir DIR' >&2
     printf '%s\n' 'Release mode requires explicit APPLE_SIGNING_IDENTITY, APPLE_INSTALLER_SIGNING_IDENTITY and HAZAKURA_NEXT_APP_STORE_PROFILE.' >&2
     printf '%s\n' 'DIR must already exist. No mode launches, installs, or uploads.' >&2
     exit 2
@@ -23,11 +24,15 @@ usage() {
 while (( $# > 0 )); do
     case "$1" in
         --adhoc-static-check) [[ "$static" == false ]] || usage; static=true; shift ;;
+        --gemma-pack-version) (( $# > 1 )) && [[ -z "$pack_version" && "$2" =~ ^[1-9][0-9]{0,8}$ ]] || usage; pack_version="$2"; shift 2 ;;
         --build-number) (( $# > 1 )) && [[ -z "$build_number" && -n "$2" ]] || usage; build_number="$2"; shift 2 ;;
         --output-dir) (( $# > 1 )) && [[ -z "$output" && -n "$2" ]] || usage; output="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
+# The signed Store lane ships the existing E4B internal-beta revision.
+# The ad-hoc static lane exercises the macOS 26 editor without provisioning.
+if [[ "$static" == false && -z "$pack_version" ]]; then pack_version=1; fi
 # A canonical positive decimal, with no shell arithmetic or leading-zero ambiguity.
 [[ "$build_number" =~ ^[1-9][0-9]{0,17}$ && -n "$output" ]] || usage
 [[ "$(/usr/bin/uname -s)" == Darwin && "$(/usr/bin/uname -m)" == arm64 ]] || fail 'an Apple Silicon macOS build host is required'
@@ -138,6 +143,13 @@ if [[ "$static" == false ]]; then
     /usr/bin/install -m 644 "$work/embedded.provisionprofile" "$contents/embedded.provisionprofile"
 fi
 
+if [[ -n "$pack_version" ]]; then
+    # Only the registered Store identities can fetch the existing Apple-hosted pack.
+    [[ "$static" == false ]] || fail 'managed pack assembly requires distribution signing'
+    HAZAKURA_APP_STORE_MAIN_PROFILE="$profile" node "$project/../scripts/validate-app-store-profiles.mjs"
+    /bin/bash "$project/scripts/embed-testflight-gemma.sh" "$contents" "$entitlements" "$work" "$pack_version" "$version" "$build_number" "$team"
+fi
+
 /usr/bin/plutil -lint -s -- "$plist"
 require_value CFBundleIdentifier string "$plist" "$bundle_id"
 require_value CFBundleShortVersionString string "$plist" "$version"
@@ -198,10 +210,14 @@ else
     done
     [[ -n "$signer" && "$matching_cert" == true ]] || fail 'selected app signing certificate is not in the provisioning profile'
 fi
+if [[ -n "$pack_version" ]]; then
+    ((expected_count += 1))
+    require_value 'com\.apple\.security\.application-groups.0' string "$actual_entitlements" group.dev.hazakura.editor
+fi
 actual_count="$(/usr/bin/plutil -convert xml1 -o - -- "$actual_entitlements" | /usr/bin/awk '/^[[:space:]]*<key>/{ count++ } END {print count+0}')"
 [[ "$actual_count" == "$expected_count" ]] || fail 'unexpected signed entitlements'
 
-# No helpers, XPC, extensions, packs, debug tools, or hidden files in this lane.
+# Keep an exact top-level allowlist for the chosen distribution assembly.
 shopt -s dotglob nullglob
 bundle_entries=("$app"/*)
 contents_entries=("$contents"/*)
@@ -209,6 +225,7 @@ macos_entries=("$contents/MacOS"/*)
 resource_entries=("$contents/Resources"/*)
 expected_contents=4 # Info.plist, MacOS, Resources, _CodeSignature
 if [[ "$static" == false ]]; then ((expected_contents += 1)); fi
+if [[ -n "$pack_version" ]]; then ((expected_contents += 2)); fi
 [[ ${#bundle_entries[@]} == 1 && ${#contents_entries[@]} == "$expected_contents" &&
    ${#macos_entries[@]} == 1 && ${#resource_entries[@]} == 4 && -f "$contents/_CodeSignature/CodeResources" ]] || fail 'unexpected app bundle payload'
 if [[ "$static" == true ]]; then

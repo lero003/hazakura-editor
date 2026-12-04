@@ -2,7 +2,7 @@ import BackgroundAssets
 import HazakuraNextCore
 
 /// The configured distribution seals the expected Apple pack version in both
-/// components. No build in the ordinary development lane supplies that key.
+/// components. The ordinary development lane omits the pack configuration.
 enum CoreAIHostConfiguration {
     typealias SignedInfo = AssistCoreAISignedConfiguration.SignedInfo
     static let versionKey = AssistCoreAISignedConfiguration.versionKey
@@ -16,8 +16,12 @@ enum CoreAIHostConfiguration {
         let management: CoreAIModelManagement.Access
     }
 
-    /// A future provisioned assembly supplies the SDK manager. Checking sealed
-    /// bundle metadata alone does not establish Background Assets provisioning.
+    /// Initialize the SDK only after checking the signed, provisioned Store assembly.
+    @MainActor static func storeIntegration() -> Integration? {
+        if #available(macOS 27.2, *) { return integrationForRunningHost { .shared } }
+        return nil
+    }
+
     @MainActor static func integrationForRunningHost(
         configuredManager: () -> AssetPackManager? = { nil }
     ) -> Integration? {

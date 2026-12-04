@@ -8,6 +8,32 @@ struct CoreAIHostConfigurationTests {
         #expect(CoreAIHostConfiguration.accepts(host: host(version: 42), service: service(version: 42)))
     }
 
+    @Test func distributionMayAddOnlyMatchingIdentityAndBetaMetadataToWorker() {
+        let permissions: Set<String> = ["com.apple.security.app-sandbox", "com.apple.security.inherit"]
+        var values: [String: Any] = Dictionary(uniqueKeysWithValues: permissions.map { ($0, true) })
+        func accepts(_ entitlements: [String: Any]) -> Bool {
+            AssistCoreAISignedConfiguration.acceptsProcessEntitlements(entitlements, permissions: permissions,
+                                                                       id: "worker", team: "TEAM")
+        }
+        #expect(accepts(values))
+        values["com.apple.application-identifier"] = "TEAM.worker"
+        values["com.apple.developer.team-identifier"] = "TEAM"
+        values["beta-reports-active"] = true
+        #expect(accepts(values))
+        values["com.apple.security.network.client"] = true
+        #expect(!accepts(values))
+        values.removeValue(forKey: "com.apple.security.network.client")
+        values["com.apple.application-identifier"] = "TEAM.host"
+        #expect(!accepts(values))
+    }
+
+    @Test func storeHostRequiresItsOwnService() {
+        let key = AssistCoreAISignedConfiguration.versionKey
+        let store = CoreAIHostConfiguration.SignedInfo(team: "TESTTEAM", plist: ["CFBundleIdentifier": "dev.hazakura.editor", key: 1])
+        #expect(CoreAIHostConfiguration.accepts(host: store, service: service(version: 1, extra: ["CFBundleIdentifier": "dev.hazakura.editor.core-ai.service"])))
+        #expect(!CoreAIHostConfiguration.accepts(host: store, service: service(version: 1)))
+    }
+
     @Test func rejectsMissingOrDifferentConfiguration() {
         #expect(!CoreAIHostConfiguration.accepts(host: host(), service: service()))
         #expect(!CoreAIHostConfiguration.accepts(host: host(version: 42), service: service()))

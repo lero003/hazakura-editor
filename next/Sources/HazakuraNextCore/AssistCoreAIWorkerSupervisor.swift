@@ -17,7 +17,7 @@ package enum AssistCoreAIWorkerSupervisor {
     // The executable override is only for synthetic tests inside this module's test target.
     static func run(
         _ job: AssistCoreAIJob, executable: URL, inVerifiedPrivateRoot root: URL,
-        timeLimit: Duration = .seconds(30)
+        timeLimit: Duration = .seconds(120)
     ) async -> Result<String, AssistGenerationResponse.Failure> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         guard let request = AssistCoreAIWorkerFrame.encodeRequest(job) else { return .failure(.interrupted) }

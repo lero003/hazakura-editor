@@ -2,6 +2,14 @@
 
 Status: 第二世代の限定テスト用。製品版の完成、TestFlight配信、第一世代からの交代を示さない。
 
+## 5.0.0 build 202 の内部テスト構成
+
+上部の表示切替・開く・保存・書き出すはアイコンで操作し、「開いている原稿」は見出しで開閉する。選択中のタブは紙面と同じ色で表示する。
+
+既存のApple配信パック `hazakura-coreai-gemma4-e4b-v2` の内部テスト用リビジョンは1。Appleシリコン・macOS 27.2以降で、設定の「保存・推敲」からGemmaを有効にする。「モデルを管理…」で状態を確認して取得し、設定を保存して本文を選択し、「編集」から推敲を依頼する。モデルは約6.8 GBで、取得時と推論の一時コピーに空き容量が必要。取得・削除と推敲の有効化は独立した操作。
+
+署名付きの `build-testflight.sh` はこのパックを既定の取得対象にする（リビジョンの明示指定は `--gemma-pack-version 1`）。通常の署名指定に加え、モデル配信用App Groupを持つメインプロファイルと、登録済みの拡張用プロファイル（`HAZAKURA_BACKGROUND_DOWNLOADER_PROFILE`）を使用する。署名済みのXPCサービス・ワーカー・ダウンローダーを同梱し、モデル本体は既存パックから取得する。
+
 ## build 200 配信後の修正候補
 
 復旧用の退避に失敗したときは、保存の案内から「コピーを保存…」で編集中の版を新規ファイルに残せる。原本の上書きとタブの終了は保留する。配布版と実機QA版では、起動時に署名や復旧領域を確認できない場合に理由をダイアログで表示する。
@@ -100,4 +108,4 @@ bash next/scripts/build-testflight.sh --build-number "$BUILD_NUMBER" --output-di
 
 ## 4. UIブラッシュアップとの統合
 
-TestFlight再ビルドは `main` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。v5候補とDevice QAは、検証した各レーンのサンドボックスホームに、クラッシュ復旧とは別の `HazakuraSecondGenerationV5SavedVersionHistory` を使う。履歴の初期化だけでは領域を書き込まず、第一世代や通常開発版の履歴は参照しない。合成試験では別々の領域と原本・復旧の不変を照合し、[W8](next-native-acceptance.md#w8-saved-version-history)の実ピッカー・記録・比較・復元は別ID QAと配信された候補を区別して記録する。現行の限定テスト構成ではワークスペースの明示再開を有効にし、推敲には対応MacのSystemを使う。
+TestFlight再ビルドは `main` の固定SHAを基準にし、UIとパッケージを同じソースから確認する。v5候補とDevice QAは、検証した各レーンのサンドボックスホームに、クラッシュ復旧とは別の `HazakuraSecondGenerationV5SavedVersionHistory` を使う。履歴の初期化だけでは領域を書き込まず、第一世代や通常開発版の履歴は参照しない。合成試験では別々の領域と原本・復旧の不変を照合し、[W8](next-native-acceptance.md#w8-saved-version-history)の実ピッカー・記録・比較・復元は別ID QAと配信された候補を区別して記録する。build 200・201ではワークスペースの明示再開を有効にし、推敲には対応MacのSystemを使う。

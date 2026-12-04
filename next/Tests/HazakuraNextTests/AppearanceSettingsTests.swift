@@ -7,6 +7,30 @@ import Testing
 
 @MainActor
 struct AppearanceSettingsTests {
+    @Test func earlierWritingSettingsKeepTheirValuesAndDoNotOptInToGemma() throws {
+        var options = WritingOptions()
+        options.automaticBackups = true
+        options.tabWidth = 8
+        let oldData = try JSONEncoder().encode(options)
+        let keys = try #require(JSONSerialization.jsonObject(with: oldData) as? [String: Any])
+        #expect(keys["gemmaEnabled"] == nil)
+        let decoded = try JSONDecoder().decode(WritingOptions.self, from: oldData)
+        #expect(decoded.automaticBackups && decoded.tabWidth == 8 && !decoded.coreAIEnabled)
+    }
+
+    @Test func openManuscriptDisclosurePersistsWithoutClosingTabs() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        let selected = session.tabs.selectedID
+        let store = try #require(AppearancePreferenceStore(suiteName: fixture.name))
+        #expect(session.openDocumentsExpanded)
+        session.setOpenDocumentsExpanded(false)
+        #expect(!store.openDocumentsExpanded && session.tabs.selectedID == selected)
+        session.setOpenDocumentsExpanded(true)
+        #expect(store.openDocumentsExpanded && session.tabs.selectedID == selected)
+    }
+
     @Test func writingAndMediaChoicesPersistOnlyOnSave() throws {
         let fixture = try Fixture()
         defer { fixture.close() }

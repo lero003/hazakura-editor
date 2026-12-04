@@ -73,10 +73,22 @@ struct AssistReviewHandoffTests {
         })
         let checkpoints = CheckpointRecorder()
         let recovery = checkpoints.makeQueue()
-        let fixture = try Fixture(recovery: recovery,
+        let domain = "test.gemma." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: domain))
+        let fixture = try Fixture(recovery: recovery, appearanceStore: preferences,
                                   assistSystemCoordinator: AssistGenerationCoordinator(backends: backends))
         defer { fixture.window.contentView = nil }
         let controller = WorkspaceAssistController(session: fixture.session)
+        #expect(!controller.canRequest(backend: backend))
+        fixture.session.requestAppearanceSettings()
+        let settings = try #require(fixture.session.appearanceSettingsRequest)
+        var writing = fixture.session.writingOptions
+        writing.coreAIEnabled = true
+        #expect(fixture.session.confirmAppearanceSettings(settings.id, choice: settings.initialChoice,
+                                                         readerTextSize: settings.initialReaderTextSize,
+                                                         hiddenSidePanes: settings.initialHiddenSidePanes, writing: writing))
+        #expect(preferences.writingOptions().coreAIEnabled)
         #expect(controller.canRequest(backend: backend))
         let handoff = try AssistReviewHandoff.beginWorkspace(in: fixture.session)
         let review = try await handoff.prepareWorkspaceReview(
@@ -329,7 +341,13 @@ struct AssistReviewHandoffTests {
         }))
         let recorder = CheckpointRecorder()
         let recovery = recorder.makeQueue()
-        let fixture = try Fixture(recovery: recovery, assistSystemCoordinator: generation)
+        let domain = "test.instructions." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: domain))
+        var options = WritingOptions()
+        options.coreAIEnabled = true
+        preferences.saveWritingOptions(options)
+        let fixture = try Fixture(recovery: recovery, appearanceStore: preferences, assistSystemCoordinator: generation)
         let window = fixture.window
         window.reportsVisible = true
         let controller = WorkspaceAssistController(session: fixture.session)
@@ -512,8 +530,14 @@ struct AssistReviewHandoffTests {
             #expect(useCoreAI)
             return .init(requestID: job.requestID, result: .success("新しい文"))
         })
+        let domain = "test.gemma.menu." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: domain))
+        var options = WritingOptions()
+        options.coreAIEnabled = useCoreAI
+        preferences.saveWritingOptions(options)
         let delegate = ScratchApplicationDelegate(source: Fixture.source, recovery: CheckpointRecorder().makeQueue(),
-                                                  assistSystemCoordinator: AssistGenerationCoordinator(backends: backends))
+                                                  appearanceStore: preferences, assistSystemCoordinator: AssistGenerationCoordinator(backends: backends))
         let fixture = try Fixture(delegate: delegate)
         let host = fixture.window
         let presentations = AsyncStream<Void>.makeStream()
@@ -1066,7 +1090,7 @@ struct AssistReviewHandoffTests {
         private let coordinator: TextKitEditor.Coordinator
 
         init(recovery: RecoveryCheckpointQueue? = nil, recoveryUnavailable: Bool = false,
-             assistSystemCoordinator: AssistGenerationCoordinator? = nil,
+             appearanceStore: AppearancePreferenceStore? = nil, assistSystemCoordinator: AssistGenerationCoordinator? = nil,
              delegate: ScratchApplicationDelegate? = nil) throws {
             let window = DismissalWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
                                          styleMask: [.titled], backing: .buffered, defer: true)
@@ -1077,7 +1101,7 @@ struct AssistReviewHandoffTests {
                 window.contentViewController = nil
             } else {
                 session = WorkspaceSession(source: Self.source, recovery: recovery, recoveryUnavailable: recoveryUnavailable,
-                                           assistSystemCoordinator: assistSystemCoordinator)
+                                           appearanceStore: appearanceStore, assistSystemCoordinator: assistSystemCoordinator)
                 session.window = window
             }
             let id = try #require(session.tabs.selectedID)
