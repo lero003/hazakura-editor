@@ -53,8 +53,9 @@ umask 077
     binary="$contents/MacOS/$name"
     /usr/bin/xcrun swiftc -sdk "$sdk" -target arm64-apple-macosx27.2 -swift-version 6 \
         -application-extension -parse-as-library -warnings-as-errors -module-cache-path "$run/modules" \
-        -Xlinker -no_adhoc_codesign "$source/DownloaderExtension.swift" -o "$binary"
+        -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -no_adhoc_codesign "$source/DownloaderExtension.swift" -o "$binary"
     [[ "$(/usr/bin/lipo -archs "$binary")" == arm64 ]]
+    bash "$project/scripts/check-downloader-entry.sh" "$binary"
     /usr/bin/xcrun otool -l "$binary" | awk '$1 == "cmd" && $2 == "LC_CODE_SIGNATURE" { signed = 1 } END { exit signed+0 }'
 } >&2
 # Only report the finished, unsigned component. Nothing is embedded or launched.
