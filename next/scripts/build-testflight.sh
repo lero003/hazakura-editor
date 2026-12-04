@@ -142,6 +142,7 @@ fi
 require_value CFBundleIdentifier string "$plist" "$bundle_id"
 require_value CFBundleShortVersionString string "$plist" "$version"
 require_value CFBundleVersion string "$plist" "$build_number"
+require_value ITSAppUsesNonExemptEncryption bool "$plist" false
 require_value CFBundleExecutable string "$plist" "$product"
 require_value CFBundlePackageType string "$plist" APPL
 require_value LSMinimumSystemVersion string "$plist" "$minimum_os"

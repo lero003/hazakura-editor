@@ -59,6 +59,7 @@ plist="$app/Contents/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw -expect string "$plist") == dev.hazakura.editor ]]
 [[ $(plutil -extract CFBundleShortVersionString raw -expect string "$plist") == 5.0.0 ]]
 [[ $(plutil -extract CFBundleVersion raw -expect string "$plist") == 105 ]]
+[[ $(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$plist") == false ]]
 [[ $(plutil -extract LSMinimumSystemVersion raw -expect string "$plist") == 26.0 ]]
 [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == net.daringfireball.markdown ]]
 [[ $(plutil -extract CFBundleDocumentTypes.1.LSItemContentTypes.0 raw "$plist") == public.plain-text ]]
@@ -93,6 +94,7 @@ xattr -p com.apple.quarantine "$quarantine_fixture" >/dev/null
 component="$work/readable-expanded/dev.hazakura.editor.pkg"
 bash "$checker" --bom "$component/Bom"
 bash "$checker" --app "$component/Payload/${app##*/}"
+[[ $(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$component/Payload/${app##*/}/Contents/Info.plist") == false ]]
 /usr/bin/codesign --verify --deep --strict "$component/Payload/${app##*/}"
 
 # Reproduce the shipped failure: the build user can still verify the same bytes.
