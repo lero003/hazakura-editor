@@ -53,9 +53,7 @@ struct AppearanceSettingsView: View {
                     case .display:
                         appearanceSection
                         displaySection
-                    case .storage:
-                        storageSection
-                        manuscriptTransferGuide
+                    case .storage: storageSection
                     case .assist: assistSection
                     case .media: imageSection
                     }
@@ -72,7 +70,7 @@ struct AppearanceSettingsView: View {
             Rectangle().fill(theme.border).frame(height: 1)
             footer
         }
-        .frame(width: 490, height: 490)
+        .frame(width: 640, height: 490)
         .sheet(isPresented: Binding(get: { management != nil }, set: { open in
             if !open { management?.invalidate(); management = nil }
         })) {
@@ -290,39 +288,5 @@ struct AppearanceSettingsView: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 14)
         .background(theme.chrome)
-    }
-
-    private var manuscriptTransferGuide: some View {
-        // The menu still uses the saved language while this settings draft is open.
-        let language = request.initialMenuLanguage
-        return VStack(alignment: .leading, spacing: 8) {
-            DisclosureGroup {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("設定、章順、読書位置、復旧記録は引き継ぎません。必要な原稿だけをファイルとして開き直します。")
-                        Text("1. 第一世代の「別名で保存…」で、元ファイルを上書きせず、未使用の名前でMarkdownまたはテキストとして保存します。下書きを復元して引き継ぐ場合、第一世代の復元や保存で元の復旧記録が変わることがあります。")
-                        Text("2. 保存を確認し、第二世代の設定を閉じます。案内を読んだだけなら「キャンセル」を選びます。UTF-8またはBOM付きUTF-16の原稿は「\(language.fileMenu)」→「\(language.openFile)」で、Shift-JISまたはEUC-JPの原稿は「\(language.fileMenu)」→「\(language.openWithEncoding)」で、対応する読み取り専用の項目を選びます。")
-                        if menuLanguage != language {
-                            Text("上のメニュー名は、言語の変更を取り消した場合の表記です。言語を変更して保存する場合は、⌘, で設定を開き直すと新しいメニュー名を確認できます。")
-                        }
-                        Text("保存を取り消した場合や保存できなかった場合は、第一世代の編集タブを閉じずに原稿を残してください。第二世代で開けない場合も、別名保存したファイルと第一世代の原稿は残してください。")
-                    }
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-                }
-                .frame(height: 148)
-            } label: {
-                HazakuraSectionLabel(title: "第一世代から原稿を引き継ぐ")
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface, in: .rect(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(theme.border, lineWidth: 1)
-        }
     }
 }

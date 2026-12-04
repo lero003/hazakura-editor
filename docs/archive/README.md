@@ -11,6 +11,8 @@ Use current docs in `docs/` for decisions. Read archived files only when you nee
 
 ## Contents
 
+- [PR #71 dashboard](pr-71-dashboard/README.md) records development of the native editor up to its integration.
+
 - `planning/`: initial product plans, completed phase execution memos, early MVP scope, old setup notes, deferred RPC exploration, post-v0.5 memo material, older commercial-quality baseline, authoring-readiness notes, Local Assist helper-path design history, and product-copy drafts.
 - `operations/`: superseded goal prompts, automation prompt collections, completed fix plans, and local evidence notes.
 - `operations/current-work-through-v1.0.md`: completed v0.18-v0.36 implementation logs and pre-v1.0 submission-prep evidence moved out of `docs/current-work.md` during the v1.1 slim-down. Use `docs/current-work.md` for the active queue.

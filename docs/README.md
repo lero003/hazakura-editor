@@ -7,6 +7,8 @@ Last reviewed: 2026-11-25
 
 作業手順は [AGENTS.md](../AGENTS.md) から。ここには版番号や候補の進捗を転記しない。
 
+Hazakura Editor 5 は [Swift版の開発ガイド](../next/README.md) から起動できます。[実装・検証状況](current-status.md) と [TestFlightの準備手順](next-native-testflight.md) に配布用の情報をまとめています。
+
 ## 日常で使う文書
 
 | 知りたいこと・更新すること | 正本 | 更新する時 |
@@ -32,7 +34,7 @@ Last reviewed: 2026-11-25
 | OKF | [pinと更新規則](okf-spec-pin.md)・[点検契約](v1.11-okf-draft-preview-design.md)・[ひな形契約](v1.12-okf-scaffold-design.md)。契約部分を参照し、旧候補の状態を読み替えない |
 | 読み書き・媒体 | [L Mode](l-mode-plan.md)・[e-book / EPUB](ebook-mode-epub-export-plan.md)・[Book Scope](superpowers/specs/2026-07-02-v2-book-scope-design.md)・[画像の同意境界](v1.xx-image-media-boundary-plan.md)。現行仕様の根拠と将来案を区別する |
 | メモ・縦書き | [採用方針](roadmap.md#メモと縦書き)・[設計例と受け入れ条件](post-v3.1-writing-completion-draft.md)。採用範囲・版割りはロードマップを優先 |
-| 第二世代 `next/` | [ロードマップ](roadmap.md#日常利用から世代交代まで)（[設計 Phase 0–5](roadmap.md#phase-05)）、[第一世代との差と根拠](../ui-review/first-gen-parity.md)、[候補の完了基準](next-native-candidate-plan.md)、[着手順](current-work.md#active-queue)、[現状](current-status.md#第二世代--macosネイティブ再構築)、[ビルド・起動](../next/README.md)、[実機受け入れ](next-native-acceptance.md)・[限定TestFlight](next-native-testflight.md)。第一世代の開発・配布とは別 |
+| 第二世代 `next/` | [ロードマップ](roadmap.md#日常利用から世代交代まで)（[設計 Phase 0–5](roadmap.md#phase-05)）、[第一世代との差と根拠](reviews/native-ui/first-gen-parity.md)、[候補の完了基準](next-native-candidate-plan.md)、[着手順](current-work.md#active-queue)、[現状](current-status.md#第二世代--macosネイティブ再構築)、[ビルド・起動](../next/README.md)、[実機受け入れ](next-native-acceptance.md)・[限定TestFlight](next-native-testflight.md)。第一世代の開発・配布とは別 |
 
 ## 日常では使わない文書（根拠・履歴のみ）
 

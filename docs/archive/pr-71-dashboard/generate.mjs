@@ -11,7 +11,7 @@
  * 4. `dashboard-data.json` と `dashboard.html` 内の埋め込みJSON・共通ロジックを同期する。
  *
  * 依存: Node.js 標準モジュールのみ (外部パッケージ不要)
- * 実行: node next-dashboard/generate.mjs [--skip-github]
+ * 実行: node docs/archive/pr-71-dashboard/generate.mjs [--skip-github]
  */
 
 import { execFileSync } from "node:child_process";
@@ -25,14 +25,7 @@ const core = require("./dashboard-core.cjs");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, "..");
-const FALLBACK_NEXT_WORKTREE = path.join(
-  REPO_ROOT,
-  ".agents/worktrees/second-generation-design/.agents/worktrees/next-native-editor"
-);
-const NEXT_WORKTREE = fs.existsSync(path.join(REPO_ROOT, "next"))
-  ? REPO_ROOT
-  : FALLBACK_NEXT_WORKTREE;
+const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DATA_PATH = path.join(__dirname, "dashboard-data.json");
 const HTML_PATH = path.join(__dirname, "dashboard.html");
 const CORE_PATH = path.join(__dirname, "dashboard-core.cjs");
@@ -66,7 +59,7 @@ function runCommand(cmd, args, cwd = REPO_ROOT) {
 function countNextMetrics(worktreeRoot) {
   const nextDir = path.join(worktreeRoot, "next");
   if (!fs.existsSync(nextDir)) {
-    return { available: false, reason: "next-native-editor worktree が見つかりません" };
+    return { available: false, reason: "リポジトリに next/ が見つかりません" };
   }
 
   const walk = (dir) => {
@@ -336,7 +329,8 @@ function resolveEvaluationDelta(evaluationSha, currentHead) {
     "--name-only",
     `${evaluationSha}..${currentHead}`,
     "--",
-    ":!next-dashboard/",
+    ":!next-dashboard/", // Historical path in the evaluated commit.
+    ":!docs/archive/pr-71-dashboard/",
   ]);
   if (!diffRes.ok) {
     return {
@@ -349,7 +343,7 @@ function resolveEvaluationDelta(evaluationSha, currentHead) {
   }
   const files = diffRes.stdout.split("\n").filter(Boolean);
   const productFiles = files.filter((file) => file.startsWith("next/"));
-  const supportingFiles = files.filter((file) => !file.startsWith("next/") && !file.startsWith("next-dashboard/"));
+  const supportingFiles = files.filter((file) => !file.startsWith("next/"));
   return {
     headMoved: true,
     // 定性評価は next/ の製品コードを対象とする。ダッシュボード・文書・CIのみの
@@ -403,7 +397,7 @@ function main() {
 
   const gitData = collectGitData();
   const ghData = collectGitHubData();
-  const nextMetrics = countNextMetrics(NEXT_WORKTREE);
+  const nextMetrics = countNextMetrics(REPO_ROOT);
 
   data.meta.schemaVersion = "1.1.0";
   data.meta.generatorVersion = "1.1.0";

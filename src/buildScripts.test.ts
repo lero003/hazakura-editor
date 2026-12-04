@@ -858,10 +858,11 @@ describe("macOS build scripts", () => {
   it("keeps living docs aligned on the published version and development lane", () => {
     const expectedSnippets = {
       "README.md": [
-        "Hazakura Editor `3.2.1` passed testing and is published",
-        `Current source version is \`${packageJson.version}\``,
-        "The published App Store version is `3.2.1`",
-        "latest published GitHub source / local-app tag is [v3.0.0]",
+        "(next/README.md)",
+        "(next/Sources/HazakuraNext/)",
+        "bash next/scripts/run-dev.sh",
+        "swift test --package-path next",
+        "(docs/current-status.md)",
       ],
       "docs/app-store-build.md": [
         "Published App Store version: `3.2.1`",

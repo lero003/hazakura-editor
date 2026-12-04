@@ -1,6 +1,6 @@
 # Hazakura Editor 第二世代 開発状況ダッシュボード（PR #71）
 
-このダッシュボードは統合前の PR #71 の記録です。統合後の作業は [作業キュー](../docs/current-work.md#active-queue)、検証結果は [現状](../docs/current-status.md) を参照してください。
+このダッシュボードは統合前の PR #71 の記録です。統合後の作業は [作業キュー](../../current-work.md#active-queue)、検証結果は [現状](../../current-status.md) を参照してください。
 
 PR #71（ブランチ `next-native-editor` / 実装領域 `next/`）の開発現在地・第一世代との比較・安全性・実機受け入れ・残課題を俯瞰するための独立した開発管制室ダッシュボードです。
 
@@ -19,7 +19,7 @@ PR #71（ブランチ `next-native-editor` / 実装領域 `next/`）の開発現
 リポジトリルートから実行します（外部npmパッケージ不要）。
 
 ```bash
-node next-dashboard/generate.mjs
+node docs/archive/pr-71-dashboard/generate.mjs
 ```
 
 再生成時は、`dashboard.html` 内の `DASHBOARD_CORE_START/END` と `DASHBOARD_DATA_START/END` の間を同期します。`dashboard-core.cjs` だけを編集してHTMLを再生成しないと、回帰テスト（埋め込みコアの一致確認）が失敗します。
@@ -107,7 +107,7 @@ Git HEAD・GitHub PR `headRefOid`・ソース集計HEAD・定性評価対象SHA�
 外部依存なしで実行できます。
 
 ```bash
-node --test next-dashboard/dashboard.test.mjs
+node --test docs/archive/pr-71-dashboard/dashboard.test.mjs
 ```
 
 CI失敗、実機合格、取得失敗、HEAD変更、機能追加、受入結果変更、課題追加、危険URL、スキーマ不正、埋め込みコア/JSONの同期、ハードコード数値の残存を模擬データで検証します。`Quality` ワークフローの `frontend` ジョブでも同じテストを実行します。
