@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['next/**', '.github/workflows/next-native.yml']
   push:
-    branches: [main, next-native-editor]
+    branches: [main]
     paths: ['next/**', '.github/workflows/next-native.yml']
 permissions:
   contents: read

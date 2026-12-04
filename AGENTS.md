@@ -3,7 +3,7 @@
 Status: Canonical
 Scope: Agent entry rules for this repository
 Authority: High
-Last reviewed: 2026-11-25（開発レーンと検証の区分）
+Last reviewed: 2026-12-04（main での開発と作業ツリー）
 
 このファイルは AI / 外部エージェント向けの作業入口である。製品の現状詳細やリリース番号はここに書かず、下の正本ドキュメントを読む。
 
@@ -58,6 +58,12 @@ Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/ass
 - **第一世代**: ルートのTauri / React / CodeMirror / Rust。既存の製品ソース、ビルド、リリース計画を維持する。
 - **第二世代**: 独立した [`next/`](next/README.md) のmacOSネイティブ再構築。Swift / SwiftUI + AppKit / TextKit 2を使う。既存コードの逐語移植・段階的置換ではなく、安全契約・失敗例・受け入れ基準を参照して設計し直す。開発用Bundle IDとデータ領域を分離し、第一世代と同じ設定・原稿・復旧データを使わない。
 - フェーズと対象は[ロードマップ](docs/roadmap.md#第二世代設計)と[作業キュー](docs/current-work.md#active-queue)を参照。旧リファクタのブランチ・ドラフトPR、各worktreeの未コミット作業は破棄・取り込みをしない。
+
+### Git と作業ディレクトリ
+
+- 通常の修正はリポジトリ直下の `main` で行う。作業前に状態を確認し、`git pull --ff-only origin main` で同期する。第二世代の実装は `next/`、第一世代はルートの `src/`・`src-tauri/`、運用文書は `docs/` に置く。
+- 一つの目的に絞って差分を確認し、対象の検証を通してコミットし、`git push origin main` する。他の更新で push が拒否されたら、未公開の自分のコミットを最新の `origin/main` に載せ直して再検証する。共有 `main` への force push は行わない。
+- レビューを依頼された場合や並行作業の分離が必要な場合は短命のブランチ・PRを使える。追加の worktree はリポジトリの外に作り、統合後に未コミット変更・配布物・利用中のアプリを確認して片付ける。署名・Appleへの送信や公開は個別の配布手順に従う。
 
 ## Working Rules
 

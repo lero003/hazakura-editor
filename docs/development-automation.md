@@ -188,16 +188,9 @@ documentation so current docs stay small:
 
 2026-09-08の記録: Phase: **v3 UI/UX刷新・完成度・Local Assist基盤整理**。当時のC-1/C-2のHOLDと版別条件は [旧フェーズの技術計画](v2.9-v3-local-assist-plan.md) に記録。現行の着手判断には使わない。
 
-## Worktree Hygiene
+## Git と作業ツリー
 
-Use a git worktree only for an explicit review or verification lane.
-
-- Remove the worktree with `git worktree remove` once the target version
-  is published and its working tree is clean. The branch itself is kept
-  for history; only the checked-out copy and its `target/` are removed.
-- If a worktree accumulates a large `src-tauri/target/`, remove the
-  worktree or clean its `target/` rather than keeping stale builds on
-  disk.
+通常の修正は [Git と作業ディレクトリ](../AGENTS.md#git-と作業ディレクトリ) に従い、`main` へ直接 push する。例外的に作った worktree は、統合と保全の確認後に `git worktree remove` で片付ける。実機試験や配布に使っているビルドは、引き続き参照できる場所に残す。
 
 ## Final Report
 

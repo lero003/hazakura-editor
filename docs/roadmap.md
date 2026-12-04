@@ -144,7 +144,7 @@ DOCX、読み上げ、仕上げ前の確認は引き続き別の検討候補。
 
 ### 日常利用から世代交代まで
 
-第二世代の開発・レビューは[ドラフトPR #71](https://github.com/lero003/hazakura-editor/pull/71)の `next-native-editor` に一本化する。直近の着手順は[作業キュー](current-work.md#active-queue)を正本とする。
+第二世代は [PR #71](https://github.com/lero003/hazakura-editor/pull/71) で統合した。以後は `main` の `next/` を更新する。直近の着手順は[作業キュー](current-work.md#active-queue)を正本とする。
 
 #### P0 — ファイルを開く・編集する・保存する
 

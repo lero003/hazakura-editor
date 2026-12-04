@@ -1,5 +1,7 @@
 # Hazakura Editor 第二世代 開発状況ダッシュボード（PR #71）
 
+このダッシュボードは統合前の PR #71 の記録です。統合後の作業は [作業キュー](../docs/current-work.md#active-queue)、検証結果は [現状](../docs/current-status.md) を参照してください。
+
 PR #71（ブランチ `next-native-editor` / 実装領域 `next/`）の開発現在地・第一世代との比較・安全性・実機受け入れ・残課題を俯瞰するための独立した開発管制室ダッシュボードです。
 
 ## 構成ファイル
