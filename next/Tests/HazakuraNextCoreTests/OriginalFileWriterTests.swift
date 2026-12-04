@@ -57,6 +57,37 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func changeTimeDriftRequiresTheSameIdentityModificationTimeAndBytes(externalEdit: Bool) async throws {
+        try await withOriginal { url, baseline in
+            var initial = stat()
+            try #require(lstat(url.path, &initial) == 0)
+            var expectedBytes = baseline.originalBytes
+            if externalEdit {
+                expectedBytes[expectedBytes.count - 1] ^= 1
+                try expectedBytes.write(to: url)
+                let times = [initial.st_atimespec, initial.st_mtimespec]
+                try #require(utimensat(AT_FDCWD, url.path, times, 0) == 0)
+            }
+            // Mirror the metadata-only stat change observed after Drive synchronizes.
+            try #require(chmod(url.path, 0o600) == 0)
+            var changed = stat()
+            try #require(lstat(url.path, &changed) == 0)
+            try #require(SelectedTextFile.Version(changed) != baseline.version)
+            let outcome = try await OriginalFileWriter.save(source: "続けて保存", baseline: baseline, at: url)
+            if externalEdit {
+                guard case .conflict = outcome else { Issue.record("Same-size external edit was not protected"); return }
+                #expect(try Data(contentsOf: url) == expectedBytes)
+            } else {
+                guard case .saved(let file) = outcome else { Issue.record("Metadata-only drift blocked saving"); return }
+                #expect(file.source == "続けて保存")
+                var final = stat()
+                try #require(lstat(url.path, &final) == 0)
+                #expect(final.st_mode & 0o777 == 0o600)
+            }
+        }
+    }
+
     @Test func rejectsDiskChangesBeforeCommitAndDoesNotLeaveStage() async throws {
         try await withOriginal { url, baseline in
             let external = Data("別の原稿\r\n".utf8)

@@ -97,7 +97,7 @@ package enum OriginalFileWriter {
         }
         // Reject missing, redirected, remote and dataless selections before
         // asking Foundation to coordinate any access to the selected name.
-        let parentInfo: stat? = try withNonMaterializingPreflight {
+        let observed: (parent: stat, original: SelectedTextFile.Version)? = try withNonMaterializingPreflight {
             parent = try Copy.openParent(destination.parentPath, classifyOpenFailure: initialParentAccessError)
             let parentInfo = try Copy.trustedParentInfo(parent, createsPrivateDirectory: true)
             if let selectedParent = baseline.selectedParentVersion {
@@ -113,11 +113,13 @@ package enum OriginalFileWriter {
                   opened.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
             guard opened.st_mode & S_IFMT == S_IFREG else { return nil }
             guard opened.st_flags & UInt32(SF_DATALESS) == 0 else { throw SaveError.materializationUnavailable }
-            guard SelectedTextFile.Version(opened) == baseline.version,
-                  try matchesInitialOriginal(baseline.version, name: destination.leaf, in: parent) else { return nil }
-            return parentInfo
+            let version = SelectedTextFile.Version(opened)
+            guard version.matchesContentVersion(of: baseline.version),
+                  try matchesInitialOriginal(version, name: destination.leaf, in: parent) else { return nil }
+            return (parentInfo, version)
         }
-        guard let parentInfo else { return .conflict }
+        guard let observed else { return .conflict }
+        let parentInfo = observed.parent
         try Task.checkCancellation()
         var error: NSError?
         var result: Result<Outcome, any Error>?
@@ -129,7 +131,7 @@ package enum OriginalFileWriter {
                       location.parentPath.utf8.elementsEqual(destination.parentPath.utf8),
                       location.leaf.utf8.elementsEqual(destination.leaf.utf8),
                       try matchesParent(parentInfo, at: location.parentPath) else { return .conflict }
-                return try replace(baseline, with: proposed, at: coordinated, destination: location,
+                return try replace(baseline, observedVersion: observed.original, with: proposed, at: coordinated, destination: location,
                                    parent: parent, parentInfo: parentInfo, original: original,
                                    beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
                                    syncAfterReplacement: syncAfterReplacement)
@@ -161,17 +163,17 @@ package enum OriginalFileWriter {
     }
 
     private static func replace(
-        _ baseline: SelectedTextFile, with proposed: Data, at url: URL, destination: Copy.Destination,
+        _ baseline: SelectedTextFile, observedVersion: SelectedTextFile.Version, with proposed: Data, at url: URL, destination: Copy.Destination,
         parent: Int32, parentInfo: stat, original: Int32,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
         do {
             let before = try info(original)
-            guard SelectedTextFile.Version(before) == baseline.version,
-                  matches(baseline.version, name: destination.leaf, in: parent) else { return .conflict }
+            guard SelectedTextFile.Version(before) == observedVersion,
+                  matches(observedVersion, name: destination.leaf, in: parent) else { return .conflict }
             let (bytes, version) = try read(original, before: before)
-            guard version == baseline.version, bytes == baseline.originalBytes,
+            guard version == observedVersion, bytes == baseline.originalBytes,
                   matches(version, name: destination.leaf, in: parent) else { return .conflict }
             guard proposed != bytes else { return .unchanged }
             try requireWritable(destination.leaf, in: parent)
@@ -252,7 +254,7 @@ package enum OriginalFileWriter {
               matches(stagedVersion, name: stageLeaf, in: directory) else { return .conflict }
         let latest = try info(original)
         let (latestBytes, latestVersion) = try read(original, before: latest)
-        guard latestVersion == baseline.version, latestBytes == baseline.originalBytes,
+        guard latestVersion == SelectedTextFile.Version(before), latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
         guard try supportedAttributes(original, latest) == attributes,
               try supportedAttributes(stage, try info(stage)) == replacementAttributes else { return .conflict }

@@ -158,6 +158,9 @@ require_value LSMultipleInstancesProhibited bool "$plist" true
 # Signed-name, Team, and exact profile membership are still checked below.
 sign_args=(--force --sign "${app_certificate_sha1:-$app_identity}" --entitlements "$entitlements")
 if [[ "$static" == false ]]; then sign_args+=(--timestamp); fi
+# Imported inputs (especially a downloaded provisioning profile) can carry
+# quarantine. Prepare only this staging copy, then inspect both signed trees.
+/bin/bash "$check_payload_modes" --prepare-app "$app"
 # codesign creates _CodeSignature and CodeResources under the current umask.
 (umask 022; /usr/bin/codesign "${sign_args[@]}" "$app")
 /bin/bash "$check_payload_modes" --app "$app"
