@@ -71,6 +71,7 @@ struct WorkspacePaneDivider: View {
     let session: WorkspaceSession
     @Environment(\.hazakuraTheme) private var theme
     @FocusState private var isFocused: Bool
+    @State private var pointerFocused = false
     @GestureState private var isDragging = false
     @State private var dragOrigin: DragOrigin?
 
@@ -93,29 +94,42 @@ struct WorkspacePaneDivider: View {
                              "Drag or use the Left and Right Arrow keys to adjust the preview width.",
                              "どらっぐするか、ひだり・みぎきーでぷれびゅーのはばをかえます。")
         let points = Int(width.rounded())
-        Rectangle()
-            .fill(Color.clear)
-            .overlay {
-                Rectangle()
-                    .fill(isFocused ? theme.accent : theme.border)
-                    .frame(width: isFocused ? 3 : 1)
-            }
-            .overlay {
-                Capsule().fill(theme.mutedText.opacity(0.65)).frame(width: 3, height: 28)
-            }
+        Color.clear
             .frame(width: WorkspacePaneLayout.dividerWidth)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
+            .pointerStyle(.columnResize)
             .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($isDragging) { _, active, _ in active = true }
-                    .onChanged { resizeByDragging($0.translation.width) }
-                    .onEnded { _ in dragOrigin = nil }
+                    .onChanged { value in
+                        pointerFocused = true
+                        if dragOrigin == nil { dragOrigin = .active(width: width, workspaceWidth: workspaceWidth) }
+                        if abs(value.translation.width) >= 2 {
+                            resizeByDragging(value.translation.width)
+                        }
+                    }
+                    .onEnded { value in
+                        if abs(value.translation.width) >= 2 { resizeByDragging(value.translation.width) }
+                        dragOrigin = nil
+                    }
             )
             .onChange(of: isDragging) { if !isDragging { dragOrigin = nil } }
             .focusable(interactions: .edit)
             .focused($isFocused)
+            .focusEffectDisabled()
+            .onChange(of: isFocused) { _, focused in
+                if !focused { pointerFocused = false }
+            }
+            .overlay {
+                if isFocused && !pointerFocused {
+                    Circle().fill(theme.accentStrong).frame(width: 6, height: 6)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                pointerFocused = false
                 let movement: CGFloat = press.key == .leftArrow ? -16 : 16
                 adjustWidth(by: direction * movement)
                 return .handled
@@ -140,7 +154,6 @@ struct WorkspacePaneDivider: View {
     }
 
     private func resizeByDragging(_ offset: CGFloat) {
-        if dragOrigin == nil { dragOrigin = .active(width: width, workspaceWidth: workspaceWidth) }
         guard case let .active(start, viewport) = dragOrigin else { return }
         guard viewport == workspaceWidth,
               session.resizeSidePane(pane, to: start + direction * offset, workspaceWidth: viewport) else {
@@ -166,14 +179,15 @@ struct WorkspaceOpenDocumentsPane: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "folder")
-                            .font(.system(size: points - 2, weight: .medium))
+                            .font(.system(size: points - 2))
+                            .foregroundStyle(theme.mutedText)
                             .accessibilityHidden(true)
                         Text(language.title("フォルダを選ぶ…", "Choose Folder…", "ふぉるだをえらぶ…"))
-                            .font(.system(size: points - 1, weight: .medium))
+                            .font(.system(size: points - 1))
                             .lineLimit(1)
                         Spacer(minLength: 3)
                     }
-                    .foregroundStyle(theme.mutedText)
+                    .foregroundStyle(theme.text)
                     .padding(.horizontal, 9)
                     .frame(minHeight: max(28, points + 14))
                     .workspaceToolSurface(radius: 10)
@@ -254,7 +268,7 @@ struct WorkspaceOpenDocumentsPane: View {
                     } label: {
                         Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
                               systemImage: "arrow.up")
-                            .font(.system(size: points - 1, weight: .medium))
+                            .font(.system(size: points - 1))
                             .foregroundStyle(theme.mutedText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 7)
@@ -328,7 +342,8 @@ struct WorkspaceOpenDocumentsPane: View {
         let folderLabel = language.folderLabel(for: report.catalog.folderName)
         return HStack(alignment: .firstTextBaseline) {
             Text(verbatim: folderLabel)
-                .font(.system(size: points, weight: .semibold))
+                .font(.system(size: points, weight: .medium))
+                .foregroundStyle(theme.mutedText)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
@@ -366,7 +381,7 @@ struct WorkspaceOpenDocumentsPane: View {
             Label {
                 Text(verbatim: child.name).lineLimit(1).truncationMode(.middle)
             } icon: {
-                Image(systemName: "folder").accessibilityHidden(true)
+                Image(systemName: "folder").foregroundStyle(theme.mutedText).accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 5)
@@ -454,8 +469,8 @@ struct WorkspaceOpenDocumentsPane: View {
                         .accessibilityHidden(true)
                 }
                 Text(verbatim: title)
-                    .font(.system(size: points, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? theme.text : theme.mutedText)
+                    .font(.system(size: points, weight: selected ? .medium : .regular))
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -691,7 +706,7 @@ struct WorkspaceMarkdownPane: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
                 Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
@@ -763,12 +778,9 @@ struct WorkspaceMarkdownPane: View {
     private func previewPlaceholder(language: WorkspaceMenuLanguage, text: String, canRefresh: Bool) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "doc.text")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(theme.accent.opacity(0.7))
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(theme.faintText)
                 .accessibilityHidden(true)
-            Text("Markdown")
-                .font(.system(size: 14, weight: .semibold, design: .serif))
-                .foregroundStyle(theme.text)
             Text(text)
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.mutedText)

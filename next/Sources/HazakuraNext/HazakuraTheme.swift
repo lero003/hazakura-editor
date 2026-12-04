@@ -268,16 +268,12 @@ struct HazakuraToolbarButton: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 Text(title)
-                    .font(.system(size: 12.5, weight: emphasized ? .semibold : .medium))
+                    .font(.system(size: 12.5, weight: emphasized ? .medium : .regular))
             }
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .foregroundStyle(emphasized ? theme.text : theme.mutedText)
+            .foregroundStyle(emphasized ? theme.accentStrong : theme.text)
             .background(background, in: .capsule)
-            .overlay {
-                Capsule()
-                    .strokeBorder(emphasized ? theme.border : .clear, lineWidth: 1)
-            }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -288,12 +284,12 @@ struct HazakuraToolbarButton: View {
     }
 
     private var background: Color {
-        if emphasized { return hovering ? theme.accentSoft : theme.surface }
+        if emphasized { return hovering ? theme.selection : theme.accentSoft }
         return hovering ? theme.accentSoft : .clear
     }
 }
 
-/// Small uppercase section label used by the sidebar and inspector panes.
+/// Secondary section label used by the sidebar and inspector panes.
 struct HazakuraSectionLabel: View {
     let title: String
     var points: CGFloat = 11
@@ -301,10 +297,8 @@ struct HazakuraSectionLabel: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: points, weight: .semibold))
-            .tracking(0.02)
-            .foregroundStyle(theme.faintText)
-            .textCase(.uppercase)
+            .font(.system(size: points, weight: .medium))
+            .foregroundStyle(theme.mutedText)
     }
 }
 

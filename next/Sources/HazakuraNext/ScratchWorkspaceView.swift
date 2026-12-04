@@ -1496,7 +1496,7 @@ struct ScratchWorkspaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
                     Text(verbatim: title)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(theme.text)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1567,7 +1567,7 @@ struct ScratchWorkspaceView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 11.5, weight: isOn ? .semibold : .regular))
+                    .font(.system(size: 11.5, weight: isOn ? .medium : .regular))
             }
             .foregroundStyle(isOn ? theme.text : theme.mutedText)
             .padding(.horizontal, 12)
@@ -1586,7 +1586,7 @@ struct ScratchWorkspaceView: View {
             HazakuraToolbarButton(
                 title: session.isSavingOriginal ? "保存中…" : "保存",
                 systemImage: "square.and.arrow.down",
-                emphasized: true,
+                emphasized: session.tabs.selectedTabIsDirty && session.canSaveDocument,
                 isDisabled: !session.canSaveDocument || !session.canOfferTabBarActions
             ) {
                 session.requestDocumentSave()
@@ -1628,15 +1628,11 @@ struct ScratchWorkspaceView: View {
                 Image(systemName: "folder")
                     .font(.system(size: 12, weight: .medium))
                 Text(language.title("開く", "Open", "ひらく"))
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12.5))
             }
-            .foregroundStyle(theme.mutedText)
-            .padding(.horizontal, 10)
+            .foregroundStyle(theme.text)
+            .padding(.horizontal, 11)
             .frame(height: 30)
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
             .contentShape(.rect)
         }
         .menuStyle(.borderlessButton)
@@ -1658,15 +1654,11 @@ struct ScratchWorkspaceView: View {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 12, weight: .medium))
                 Text("書き出す")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12.5))
             }
-            .foregroundStyle(theme.mutedText)
+            .foregroundStyle(theme.text)
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
             .contentShape(.rect)
         }
         .menuStyle(.borderlessButton)
@@ -1948,7 +1940,8 @@ struct ScratchWorkspaceView: View {
             if let recoveryStatus = session.selectedRecoveryStatus {
                 statusSeparator
                 Image(systemName: recoveryStatus == .checkpointed ? "checkmark.circle" : "clock")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10))
+                    .foregroundStyle(recoveryStatus == .checkpointed ? theme.statusText : theme.warning)
                 Text(recoveryStatus == .checkpointed ? "この版は復旧用に退避済み" : "復旧用の退避は未確認")
                     .font(.system(size: 10))
                     .foregroundStyle(theme.statusText)
@@ -2099,7 +2092,7 @@ struct ScratchWorkspaceView: View {
         if session.isSavingOriginal || session.firstSaveRequest != nil || session.saveCopyRequest != nil {
             return theme.accent
         }
-        return theme.accent
+        return theme.statusText
     }
 
     private func shortByteCount(_ bytes: Int) -> String {
@@ -2316,16 +2309,11 @@ struct ScratchWorkspaceView: View {
             session.newTab()
         } label: {
             Label(title, systemImage: "plus")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12))
                 .fixedSize()
                 .padding(.horizontal, 8)
                 .frame(minHeight: 30)
                 .foregroundStyle(theme.mutedText)
-                .background(theme.surface.opacity(0.55), in: .rect(cornerRadius: 5))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -2453,7 +2441,7 @@ struct ScratchWorkspaceView: View {
                         .foregroundStyle(isSelected ? theme.accent : theme.faintText)
                         .accessibilityHidden(true)
                     Text(verbatim: title)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(isSelected ? theme.text : theme.mutedText)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -2494,14 +2482,6 @@ struct ScratchWorkspaceView: View {
                 Color.clear.workspaceToolSurface(radius: 10, selected: true)
             }
         }
-        .overlay(alignment: .bottom) {
-            if isSelected {
-                Rectangle()
-                    .fill(theme.accent)
-                    .frame(height: 2)
-                    .padding(.horizontal, 7)
-            }
-        }
     }
 
     private var focusedTabBar: some View {
@@ -2510,7 +2490,7 @@ struct ScratchWorkspaceView: View {
                 let language = session.savedMenuLanguage
                 let title = session.tabDisplayTitle(for: tab, in: language)
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
