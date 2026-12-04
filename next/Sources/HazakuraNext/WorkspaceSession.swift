@@ -1017,6 +1017,7 @@ final class WorkspaceSession {
     private enum FileNotice {
         case ordinary(String)
         case originalSaveFollowUp(OriginalSaveFollowUpNotice)
+        case recoveryCopy(ExitSaveTarget, String)
         case completedExport(CompletedExport)
         case reopenedDiskChange(ReopenedDiskChange)
         case blockedByComposition(String)
@@ -1030,6 +1031,7 @@ final class WorkspaceSession {
     private(set) var fileNotice: String? {
         get {
             switch currentFileNotice {
+            case .recoveryCopy(_, let message): return recoveryCopyTarget == nil ? nil : message
             case .ordinary(let message), .blockedByComposition(let message): return message
             case .originalSaveFollowUp(let notice):
                 return matchingOriginalSaveAccess(for: notice) != nil ? notice.message : nil
@@ -1059,6 +1061,26 @@ final class WorkspaceSession {
         }
         set { currentFileNotice = newValue.map(FileNotice.ordinary) }
     }
+    var recoveryCopyTarget: ExitSaveTarget? {
+        guard case .recoveryCopy(let target, _) = currentFileNotice,
+              let tab = tabs.selectedTab, tab.id == target.id, tab.document.revision == target.revision,
+              !tabs.isComposing else { return nil }
+        return target
+    }
+
+    func requestRecoveryCopy(_ target: ExitSaveTarget) {
+        guard target == recoveryCopyTarget, canSaveCopy else { return }
+        requestSaveCopy()
+    }
+
+    private func offerCopyAfterCheckpointFailure(id: UUID, revision: UInt64, language: WorkspaceMenuLanguage) {
+        let message = language.title(
+            "この版を復旧用に退避できなかったため、保存を中止しました。「コピーを保存…」で編集中の本文を別のファイルに残せます。",
+            "Recovery is unavailable for this revision. Choose Save a Copy to keep your edits in a new file.",
+            "ふっきゅうようにのこせず、ほぞんをとめました。「こぴーをほぞん…」でべつのふぁいるにのこせます。")
+        currentFileNotice = .recoveryCopy(.init(id: id, revision: revision), message)
+    }
+
     private func matchingOriginalSaveAccess(for notice: OriginalSaveFollowUpNotice) -> SelectedOpenAccess? {
         guard tabs.selectedID == notice.documentID, let access = selectedOriginalAccess[notice.documentID],
               ObjectIdentifier(access) == notice.accessID else { return nil }
@@ -1384,6 +1406,10 @@ final class WorkspaceSession {
                    workspace.matchingOriginalSaveAccess(for: notice) != nil {
                     notice.message = partial + "\n" + notice.message
                     workspace.currentFileNotice = .originalSaveFollowUp(notice)
+                    workspace.exitNotice = nil
+                } else if includeSaveError, case .recoveryCopy(let target, let message) = workspace.currentFileNotice,
+                          workspace.recoveryCopyTarget == target {
+                    workspace.currentFileNotice = .recoveryCopy(target, partial + "\n" + message)
                     workspace.exitNotice = nil
                 } else if includeSaveError, case .ordinary(let details) = workspace.currentFileNotice {
                     workspace.exitNotice = partial + "\n" + details
@@ -4649,9 +4675,8 @@ final class WorkspaceSession {
         request.followUp.resolveExit(false)
     }
 
-    func reportFirstSaveFolderMismatch(_ id: UUID) {
-        guard let request = prepareFirstSaveDestination(id) else { return }
-        fileNotice = request.language.title("選んだフォルダが保存先と異なるため、保存を中止しました。本文は開いたままです。",
+    func reportSaveFolderMismatch(language: WorkspaceMenuLanguage) {
+        fileNotice = language.title("選んだフォルダが保存先と異なるため、保存を中止しました。本文は開いたままです。",
                                             "Saving stopped because a different folder was selected. Your draft is still open.",
                                             "べつのふぉるだがえらばれたため、ほぞんをとめました。げんこうはひらいたままです。")
     }
@@ -4715,9 +4740,7 @@ final class WorkspaceSession {
             return
         } catch {
             if firstSaveWindowGeneration == generation {
-                fileNotice = language.title("この版を復旧用に退避できなかったため、保存していません。",
-                                            "Nothing was saved because this revision could not be protected for recovery.",
-                                            "このばんをふっきゅうようにのこせなかったため、ほぞんしていません。")
+                offerCopyAfterCheckpointFailure(id: attempt.documentID, revision: attempt.revision, language: language)
             }
             return
         }
@@ -5000,9 +5023,7 @@ final class WorkspaceSession {
                 return
             } catch {
                 if window === owner {
-                    fileNotice = language.title("この版を復旧用に退避できなかったため、原本は保存していません。",
-                                                "Original not saved because this revision could not be protected for recovery.",
-                                                "このばんをふっきゅうようにのこせなかったため、もとのふぁいるはほぞんしていません。")
+                    offerCopyAfterCheckpointFailure(id: id, revision: attempt.draft.revision, language: language)
                 }
                 return
             }

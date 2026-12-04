@@ -4,8 +4,16 @@ set -euo pipefail
 # Check installed permissions, not the build user's access to the staging area.
 fail() { printf 'TestFlight payload permissions: %s\n' "$1" >&2; exit 1; }
 check_tree() {
-    local path="$1" mode child
+    local path="$1" mode child attributes
     [[ ! -L "$path" ]] || fail "unexpected symbolic link: $path"
+    attributes="$(/usr/bin/xattr -s "$path")" || fail "cannot inspect extended attributes: $path"
+    if /usr/bin/grep -Fxq com.apple.quarantine <<< "$attributes"; then
+        if [[ "$action" == --prepare-app ]]; then
+            /usr/bin/xattr -sd com.apple.quarantine "$path" || fail "cannot remove staged quarantine: $path"
+        else
+            fail "com.apple.quarantine is not permitted in the package: $path"
+        fi
+    fi
     mode="$(/usr/bin/stat -f '%Lp' "$path")" || fail "cannot inspect: $path"
     if [[ -d "$path" ]]; then
         [[ "$mode" == *[57] ]] || fail "directory must allow read and search for other users ($mode): $path"
@@ -17,9 +25,10 @@ check_tree() {
     fi
 }
 
-[[ $# == 2 ]] || fail 'expected --app APP or --bom BOM'
-case "$1" in
-    --app)
+[[ $# == 2 ]] || fail 'expected --prepare-app APP, --app APP or --bom BOM'
+action="$1"
+case "$action" in
+    --prepare-app|--app)
         [[ -d "$2" ]] || fail 'missing application directory'
         shopt -s dotglob nullglob
         check_tree "$2"
@@ -34,5 +43,5 @@ case "$1" in
             END { exit (bad || !count) }
         ' || fail 'package BOM does not grant non-root access'
         ;;
-    *) fail 'expected --app APP or --bom BOM' ;;
+    *) fail 'expected --prepare-app APP, --app APP or --bom BOM' ;;
 esac

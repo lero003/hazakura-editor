@@ -1382,6 +1382,18 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.fileNotice != nil)
         #expect(session.isSavingOriginal == false && session.isBusy == false)
         #expect(session.canSaveCopy && session.canExport)
+        if interruption == .backendFailure {
+            let target = try #require(session.recoveryCopyTarget)
+            session.requestRecoveryCopy(target)
+            let request = try #require(session.saveCopyRequest)
+            let copy = fixture.file.deletingLastPathComponent().appendingPathComponent("救出.md")
+            await session.writeRequestedCopy(request.id, to: copy)
+            #expect(try await SelectedTextFile.read(from: copy).source == captured.source)
+            #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+            #expect(session.tabs.selectedTab?.isDirty == true)
+        } else {
+            #expect(session.recoveryCopyTarget == nil)
+        }
     }
 
     @Test(arguments: [false, true])

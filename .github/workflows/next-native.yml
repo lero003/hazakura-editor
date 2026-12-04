@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['next/**', '.github/workflows/next-native.yml']
   push:
-    branches: [next-native-editor]
+    branches: [main, next-native-editor]
     paths: ['next/**', '.github/workflows/next-native.yml']
 permissions:
   contents: read
@@ -11,6 +11,15 @@ concurrency:
   group: next-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  testflight-package:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the staged app and expanded TestFlight package with synthetic inputs
+        run: bash next/scripts/test-testflight-bundle.sh
   swift:
     runs-on: macos-26
     timeout-minutes: 15

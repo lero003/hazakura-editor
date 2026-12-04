@@ -149,6 +149,10 @@ struct WorkspaceFirstSaveTests {
             #expect(tab.originalSaveBaseline == nil && tab.isDirty)
             #expect(session.tabs.recoveryDraft(for: tab.id) == live)
             #expect(session.selectedRecoveryStatus == .unconfirmed)
+            let target = try #require(session.recoveryCopyTarget)
+            session.applyCommittedSource("救出後の別の版", to: tab.id)
+            session.requestRecoveryCopy(target)
+            #expect(session.saveCopyRequest == nil, "A stale rescue button must not export a different revision.")
         } else {
             try #require(FileManager.default.fileExists(atPath: fixture.file.path),
                          "An untouched restore should save at capacity when its exact recovery record still exists.")
@@ -161,6 +165,30 @@ struct WorkspaceFirstSaveTests {
             #expect(fixture.queue.failure == nil && !fixture.queue.canRetryFailedCheckpoints)
             #expect(session.canSaveAs, "The verified first save must retain access to the chosen file.")
         }
+    }
+
+    @Test func corruptRecoveryManifestAllowsAnIndependentCopyWithoutClosingOrRebinding() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let session = fixture.session
+        try await fixture.store.checkpoint(RecoveryDraft(id: UUID(), revision: 1, source: "既存の復旧原稿"))
+        let manifest = fixture.directory.appending(path: "recovery/drafts.manifest")
+        let damaged = Data("broken manifest".utf8)
+        try damaged.write(to: manifest)
+        let tab = try #require(session.tabs.selectedTab)
+        let source = "未保存の本文。\r\n"
+        session.applyCommittedSource(source, to: tab.id)
+        let save = try #require(session.requestFirstSave(followUp: .closeTab))
+        await session.writeRequestedFirstSave(save, to: fixture.access, using: unexpectedWriter)
+        let target = try #require(session.recoveryCopyTarget)
+        session.requestRecoveryCopy(target)
+        let request = try #require(session.saveCopyRequest)
+        await session.writeRequestedCopy(request.id, to: fixture.original)
+        #expect(try Data(contentsOf: fixture.original) == Data(source.utf8))
+        #expect(try Data(contentsOf: manifest) == damaged)
+        #expect(!FileManager.default.fileExists(atPath: fixture.file.path))
+        #expect(session.tabs.selectedID == tab.id && session.tabs.selectedTab?.isDirty == true)
+        #expect(session.tabs.selectedTab?.originalSaveBaseline == nil)
     }
 
     @Test func saveCommandUsesTheKnownEncodingOfAnEditableCopy() async throws {

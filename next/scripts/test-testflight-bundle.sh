@@ -74,6 +74,20 @@ rejected 'refusing to replace an existing artifact' bash "$builder" --adhoc-stat
 /usr/bin/codesign --verify --deep --strict "$app"
 # Use real package tooling without consuming a build number or using credentials.
 checker="$project/scripts/check-testflight-payload-modes.sh"
+# ITMS-91109 also applies to nested resources and directories. Preserve the source
+# and unrelated metadata while cleaning the unsigned staging tree.
+quarantine_fixture="$work/quarantine-source"
+printf 'synthetic profile' > "$quarantine_fixture"
+/usr/bin/xattr -w com.apple.quarantine '0082;65000001;Test;' "$quarantine_fixture"
+/usr/bin/install -m 644 "$quarantine_fixture" "$app/Contents/embedded.provisionprofile"
+/usr/bin/xattr -w com.apple.quarantine '0082;65000001;Test;' "$app/Contents/Resources"
+/usr/bin/xattr -w com.example.fixture keep "$app/Contents/embedded.provisionprofile"
+rejected 'com.apple.quarantine is not permitted' bash "$checker" --app "$app"
+bash "$checker" --prepare-app "$app"
+bash "$checker" --app "$app"
+[[ "$(xattr -p com.example.fixture "$app/Contents/embedded.provisionprofile")" == keep ]]
+xattr -p com.apple.quarantine "$quarantine_fixture" >/dev/null
+/bin/rm "$app/Contents/embedded.provisionprofile"
 /usr/bin/productbuild --component "$app" /Applications "$work/readable.pkg"
 /usr/sbin/pkgutil --expand-full "$work/readable.pkg" "$work/readable-expanded"
 component="$work/readable-expanded/dev.hazakura.editor.pkg"
@@ -92,4 +106,4 @@ chmod 700 "$app/Contents"
 /usr/bin/productbuild --component "$app" /Applications "$work/restricted.pkg"
 /usr/sbin/pkgutil --expand "$work/restricted.pkg" "$work/restricted-expanded"
 rejected 'package BOM does not grant non-root access' bash "$checker" --bom "$work/restricted-expanded/dev.hazakura.editor.pkg/Bom"
-printf '%s\n' 'TestFlight static bundle, 11 rejection paths, and unsigned package permission checks passed; no app launched.'
+printf '%s\n' 'TestFlight static bundle, rejection fixtures, quarantine and expanded package permissions passed; no app launched.'
