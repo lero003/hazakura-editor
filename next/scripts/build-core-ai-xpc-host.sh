@@ -28,6 +28,8 @@ umask 077
     [[ "$bin_dir" == "$scratch/"* && -d "$bin_dir" ]]
     mkdir -p "$app/Contents/MacOS" "$app/Contents/XPCServices"
     install -m 644 "$project/Resources/Info.plist" "$app/Contents/Info.plist"
+    # The isolated assembly host has no localized editor resources.
+    plutil -remove CFBundleLocalizations "$app/Contents/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Hazakura Editor Next (Core AI Assembly)' "$app/Contents/Info.plist"
     binary="$app/Contents/MacOS/HazakuraNext"
     install -m 755 "$bin_dir/HazakuraNext" "$binary"

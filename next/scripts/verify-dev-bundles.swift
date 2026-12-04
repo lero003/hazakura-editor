@@ -19,7 +19,7 @@ struct DevelopmentBundle {
     var hasTextDocumentTypes = false
 
     @discardableResult
-    func verify(at url: URL, includesCoreAIService: Bool = false,
+    func verify(at url: URL, editorResources: Bool = false, includesCoreAIService: Bool = false,
                 signing: BundleSigning = .adHoc) throws -> (plist: [String: Any], team: String?) {
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == id else {
             throw Failure(reason: "\(name): missing bundle or unexpected Info.plist identifier")
@@ -65,12 +65,28 @@ struct DevelopmentBundle {
         if hasProbeService || includesCoreAIService { expectedContents.insert("XPCServices") }
         let contents = url.appending(path: "Contents", directoryHint: .isDirectory)
         let files = FileManager.default
-        if hasTextDocumentTypes {
+        if editorResources {
             expectedContents.insert("Resources")
-            let resources = try files.contentsOfDirectory(atPath: contents.appending(path: "Resources").path)
-            guard Set(resources) == ["HazakuraEditor.icns", "Assets.car", "LICENSE", "THIRD_PARTY_NOTICES.md"],
-                  signedPlist["CFBundleIconName"] as? String == "HazakuraEditor" else {
-                throw Failure(reason: "Missing application icon resources")
+            let resources = contents.appending(path: "Resources")
+            var expected: Set<String> = ["OKF.js", "ja.lproj", "en.lproj"]
+            if hasTextDocumentTypes {
+                expected.formUnion(["HazakuraEditor.icns", "Assets.car", "LICENSE", "THIRD_PARTY_NOTICES.md"])
+                guard signedPlist["CFBundleIconName"] as? String == "HazakuraEditor" else {
+                    throw Failure(reason: "\(name): missing signed application icon name")
+                }
+            }
+            let entries: [(URL, Set<String>)] = [
+                (resources, expected),
+                (resources.appending(path: "en.lproj"), ["InfoPlist.strings", "Localizable.strings"]),
+                (resources.appending(path: "ja.lproj"), ["InfoPlist.strings", "Kana.strings"]),
+            ]
+            for (directory, names) in entries {
+                guard try Set(files.contentsOfDirectory(atPath: directory.path)) == names else {
+                    throw Failure(reason: "\(name): unexpected files in \(directory.lastPathComponent)")
+                }
+            }
+            guard signedPlist["CFBundleLocalizations"] as? [String] == ["ja", "en"] else {
+                throw Failure(reason: "\(name): unexpected declared localizations")
             }
         }
         let bundleNames = try files.contentsOfDirectory(atPath: url.path)
@@ -454,7 +470,7 @@ do {
         try DevelopmentBundle(name: name, id: "dev.hazakura.editor.next.device-qa.dev",
                               entitlementKeys: sandboxPreviewEntitlements.union(["com.apple.security.network.client", "com.apple.security.files.bookmarks.app-scope"]),
                               expectedDisplayName: name, hasTextDocumentTypes: true)
-            .verify(at: URL(fileURLWithPath: args[1], isDirectory: true))
+            .verify(at: URL(fileURLWithPath: args[1], isDirectory: true), editorResources: true)
     } else if args.count == 2, args[0] == "--core-ai-xpc-probe", !args[1].isEmpty {
         try verifyProbe(at: URL(fileURLWithPath: args[1], isDirectory: true))
     } else if args.count == 2, args[0] == "--signed-core-ai-xpc-probe", !args[1].isEmpty {
@@ -466,7 +482,8 @@ do {
     } else if args.count == 1, !args[0].isEmpty, !args[0].hasPrefix("--") {
         let products = URL(fileURLWithPath: args[0], isDirectory: true)
         for bundle in expected {
-            try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory))
+            try bundle.verify(at: products.appending(path: bundle.name + ".app", directoryHint: .isDirectory),
+                              editorResources: true)
         }
     } else {
         stop("Usage: swift next/scripts/verify-dev-bundles.swift <SwiftPM bin path> | --device-qa <QA app path> | --core-ai-xpc-probe <probe app path> | --signed-core-ai-xpc-probe <signed probe app path> | --core-ai-xpc-service <service .xpc path> | --core-ai-xpc-host <app path>", status: 2)
