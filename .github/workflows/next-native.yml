@@ -24,6 +24,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 15
     env:
+      HTML_WEBKIT_TEST: '^HazakuraNextTests\.WorkspaceHTMLPreviewTests/webKitDisplaysTheCrestAndExpandsDetails\('
       PDF_TEST_SUITE: '^HazakuraNextTests\.MarkdownPDFExportTests/'
       PROBE_TEST_FILTER: '^HazakuraNextModelProbeTests\.'
       FULL_RECOVERY_FIRST_SAVE_TEST: '^HazakuraNextTests\.WorkspaceFirstSaveTests/firstSaveFromFullRecoveryStoreRequiresTheRestoredBytesToBeUnchanged\('
@@ -94,6 +95,7 @@ jobs:
         run: |
           swift test --package-path next list | awk '
             BEGIN { xpcCount = split(ENVIRON["XPC_TEST_SUITES"], xpcSuites, " ") }
+            $0 ~ ENVIRON["HTML_WEBKIT_TEST"] { htmlWebKit++ }
             $0 ~ ENVIRON["PDF_TEST_SUITE"] { pdf = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeDeadlineTests/") { deadline = 1 }
             $0 ~ (ENVIRON["PROBE_TEST_FILTER"] "AssistModelProbeCommandTests/") { command = 1 }
@@ -111,6 +113,7 @@ jobs:
               }
             }
             END {
+              if (htmlWebKit != 1) { print "Expected one HTML preview WebKit test." > "/dev/stderr"; exit 1 }
               if (!pdf) print "No PDF export tests discovered." > "/dev/stderr"
               if (!deadline) print "No model probe deadline tests discovered." > "/dev/stderr"
               if (!command) print "No model probe command tests discovered." > "/dev/stderr"
@@ -137,6 +140,9 @@ jobs:
           '
           printf 'XPC_TEST_FILTER=^HazakuraNextCoreTests\\.(%s)/\n' "${XPC_TEST_SUITES// /|}" >> "$GITHUB_ENV"
       # Isolate WebKit, model probes, and anonymous XPC peers from the full AppKit test load.
+      - name: Run the HTML preview WebKit test in isolation
+        if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
+        run: swift test --package-path next --skip-build --no-parallel --filter "$HTML_WEBKIT_TEST"
       - name: Run PDF export tests in isolation
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
         run: swift test --package-path next --skip-build --filter "$PDF_TEST_SUITE"
@@ -171,7 +177,7 @@ jobs:
         run: swift test --package-path next --skip-build --no-parallel --filter "$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Run the remaining Swift tests
         if: ${{ !cancelled() && steps.test_inventory.outcome == 'success' }}
-        run: swift test --package-path next --skip-build --skip "$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$CORE_AI_WORKER_SUPERVISOR_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST|$RECOVERY_STORE_CONCURRENCY_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
+        run: swift test --package-path next --skip-build --skip "$HTML_WEBKIT_TEST|$PDF_TEST_SUITE|$PROBE_TEST_FILTER|$XPC_TEST_FILTER|$ASSIST_XPC_EXECUTION_TEST_SUITE|$ASSIST_REVIEW_HANDOFF_TEST_SUITE|$CORE_AI_WORKER_SUPERVISOR_TEST_SUITE|$FULL_RECOVERY_FIRST_SAVE_TEST|$RECOVERY_STORE_LOCK_TEST|$WORKSPACE_RECOVERY_LOCK_TEST|$RECOVERY_STORE_CONCURRENCY_TEST|$SAVED_HISTORY_CONCURRENCY_TEST"
       - name: Verify the four development bundles without launching them
         run: |
           bash next/scripts/run-dev.sh --build-only
