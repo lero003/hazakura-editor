@@ -81,7 +81,7 @@ struct MarkdownPDFExportTests {
     }
 
     @Test func rejectsInputAboveThePDFProjectionLimitBeforeCapture() async {
-        let source = String(repeating: "é", count: 65_536) + "!"
+        let source = String(repeating: "é", count: 524_288) + "!"
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
             try await MarkdownPDFExport.render(source: source, didStartCapture: {
                 Issue.record("Oversized PDF input must not start capture")
@@ -275,7 +275,7 @@ struct MarkdownPDFExportTests {
                 source: "![Other](./other.png)", blockIndex: 0, leaf: leaf, image: image
             )
         }
-        let oversized = reference + "\n\n" + String(repeating: "é", count: 65_536)
+        let oversized = reference + "\n\n" + String(repeating: "é", count: 524_288)
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
             try await MarkdownPDFExport.renderIncludingFigure(
                 source: oversized, blockIndex: 0, leaf: leaf, image: image
@@ -399,12 +399,12 @@ struct MarkdownPDFExportTests {
     }
 
     @Test func exportsLongProofWithEveryParagraphInPageOrder() async throws {
-        let markers = (1...400).map { "Proof\($0)End" }
+        let markers = (1...800).map { "Proof\($0)End" }
         let source = "# 校正用の合成原稿\n\n" + markers.map { "\($0) 春の庭の短い段落。" }.joined(separator: "\n\n")
             + "\n\n## ManuscriptEnd 末尾の目印\n"
         let data = try await MarkdownPDFExport.render(source: source)
         let document = try #require(PDFDocument(data: data))
-        try #require((17...24).contains(document.pageCount))
+        try #require((25...MarkdownPDFPaper.pageLimit).contains(document.pageCount))
         let pages = try (0..<document.pageCount).map { index in
             let page = try #require(document.page(at: index))
             #expect(page.bounds(for: .mediaBox) == MarkdownPDFPaper.paper)
@@ -419,7 +419,7 @@ struct MarkdownPDFExportTests {
         let oversizedCell = String(repeating: "表の長い本文。", count: 300)
         let tallRow = "| Header | Other |\n| --- | --- |\n| \(oversizedCell) | label |"
         let cases: [(String, MarkdownPDFPaper.LayoutRejection)] = [
-            (String(repeating: "Body paragraph\n\n", count: 800), .pageLimit),
+            ("```\n" + String(repeating: "Line\n", count: 24_000) + "```\n", .pageLimit),
             ("123456789. Long ordinal", .listMarker),
             (tallRow, .tableRowHeight),
         ]
@@ -433,14 +433,14 @@ struct MarkdownPDFExportTests {
     }
 
     @Test func workspaceDoesNotPublishWhenPaperExceedsThePageLimit() async throws {
-        let source = String(repeating: "Body paragraph\n\n", count: 800) + "EndMarker"
+        let source = "```\n" + String(repeating: "Line\n", count: 24_000) + "```\n" + "EndMarker"
         let session = WorkspaceSession(source: source)
         session.requestExport(.pdf)
         let request = try #require(session.exportRequest?.id)
         await session.writeRequestedExport(request, to: URL(fileURLWithPath: "/synthetic/too-many-pages.pdf"), using: .init(
             writePDF: { _, _ in Issue.record("An oversized PDF must not reach the writer.") }
         ))
-        #expect(session.fileNotice == "PDFを書き出せませんでした。PDFのページ数が書き出しの上限（24ページ）を超えています。")
+        #expect(session.fileNotice == "PDFを書き出せませんでした。PDFのページ数が書き出しの上限（512ページ）を超えています。")
         #expect(session.completedExport == nil)
         #expect(session.canExport && session.tabs.recoveryDrafts.isEmpty)
         #expect(session.tabs.selectedTab?.document.source == source)
@@ -581,7 +581,7 @@ struct MarkdownPDFExportTests {
     }
 
     @Test func propagatesProjectionLimitsAndCancellation() async {
-        let source = String(repeating: "a", count: 128 * 1024 + 1)
+        let source = String(repeating: "a", count: 1_024 * 1024 + 1)
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
             try await MarkdownPDFExport.render(source: source)
         }

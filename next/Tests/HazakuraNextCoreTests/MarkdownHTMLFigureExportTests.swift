@@ -101,7 +101,7 @@ struct MarkdownHTMLFigureExportTests {
 
     @Test func checksInputBytesBeforeEncoding() async throws {
         let reference = "![](./document-secret.jpg)\n\n"
-        let limit = 256 * 1_024
+        let limit = 1_024 * 1_024
         let source = reference + String(repeating: "a", count: limit - reference.utf8.count)
         let leaf = try imageLeaf()
         let image = try makeImage()
@@ -112,10 +112,10 @@ struct MarkdownHTMLFigureExportTests {
         }
     }
 
-    @Test func pdfFigureRetainsThe128KiBUTF8InputLimit() async throws {
+    @Test func pdfFigureHonorsTheManuscriptInputLimit() async throws {
         let reference = "![](./document-secret.jpg)\n\n"
         let ending = "\n\n最終段落"
-        let limit = 128 * 1_024
+        let limit = 1_024 * 1_024
         let paddingBytes = limit - reference.utf8.count - ending.utf8.count
         let source = reference + String(repeating: "桜", count: paddingBytes / 3)
             + String(repeating: "a", count: paddingBytes % 3) + ending
@@ -131,7 +131,7 @@ struct MarkdownHTMLFigureExportTests {
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
             try await MarkdownHTMLExport.renderForPDFIncludingFigure(source: overLimit, blockIndex: 0, leaf: leaf, image: image)
         }
-        let html = try await MarkdownHTMLExport.renderIncludingFigure(source: overLimit, blockIndex: 0, leaf: leaf, image: image)
+        let html = try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
         #expect(html.contains("<figure>"))
     }
 
@@ -139,7 +139,7 @@ struct MarkdownHTMLFigureExportTests {
         let source = "![](./document-secret.jpg)"
         let leaf = try imageLeaf()
         let tooWide = try makeImage(width: 1_601, height: 1)
-        let oversizedPNG = try makeImage(width: 768, height: 768, noise: true)
+        let oversizedPNG = try makeImage(width: 1_500, height: 1_500, noise: true)
         for image in [tooWide, oversizedPNG] {
             await #expect(throws: MarkdownHTMLExport.ExportError.figureUnavailable) {
                 try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
@@ -150,7 +150,7 @@ struct MarkdownHTMLFigureExportTests {
         }
     }
 
-    @Test func base64AndEscapedTextShareTheExistingHTMLOutputBudget() async throws {
+    @Test func base64AndEscapedTextFitInTheIllustratedDocumentBudget() async throws {
         let reference = "![](./document-secret.jpg)"
         let source = reference + "\n\n`" + String(repeating: "\"", count: 195_000) + "`"
         let leaf = try imageLeaf()
@@ -159,9 +159,9 @@ struct MarkdownHTMLFigureExportTests {
         let figure = try await MarkdownHTMLExport.renderIncludingFigure(source: reference, blockIndex: 0, leaf: leaf, image: image)
         #expect(plain.utf8.count < 2 * 1_024 * 1_024)
         #expect(try embeddedPNG(in: figure).count <= 1_024 * 1_024)
-        await #expect(throws: MarkdownHTMLExport.ExportError.tooLarge) {
-            try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
-        }
+        let combined = try await MarkdownHTMLExport.renderIncludingFigure(source: source, blockIndex: 0, leaf: leaf, image: image)
+        #expect(try embeddedPNG(in: combined) == embeddedPNG(in: figure))
+        #expect(combined.contains("&quot;"))
     }
 
     private func imageLeaf() throws -> LocalMarkdownImageReference.Leaf {

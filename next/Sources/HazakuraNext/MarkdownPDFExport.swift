@@ -31,9 +31,6 @@ enum MarkdownPDFExport {
     }
 
     static func render(source: String, captures: [MarkdownHTMLExport.CapturedImage]) async throws -> Data {
-        guard source.utf8.count <= MarkdownPreview.standardInputByteLimit else {
-            throw MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)
-        }
         let html = try await MarkdownHTMLExport.render(source: source, captures: captures)
         return try await Capture(figureSizes: captures.map { [$0.image.width, $0.image.height] }).run(html: html)
     }
@@ -124,7 +121,8 @@ enum MarkdownPDFExport {
         }
 
         private func start(html: String) {
-            let deadline = clock.now.advanced(by: .seconds(8))
+            let timeout: Duration = html.utf8.count > MarkdownPreview.standardInputByteLimit ? .seconds(90) : .seconds(8)
+            let deadline = clock.now.advanced(by: timeout)
             self.deadline = deadline
             // Do not race WebKit's async overlay in a task group: that call need not
             // cooperate with cancellation, and a group would still wait for it to exit.

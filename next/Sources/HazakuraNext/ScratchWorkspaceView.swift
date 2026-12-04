@@ -102,7 +102,6 @@ struct ScratchWorkspaceView: View {
                     localAssistGuide(assist)
                 }
             }
-            transientNoticeBar
             GeometryReader { geometry in
                 let layout = session.workspacePaneLayout(width: geometry.size.width)
                 VStack(spacing: 0) {
@@ -150,6 +149,7 @@ struct ScratchWorkspaceView: View {
                     }
                 }
             }
+            transientNoticeBar
             if !session.isZenMode {
                 statusBar
             }
@@ -1770,7 +1770,13 @@ struct ScratchWorkspaceView: View {
                     }
                 }
                 if let assistNotice = session.assistSystemNotice {
-                    noticeRow(assistNotice, symbol: "text.badge.checkmark", tint: theme.accent)
+                    HStack {
+                        noticeRow(assistNotice, symbol: "text.badge.checkmark", tint: theme.accent)
+                        let close = session.savedMenuLanguage.title("推敲メッセージを閉じる", "Dismiss proofreading message", "おしらせをとじる")
+                        HazakuraIconButton(systemImage: "xmark", label: close, help: close) {
+                            session.assistSystemNotice = nil
+                        }
+                    }
                 }
                 if session.hasUnconfirmedAssistEdit {
                     assistRescueActions

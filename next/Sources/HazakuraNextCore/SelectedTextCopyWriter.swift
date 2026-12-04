@@ -27,7 +27,7 @@ public enum SelectedTextCopyWriter {
         }
     }
 
-    package static let pdfByteLimit = 16 * 1024 * 1024
+    package static let pdfByteLimit = 64 * 1024 * 1024
 
     /// The caller holds the selection's access and protects the draft in recovery.
     /// Like a copy, first save can only publish to a new name.

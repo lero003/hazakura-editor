@@ -88,8 +88,7 @@ package enum MarkdownPreview {
 
     package static let standardInputByteLimit = 128 * 1_024
     private static let readerByteLimit = 256 * 1_024
-    package static let htmlExportByteLimit = 256 * 1_024
-    package static let singleEPUBExportByteLimit = 256 * 1_024
+    package static let exportInputByteLimit = 1_024 * 1_024
     private static let readerProjection = ReaderProjection()
 
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
@@ -136,34 +135,27 @@ package enum MarkdownPreview {
                            includesQuoteMarkers: false, includesSiblingImages: true)
     }
 
-    /// Only standalone HTML opts into this budget. Sibling metadata is for the separate figure export.
+    /// Explicit manuscript exports can spend more work than the interactive preview.
     @concurrent
-    package static func renderForHTMLExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
-        try projectBounded(source, byteLimit: htmlExportByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
-    }
-
-    /// Single-manuscript EPUB is explicit and independent of the open-tab Book budget.
-    @concurrent
-    static func renderForSingleEPUBExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
-        try projectBounded(source, byteLimit: singleEPUBExportByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
+    package static func renderForExport(_ source: String, includesSiblingImages: Bool = false) async throws -> Result {
+        try projectBounded(source, byteLimit: exportInputByteLimit, includesReadingAnchors: false,
+                           includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages, forExport: true)
     }
 
     private static func projectBounded(
         _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool,
-        includesSiblingImages: Bool = false
+        includesSiblingImages: Bool = false, forExport: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
         return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers,
-                           includesSiblingImages: includesSiblingImages)
+                           includesSiblingImages: includesSiblingImages, forExport: forExport)
     }
 
     private static func project(
-        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false
+        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false, forExport: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         // Parse in memory with no base URL or extended attributes. The parser's attributed
@@ -184,7 +176,8 @@ package enum MarkdownPreview {
         var currentKey: BlockKey?
         var currentTable: TableProjection?
         var seenListItems: Set<Int> = []
-        var remainingWork = projectionWorkLimit
+        let maximumBlocks = forExport ? 12_000 : blockLimit
+        var remainingWork = forExport ? 65_536 : projectionWorkLimit
         var sourceLines: SourceLines?
         var headingSpans: [HeadingSpan?] = []
         for (index, run) in parsed.runs.enumerated() {
@@ -202,7 +195,7 @@ package enum MarkdownPreview {
                     try Task.checkCancellation()
                     return .unavailable(.tooComplex)
                 }
-                guard blocks.count < blockLimit else {
+                guard blocks.count < maximumBlocks else {
                     try Task.checkCancellation()
                     return .unavailable(.tooManyBlocks)
                 }

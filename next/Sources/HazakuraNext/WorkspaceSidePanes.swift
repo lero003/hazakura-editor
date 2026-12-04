@@ -267,25 +267,6 @@ struct WorkspaceOpenDocumentsPane: View {
                     .buttonStyle(.borderless)
                     .help(folderRefreshHint(language: language))
                 }
-                if session.canReturnToSidebarParent {
-                    Button {
-                        session.returnToSidebarParent(from: report.id)
-                    } label: {
-                        Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
-                              systemImage: "arrow.up")
-                            .font(.system(size: points - 1))
-                            .foregroundStyle(theme.mutedText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let presentationID = session.workspaceDocumentsPresentationID {
-                    SidebarMarkdownCreation(session: session, reportID: report.id, presentationID: presentationID)
-                        .id([report.id, presentationID])
-                }
                 if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
                     Text(language.title(
                         "ここより深い階層を見るには、フォルダを選び直してください。",
@@ -346,13 +327,15 @@ struct WorkspaceOpenDocumentsPane: View {
     private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
         let folderLabel = language.folderLabel(for: report.catalog.folderName)
         return HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: folderLabel)
-                .font(.system(size: points, weight: .medium))
-                .foregroundStyle(theme.mutedText)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityAddTraits(.isHeader)
-                .help(folderLabel)
+            if session.canReturnToSidebarParent {
+                let back = language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる")
+                HazakuraIconButton(systemImage: "chevron.backward", label: back, help: back) {
+                    session.returnToSidebarParent(from: report.id)
+                }
+            }
+            FolderHeading(session: session, reportID: report.id, presentationID: session.workspaceDocumentsPresentationID,
+                          title: folderLabel, points: points)
+                .id([report.id, session.workspaceDocumentsPresentationID])
             Spacer(minLength: 4)
             if session.canReuseSidebarFolderAccess {
                 HazakuraIconButton(systemImage: "arrow.clockwise",
@@ -571,56 +554,43 @@ private struct SidebarRenameRow<Row: View>: View {
     }
 }
 
-private struct SidebarMarkdownCreation: View {
+private struct FolderHeading: View {
     let session: WorkspaceSession
     let reportID: UUID
-    let presentationID: UUID
+    let presentationID: UUID?
+    let title: String
+    let points: CGFloat
+    @Environment(\.hazakuraTheme) private var theme
     @State private var isNaming = false
     @State private var name = ""
-    @FocusState private var nameIsFocused: Bool
 
     var body: some View {
         let language = session.savedMenuLanguage
-        if isNaming {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField(language.title("ファイル名（例：原稿.md）", "Name (e.g. draft.md)", "ふぁいるめい（れい：げんこう.md）"),
-                          text: $name)
-                    .accessibilityLabel(Text(language.title("作成するMarkdownのファイル名", "New Markdown File Name",
-                                                           "つくる Markdown のふぁいるめい")))
-                    .focused($nameIsFocused)
-                    .onExitCommand {
-                        guard nameIsFocused, !session.hasNativeMarkedText else { return }
-                        closeNameField()
-                    }
+        let create = language.title("このフォルダに新規原稿…", "New Manuscript in Folder…", "このふぉるだにしんきげんこう…")
+        Text(verbatim: title)
+            .font(.system(size: points, weight: .medium))
+            .foregroundStyle(theme.mutedText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .accessibilityAddTraits(.isHeader)
+            .help(title)
+            .contextMenu {
+                Button(create) {
+                    name = ""
+                    isNaming = true
+                }
+                .disabled(presentationID == nil || !session.canRequestFolderCatalog)
+            }
+            .alert(create, isPresented: $isNaming) {
+                TextField(language.title("ファイル名（例：原稿.md）", "Filename (e.g. draft.md)", "ふぁいるめい（れい：げんこう.md）"), text: $name)
+                Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel) {}
                 Button(language.title("作成先を確認…", "Confirm Folder…", "つくるばしょをかくにん…")) {
-                    guard session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: name) else { return }
-                    closeNameField()
+                    if let presentationID {
+                        _ = session.requestSidebarMarkdownCreation(reportID: reportID, presentationID: presentationID, name: name)
+                    }
                 }
                 .disabled(!SelectedFolderCatalog.isValidNewMarkdownName(name))
-                Button(language.title("キャンセル", "Cancel", "とりけす"), action: closeNameField)
             }
-            .onAppear { nameIsFocused = true }
-        } else {
-            Button {
-                guard session.canRequestFolderCatalog else { return }
-                isNaming = true
-            } label: {
-                Label(language.title("空の原稿を作成…", "Create Empty Manuscript…", "からのげんこうをつくる…"),
-                      systemImage: "doc.badge.plus")
-            }
-            .buttonStyle(.plain)
-            .help(language.title(
-                "このフォルダに空のMarkdownファイルを作成する",
-                "Create an empty Markdown file in this folder.",
-                "このふぉるだに、からの Markdown ふぁいるをつくります。"
-            ))
-        }
-    }
-
-    private func closeNameField() {
-        nameIsFocused = false
-        name = ""
-        isNaming = false
     }
 }
 

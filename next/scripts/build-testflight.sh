@@ -113,8 +113,7 @@ fi
 license="$project/../LICENSE"
 notices="$project/../THIRD_PARTY_NOTICES.md"
 privacy="$project/Resources/PrivacyInfo.xcprivacy"
-icon="$project/../src-tauri/icons/icon.icns"
-for required in "$license" "$notices" "$privacy" "$icon"; do
+for required in "$license" "$notices" "$privacy"; do
     [[ -f "$required" && ! -L "$required" && -s "$required" ]] || fail "missing bundle input: ${required##*/}"
 done
 /usr/bin/plutil -lint -s -- "$privacy"
@@ -138,7 +137,7 @@ plist="$contents/Info.plist"
 /usr/bin/plutil -insert CFBundleVersion -string "$build_number" "$plist"
 /usr/bin/install -m 755 "$bin_dir/$product" "$contents/MacOS/$product"
 /usr/bin/install -m 644 "$license" "$notices" "$privacy" "$contents/Resources/"
-/usr/bin/install -m 644 "$icon" "$contents/Resources/HazakuraEditor.icns"
+bash "$project/scripts/compile-app-icon.sh" "$contents/Resources"
 if [[ "$static" == false ]]; then
     /usr/bin/install -m 644 "$work/embedded.provisionprofile" "$contents/embedded.provisionprofile"
 fi
@@ -159,6 +158,7 @@ require_value CFBundleExecutable string "$plist" "$product"
 require_value CFBundlePackageType string "$plist" APPL
 require_value LSMinimumSystemVersion string "$plist" "$minimum_os"
 require_value CFBundleIconFile string "$plist" HazakuraEditor.icns
+require_value CFBundleIconName string "$plist" HazakuraEditor
 require_value LSMultipleInstancesProhibited bool "$plist" true
 [[ "$(/usr/bin/xcrun lipo -archs "$contents/MacOS/$product")" == arm64 ]] || fail 'editor must be arm64 only'
 /usr/bin/xcrun vtool -show-build "$contents/MacOS/$product" | /usr/bin/awk '
@@ -227,7 +227,7 @@ expected_contents=4 # Info.plist, MacOS, Resources, _CodeSignature
 if [[ "$static" == false ]]; then ((expected_contents += 1)); fi
 if [[ -n "$pack_version" ]]; then ((expected_contents += 2)); fi
 [[ ${#bundle_entries[@]} == 1 && ${#contents_entries[@]} == "$expected_contents" &&
-   ${#macos_entries[@]} == 1 && ${#resource_entries[@]} == 4 && -f "$contents/_CodeSignature/CodeResources" ]] || fail 'unexpected app bundle payload'
+   ${#macos_entries[@]} == 1 && ${#resource_entries[@]} == 5 && -f "$contents/_CodeSignature/CodeResources" ]] || fail 'unexpected app bundle payload'
 if [[ "$static" == true ]]; then
     [[ ! -e "$contents/embedded.provisionprofile" ]] || fail 'static bundle must not have a profile'
     # -n refuses replacement, and -h avoids following a concurrently created destination symlink.

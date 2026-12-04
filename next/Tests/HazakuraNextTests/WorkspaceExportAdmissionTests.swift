@@ -4,9 +4,9 @@ import Testing
 @MainActor
 struct WorkspaceExportAdmissionTests {
     @Test(arguments: [
-        (WorkspaceSession.ExportFormat.html, 256 * 1_024),
-        (.pdf, 128 * 1_024),
-        (.epub, 256 * 1_024),
+        (WorkspaceSession.ExportFormat.html, 1_024 * 1_024),
+        (.pdf, 1_024 * 1_024),
+        (.epub, 1_024 * 1_024),
     ])
     func checksUTF8InputBeforeOpeningAnyPanel(format: WorkspaceSession.ExportFormat, byteLimit: Int) throws {
         let atLimit = String(repeating: "é", count: byteLimit / 2)

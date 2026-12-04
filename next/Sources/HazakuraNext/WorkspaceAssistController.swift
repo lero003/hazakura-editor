@@ -319,9 +319,7 @@ final class WorkspaceAssistController: NSObject {
             }
             do {
                 let receipt = try current.handoff.sheetDidEnd(reviewID: sheet.reviewID, sheet: sheet.window, response: response)
-                finish(current, notice: receipt != nil
-                    ? "候補を選択範囲に反映しました。"
-                    : "候補は反映していません。")
+                finish(current, notice: receipt == nil ? "候補は反映していません。" : nil)
             } catch AssistNativeReview.ApplyError.exceedsEditorLimit(let rejection) {
                 finish(current, notice: WorkspaceSession.editorReplacementLimitNotice(
                     rejection, language: session?.savedMenuLanguage ?? .japanese

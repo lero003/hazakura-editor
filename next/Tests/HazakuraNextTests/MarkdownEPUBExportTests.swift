@@ -319,7 +319,7 @@ struct MarkdownEPUBExportTests {
         let start = "# 先頭\n\n"
         let rest = "\n\n" + String(repeating: "# 章\n\n", count: 126)
             + "# 最終章\n\n![図版](./unstored-figure.jpg)\n\n末尾"
-        let limit = 256 * 1_024
+        let limit = 1_024 * 1_024
         let (count, remainder) = (limit - start.utf8.count - rest.utf8.count).quotientAndRemainder(dividingBy: 3)
         let source = start + String(repeating: "桜", count: count) + String(repeating: "a", count: remainder) + rest
         try #require(source.utf8.count == limit)
@@ -458,8 +458,8 @@ struct MarkdownEPUBExportTests {
         }
     }
 
-    @Test func exportsTheWholeSingleManuscriptAt256KiBInChapterOrder() async throws {
-        let limit = 256 * 1_024
+    @Test func exportsTheWholeSingleManuscriptAtOneMiBInChapterOrder() async throws {
+        let limit = 1_024 * 1_024
         let paragraph = String(repeating: "校正用の日本語の短い段落。", count: 6)
         let block = paragraph + "\n\n"
         let first = "# はじめ\n\n"
@@ -484,7 +484,7 @@ struct MarkdownEPUBExportTests {
 
     @Test func preservesPreviewLimitsAndCancellation() async {
         await #expect(throws: MarkdownHTMLExport.ExportError.unavailable(.inputTooLarge)) {
-            try await MarkdownEPUBExport.render(source: String(repeating: "a", count: 256 * 1_024 + 1))
+            try await MarkdownEPUBExport.render(source: String(repeating: "a", count: 1_024 * 1_024 + 1))
         }
         await withThrowingTaskGroup(of: Data.self) { group in
             group.cancelAll()

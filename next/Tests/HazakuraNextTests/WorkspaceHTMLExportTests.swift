@@ -156,8 +156,8 @@ struct WorkspaceHTMLExportTests {
         }, writeHTML: { _, _ in Issue.record("A failed render must not publish a file.") }))
 
         let expected = language == .english
-            ? "Could not export HTML. The draft exceeds the 256 KiB export limit."
-            : "HTMLをかきだせませんでした。げんこうがかきだしのじょうげん（256 KiB）をこえています。"
+            ? "Could not export HTML. The draft exceeds the 1024 KiB export limit."
+            : "HTMLをかきだせませんでした。げんこうがかきだしのじょうげん（1024 KiB）をこえています。"
         #expect(session.fileNotice == expected)
         #expect(session.exportRequest == nil && session.canEditSource)
         #expect(session.tabs.selectedID == id)
@@ -693,7 +693,7 @@ struct WorkspaceHTMLExportTests {
         #expect(session.canExport)
     }
 
-    @Test(arguments: [200 * 1_024, 256 * 1_024 + 1])
+    @Test(arguments: [200 * 1_024, 1_024 * 1_024 + 1])
     func realHTMLExportOfLongJapaneseDraftPreservesEditingAndSavedState(_ sourceBytes: Int) async throws {
         let paragraph = "春の庭にやわらかな光が差し、桜の枝の向こうで小鳥が鳴きました。風に揺れる花びらを見ながら、今日の出来事を静かに書き留めます。"
         let block = paragraph + "\r\n\r\n"
@@ -707,7 +707,7 @@ struct WorkspaceHTMLExportTests {
         let padding = String(repeating: "補", count: remainder / 3) + String(repeating: "x", count: remainder % 3)
         let source = start + String(repeating: block, count: repetitions) + padding + end
         try #require(source.utf8.count == sourceBytes)
-        try #require(repetitions + 3 < 2_000)
+        try #require(repetitions + 3 < 12_000)
 
         let folder = try temporaryExportFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -746,11 +746,11 @@ struct WorkspaceHTMLExportTests {
 
         session.requestExport(.html)
         let request: UUID?
-        if sourceBytes > 256 * 1_024 {
+        if sourceBytes > 1_024 * 1_024 {
             #expect(session.exportRequest == nil)
             #expect(session.epubMetadataRequestID == nil)
             #expect(session.exportPickerID == nil)
-            #expect(session.fileNotice?.contains("256 KiB") == true)
+            #expect(session.fileNotice?.contains("1024 KiB") == true)
             #expect(session.completedExport == nil)
             request = nil
         } else {

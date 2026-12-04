@@ -8,6 +8,8 @@
     <string>Hazakura Editor</string>
     <key>CFBundleExecutable</key>
     <string>HazakuraNext</string>
+    <key>CFBundleIconName</key>
+    <string>HazakuraEditor</string>
     <key>CFBundleIconFile</key>
     <string>HazakuraEditor.icns</string>
     <key>CFBundleIdentifier</key>

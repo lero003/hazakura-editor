@@ -121,7 +121,7 @@ struct EPUBStoredArchiveTests {
     }
 
     @Test func sizeLimitIncludesHeadersAndAllPayloads() throws {
-        let limit = 16 * 1024 * 1024
+        let limit = 32 * 1024 * 1024
         #expect(EPUBStoredArchive.byteLimit == limit)
         // 134 mandatory bytes plus 30 local header + 46 central header + 2 * 20 name bytes.
         var payload = Data(repeating: 0xAD, count: limit - 250)

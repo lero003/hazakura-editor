@@ -31,16 +31,8 @@ final class WorkspaceSession {
 
         var name: String { rawValue.uppercased() }
 
-        fileprivate var documentInputByteLimit: Int {
-            switch self {
-            case .html: MarkdownPreview.htmlExportByteLimit
-            case .pdf: MarkdownPreview.standardInputByteLimit
-            case .epub: MarkdownPreview.singleEPUBExportByteLimit
-            }
-        }
-
         fileprivate func inputLimitMessage(language: WorkspaceMenuLanguage) -> String {
-            let limitKiB = documentInputByteLimit / 1_024
+            let limitKiB = MarkdownPreview.exportInputByteLimit / 1_024
             return language.title("原稿が書き出しの上限（\(limitKiB) KiB）を超えています。",
                                   "The draft exceeds the \(limitKiB) KiB export limit.",
                                   "げんこうがかきだしのじょうげん（\(limitKiB) KiB）をこえています。")
@@ -5411,7 +5403,7 @@ final class WorkspaceSession {
         exitNotice = nil
         let language = savedMenuLanguage
         let source = selected.document.source
-        let limit = format.documentInputByteLimit
+        let limit = MarkdownPreview.exportInputByteLimit
         // Only check the bounded input size on the UI path. Structure and output
         // size still require rendering, and remain checked before publication.
         guard source.utf8.prefix(limit + 1).count <= limit else {
@@ -5550,7 +5542,7 @@ final class WorkspaceSession {
                 guard request.includesManuscriptImages, source.contains("!"),
                       sidebarRootAccess != nil || writingOptions.allowExternalFiles || writingOptions.allowHTTPSImages ||
                           manuscriptImages.hasSelections(for: documentID) else { return [] }
-                guard case .rendered(let blocks) = try await MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true) else {
+                guard case .rendered(let blocks) = try await MarkdownPreview.renderForExport(source, includesSiblingImages: true) else {
                     return []
                 }
                 var captures: [MarkdownHTMLExport.CapturedImage] = []
@@ -5576,7 +5568,7 @@ final class WorkspaceSession {
                     }
                     if let image {
                         decodedBytes += image.bytesPerRow * image.height
-                        guard captures.count < 16, decodedBytes <= 32 * 1024 * 1024 else { throw MarkdownHTMLExport.ExportError.tooLarge }
+                        guard captures.count < 16, decodedBytes <= 64 * 1024 * 1024 else { throw MarkdownHTMLExport.ExportError.tooLarge }
                         captures.append(.init(blockIndex: index, destination: destination, image: image))
                     }
                 }
@@ -5836,9 +5828,11 @@ final class WorkspaceSession {
     }
 
     private static func exportSizeLimit(_ format: ExportFormat, language: WorkspaceMenuLanguage) -> String {
-        language.title("生成した\(format.name)が書き出しの上限（16 MiB）を超えています。",
-                       "The generated \(format.name) exceeds the 16 MiB export limit.",
-                       "つくった\(format.name)がかきだしのじょうげん（16 MiB）をこえています。")
+        let bytes = format == .epub ? EPUBStoredArchive.byteLimit : SelectedTextCopyWriter.pdfByteLimit
+        let mib = bytes / (1024 * 1024)
+        return language.title("生成した\(format.name)が書き出しの上限（\(mib) MiB）を超えています。",
+                              "The generated \(format.name) exceeds the \(mib) MiB export limit.",
+                              "つくった\(format.name)がかきだしのじょうげん（\(mib) MiB）をこえています。")
     }
 
     func reportNativeEditLimit(_ rejection: EditorSourceAdmission.Rejection, for id: UUID) {

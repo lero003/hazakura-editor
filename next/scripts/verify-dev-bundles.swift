@@ -65,6 +65,14 @@ struct DevelopmentBundle {
         if hasProbeService || includesCoreAIService { expectedContents.insert("XPCServices") }
         let contents = url.appending(path: "Contents", directoryHint: .isDirectory)
         let files = FileManager.default
+        if hasTextDocumentTypes {
+            expectedContents.insert("Resources")
+            let resources = try files.contentsOfDirectory(atPath: contents.appending(path: "Resources").path)
+            guard Set(resources) == ["HazakuraEditor.icns", "Assets.car"],
+                  signedPlist["CFBundleIconName"] as? String == "HazakuraEditor" else {
+                throw Failure(reason: "Missing application icon resources")
+            }
+        }
         let bundleNames = try files.contentsOfDirectory(atPath: url.path)
         let contentsNames = try files.contentsOfDirectory(atPath: contents.path)
         let executableNames = try files.contentsOfDirectory(atPath: contents.appending(path: "MacOS").path)

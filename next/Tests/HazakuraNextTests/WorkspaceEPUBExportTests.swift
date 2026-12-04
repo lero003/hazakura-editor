@@ -83,7 +83,7 @@ struct WorkspaceEPUBExportTests {
         #expect(session.canExport)
     }
 
-    @Test(arguments: [200 * 1_024, 256 * 1_024 + 1])
+    @Test(arguments: [200 * 1_024, 1_024 * 1_024 + 1])
     func longSingleManuscriptExportPreservesTheDraft(_ sourceBytes: Int) async throws {
         let heading = "# 合成の長い原稿\r\n\r\n"
         let paragraph = String(repeating: "春の庭に光が差し、風に揺れる桜を眺めました。", count: 4)
@@ -120,13 +120,13 @@ struct WorkspaceEPUBExportTests {
 
         session.requestExport(.epub)
         let request: UUID?
-        if sourceBytes > 256 * 1_024 {
+        if sourceBytes > 1_024 * 1_024 {
             #expect(session.exportRequest == nil)
             #expect(session.epubMetadataRequestID == nil)
             #expect(session.exportPickerID == nil)
             #expect(session.completedExport == nil)
             #expect(session.fileNotice?.contains("EPUBを書き出せませんでした") == true)
-            #expect(session.fileNotice?.contains("256 KiB") == true)
+            #expect(session.fileNotice?.contains("1024 KiB") == true)
             request = nil
         } else {
             let metadata = try MarkdownEPUBExport.Metadata(title: "桜 & 校正", author: "合成著者", language: .japanese)

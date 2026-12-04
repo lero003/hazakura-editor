@@ -3,11 +3,11 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Serializes the safe preview projection, with at most one explicitly supplied raster and no file access.
+/// Serializes the safe preview projection, and explicitly captured rasters without accessing files.
 package enum MarkdownHTMLExport {
     // The generated UTF-8 budget is independent of the selected text file size.
-    static let outputByteLimit = 2 * 1024 * 1024
-    private static let figurePNGByteLimit = 1 * 1024 * 1024
+    static let outputByteLimit = 32 * 1024 * 1024
+    private static let figurePNGByteLimit = 4 * 1024 * 1024
     private static let figureSideLimit = 1_600
 
     package enum ExportError: Error, Equatable {
@@ -23,7 +23,7 @@ package enum MarkdownHTMLExport {
 
     @concurrent
     package static func render(source: String) async throws -> String {
-        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source))
+        let blocks = try await requireBlocks(MarkdownPreview.renderForExport(source))
         return try renderDocument(blocks)
     }
 
@@ -35,24 +35,18 @@ package enum MarkdownHTMLExport {
         try await renderFigureDocument(source: source, blockIndex: blockIndex, leaf: leaf, image: image)
     }
 
-    /// Retains PDF's smaller input budget before entering the shared figure projection.
     @concurrent
     package static func renderForPDFIncludingFigure(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> String {
-        try Task.checkCancellation()
-        let limit = MarkdownPreview.standardInputByteLimit
-        let admitted = source.utf8.prefix(limit + 1).count <= limit
-        try Task.checkCancellation()
-        guard admitted else { throw ExportError.unavailable(.inputTooLarge) }
-        return try await renderFigureDocument(source: source, blockIndex: blockIndex, leaf: leaf, image: image)
+        try await renderFigureDocument(source: source, blockIndex: blockIndex, leaf: leaf, image: image)
     }
 
     @concurrent
     private static func renderFigureDocument(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> String {
-        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
+        let blocks = try await requireBlocks(MarkdownPreview.renderForExport(source, includesSiblingImages: true))
         let selected = try selectedFigure(in: blocks[...], at: blockIndex, leaf: leaf)
         let png = try encodePNG(image)
         return try renderDocument(blocks, figures: [Figure(blockIndex: blockIndex, alt: selected.alt, media: .embeddedPNG(png))])
@@ -91,7 +85,7 @@ package enum MarkdownHTMLExport {
 
     @concurrent package static func prepareAssets(source: String, captures: [CapturedImage]) async throws
         -> (blocks: [MarkdownPreview.Block], assets: [RasterAsset]) {
-        let blocks = try await requireBlocks(MarkdownPreview.renderForHTMLExport(source, includesSiblingImages: true))
+        let blocks = try await requireBlocks(MarkdownPreview.renderForExport(source, includesSiblingImages: true))
         guard captures.count <= 16 else { throw ExportError.tooLarge }
         var assets: [RasterAsset] = []
         var bytes = 0
@@ -103,7 +97,7 @@ package enum MarkdownHTMLExport {
             }
             let png = try encodePNG(capture.image)
             bytes += png.count
-            guard bytes <= 8 * 1024 * 1024 else { throw ExportError.tooLarge }
+            guard bytes <= 20 * 1024 * 1024 else { throw ExportError.tooLarge }
             assets.append(RasterAsset(index: capture.blockIndex, alt: alt, png: png))
         }
         return (blocks, assets)
@@ -198,7 +192,7 @@ package enum MarkdownHTMLExport {
     /// PDF layout and capture retain the smaller projection budget.
     @concurrent
     package static func renderForPDF(source: String) async throws -> String {
-        let blocks = try await projectedBlocks(source: source)
+        let blocks = try await requireBlocks(MarkdownPreview.renderForExport(source))
         return try renderDocument(blocks)
     }
 
@@ -247,7 +241,7 @@ package enum MarkdownHTMLExport {
 
     @concurrent
     package static func projectedBlocksForSingleEPUB(source: String) async throws -> [MarkdownPreview.Block] {
-        try await requireBlocks(MarkdownPreview.renderForSingleEPUBExport(source))
+        try await requireBlocks(MarkdownPreview.renderForExport(source))
     }
 
     /// Prepares one selected raster alongside the bounded single-manuscript projection.
@@ -255,7 +249,7 @@ package enum MarkdownHTMLExport {
     package static func prepareSingleEPUBWithFigure(
         source: String, blockIndex: Int, leaf: LocalMarkdownImageReference.Leaf, image: CGImage
     ) async throws -> (blocks: [MarkdownPreview.Block], figure: EPUBBodyFigure) {
-        let blocks = try await requireBlocks(MarkdownPreview.renderForSingleEPUBExport(source, includesSiblingImages: true))
+        let blocks = try await requireBlocks(MarkdownPreview.renderForExport(source, includesSiblingImages: true))
         let figure = try EPUBBodyFigure.prepare(in: blocks[...], blockIndex: blockIndex, leaf: leaf, image: image)
         return (blocks, figure)
     }

@@ -3,7 +3,7 @@ import Foundation
 /// Writes only the bounded, single-disk ZIP STORE profile needed by EPUB export.
 package enum EPUBStoredArchive {
     /// Limit for the complete ZIP, including both sets of headers and the directory footer.
-    package static let byteLimit: Int = 16 * 1024 * 1024
+    package static let byteLimit: Int = 32 * 1024 * 1024
 
     package enum ArchiveError: Error, Equatable {
         case tooLarge, tooManyEntries, invalidPath, duplicatePath

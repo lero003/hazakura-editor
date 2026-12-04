@@ -309,11 +309,11 @@ struct SelectedTextCopyWriterTests {
         }
     }
 
-    @Test func htmlWriterKeepsItsOwnTwoMiBByteLimit() async throws {
+    @Test func htmlWriterEnforcesTheIllustratedDocumentBudget() async throws {
         try await withFixture { folder in
             let fits = folder.appendingPathComponent("fits.html")
             let over = folder.appendingPathComponent("over.html")
-            let limit = 2 * 1024 * 1024
+            let limit = 32 * 1024 * 1024
             let start = "<!doctype html><p>"
             let end = "</p>"
             let bodyBytes = limit - start.utf8.count - end.utf8.count

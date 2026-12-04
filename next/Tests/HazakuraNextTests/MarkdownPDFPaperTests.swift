@@ -46,7 +46,7 @@ struct MarkdownPDFPaperTests {
         await #expect(throws: MarkdownPDFExportError.renderingFailed) { try await MarkdownPDFPaper.assemble([multiple]) }
         let page = try tile(text: "Count limit")
         await #expect(throws: MarkdownPDFExportError.documentTooLarge) {
-            try await MarkdownPDFPaper.assemble(Array(repeating: page, count: 25))
+            try await MarkdownPDFPaper.assemble(Array(repeating: page, count: MarkdownPDFPaper.pageLimit + 1))
         }
     }
 
@@ -86,7 +86,7 @@ struct MarkdownPDFPaperTests {
     }
 
     @Test @MainActor func refusesInvalidCountBeforeStartingCapture() async {
-        for (count, error) in [(0, MarkdownPDFExportError.renderingFailed), (25, .documentTooLarge)] {
+        for (count, error) in [(0, MarkdownPDFExportError.renderingFailed), (MarkdownPDFPaper.pageLimit + 1, .documentTooLarge)] {
             await #expect(throws: error) {
                 try await MarkdownPDFPaper.captureAndAssemble(pageCount: count, capture: { _ in
                     Issue.record("An invalid count must not start a capture.")

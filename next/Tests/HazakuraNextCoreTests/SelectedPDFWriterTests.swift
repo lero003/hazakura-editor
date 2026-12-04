@@ -100,11 +100,11 @@ struct SelectedPDFWriterTests {
         }
     }
 
-    @Test func enforcesSixteenMiBIncludingMagicBytes() async throws {
+    @Test func enforcesPDFByteLimitIncludingMagicBytes() async throws {
         try await withFixture { folder in
             let fits = folder.appendingPathComponent("fits.pdf")
             let over = folder.appendingPathComponent("over.pdf")
-            let limit = 16 * 1024 * 1024
+            let limit = 64 * 1024 * 1024
             #expect(SelectedTextCopyWriter.pdfByteLimit == limit)
             var data = Self.payload
             data.append(Data(repeating: 0x00, count: limit - data.count))

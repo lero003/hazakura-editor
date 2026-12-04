@@ -68,7 +68,7 @@ for index in 0 1; do
 done
 [[ $(xcrun lipo -archs "$app/Contents/MacOS/HazakuraNext") == arm64 ]]
 [[ ! -e "$app/Contents/embedded.provisionprofile" && ! -e "$app/Contents/XPCServices" && ! -e "$app/Contents/PlugIns" ]]
-for resource in LICENSE THIRD_PARTY_NOTICES.md HazakuraEditor.icns PrivacyInfo.xcprivacy; do
+for resource in LICENSE THIRD_PARTY_NOTICES.md Assets.car HazakuraEditor.icns PrivacyInfo.xcprivacy; do
     [[ -s "$app/Contents/Resources/$resource" ]]
 done
 rejected 'refusing to replace an existing artifact' bash "$builder" --adhoc-static-check "${flags[@]}"

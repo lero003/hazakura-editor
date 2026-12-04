@@ -53,6 +53,9 @@ if [[ -n "$bundle_id" ]]; then
     plutil -replace CFBundleName -string "$bundle_name" "$plist"
 fi
 if [[ -z "$bundle_id" || "$mode" == --build-device-qa ]]; then
+    bash "$project/scripts/compile-app-icon.sh" "$app/Contents/Resources"
+    plutil -insert CFBundleIconFile -string HazakuraEditor.icns "$plist"
+    plutil -insert CFBundleIconName -string HazakuraEditor "$plist"
     document_types="$(plutil -extract CFBundleDocumentTypes json -o - "$project/Resources/TestFlight-Info.plist")"
     plutil -insert CFBundleDocumentTypes -json "$document_types" "$plist"
 fi

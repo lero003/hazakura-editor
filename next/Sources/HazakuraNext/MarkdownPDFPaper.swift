@@ -8,7 +8,7 @@ enum MarkdownPDFPaper {
     static let paper = CGRect(x: 0, y: 0, width: 595, height: 842)
     private static let margin: CGFloat = 48
     static let tile = CGRect(x: 0, y: 0, width: paper.width - margin * 2, height: paper.height - margin * 2)
-    static let pageLimit = 24
+    static let pageLimit = 512
     // DOM geometry measures layout, not ink. Leave room for ordinary glyph overhang
     // inside each capture, without narrowing or shifting the PDF capture itself.
     private static let inkInset = 8
@@ -53,7 +53,7 @@ enum MarkdownPDFPaper {
             const style = document.createElement('style');
             style.textContent = `
                 html,body { margin:0; padding:0 }
-                body { margin:${inset}px 0 0 ${inset}px; width:${flowWidth}px; height:${flowHeight}px; line-height:1.375;
+                body { margin:${inset}px 0 0 ${inset}px; width:${flowWidth}px; height:${flowHeight}px; line-height:1.375; hanging-punctuation:none;
                        column-count:1; column-width:${flowWidth}px; column-gap:${stride-flowWidth}px; column-fill:auto }
                 h1,h2,h3,h4,h5,h6 { break-after:avoid-column }
                 tr { break-inside:avoid-column }
@@ -99,7 +99,9 @@ enum MarkdownPDFPaper {
                     const index = Math.floor(rect.left / stride);
                     if (![rect.left,rect.right,rect.top,rect.bottom].every(Number.isFinite)) return 'invalidGeometry';
                     if (index >= pageLimit) return 'pageLimit';
-                    if (index < 0 || rect.left < index * stride + inset || rect.right > index * stride + width - inset)
+                    // Japanese line endings may extend into the flow inset. Require a
+                    // remaining pixel on both sides of the captured tile for glyph ink.
+                    if (index < 0 || rect.left < index * stride + 1 || rect.right > index * stride + width - 1)
                         return 'horizontalBounds';
                     if (rect.top < inset || rect.bottom > height - inset) return 'verticalBounds';
                     seen.add(index);

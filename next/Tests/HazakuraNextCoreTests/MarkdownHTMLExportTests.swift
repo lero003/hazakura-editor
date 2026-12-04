@@ -171,8 +171,8 @@ struct MarkdownHTMLExportTests {
         #expect(html.hasSuffix("</body>\n</html>\n"))
     }
 
-    @Test func exportsTheLastHeadingOfA256KiBManuscript() async throws {
-        let limit = 256 * 1_024
+    @Test func exportsTheLastHeadingOfAOneMiBManuscript() async throws {
+        let limit = 1_024 * 1_024
         let paragraph = String(repeating: "執筆用の短い段落。", count: 9) + "\n\n"
         let last = "## 末尾の目印 & 校正"
         let available = limit - last.utf8.count - 4  // Inline-code delimiters and blank line.
@@ -185,11 +185,11 @@ struct MarkdownHTMLExportTests {
     }
 
     @Test(arguments: [MarkdownPreview.Limit.inputTooLarge, .tooManyBlocks, .tooComplex])
-    func preservesPreviewLimits(reason: MarkdownPreview.Limit) async {
+    func rejectsEachExportLimit(reason: MarkdownPreview.Limit) async {
         let source: String
         switch reason {
-        case .inputTooLarge: source = String(repeating: "é", count: 128 * 1_024) + "!"
-        case .tooManyBlocks: source = String(repeating: "項目\n\n", count: 2_000) + "末尾"
+        case .inputTooLarge: source = String(repeating: "é", count: 512 * 1_024) + "!"
+        case .tooManyBlocks: source = String(repeating: "項目\n\n", count: 12_000) + "末尾"
         case .tooComplex: source = "最初\n\n" + String(repeating: "`甲` 乙 ", count: 300)
         case .parseFailed: return
         }
@@ -206,13 +206,13 @@ struct MarkdownHTMLExportTests {
     }
 
     @Test func checksEscapedUTF8BytesAgainstTheWriterLimitWithoutClipping() throws {
-        // Current preview limits keep a real projection well below the output budget.
-        // Exercise the same output sink with a synthetic expansion at exactly 2 MiB.
+        // Exercise the same output sink with a synthetic expansion at the full output budget.
         var output = MarkdownHTMLExport.Output()
-        try output.appendText(String(repeating: "&", count: 2 * 1024 * 1024 / 5) + "é")
+        let limit = MarkdownHTMLExport.outputByteLimit
+        try output.appendText(String(repeating: "&", count: limit / 5) + String(repeating: "a", count: limit % 5))
         let html = try output.finish()
-        #expect(html.utf8.count == 2 * 1024 * 1024)
-        #expect(html.hasSuffix("&amp;é"))
+        #expect(html.utf8.count == limit)
+        #expect(html.hasSuffix("&amp;" + String(repeating: "a", count: limit % 5)))
         #expect(throws: MarkdownHTMLExport.ExportError.tooLarge) { try output.appendMarkup("!") }
         #expect(throws: MarkdownHTMLExport.ExportError.tooLarge) { try output.appendText("&") }
     }
