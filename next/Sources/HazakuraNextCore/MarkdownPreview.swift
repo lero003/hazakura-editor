@@ -59,6 +59,10 @@ package enum MarkdownPreview {
         /// Original UTF-16 range of the leading `>` in a verified simple quote, for editor presentation only.
         package fileprivate(set) var quoteMarkerRange: NSRange?
         fileprivate var readingAnchor: MarkdownReadingAnchor?
+        /// Present only for the workspace pane. Source markup is parsed before display.
+        fileprivate var htmlFragment: String?
+        package fileprivate(set) var paneHTML: HTMLPreviewFragment?
+        package fileprivate(set) var continuesPaneHTML = false
         package let table: Table?
     }
 
@@ -69,6 +73,7 @@ package enum MarkdownPreview {
 
     package struct Run: Sendable, Equatable {
         package let text: String
+        var inlineMarkup: String? = nil
         package let emphasis: Bool
         package let strong: Bool
         package let code: Bool
@@ -130,9 +135,18 @@ package enum MarkdownPreview {
 
     /// Opt-in metadata for the right workspace pane only. Parsing does not open files.
     @concurrent
-    package static func renderForWorkspacePreview(_ source: String) async throws -> Result {
-        try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false, includesSiblingImages: true)
+    package static func renderForWorkspacePreview(_ source: String, isHTMLDocument: Bool = false) async throws -> Result {
+        if isHTMLDocument {
+            try Task.checkCancellation()
+            guard source.utf8.prefix(standardInputByteLimit + 1).count <= standardInputByteLimit else {
+                return .unavailable(.inputTooLarge)
+            }
+            guard !source.isEmpty else { return .rendered([]) }
+            guard let fragment = HTMLPreviewFragment(source) else { return .unavailable(.tooComplex) }
+            return .rendered([Block(kind: .paragraph, containers: [], runs: [], paneHTML: fragment, table: nil)])
+        }
+        return try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: false,
+                           includesQuoteMarkers: false, includesSiblingImages: true, paneHTML: true)
     }
 
     /// Explicit manuscript exports can spend more work than the interactive preview.
@@ -144,18 +158,18 @@ package enum MarkdownPreview {
 
     private static func projectBounded(
         _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool,
-        includesSiblingImages: Bool = false, forExport: Bool = false
+        includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
         return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers,
-                           includesSiblingImages: includesSiblingImages, forExport: forExport)
+                           includesSiblingImages: includesSiblingImages, paneHTML: paneHTML, forExport: forExport)
     }
 
     private static func project(
-        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false, forExport: Bool = false
+        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         // Parse in memory with no base URL or extended attributes. The parser's attributed
@@ -208,10 +222,13 @@ package enum MarkdownPreview {
             }
 
             switch kind {
+            case .unsupported(.html) where paneHTML:
+                if blocks[blocks.count - 1].htmlFragment == nil { blocks[blocks.count - 1].htmlFragment = "" }
+                blocks[blocks.count - 1].htmlFragment?.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
             case .thematicBreak, .unsupported:
                 continue
             case .table:
-                if currentTable?.append(run, in: parsed, inline: inline, components: components) == false {
+                if currentTable?.append(run, in: parsed, inline: inline, components: components, paneHTML: paneHTML) == false {
                     currentTable = nil
                 }
             case .paragraph, .heading, .codeBlock:
@@ -258,7 +275,7 @@ package enum MarkdownPreview {
                         blocks[blockIndex].runs[0].siblingFigure = nil
                     }
                 }
-                var projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage)
+                var projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage, paneHTML: paneHTML)
                 if let imageDestination {
                     var alt = ""
                     alt.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
@@ -287,7 +304,42 @@ package enum MarkdownPreview {
             try sourceLines.locateHeadings(headingSpans, in: &blocks, includesReadingAnchors: includesReadingAnchors)
         }
         try Task.checkCancellation()
+        if paneHTML, try !preparePaneHTML(&blocks) { return .unavailable(.tooComplex) }
         return .rendered(blocks)
+    }
+
+    private static func preparePaneHTML(_ blocks: inout [Block]) throws -> Bool {
+        var index = 0
+        while index < blocks.count {
+            try Task.checkCancellation()
+            let start = index
+            let block = blocks[start]
+            let hasInline = block.runs.contains { $0.inlineMarkup != nil } ||
+                block.table?.rows.contains { $0.contains { $0.contains { $0.inlineMarkup != nil } } } == true
+            index += 1
+            guard block.htmlFragment != nil || hasInline else { continue }
+            guard let parser = HTMLPreviewFragment.Parser() else { return false }
+            let markup = try block.htmlFragment ?? MarkdownHTMLExport.paneFragment(blocks[start...start])
+            guard parser.append(markup) else { return false }
+            blocks[start].htmlFragment = nil
+            // A Markdown blank line can end a CommonMark HTML block while leaving its HTML
+            // container open. Parse its contents together, preserving the following Reader indices.
+            while block.htmlFragment != nil, parser.hasOpenContainer, index < blocks.count {
+                if let raw = blocks[index].htmlFragment {
+                    guard parser.append(raw) else { return false }
+                    blocks[index].htmlFragment = nil
+                    index += 1
+                } else {
+                    let first = index
+                    while index < blocks.count, blocks[index].htmlFragment == nil { index += 1 }
+                    guard try parser.append(MarkdownHTMLExport.paneFragment(blocks[first..<index])) else { return false }
+                }
+            }
+            guard let fragment = parser.finish() else { return false }
+            blocks[start].paneHTML = fragment
+            for hidden in (start + 1)..<index { blocks[hidden].continuesPaneHTML = true }
+        }
+        return true
     }
 
     private static func finishTable(
@@ -316,7 +368,7 @@ package enum MarkdownPreview {
             _ run: AttributedString.Runs.Run,
             in parsed: AttributedString,
             inline: InlinePresentationIntent,
-            components: [PresentationIntent.IntentType]
+            components: [PresentationIntent.IntentType], paneHTML: Bool
         ) -> Bool {
             guard runCount < runsPerBlockLimit, !inline.contains(.blockHTML), components.count >= 3,
                   case .tableCell(let columnIndex) = components[0].kind,
@@ -366,7 +418,7 @@ package enum MarkdownPreview {
             while rows.count <= rowIndex {
                 rows.append(Array(repeating: [], count: columns.count))
             }
-            rows[rowIndex][columnIndex].append(displayRun(run, in: parsed, inline: inline))
+            rows[rowIndex][columnIndex].append(displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML))
             runCount += 1
             return true
         }
@@ -662,7 +714,7 @@ package enum MarkdownPreview {
         _ run: AttributedString.Runs.Run,
         in parsed: AttributedString,
         inline: InlinePresentationIntent,
-        siblingImage: LocalMarkdownImageReference.Leaf? = nil
+        siblingImage: LocalMarkdownImageReference.Leaf? = nil, paneHTML: Bool = false
     ) -> Run {
         var text = ""
         var style = inline
@@ -681,7 +733,11 @@ package enum MarkdownPreview {
             }
             // Deliberately ignore link destinations; even an autolink is just visible text.
         }
-        return Run(text: text, emphasis: style.contains(.emphasized), strong: style.contains(.stronglyEmphasized),
+        var markup: String?
+        if paneHTML, inline.contains(.inlineHTML) {
+            markup = String(String.UnicodeScalarView(parsed.unicodeScalars[run.range]))
+        }
+        return Run(text: text, inlineMarkup: markup, emphasis: style.contains(.emphasized), strong: style.contains(.stronglyEmphasized),
                    code: style.contains(.code), strikethrough: style.contains(.strikethrough), siblingFigure: siblingFigure)
     }
 }

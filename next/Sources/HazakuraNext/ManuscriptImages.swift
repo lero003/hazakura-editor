@@ -8,7 +8,7 @@ final class ManuscriptImages {
     enum Reference: Hashable {
         case local(URL), remote(URL)
 
-        init?(_ destination: URL, manuscript: URL?) {
+        init?(_ destination: URL, manuscript: URL?, permitsLocalSVG: Bool = false) {
             guard destination.baseURL == nil, destination.absoluteString.utf8.count <= 4096,
                   let parts = URLComponents(url: destination, resolvingAgainstBaseURL: false),
                   parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
@@ -37,7 +37,9 @@ final class ManuscriptImages {
             location.scheme = "file"
             location.host = ""
             location.path = "/" + segments.joined(separator: "/")
-            guard let file = location.url, ["png", "jpeg", "jpg"].contains(file.pathExtension.lowercased()) else { return nil }
+            guard let file = location.url else { return nil }
+            let ext = file.pathExtension.lowercased()
+            guard ["png", "jpeg", "jpg"].contains(ext) || (permitsLocalSVG && ext == "svg") else { return nil }
             self = .local(file)
         }
 

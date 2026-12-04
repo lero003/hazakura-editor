@@ -158,7 +158,7 @@ package enum MarkdownHTMLExport {
         var exceededLimit = false
     }
 
-    private static func encodePNG(_ image: CGImage) throws -> Data {
+    package static func encodePNG(_ image: CGImage) throws -> Data {
         try Task.checkCancellation()
         guard (1...figureSideLimit).contains(image.width), (1...figureSideLimit).contains(image.height) else {
             throw ExportError.figureUnavailable
@@ -355,6 +355,13 @@ package enum MarkdownHTMLExport {
         }
     }
 
+    /// Intermediate input to the workspace HTML sanitizer. Exports never opt in to source tags.
+    static func paneFragment(_ blocks: ArraySlice<MarkdownPreview.Block>) throws -> String {
+        var output = Output(paneMarkup: true)
+        try appendBlocks(blocks, to: &output)
+        return try output.finish()
+    }
+
     private static func appendBlock(_ block: MarkdownPreview.Block, to output: inout Output) throws {
         let tags: (open: StaticString, close: StaticString)
         switch block.kind {
@@ -404,6 +411,20 @@ package enum MarkdownHTMLExport {
     }
 
     private static func appendInlineRun(_ run: MarkdownPreview.Run, to output: inout Output) throws {
+        if output.paneMarkup {
+            if let markup = run.inlineMarkup {
+                try output.appendPaneTag(markup)
+                return
+            }
+            if let destination = run.imageDestination {
+                try output.appendMarkup("<img src=\"")
+                try output.appendText(destination.absoluteString)
+                try output.appendMarkup("\" alt=\"")
+                try output.appendText(run.imageAlt ?? "")
+                try output.appendMarkup("\">")
+                return
+            }
+        }
         if run.strong { try output.appendMarkup("<strong>") }
         if run.emphasis { try output.appendMarkup("<em>") }
         if run.strikethrough { try output.appendMarkup("<del>") }
@@ -421,7 +442,16 @@ package enum MarkdownHTMLExport {
         let xhtml: Bool
         private var bytes: [UInt8] = []
 
-        init(xhtml: Bool = false) {
+        fileprivate let paneMarkup: Bool
+
+        fileprivate mutating func appendPaneTag(_ text: String) throws {
+            precondition(paneMarkup)
+            try requireSpace(for: text.utf8.count)
+            bytes.append(contentsOf: text.utf8)
+        }
+
+        init(xhtml: Bool = false, paneMarkup: Bool = false) {
+            self.paneMarkup = paneMarkup
             self.xhtml = xhtml
         }
 

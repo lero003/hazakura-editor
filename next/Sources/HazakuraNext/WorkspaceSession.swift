@@ -316,6 +316,7 @@ final class WorkspaceSession {
         let source: String
         let readingResume: MarkdownReadingResume
         let language: WorkspaceMenuLanguage
+        var isHTMLDocument = false
         fileprivate var workspaceImageTargetID: UUID? = nil
         var includesWorkspaceImage: Bool { workspaceImageTargetID != nil }
     }
@@ -2199,9 +2200,11 @@ final class WorkspaceSession {
         } else {
             resume = .start
         }
+        let filename = selected.originalSaveBaseline?.name ?? selected.selectedFile?.name ?? selected.copyOrigin?.name
+        let ext = filename.map { ($0 as NSString).pathExtension.lowercased() }
         return MarkdownPreviewSnapshot(
             documentID: selected.id, revision: revision, title: Self.title(for: selected, language: language),
-            source: selected.document.source, readingResume: resume, language: language
+            source: selected.document.source, readingResume: resume, language: language, isHTMLDocument: ext == "html" || ext == "htm"
         )
     }
 

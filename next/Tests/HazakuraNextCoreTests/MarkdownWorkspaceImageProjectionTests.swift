@@ -60,8 +60,6 @@ struct MarkdownWorkspaceImageProjectionTests {
         "```text\n![挿絵](./image.png)\n```",
         "[挿絵](./image.png)",
         "[![挿絵](./image.png)](https://example.invalid)",
-        "<img src=\"./image.png\">",
-        "前 <img src=\"./image.png\"> 後",
         "前 ![挿絵](./image.png)",
         "![挿絵](./image.png) 後",
         "# ![挿絵](./image.png)",
@@ -78,6 +76,19 @@ struct MarkdownWorkspaceImageProjectionTests {
 
         #expect(workspace == standard)
         #expect(reader == standard)
+    }
+
+    @Test(arguments: ["<img src=\"./image.png\">", "前 <img src=\"./image.png\"> 後"])
+    func htmlImageUsesThePaneImagePolicyOnly(_ source: String) async throws {
+        let pane = try await renderedBlocks(MarkdownPreview.renderForWorkspacePreview(source))
+        let reader = try await renderedBlocks(MarkdownPreview.renderForReader(source, includesSiblingImages: true))
+        let exported = try await renderedBlocks(MarkdownPreview.renderForExport(source, includesSiblingImages: true))
+        let fragment = try #require(pane.first?.paneHTML)
+        let destination = try #require(URL(string: "./image.png"))
+        #expect(fragment.parts.contains(.imageSource(destination)))
+        #expect(pane.flatMap(\.runs).allSatisfy { $0.siblingImage == nil })
+        #expect(reader == exported)
+        #expect(reader.allSatisfy { $0.paneHTML == nil })
     }
 
     @Test func standardReaderAndExportProjectionsKeepImageReferencesInert() async throws {

@@ -852,6 +852,12 @@ private struct WorkspaceOriginalComparisonPane: View {
     }
 }
 
+private extension WorkspaceSession.MarkdownPreviewSnapshot {
+    func renderForPane() async throws -> MarkdownPreview.Result {
+        try await MarkdownPreview.renderForWorkspacePreview(source, isHTMLDocument: isHTMLDocument)
+    }
+}
+
 @MainActor
 struct WorkspaceLiveMarkdownPreview {
     struct PresentationID: Hashable {
@@ -867,15 +873,13 @@ struct WorkspaceLiveMarkdownPreview {
     }
 
     static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
-        await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) }, render: { source in
-            try await MarkdownPreview.renderForWorkspacePreview(source)
-        })
+        await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) })
     }
 
     static func load(
         for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession,
         wait: @MainActor () async throws -> Void,
-        render: @MainActor (String) async throws -> MarkdownPreview.Result
+        render: (@MainActor (String) async throws -> MarkdownPreview.Result)? = nil
     ) async -> Self? {
         guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
         let snapshot: WorkspaceSession.MarkdownPreviewSnapshot
@@ -888,7 +892,8 @@ struct WorkspaceLiveMarkdownPreview {
         }
         let result: MarkdownPreview.Result
         do {
-            result = try await render(snapshot.source)
+            if let render { result = try await render(snapshot.source) }
+            else { result = try await snapshot.renderForPane() }
         } catch is CancellationError {
             return nil
         } catch {
@@ -980,7 +985,7 @@ private struct WorkspaceMarkdownPaneBody: View {
         .task(priority: .userInitiated) {
             do {
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
-                let rendered = try await MarkdownPreview.renderForWorkspacePreview(snapshot.source)
+                let rendered = try await snapshot.renderForPane()
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 result = rendered
             } catch is CancellationError {
@@ -1019,8 +1024,10 @@ private struct WorkspaceMarkdownResultView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(blocks.indices, id: \.self) { index in
-                        WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
-                                                  session: session, language: language, textSize: textSize)
+                        if !blocks[index].continuesPaneHTML {
+                            WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
+                                                      session: session, language: language, textSize: textSize)
+                        }
                     }
                 }
                 .scrollTargetLayout()
@@ -1119,7 +1126,10 @@ private struct WorkspaceMarkdownBlockRow: View {
 
     var body: some View {
         let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, language: language)
-        if let run = block.runs.first, let destination = run.imageDestination,
+        if let html = block.paneHTML {
+            WorkspaceHTMLFragmentView(fragment: html, revision: revision, session: session, points: textSize)
+                .id(revision)
+        } else if let run = block.runs.first, let destination = run.imageDestination,
            let reference = ManuscriptImages.Reference(destination, manuscript: session.mediaBase(for: revision.documentID)),
            run.siblingImage == nil || reference.permits(session.imageOptions(for: reference, document: revision.documentID)) {
             ManuscriptImageRow(session: session, revision: revision, reference: reference, alt: run.imageAlt ?? "")
