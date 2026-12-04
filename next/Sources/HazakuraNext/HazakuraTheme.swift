@@ -11,12 +11,12 @@ struct HazakuraPalette: Sendable {
     var surface: Color
     var text: Color
     var mutedText: Color
-    let faintText: Color
+    var faintText: Color
     var accent: Color
     var accentSoft: Color
     var accentStrong: Color
-    let border: Color
-    let borderStrong: Color
+    var border: Color
+    var borderStrong: Color
     var selection: Color
     let danger: Color
     let warning: Color
@@ -24,7 +24,7 @@ struct HazakuraPalette: Sendable {
     var statusText: Color
     let codeBackground: Color
     let codeText: Color
-    let hover: Color
+    var hover: Color
 
     static let light = HazakuraPalette(
         windowBackground: Color(hex: 0xEBEFE9),
@@ -75,7 +75,7 @@ struct HazakuraPalette: Sendable {
     )
 }
 
-/// The resolved presentation theme. Only light and dark are exposed by the app today.
+/// The resolved presentation theme for the current window.
 struct HazakuraTheme {
     let palette: HazakuraPalette
     let colorScheme: ColorScheme
@@ -106,6 +106,10 @@ struct HazakuraTheme {
             base.selection = base.accent.opacity(0.45)
             base.mutedText = Color(hex: colors.muted)
             base.statusText = base.mutedText
+            base.faintText = base.mutedText
+            base.border = base.accent.opacity(0.18)
+            base.borderStrong = base.accent.opacity(0.36)
+            base.hover = base.accent.opacity(0.12)
         }
         palette = base
     }

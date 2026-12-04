@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct ScratchWorkspaceView: View {
     let session: WorkspaceSession
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("HazakuraEditorTextSize") private var editorTextSize = 14.0
     @AppStorage("HazakuraPreviewTextSizeLarge") private var legacyLargePreview = false
@@ -151,13 +152,14 @@ struct ScratchWorkspaceView: View {
         }
         .frame(minWidth: 720, minHeight: 480)
         .background {
-            if reduceTransparency || session.writingOptions.materialStrength == .off {
+            if reduceTransparency || contrast == .increased || session.writingOptions.materialStrength == .off {
                 theme.windowBackground
             } else {
                 WorkspaceWindowMaterial(strength: session.writingOptions.materialStrength)
                     .overlay(theme.navigation.opacity(materialTint))
                     .accessibilityHidden(true)
             }
+            WorkspaceThemeWash(choice: session.paletteChoice)
         }
         .disabled(session.markdownPreview != nil)
         .accessibilityHidden(session.markdownPreview != nil)

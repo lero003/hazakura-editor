@@ -172,10 +172,6 @@ struct WorkspaceOpenDocumentsPane: View {
                             .font(.system(size: points - 1, weight: .medium))
                             .lineLimit(1)
                         Spacer(minLength: 3)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: points * 0.7, weight: .semibold))
-                            .foregroundStyle(theme.faintText)
-                            .accessibilityHidden(true)
                     }
                     .foregroundStyle(theme.mutedText)
                     .padding(.horizontal, 9)
@@ -194,109 +190,20 @@ struct WorkspaceOpenDocumentsPane: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
-                        .padding(.horizontal, 6)
-                        .padding(.top, 8)
-                        .padding(.bottom, 3)
-                    if session.tabs.tabs.isEmpty {
-                        Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
-                            .font(.system(size: points - 1))
-                            .foregroundStyle(theme.faintText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                    }
-                    ForEach(session.tabs.tabs) { tab in
-                        documentButton(for: tab, language: language)
-                    }
-                    if let report = session.sidebarFolderCatalog {
-                        Rectangle()
-                            .fill(theme.border)
-                            .frame(height: 1)
-                            .padding(.vertical, 8)
-                        folderHeader(report, language: language)
-                        if !session.canReuseSidebarFolderAccess {
-                            Button(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")) {
-                                session.requestSidebarRefresh(reportID: report.id)
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        documentList(language: language)
+                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity)
+                            .overlay(alignment: .bottom) {
+                                WorkspaceThemeIllustration(choice: session.paletteChoice)
+                                    .frame(maxHeight: 168)
                             }
-                            .buttonStyle(.borderless)
-                            .help(folderRefreshHint(language: language))
-                        }
-                        if session.canReturnToSidebarParent {
-                            Button {
-                                session.returnToSidebarParent(from: report.id)
-                            } label: {
-                                Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
-                                      systemImage: "arrow.up")
-                                    .font(.system(size: points - 1, weight: .medium))
-                                    .foregroundStyle(theme.mutedText)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 4)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if let presentationID = session.workspaceDocumentsPresentationID {
-                            SidebarMarkdownCreation(session: session, reportID: report.id, presentationID: presentationID)
-                                .id([report.id, presentationID])
-                        }
-                        if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
-                            Text(language.title(
-                                "ここより深い階層を見るには、フォルダを選び直してください。",
-                                "To go deeper, choose a folder again.",
-                                "これよりふかいばしょをみるには、ふぉるだをえらびなおしてください。"
-                            ))
-                            .font(.system(size: points - 2))
-                            .foregroundStyle(theme.faintText)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        ForEach(report.catalog.subfolders) { child in
-                            subfolderButton(child, reportID: report.id, language: language)
-                        }
-                        if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
-                            Text(language.title(
-                                "直下に原稿や子フォルダの候補がありません。",
-                                "No eligible manuscripts or subfolders directly in this folder.",
-                                "このふぉるだのすぐしたに、げんこうやこふぉるだのこうほがありません。"
-                            ))
-                            .font(.system(size: points - 2))
-                            .foregroundStyle(theme.faintText)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let presentationID = session.workspaceDocumentsPresentationID {
-                            ForEach(report.catalog.entries) { entry in
-                                let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
-                                    .contextMenu {
-                                        CopyFilePathAction(path: session.sidebarPath(named: entry.name, reportID: report.id), language: language)
-                                        if session.canOfferSidebarTrash(reportID: report.id, presentationID: presentationID, entry: entry) {
-                                            Button(language.title("ゴミ箱に移動…", "Move to Trash…", "ごみばこにいどう…"), role: .destructive) {
-                                                guard let window = session.window, window.isVisible, window.isKeyWindow,
-                                                      window.attachedSheet == nil else { return }
-                                                session.requestSidebarTrash(reportID: report.id, presentationID: presentationID,
-                                                                            entryID: entry.id)
-                                            }
-                                        }
-                                    }
-                                if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
-                                    SidebarRenameRow(session: session, entry: entry, reportID: report.id,
-                                                     presentationID: presentationID, language: language, row: row)
-                                        .id(SidebarRenameRowIdentity(reportID: report.id, presentationID: presentationID,
-                                                                     entryID: entry.id))
-                                } else {
-                                    row
-                                }
-                            }
-                        }
+                            .clipped()
                     }
+                    .frame(minHeight: viewport.size.height, alignment: .top)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -313,6 +220,108 @@ struct WorkspaceOpenDocumentsPane: View {
                 await session.refreshVisibleSidebarIfChanged(reportID: id, presentationID: presentation)
             }
         }
+    }
+
+    private func documentList(language: WorkspaceMenuLanguage) -> some View {
+        LazyVStack(alignment: .leading, spacing: 4) {
+            HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
+                .padding(.horizontal, 6)
+                .padding(.top, 8)
+                .padding(.bottom, 3)
+            if session.tabs.tabs.isEmpty {
+                Text(language.title("原稿がありません", "No Open Manuscripts", "げんこうがありません"))
+                    .font(.system(size: points - 1))
+                    .foregroundStyle(theme.faintText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+            }
+            ForEach(session.tabs.tabs) { tab in
+                documentButton(for: tab, language: language)
+            }
+            if let report = session.sidebarFolderCatalog {
+                folderHeader(report, language: language)
+                    .padding(.top, 15)
+                if !session.canReuseSidebarFolderAccess {
+                    Button(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")) {
+                        session.requestSidebarRefresh(reportID: report.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(folderRefreshHint(language: language))
+                }
+                if session.canReturnToSidebarParent {
+                    Button {
+                        session.returnToSidebarParent(from: report.id)
+                    } label: {
+                        Label(language.title("親フォルダに戻る", "Back to Parent Folder", "おやのふぉるだにもどる"),
+                              systemImage: "arrow.up")
+                            .font(.system(size: points - 1, weight: .medium))
+                            .foregroundStyle(theme.mutedText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let presentationID = session.workspaceDocumentsPresentationID {
+                    SidebarMarkdownCreation(session: session, reportID: report.id, presentationID: presentationID)
+                        .id([report.id, presentationID])
+                }
+                if session.sidebarFolderDepthLimitReached && !report.catalog.subfolders.isEmpty {
+                    Text(language.title(
+                        "ここより深い階層を見るには、フォルダを選び直してください。",
+                        "To go deeper, choose a folder again.",
+                        "これよりふかいばしょをみるには、ふぉるだをえらびなおしてください。"
+                    ))
+                    .font(.system(size: points - 2))
+                    .foregroundStyle(theme.faintText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(report.catalog.subfolders) { child in
+                    subfolderButton(child, reportID: report.id, language: language)
+                }
+                if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
+                    Text(language.title(
+                        "直下に原稿や子フォルダの候補がありません。",
+                        "No eligible manuscripts or subfolders directly in this folder.",
+                        "このふぉるだのすぐしたに、げんこうやこふぉるだのこうほがありません。"
+                    ))
+                    .font(.system(size: points - 2))
+                    .foregroundStyle(theme.faintText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if let presentationID = session.workspaceDocumentsPresentationID {
+                    ForEach(report.catalog.entries) { entry in
+                        let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
+                            .contextMenu {
+                                CopyFilePathAction(path: session.sidebarPath(named: entry.name, reportID: report.id), language: language)
+                                if session.canOfferSidebarTrash(reportID: report.id, presentationID: presentationID, entry: entry) {
+                                    Button(language.title("ゴミ箱に移動…", "Move to Trash…", "ごみばこにいどう…"), role: .destructive) {
+                                        guard let window = session.window, window.isVisible, window.isKeyWindow,
+                                              window.attachedSheet == nil else { return }
+                                        session.requestSidebarTrash(reportID: report.id, presentationID: presentationID,
+                                                                    entryID: entry.id)
+                                    }
+                                }
+                            }
+                        if (session.canReuseSidebarRootAccess || session.canReturnToSidebarParent), entry.supportsRename {
+                            SidebarRenameRow(session: session, entry: entry, reportID: report.id,
+                                             presentationID: presentationID, language: language, row: row)
+                                .id(SidebarRenameRowIdentity(reportID: report.id, presentationID: presentationID,
+                                                             entryID: entry.id))
+                        } else {
+                            row
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
     }
 
     private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
@@ -405,13 +414,13 @@ struct WorkspaceOpenDocumentsPane: View {
                     .accessibilityHidden(true)
                 Text(verbatim: entry.name)
                     .font(.system(size: points))
-                    .foregroundStyle(theme.mutedText)
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            .frame(minHeight: max(28, points + 12))
             .padding(.horizontal, 7)
             .contentShape(.rect)
         }
@@ -439,10 +448,11 @@ struct WorkspaceOpenDocumentsPane: View {
             session.selectTab(tab.id)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: tab.isReadOnly ? "lock" : "doc.text")
-                    .font(.system(size: points * 0.84, weight: .regular))
-                    .foregroundStyle(selected ? theme.accent : theme.faintText)
-                    .accessibilityHidden(true)
+                if tab.isReadOnly {
+                    Image(systemName: "lock")
+                        .foregroundStyle(theme.mutedText)
+                        .accessibilityHidden(true)
+                }
                 Text(verbatim: title)
                     .font(.system(size: points, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? theme.text : theme.mutedText)
@@ -457,18 +467,9 @@ struct WorkspaceOpenDocumentsPane: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 7)
-            .background {
-                if selected {
-                    Color.clear.workspaceToolSurface(radius: 8, selected: true)
-                }
-            }
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule().fill(theme.accent).frame(width: 2, height: 14).padding(.leading, 1)
-                }
-            }
+            .padding(.horizontal, 9)
+            .frame(minHeight: max(30, points + 14))
+            .background(selected ? theme.accentSoft : .clear, in: .rect(cornerRadius: 7))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -493,6 +494,8 @@ private struct SidebarRenameRow<Row: View>: View {
     let presentationID: UUID
     let language: WorkspaceMenuLanguage
     let row: Row
+    @State private var rowIsHovered = false
+    @FocusState private var renameIsFocused: Bool
     @State private var newName: String?
     @FocusState private var nameIsFocused: Bool
 
@@ -507,13 +510,19 @@ private struct SidebarRenameRow<Row: View>: View {
                     newName = entry.name
                 } label: {
                     Image(systemName: "pencil")
+                        .opacity(rowIsHovered || renameIsFocused || newName != nil ? 1 : 0)
+                        .frame(width: 22, height: 24)
+                        .contentShape(.rect)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
+                .focused($renameIsFocused)
                 .accessibilityLabel(Text(language.title("「\(entry.name)」の名前を変更", "Rename “\(entry.name)”",
                                                         "「\(entry.name)」のなまえをかえる")))
                 .help(title)
                 .disabled(!available || newName != nil)
             }
+            .contentShape(.rect)
+            .onHover { rowIsHovered = $0 }
             if let name = newName {
                 TextField(language.title("新しい名前", "New Name", "あたらしいなまえ"), text: Binding(
                     get: { newName ?? "" }, set: { if newName != nil { newName = $0 } }
@@ -681,18 +690,13 @@ struct WorkspaceMarkdownPane: View {
         let documentTitle = session.tabs.selectedTab.map { WorkspaceSession.title(for: $0, language: language) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: documentTitle ?? "")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.faintText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .opacity(documentTitle == nil ? 0 : 1)
-                }
+                Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityValue(Text(verbatim: documentTitle ?? ""))
+                    .help(Text(verbatim: documentTitle ?? ""))
                 Spacer(minLength: 4)
                 if !followsEdits {
                     HazakuraIconButton(systemImage: "arrow.clockwise", label: language.title("更新", "Refresh", "こうしん"),
@@ -716,10 +720,10 @@ struct WorkspaceMarkdownPane: View {
                 }
                 .help(language.openInReaderTitle)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
 
-            Rectangle().fill(theme.border).frame(height: 1)
+            Divider().opacity(0.5)
 
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language,
@@ -1015,7 +1019,7 @@ private struct WorkspaceMarkdownResultView: View {
                            symbol: "doc.text")
         case .rendered(let blocks):
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(blocks.indices, id: \.self) { index in
                         WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
                                                   session: session, language: language, textSize: textSize)
