@@ -17,7 +17,7 @@ final class WorkspaceAssistController: NSObject {
 
     private final class Run {
         let handoff: AssistReviewHandoff
-        let backend: AssistGenerationRequest.Backend
+        var backend: AssistGenerationRequest.Backend
         var task: Task<Void, Never>?
         var sheet: Sheet?
         var instructionSheet: WorkspaceAssistInstructionSheet?
@@ -43,7 +43,7 @@ final class WorkspaceAssistController: NSObject {
     var canRequest: Bool { canRequest(backend: .systemDefault) }
 
     func canRequest(backend: AssistGenerationRequest.Backend) -> Bool {
-        guard let session, let host = session.window, host.attachedSheet == nil,
+        guard let session, session.writingOptions.localAssistEnabled, let host = session.window, host.attachedSheet == nil,
               run == nil || canRetireDiscardedRun,
               backend == .systemDefault || session.writingOptions.coreAIEnabled,
               session.assistSystemCoordinator?.supportsWorkspaceBackend(backend) == true, !session.isBusy, session.canEditSource, !session.hasUnconfirmedAssistEdit, !session.tabs.isComposing,
@@ -75,10 +75,22 @@ final class WorkspaceAssistController: NSObject {
         startGeneration(current, in: host, instruction: instruction)
     }
 
-    func requestInstruction(backend: AssistGenerationRequest.Backend = .systemDefault) {
+    @discardableResult
+    func openPanel() -> Bool {
+        let gemma = AssistGenerationRequest.Backend.coreAI(.gemma4E4BProviderV2)
+        let models = [AssistGenerationRequest.Backend.systemDefault, gemma].filter { canRequest(backend: $0) }
+        guard let preferred = models.last else { return false }
+        return requestInstruction(backend: preferred, panelModels: models)
+    }
+
+    @discardableResult
+    func requestInstruction(backend: AssistGenerationRequest.Backend = .systemDefault,
+                            panelModels: [AssistGenerationRequest.Backend] = []) -> Bool {
         // Capture the review and backend before AppKit gives focus to the instruction field.
-        guard let session, let (current, host) = beginRun(backend: backend) else { return }
-        let sheet = WorkspaceAssistInstructionSheet(language: session.savedMenuLanguage) { [weak self, weak current, weak host] response in
+        guard let session, let (current, host) = beginRun(backend: backend) else { return false }
+        let sheet = WorkspaceAssistInstructionSheet(language: session.savedMenuLanguage, panelModels: panelModels,
+            targetName: session.tabs.selectedTab.map { WorkspaceSession.title(for: $0, language: session.savedMenuLanguage) } ?? "",
+            excerpt: current.handoff.selectionExcerpt) { [weak self, weak current, weak host] response in
             guard let current, let host else { return }
             self?.endInstruction(current, in: host, response: response)
         }
@@ -91,7 +103,9 @@ final class WorkspaceAssistController: NSObject {
         }
         if run === current, !current.instructionCompleting, host.attachedSheet !== sheet.window, sheet.window.sheetParent !== host {
             finish(current, notice: nil)
+            return false
         }
+        return true
     }
 
     private func endInstruction(_ current: Run, in host: NSWindow, response: NSApplication.ModalResponse) {
@@ -129,6 +143,7 @@ final class WorkspaceAssistController: NSObject {
                 finish(current, notice: nil)
                 return
             }
+            if let selected = sheet.selectedModel { current.backend = selected }
             current.instructionSheet = nil
             current.instructionHost = nil
             startGeneration(current, in: host, instruction: instruction)
@@ -194,6 +209,11 @@ final class WorkspaceAssistController: NSObject {
     func stop() {
         guard canStop, let run else { return }
         finish(run, notice: "候補の生成を中止しました。本文は変更していません。")
+    }
+
+    func stopIfDisabled(by options: WritingOptions) {
+        guard let run, !options.localAssistEnabled || (run.backend != .systemDefault && !options.coreAIEnabled) else { return }
+        stop()
     }
 
     func abandon() {

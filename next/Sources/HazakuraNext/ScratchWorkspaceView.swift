@@ -22,6 +22,7 @@ struct ScratchWorkspaceView: View {
     @State private var rescueCloseAlert: NSAlert?
     @State private var sidebarTrashPrompt: SidebarTrashPrompt?
     @State private var statusCountResult: (id: StatusCountID, summary: StatusSourceSummary)?
+    @State private var showsAssistGuide = false
     @State private var workspaceWidth: CGFloat?
 
     @MainActor
@@ -97,6 +98,9 @@ struct ScratchWorkspaceView: View {
                 focusedTabBar
             } else {
                 primaryChrome
+                if showsAssistGuide, let assist = session.localAssistController {
+                    localAssistGuide(assist)
+                }
             }
             transientNoticeBar
             GeometryReader { geometry in
@@ -1479,6 +1483,9 @@ struct ScratchWorkspaceView: View {
                 Spacer(minLength: 0)
                 viewModeSwitch
                 Spacer(minLength: 0)
+                if let assist = session.localAssistController {
+                    localAssistButton(assist)
+                }
                 primaryActions
             }
         }
@@ -1573,6 +1580,51 @@ struct ScratchWorkspaceView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
         .help(help)
+    }
+
+    private func localAssistButton(_ assist: WorkspaceAssistController) -> some View {
+        let language = session.savedMenuLanguage
+        let enabled = session.writingOptions.localAssistEnabled
+        return Button {
+            if !enabled, session.canRequestAppearanceSettings {
+                session.requestAppearanceSettings(opensAssist: true)
+            } else {
+                showsAssistGuide = !assist.openPanel()
+            }
+        } label: {
+            Label(language.title("推敲", "Assist", "すいこう"), systemImage: "sparkles")
+        }
+        .buttonStyle(.glass)
+        .controlSize(.small)
+        .accessibilityLabel("Local Assist")
+        .help(language.title("Local Assist で選択範囲を推敲", "Refine the selection with Local Assist", "えらんだぶんをととのえる"))
+    }
+
+    private func localAssistGuide(_ assist: WorkspaceAssistController) -> some View {
+        let language = session.savedMenuLanguage
+        return HStack(spacing: 10) {
+            Image(systemName: "sparkles").accessibilityHidden(true)
+            if assist.canStop {
+                Button(language.title("候補の生成を中止", "Stop generating", "こうほづくりをやめる")) {
+                    showsAssistGuide = false
+                    assist.stop()
+                }
+            } else {
+                Text(language.title("本文を選択して「推敲」をクリックしてください。",
+                                    "Select text and click Assist.", "ほんぶんをえらんで、すいこうをおしてください。"))
+            }
+            Spacer()
+            Button(language.title("推敲の設定…", "Assist Settings…", "すいこうのせってい…")) {
+                showsAssistGuide = false
+                session.requestAppearanceSettings(opensAssist: true)
+            }
+            .disabled(!session.canRequestAppearanceSettings)
+            Button { showsAssistGuide = false } label: { Image(systemName: "xmark") }
+                .accessibilityLabel(language.title("閉じる", "Close", "とじる"))
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
     }
 
     private var primaryActions: some View {

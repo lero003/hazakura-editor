@@ -81,9 +81,20 @@ struct AssistReviewHandoffTests {
         defer { fixture.window.contentView = nil }
         let controller = WorkspaceAssistController(session: fixture.session)
         #expect(!controller.canRequest(backend: backend))
+        fixture.session.requestAppearanceSettings(opensAssist: true)
+        let off = try #require(fixture.session.appearanceSettingsRequest)
+        #expect(off.opensAssistSettings)
+        var disabled = fixture.session.writingOptions
+        disabled.localAssistEnabled = false
+        disabled.coreAIEnabled = true
+        try #require(fixture.session.confirmAppearanceSettings(off.id, choice: off.initialChoice,
+                            readerTextSize: off.initialReaderTextSize, hiddenSidePanes: off.initialHiddenSidePanes, writing: disabled))
+        #expect(!preferences.writingOptions().localAssistEnabled)
+        #expect(!controller.canRequest && !controller.openPanel())
         fixture.session.requestAppearanceSettings()
         let settings = try #require(fixture.session.appearanceSettingsRequest)
         var writing = fixture.session.writingOptions
+        writing.localAssistEnabled = true
         writing.coreAIEnabled = true
         #expect(fixture.session.confirmAppearanceSettings(settings.id, choice: settings.initialChoice,
                                                          readerTextSize: settings.initialReaderTextSize,
@@ -324,8 +335,8 @@ struct AssistReviewHandoffTests {
         #expect(await checkpoints.writes.map(\.source) == [applied, Fixture.source])
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [AssistGenerationRequest.Backend.systemDefault, .coreAI(.gemma4E4BProviderV2)])
-    func explicitInstructionSendsThePinnedSelectionOnlyToTheChosenBackend(_ backend: AssistGenerationRequest.Backend) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [AssistGenerationRequest.Backend.systemDefault, .coreAI(.gemma4E4BProviderV2)], [false, true])
+    func explicitInstructionSendsThePinnedSelectionOnlyToTheChosenBackend(_ backend: AssistGenerationRequest.Backend, panel: Bool) async throws {
         typealias Invocation = (backend: AssistGenerationRequest.Backend, operation: AssistGenerationRequest.Operation,
                                 selectedSource: String, instruction: String)
         let jobs = Mutex<[Invocation]>([])
@@ -352,8 +363,22 @@ struct AssistReviewHandoffTests {
         window.reportsVisible = true
         let controller = WorkspaceAssistController(session: fixture.session)
         defer { controller.abandon(); window.contentView = nil }
-        controller.requestInstruction(backend: backend)
+        if panel {
+            try #require(controller.openPanel())
+        } else {
+            controller.requestInstruction(backend: backend)
+        }
         let sheet = try #require(window.attachedSheet)
+        if panel {
+            let views = descendants(of: try #require(sheet.contentView))
+            let picker = try #require(views.compactMap { $0 as? NSPopUpButton }.first)
+            #expect(picker.titleOfSelectedItem == "Gemma 4 E4B")
+            picker.selectItem(at: backend == .systemDefault ? 0 : 1)
+            #expect(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "古い文" })
+            let preset = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "短くする" })
+            try sendButtonAction(preset)
+            #expect(try instructionControls(in: sheet).text.string == "短くする")
+        }
         #expect(!generation.isBusy && !controller.canStop)
         #expect(window.endSheetResponses.isEmpty)
         try #require(sheet.defaultButtonCell == nil)
@@ -452,13 +477,14 @@ struct AssistReviewHandoffTests {
         #expect(responses == [.OK] && sheet.submittedInstruction == atLimit)
     }
 
+    private func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants(of:)) }
+
     private func instructionControls(in sheet: NSWindow) throws -> (text: NSTextView, generate: NSButton, cancel: NSButton) {
-        func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants(of:)) }
         let views = descendants(of: try #require(sheet.contentView))
         let text = try #require(views.compactMap { $0 as? NSTextView }.first)
         let buttons = views.compactMap { $0 as? NSButton }
         let cancel = try #require(buttons.first { $0.keyEquivalent == "\u{1B}" })
-        let generate = try #require(buttons.first { $0 !== cancel })
+        let generate = try #require(buttons.first { $0.accessibilityIdentifier() == "assist-instruction-generate" })
         return (text, generate, cancel)
     }
 

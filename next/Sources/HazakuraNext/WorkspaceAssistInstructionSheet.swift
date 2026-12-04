@@ -10,6 +10,13 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
     let cancelButton: NSButton
     private(set) var submittedInstruction: String?
 
+    private let panelModels: [AssistGenerationRequest.Backend]
+    private let modelPicker = NSPopUpButton()
+    var selectedModel: AssistGenerationRequest.Backend? {
+        let index = modelPicker.indexOfSelectedItem
+        return panelModels.indices.contains(index) ? panelModels[index] : nil
+    }
+
     private let language: WorkspaceMenuLanguage
     private let end: (NSApplication.ModalResponse) -> Void
     private let status = NSTextField(labelWithString: "")
@@ -17,10 +24,12 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
     private var discarded = false
     private var isEnding = false
 
-    init(language: WorkspaceMenuLanguage, end: @escaping (NSApplication.ModalResponse) -> Void) {
+    init(language: WorkspaceMenuLanguage, panelModels: [AssistGenerationRequest.Backend] = [],
+         targetName: String = "", excerpt: String = "", end: @escaping (NSApplication.ModalResponse) -> Void) {
+        self.panelModels = panelModels
         self.language = language
         self.end = end
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 280),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: panelModels.isEmpty ? 280 : 385),
                           styleMask: [.titled], backing: .buffered, defer: true)
         let input = InstructionTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 120))
         let cancel = InstructionCancelButton(title: language.title("キャンセル", "Cancel", "とりけす"),
@@ -31,7 +40,7 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
                                   target: nil, action: nil)
         super.init()
 
-        let title = language.title("選択範囲を指示で整える", "Refine Selection with an Instruction", "えらんだぶんをしじでととのえる")
+        let title = panelModels.isEmpty ? language.title("選択範囲を指示で整える", "Refine Selection with an Instruction", "えらんだぶんをしじでととのえる") : "Local Assist"
         window.title = title
         window.isRestorable = false
         window.isReleasedWhenClosed = false
@@ -86,7 +95,38 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
         status.textColor = .secondaryLabelColor
         let buttons = NSStackView(views: [NSView(), cancel, generateButton])
         buttons.orientation = .horizontal
-        let layout = NSStackView(views: [heading, explanation, scroll, status, buttons])
+        var panelControls: [NSView] = []
+        var rows: [NSView] = [heading]
+        if !panelModels.isEmpty {
+            for model in panelModels {
+                modelPicker.addItem(withTitle: model == .systemDefault ? "System · Apple Intelligence" : "Gemma 4 E4B")
+            }
+            modelPicker.selectItem(at: panelModels.count - 1)
+            let modelLabel = language.title("モデル", "Model", "もでる")
+            modelPicker.setAccessibilityLabel(modelLabel)
+            let models = NSStackView(views: [NSTextField(labelWithString: modelLabel), modelPicker])
+            let target = NSTextField(labelWithString: targetName)
+            target.font = .preferredFont(forTextStyle: .headline)
+            target.lineBreakMode = .byTruncatingMiddle
+            let selection = NSTextField(wrappingLabelWithString: excerpt)
+            selection.maximumNumberOfLines = 2
+            selection.lineBreakMode = .byTruncatingTail
+            selection.textColor = .secondaryLabelColor
+            let presets = [
+                language.title("読みやすく整える", "Improve readability", "よみやすくととのえる"),
+                language.title("短くする", "Make it concise", "みじかくする"),
+                language.title("誤字を直す", "Correct typos", "ごじをなおす")
+            ]
+            let choices = presets.map { NSButton(title: $0, target: self, action: #selector(choosePreset(_:))) }
+            panelControls = [modelPicker] + choices
+            rows += [models, target, selection, NSStackView(views: choices)]
+            for item in [target, selection] {
+                item.widthAnchor.constraint(lessThanOrEqualToConstant: 460).isActive = true
+            }
+            input.string = presets[0]
+        }
+        rows += [explanation, scroll, status, buttons]
+        let layout = NSStackView(views: rows)
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 10
@@ -99,7 +139,10 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
         window.defaultButtonCell = nil
         input.nextKeyView = cancel
         cancel.nextKeyView = generateButton
-        generateButton.nextKeyView = input
+        generateButton.nextKeyView = panelControls.first ?? input
+        for (control, next) in zip(panelControls, panelControls.dropFirst() + [input]) {
+            control.nextKeyView = next
+        }
         updateValidation()
     }
 
@@ -161,6 +204,14 @@ final class WorkspaceAssistInstructionSheet: NSObject, NSTextViewDelegate {
 
     private static func hasNonWhitespace(_ instruction: String) -> Bool {
         !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @objc private func choosePreset(_ sender: NSButton) {
+        guard !discarded, !isEnding, !textView.hasMarkedText() else { return }
+        let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+        textView.insertText(sender.title, replacementRange: fullRange)
+        window.makeFirstResponder(textView)
+        updateValidation()
     }
 
     @objc private func generate(_ sender: NSButton) {

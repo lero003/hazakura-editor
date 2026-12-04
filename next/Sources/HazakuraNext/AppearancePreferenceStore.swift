@@ -119,6 +119,11 @@ struct WritingOptions: Codable, Equatable {
     var automaticBackups = false
     var assistDiffExpanded = true
     // Absence in a previously saved settings record means opt-out.
+    private var assistDisabled: Bool?
+    var localAssistEnabled: Bool {
+        get { assistDisabled != true }
+        set { assistDisabled = newValue ? nil : true }
+    }
     private var gemmaEnabled: Bool?
     var coreAIEnabled: Bool {
         get { gemmaEnabled == true }

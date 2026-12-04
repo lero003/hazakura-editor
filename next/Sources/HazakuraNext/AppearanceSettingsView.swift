@@ -5,7 +5,7 @@ struct AppearanceSettingsView: View {
     let request: WorkspaceSession.AppearanceSettingsRequest
     @Environment(\.hazakuraTheme) private var theme
     let saveSizes: (Double, Double, Double) -> Void
-    private enum Section: String, CaseIterable { case writing = "編集", display = "外観", media = "画像", storage = "保存・推敲" }
+    private enum Section: String, CaseIterable { case writing = "編集", display = "外観", media = "画像", storage = "保存", assist = "推敲" }
     @State private var section: Section = .writing
     @State private var writing: WritingOptions
     @State private var editorSize: Double
@@ -23,6 +23,7 @@ struct AppearanceSettingsView: View {
     init(session: WorkspaceSession, request: WorkspaceSession.AppearanceSettingsRequest, sizes: (editor: Double, preview: Double, workspace: Double),
          saveSizes: @escaping (Double, Double, Double) -> Void) {
         _showsCurrentPreview = State(initialValue: session.showsSidePane(.preview))
+        _section = State(initialValue: request.opensAssistSettings ? .assist : .writing)
         self.saveSizes = saveSizes
         _writing = State(initialValue: session.writingOptions)
         _editorSize = State(initialValue: sizes.editor)
@@ -55,6 +56,7 @@ struct AppearanceSettingsView: View {
                     case .storage:
                         storageSection
                         manuscriptTransferGuide
+                    case .assist: assistSection
                     case .media: imageSection
                     }
                     if saveRejected {
@@ -84,16 +86,22 @@ struct AppearanceSettingsView: View {
     }
 
     private var storageSection: some View {
-        settingsCard(title: "保存と推敲") {
+        settingsCard(title: "保存") {
             Toggle("編集中の本文を自動バックアップ", isOn: $writing.automaticBackups)
                 .disabled(session.savedVersionHistoryStore == nil)
             settingsNote("30秒ごとに、選択中の原本付き原稿の変更をこのMacに記録します。1原稿につき最大30版です。「保存版履歴」から比較・復元できます。")
             if let message = session.automaticBackupNotice { settingsNote(message) }
+        }
+    }
+
+    private var assistSection: some View {
+        settingsCard(title: "Local Assist") {
+            Toggle("Local Assist を使用する", isOn: $writing.localAssistEnabled)
             Toggle("推敲候補の差分を開いて表示", isOn: $writing.assistDiffExpanded)
             settingsNote(systemModelStatus)
             if session.assistSystemCoordinator?.hasCoreAI == true {
                 Toggle("Gemma 4 E4B でローカル推敲する", isOn: $writing.coreAIEnabled)
-                settingsNote("初回は「モデルを管理…」でモデルを取得します。設定を保存した後、本文を選択して「編集」から推敲できます。")
+                settingsNote("初回は「モデルを管理…」でモデルを取得します。設定を保存した後、本文を選択してツールバーの「推敲」をクリックしてください。")
                 Button("モデルを管理…") { management = session.modelManagementForSettings(request.id) }
             } else {
                 settingsNote("Gemma 4 E4B の推敲には、Appleシリコン、macOS 27.2以降、モデル配信に対応したビルドが必要です。")

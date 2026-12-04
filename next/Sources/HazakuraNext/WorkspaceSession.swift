@@ -1206,6 +1206,7 @@ final class WorkspaceSession {
     let recovery: RecoveryCheckpointQueue?
     let recoveryUnavailable: Bool
     let savedVersionHistoryStore: SavedVersionHistoryStore?
+    weak var localAssistController: WorkspaceAssistController?
     let assistSystemCoordinator: AssistGenerationCoordinator?
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private let bookCompositionStore: BookCompositionStore?
@@ -1679,6 +1680,7 @@ final class WorkspaceSession {
 
     struct AppearanceSettingsRequest: Identifiable {
         let id = UUID()
+        var opensAssistSettings = false
         let initialChoice: Appearance
         let initialReaderTextSize: MarkdownReaderTextSize
         let initialHiddenSidePanes: Set<SidePane>
@@ -1719,10 +1721,10 @@ final class WorkspaceSession {
         coreAIManagementRequest = nil
     }
 
-    func requestAppearanceSettings() {
+    func requestAppearanceSettings(opensAssist: Bool = false) {
         guard canRequestAppearanceSettings, let appearanceStore else { return }
         appearanceSettingsRequest = AppearanceSettingsRequest(
-            initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
+            opensAssistSettings: opensAssist, initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
             initialHiddenSidePanes: appearanceStore.loadHiddenSidePanes(),
             initialMenuLanguage: appearanceStore.loadMenuLanguage()
         )
@@ -1766,6 +1768,7 @@ final class WorkspaceSession {
             if writing.allowExternalFiles != writingOptions.allowExternalFiles || writing.allowHTTPSImages != writingOptions.allowHTTPSImages {
                 manuscriptImages.reset()
             }
+            localAssistController?.stopIfDisabled(by: writing)
             writingOptions = writing
             appearanceStore.saveWritingOptions(writing)
         }

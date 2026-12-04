@@ -26,6 +26,11 @@ final class AssistReviewHandoff {
     private weak var editor: NSTextView?
     private weak var reviewSheet: NSWindow?
     private var phase: Phase
+    var selectionExcerpt: String {
+        guard case let .preparing(request) = phase else { return "" }
+        return request.selectionExcerpt
+    }
+
     private var preparation: Task<AssistProposalFlow.Review, any Error>?
 
     private init(flow: AssistProposalFlow, request: AssistProposalFlow.Request, session: WorkspaceSession,

@@ -15,7 +15,7 @@ struct AppearanceSettingsTests {
         let keys = try #require(JSONSerialization.jsonObject(with: oldData) as? [String: Any])
         #expect(keys["gemmaEnabled"] == nil)
         let decoded = try JSONDecoder().decode(WritingOptions.self, from: oldData)
-        #expect(decoded.automaticBackups && decoded.tabWidth == 8 && !decoded.coreAIEnabled)
+        #expect(decoded.automaticBackups && decoded.tabWidth == 8 && decoded.localAssistEnabled && !decoded.coreAIEnabled)
     }
 
     @Test func openManuscriptDisclosurePersistsWithoutClosingTabs() throws {

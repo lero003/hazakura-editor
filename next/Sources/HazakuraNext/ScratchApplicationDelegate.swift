@@ -148,7 +148,10 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.window = window
         self.session = session
         session.window = window
-        if supportsSystemAssist { workspaceAssist = WorkspaceAssistController(session: session) }
+        if supportsSystemAssist {
+            workspaceAssist = WorkspaceAssistController(session: session)
+            session.localAssistController = workspaceAssist
+        }
         session.restoreAppearance()
         window.delegate = self
         window.isReleasedWhenClosed = false

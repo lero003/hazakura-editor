@@ -64,6 +64,10 @@ package final class AssistProposalFlow {
     package struct Request: Sendable {
         package let id: UUID
         fileprivate let target: AssistProposalTarget
+        package var selectionExcerpt: String {
+            let source = target.selectedSource
+            return String(source.prefix(120)) + (source.dropFirst(120).isEmpty ? "" : "…")
+        }
 
         package func generationRequest(
             backend: AssistGenerationRequest.Backend = .syntheticFixture, instruction: String = ""
