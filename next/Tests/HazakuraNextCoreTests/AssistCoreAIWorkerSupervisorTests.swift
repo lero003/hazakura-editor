@@ -15,9 +15,12 @@ struct AssistCoreAIWorkerSupervisorTests {
             let candidate = "か\u{3099}くにん\t\r\n候補"
             let request = try #require(AssistCoreAIWorkerFrame.encodeRequest(job))
             try request.write(to: stage.appending(path: "request.frame"), options: .withoutOverwriting)
+            try Data(NSHomeDirectory().utf8).write(to: stage.appending(path: "service-home"))
             let response = try responseFrame(for: job.requestID, candidate: candidate)
             let worker = try makeWorker(in: stage, response: response, script: """
                 [ "$#" -eq 0 ] || exit 90
+                printf '%s' "$HOME" | /usr/bin/cmp -s ./service-home - || exit 93
+                printf '%s' "$CFFIXED_USER_HOME" | /usr/bin/cmp -s ./service-home - || exit 94
                 /usr/bin/cmp -s ./request.frame - || exit 91
                 printf '%s\\n' 'synthetic diagnostic' >&2
                 exec /bin/cat ./response.frame

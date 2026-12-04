@@ -186,7 +186,14 @@ package enum AssistCoreAIWorkerSupervisor {
                   posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else { return nil }
             var pid: pid_t = 0
             var arguments: [UnsafeMutablePointer<CChar>?] = [executablePath, nil]
-            let environment: [UnsafeMutablePointer<CChar>?] = [nil]
+            // The sandbox is inherited, but a freshly launched Foundation process
+            // also needs the service's container home to locate its Core AI cache.
+            let serviceHome = NSHomeDirectory()
+            guard serviceHome.hasPrefix("/"), let home = strdup("HOME=" + serviceHome) else { return nil }
+            defer { free(home) }
+            guard let foundationHome = strdup("CFFIXED_USER_HOME=" + serviceHome) else { return nil }
+            defer { free(foundationHome) }
+            let environment: [UnsafeMutablePointer<CChar>?] = [home, foundationHome, nil]
             return posix_spawn(&pid, executablePath, &actions, &attributes, &arguments, environment) == 0 ? pid : nil
         }
     }
