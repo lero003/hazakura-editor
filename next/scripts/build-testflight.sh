@@ -111,7 +111,7 @@ if [[ "$static" == false ]]; then
 fi
 
 license="$project/../LICENSE"
-notices="$project/../THIRD_PARTY_NOTICES.md"
+notices="$project/Resources/THIRD_PARTY_NOTICES.md"
 privacy="$project/Resources/PrivacyInfo.xcprivacy"
 for required in "$license" "$notices" "$privacy"; do
     [[ -f "$required" && ! -L "$required" && -s "$required" ]] || fail "missing bundle input: ${required##*/}"
@@ -225,9 +225,14 @@ macos_entries=("$contents/MacOS"/*)
 resource_entries=("$contents/Resources"/*)
 expected_contents=4 # Info.plist, MacOS, Resources, _CodeSignature
 if [[ "$static" == false ]]; then ((expected_contents += 1)); fi
-if [[ -n "$pack_version" ]]; then ((expected_contents += 2)); fi
+expected_resources=5
+if [[ -n "$pack_version" ]]; then
+    ((expected_contents += 2))
+    ((expected_resources += 1))
+    [[ -s "$contents/Resources/CoreAI-Notices.txt" ]] || fail 'missing Core AI notices'
+fi
 [[ ${#bundle_entries[@]} == 1 && ${#contents_entries[@]} == "$expected_contents" &&
-   ${#macos_entries[@]} == 1 && ${#resource_entries[@]} == 5 && -f "$contents/_CodeSignature/CodeResources" ]] || fail 'unexpected app bundle payload'
+   ${#macos_entries[@]} == 1 && ${#resource_entries[@]} == "$expected_resources" && -f "$contents/_CodeSignature/CodeResources" ]] || fail 'unexpected app bundle payload'
 if [[ "$static" == true ]]; then
     [[ ! -e "$contents/embedded.provisionprofile" ]] || fail 'static bundle must not have a profile'
     # -n refuses replacement, and -h avoids following a concurrently created destination symlink.

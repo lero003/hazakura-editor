@@ -68,7 +68,7 @@ struct DevelopmentBundle {
         if hasTextDocumentTypes {
             expectedContents.insert("Resources")
             let resources = try files.contentsOfDirectory(atPath: contents.appending(path: "Resources").path)
-            guard Set(resources) == ["HazakuraEditor.icns", "Assets.car"],
+            guard Set(resources) == ["HazakuraEditor.icns", "Assets.car", "LICENSE", "THIRD_PARTY_NOTICES.md"],
                   signedPlist["CFBundleIconName"] as? String == "HazakuraEditor" else {
                 throw Failure(reason: "Missing application icon resources")
             }
@@ -95,13 +95,15 @@ struct DevelopmentBundle {
             }
             return
         }
-        let expectedTypes = [("Markdown", "net.daringfireball.markdown"), ("Plain Text", "public.plain-text")]
+        var expectedTypes = [("Markdown", "net.daringfireball.markdown"), ("Plain Text", "public.plain-text")]
             .map { typeName, contentType -> [String: Any] in
                 ["CFBundleTypeName": typeName, "CFBundleTypeRole": "Editor",
                  "LSHandlerRank": "Alternate", "LSItemContentTypes": [contentType]]
             }
+        expectedTypes.append(["CFBundleTypeName": "Image", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+                              "LSItemContentTypes": ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp"]])
         guard let types = plist[key] as? NSArray, types.isEqual(to: expectedTypes) else {
-            throw Failure(reason: "\(name): expected only Markdown and plain text as alternate editors in the signed Info.plist")
+            throw Failure(reason: "\(name): unexpected document type registrations in the signed Info.plist")
         }
     }
 }

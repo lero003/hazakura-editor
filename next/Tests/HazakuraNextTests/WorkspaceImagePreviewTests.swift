@@ -255,7 +255,7 @@ struct WorkspaceImagePreviewTests {
             return SelectedOpenAccess(url: url, needsStop: false)
         })
 
-        #expect(session.imagePreviewNotice?.contains("PNG or JPEG") == true)
+        #expect(session.imagePreviewNotice?.contains("image format") == true)
         #expect(session.fileNotice == priorNotice)
         #expect(session.imagePreviewRequest == nil && session.imagePreviewReport == nil)
         #expect(session.imagePreviewReadingID == nil && session.isBusy == false)

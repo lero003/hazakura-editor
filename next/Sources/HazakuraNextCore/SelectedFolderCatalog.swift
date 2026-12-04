@@ -573,6 +573,24 @@ public struct SelectedFolderCatalog: Sendable {
     // Per-read test seam after parsing, while both descriptors remain pinned.
     func readEntry(_ id: Data, from folder: URL, legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil,
                    beforePathRevalidation: () throws -> Void) throws -> SelectedTextFile {
+        try withListedFile(id, from: folder, beforePathRevalidation: beforePathRevalidation) { entry, fd, before, parent in
+            try SelectedTextFile.readPinned(fd, name: entry.name, before: before, legacyEncoding: legacyEncoding,
+                                            selectedParentVersion: .init(parent)) { _ in }
+        }
+    }
+
+    @concurrent
+    package func readImageDocument(_ id: Data, from folder: URL) async throws -> LocalImagePreview {
+        try withListedFile(id, from: folder, beforePathRevalidation: {}) { entry, fd, before, _ in
+            let bytes: Data
+            do { (bytes, _) = try SelectedFileBytes.readPinned(fd, before: before, byteLimit: LocalImagePreview.documentByteLimit) }
+            catch SelectedTextFile.ReadError.tooLarge { throw LocalImagePreview.PreparationError.inputTooLarge }
+            return try LocalImagePreview.prepareDocument(bytes, named: entry.name)
+        }
+    }
+
+    private func withListedFile<T>(_ id: Data, from folder: URL, beforePathRevalidation: () throws -> Void,
+                                   read: (Entry, Int32, stat, stat) throws -> T) throws -> T {
         try Task.checkCancellation()
         guard let entry = entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
         return try Self.withFolderPath(folder) { pathname, _ in
@@ -582,7 +600,7 @@ public struct SelectedFolderCatalog: Sendable {
             guard named.st_flags & UInt32(SF_DATALESS) == 0 else { throw ScanError.accessDenied }
 
             return try Self.withOpenedFolder(at: pathname, invalid: .selectionChanged) { fd, stream, before in
-                try readEntry(entry, in: fd, stream: stream, before: before, legacyEncoding: legacyEncoding,
+                try withListedFile(entry, in: fd, stream: stream, before: before, read: read,
                               beforePathRevalidation: beforePathRevalidation) {
                     guard Self.folderMatches(rootVersion, at: pathname, pinned: fd) else { throw ScanError.selectionChanged }
                 }
@@ -590,10 +608,9 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    private func readEntry(_ entry: Entry, in fd: Int32, stream: UnsafeMutablePointer<DIR>, before: stat,
-                           legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding? = nil,
-                           byteLimit: Int = SelectedTextFile.byteLimit, beforePathRevalidation: () throws -> Void,
-                           revalidateFolder: () throws -> Void) throws -> SelectedTextFile {
+    private func withListedFile<T>(_ entry: Entry, in fd: Int32, stream: UnsafeMutablePointer<DIR>, before: stat,
+                                   read: (Entry, Int32, stat, stat) throws -> T, beforePathRevalidation: () throws -> Void,
+                                   revalidateFolder: () throws -> Void) throws -> T {
         guard ObservedVersion(before) == rootVersion,
               try Self.hasExactLeaf(entry.id, in: stream) else { throw ScanError.selectionChanged }
         // A listed ID is a validated single leaf. Only its original bytes reach openat/fstatat.
@@ -602,8 +619,7 @@ public struct SelectedFolderCatalog: Sendable {
         return try leaf.withUnsafeBytes { raw in
             guard let name = raw.bindMemory(to: CChar.self).baseAddress else { throw ScanError.entryNotListed }
             try revalidateFolder()
-            return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before, legacyEncoding: legacyEncoding,
-                                            byteLimit: byteLimit) { child in
+            return try Self.readPinnedEntry(entry, named: name, in: fd, parent: before, read: read) { child in
                 try beforePathRevalidation()
                 try Task.checkCancellation()
                 // A case/normalization-insensitive lookup may still find a renamed inode.
@@ -775,8 +791,11 @@ public struct SelectedFolderCatalog: Sendable {
             guard let entry = folder.catalog.entries.first(where: { $0.id == id }) else { throw ScanError.entryNotListed }
             // URLs are for the existing save pipeline; descriptor operations use the raw listed bytes.
             let parent = trail.reduce(url) { $0.appendingPathComponent($1.row.name, isDirectory: true) }
-            let file = try folder.catalog.readEntry(entry, in: folder.fd, stream: folder.stream, before: folder.info, byteLimit: byteLimit,
-                                                    beforePathRevalidation: beforePathRevalidation) {
+            let file = try folder.catalog.withListedFile(entry, in: folder.fd, stream: folder.stream, before: folder.info,
+                                                       read: { row, fd, before, parent in
+                try SelectedTextFile.readPinned(fd, name: row.name, before: before, selectedParentVersion: .init(parent),
+                                                byteLimit: byteLimit) { _ in }
+            }, beforePathRevalidation: beforePathRevalidation) {
                 try folder.revalidate()
                 try Self.withFolderPath(parent) { path, _ in
                     guard Self.folderMatches(folder.catalog.rootVersion, at: path, pinned: folder.fd) else {
@@ -841,10 +860,10 @@ public struct SelectedFolderCatalog: Sendable {
         }
     }
 
-    private static func readPinnedEntry(
+    private static func readPinnedEntry<T>(
         _ entry: Entry, named name: UnsafePointer<CChar>, in root: Int32, parent: stat,
-        legacyEncoding: SelectedTextFile.LegacyJapaneseEncoding?, byteLimit: Int, revalidate: (Int32) throws -> Void
-    ) throws -> SelectedTextFile {
+        read: (Entry, Int32, stat, stat) throws -> T, revalidate: (Int32) throws -> Void
+    ) throws -> T {
         var named = stat()
         guard fstatat(root, name, &named, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
             throw Self.lookupError(errno, invalid: .selectionChanged)
@@ -864,10 +883,9 @@ public struct SelectedFolderCatalog: Sendable {
         guard ObservedVersion(opened) == entry.version else { throw ScanError.selectionChanged }
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ScanError.accessDenied }
         do {
-            return try SelectedTextFile.readPinned(fd, name: entry.name, before: opened, legacyEncoding: legacyEncoding,
-                                                   selectedParentVersion: .init(parent), byteLimit: byteLimit) { _ in
-                try revalidate(fd)
-            }
+            let value = try read(entry, fd, opened, parent)
+            try revalidate(fd)
+            return value
         } catch SelectedTextFile.ReadError.changedWhileReading {
             throw ScanError.selectionChanged
         }

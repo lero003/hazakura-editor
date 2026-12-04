@@ -13,6 +13,7 @@ extension_id=dev.hazakura.editor.background-downloader
 service="$contents/XPCServices/$service_id.xpc"
 downloader="$contents/Extensions/HazakuraNextBackgroundDownloader.appex"
 service_source="$(bash "$project/scripts/build-core-ai-runtime.sh" --build-release-xpc-service)"
+install -m 644 "$(dirname "$service_source")/CoreAI-Notices.txt" "$contents/Resources/CoreAI-Notices.txt"
 downloader_source="$(bash "$project/scripts/build-core-ai-managed-downloader.sh" "$pack_version" "$version" "$build")"
 install -d -m 755 "$service/Contents/MacOS" "$downloader/Contents/MacOS"
 install -m 755 "$service_source/Contents/MacOS/"{HazakuraNextCoreAIWorker,HazakuraNextCoreAIService} "$service/Contents/MacOS/"

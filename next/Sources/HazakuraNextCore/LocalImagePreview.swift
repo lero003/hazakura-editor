@@ -21,6 +21,36 @@ package struct LocalImagePreview: Sendable {
         self.image = image
     }
 
+    // Standalone documents follow the editor's image-open contract. Embedded manuscript
+    // figures continue to use the smaller, single-frame PNG/JPEG admission below.
+    package static let documentByteLimit = 20 * 1024 * 1024
+
+    private static func documentType(named name: String) -> UTType? {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "png": .png
+        case "jpg", "jpeg": .jpeg
+        case "gif": .gif
+        case "webp": .webP
+        default: nil
+        }
+    }
+
+    package static func supportsDocument(named name: String) -> Bool { documentType(named: name) != nil }
+
+    @concurrent
+    package static func readDocument(from url: URL) async throws -> Self {
+        let bytes: Data
+        do { bytes = try SelectedFileBytes.readLocalFile(from: url, byteLimit: documentByteLimit) }
+        catch SelectedTextFile.ReadError.tooLarge { throw PreparationError.inputTooLarge }
+        return try prepareDocument(bytes, named: url.lastPathComponent)
+    }
+
+    static func prepareDocument(_ bytes: Data, named name: String) throws -> Self {
+        guard bytes.count <= documentByteLimit else { throw PreparationError.inputTooLarge }
+        guard let type = documentType(named: name) else { throw PreparationError.unsupportedImage }
+        return try decode(bytes, as: type, document: true)
+    }
+
     /// The caller owns any picker access. File I/O errors are returned unchanged.
     @concurrent
     package static func read(from url: URL) async throws -> Self {
@@ -57,6 +87,11 @@ package struct LocalImagePreview: Sendable {
             throw PreparationError.unsupportedImage
         }
 
+        return try decode(bytes, as: expectedType, document: false)
+    }
+
+    private static func decode(_ bytes: Data, as expectedType: UTType, document: Bool) throws -> Self {
+        try Task.checkCancellation()
         let readOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(bytes as CFData, readOptions),
               let detectedType = CGImageSourceGetType(source) else { throw PreparationError.invalidImage }
@@ -64,14 +99,15 @@ package struct LocalImagePreview: Sendable {
         guard CGImageSourceGetStatus(source) == .statusComplete else { throw PreparationError.invalidImage }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { throw PreparationError.invalidImage }
-        guard count == 1 else { throw PreparationError.unsupportedImage }
+        guard document || count == 1 else { throw PreparationError.unsupportedImage }
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, readOptions) as? [String: Any],
               let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
               let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
               width > 0, height > 0 else { throw PreparationError.invalidImage }
         // Bound the dimensions before decoding; the side checks also bound the multiplication.
-        guard width <= maximumInputSide, height <= maximumInputSide,
-              width * height <= maximumInputPixels else { throw PreparationError.dimensionsTooLarge }
+        let sideLimit = document ? 16_384 : maximumInputSide
+        let pixelLimit = document ? 64_000_000 : maximumInputPixels
+        guard width <= sideLimit, height <= sideLimit, width * height <= pixelLimit else { throw PreparationError.dimensionsTooLarge }
         try Task.checkCancellation()
 
         let thumbnailOptions = [

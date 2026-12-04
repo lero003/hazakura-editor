@@ -407,11 +407,12 @@ struct WorkspaceOpenDocumentsPane: View {
 
     private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID,
                                    language: WorkspaceMenuLanguage) -> some View {
-        Button {
+        let isImage = LocalImagePreview.supportsDocument(named: entry.name)
+        return Button {
             session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "doc.text")
+                Image(systemName: isImage ? "photo" : "doc.text")
                     .font(.system(size: points * 0.84, weight: .regular))
                     .foregroundStyle(theme.faintText)
                     .accessibilityHidden(true)
@@ -429,16 +430,21 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .buttonStyle(.plain)
         .help(entry.name)
-        .accessibilityHint(Text(folderEntryHint(language: language)))
+        .accessibilityHint(Text(folderEntryHint(isImage: isImage, language: language)))
         .disabled(!session.canOfferSidebarFolderEntry(entry))
     }
 
-    private func folderEntryHint(language: WorkspaceMenuLanguage) -> String {
-        let open = session.supportsEditableOriginals
-            ? language.title("対応するテキストを編集用に開きます。", "Opens supported text for editing.",
+    private func folderEntryHint(isImage: Bool, language: WorkspaceMenuLanguage) -> String {
+        let open: String
+        if isImage {
+            open = language.title("画像をプレビューします。", "Previews the image.", "がぞうをぷれびゅーします。")
+        } else if session.supportsEditableOriginals {
+            open = language.title("対応するテキストを編集用に開きます。", "Opens supported text for editing.",
                              "よめるてきすとをへんしゅうようにひらきます。")
-            : language.title("対応するテキストを読み取り専用で開きます。", "Opens supported text read-only.",
+        } else {
+            open = language.title("対応するテキストを読み取り専用で開きます。", "Opens supported text read-only.",
                              "よめるてきすとをよみとりせんようでひらきます。")
+        }
         guard !session.canReuseSidebarFolderAccess else { return open }
         return language.title("同じフォルダを選び直してください。", "Choose the same folder again. ",
                               "おなじふぉるだをえらびなおしてください。") + open

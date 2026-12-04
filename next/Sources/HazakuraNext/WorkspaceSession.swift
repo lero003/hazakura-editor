@@ -227,13 +227,21 @@ final class WorkspaceSession {
         fileprivate(set) var hasStarted = false
     }
 
-    struct FolderEntryRead {
-        let file: SelectedTextFile
-        let folderAccess: SelectedOpenAccess?
+    enum FolderEntryRead {
+        case manuscript(SelectedTextFile, SelectedOpenAccess?)
+        case image(LocalImagePreview)
 
         init(file: SelectedTextFile, folderAccess: SelectedOpenAccess? = nil) {
-            self.file = file
-            self.folderAccess = folderAccess
+            self = .manuscript(file, folderAccess)
+        }
+
+        @MainActor static func read(_ opening: FolderEntryOpening, access: SelectedOpenAccess) async throws -> Self {
+            defer { withExtendedLifetime(access) {} }
+            if LocalImagePreview.supportsDocument(named: opening.entry.name) {
+                return .image(try await opening.catalog.readImageDocument(opening.entry.id, from: access.url))
+            }
+            let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+            return .manuscript(file, opening.isFromSidebar ? access : nil)
         }
     }
 
@@ -419,6 +427,7 @@ final class WorkspaceSession {
     }
 
     private(set) var imagePreviewRequest: ImagePreviewRequest?
+    private var queuedImageReports: [ImagePreviewReport] = []
     private(set) var imagePreviewReport: ImagePreviewReport?
     private(set) var imagePreviewReadingID: UUID?
     private(set) var imagePreviewNotice: String?
@@ -468,6 +477,7 @@ final class WorkspaceSession {
                 if let id = headingJumpRequest?.id { dismissHeadingJump(id) }
                 imagePreviewRequest = nil
                 displayedWorkspaceImage = nil
+                queuedImageReports.removeAll()
                 imagePreviewReport = nil
                 imagePreviewNotice = nil
                 if let id = coreAIManagementRequest?.id { dismissCoreAIManagement(id) }
@@ -3292,7 +3302,7 @@ final class WorkspaceSession {
     var canOpenFolderEntry: Bool { folderInputIsCommitted && tabs.canCreateTab }
 
     func canOfferSidebarFolderEntry(_ entry: SelectedFolderCatalog.Entry) -> Bool {
-        tabs.canCreateTab || (supportsEditableOriginals && editableTab(forSidebarEntry: entry) != nil)
+        LocalImagePreview.supportsDocument(named: entry.name) || tabs.canCreateTab || (supportsEditableOriginals && editableTab(forSidebarEntry: entry) != nil)
     }
 
     private func editableTab(forSidebarEntry entry: SelectedFolderCatalog.Entry) -> ScratchTabs.Tab? {
@@ -4255,18 +4265,22 @@ final class WorkspaceSession {
             if opening.isFromSidebar, let access = retainedSidebarFolderAccess() {
                 guard let owner, owner.attachedSheet == nil else { return }
                 defer { withExtendedLifetime(access) {} }
-                let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
-                result = FolderEntryRead(file: file, folderAccess: access)
+                result = try await FolderEntryRead.read(opening, access: access)
             } else {
                 result = try await read(opening)
             }
             guard let result, !Task.isCancelled, window === owner, canReadFolderEntry(id) else { return }
+            if case .image(let preview) = result {
+                imagePreviewReport = ImagePreviewReport(id: id, language: opening.language, name: opening.entry.name, image: preview.image)
+                return
+            }
+            guard case .manuscript(let file, let folderAccess) = result else { return }
             let originalDestination: Result<(url: URL, folderAccess: SelectedOpenAccess), FolderOriginalRefusal>?
             if opening.forEditing, supportsEditableOriginals {
                 if owner == nil {
                     originalDestination = .failure(.noOwner)
-                } else if let folderAccess = result.folderAccess {
-                    originalDestination = opening.catalog.resolveOriginalURL(for: opening.entry.id, in: folderAccess.url, reading: result.file)
+                } else if let folderAccess {
+                    originalDestination = opening.catalog.resolveOriginalURL(for: opening.entry.id, in: folderAccess.url, reading: file)
                         .map { (url: $0, folderAccess: folderAccess) }
                         .mapError(FolderOriginalRefusal.catalog)
                 } else {
@@ -4281,7 +4295,7 @@ final class WorkspaceSession {
                 if let existing = editableTab(forSidebarEntry: opening.entry) {
                     guard tabs.select(existing.id) else { return }
                     if let held = selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, url.path),
-                       let change = reopenedDiskChange(for: existing, disk: result.file, language: opening.language) {
+                       let change = reopenedDiskChange(for: existing, disk: file, language: opening.language) {
                         currentFileNotice = .reopenedDiskChange(change)
                     }
                     return
@@ -4299,22 +4313,22 @@ final class WorkspaceSession {
                     "ひらいているたぶをかくにんできませんでした。べつのたぶをとじてからひらきなおしてください。")
                 return
             }
-            guard admitSourceToEditor(result.file.source, language: opening.language) else { return }
+            guard admitSourceToEditor(file.source, language: opening.language) else { return }
             switch originalDestination {
             case .success(let destination)?:
-                openEditableOriginal(result.file, access: SelectedOpenAccess(validatedDescendant: destination.url,
+                openEditableOriginal(file, access: SelectedOpenAccess(validatedDescendant: destination.url,
                                                                                retaining: destination.folderAccess),
                                      language: opening.language)
             case .failure(let refusal)?:
                 // The observed bytes and original baseline are not permissions. Keep the
                 // editor writable, but do not invent a URL or retain an unverified grant.
-                guard let id = openEditableOriginal(result.file, access: nil, language: opening.language) else { return }
+                guard let id = openEditableOriginal(file, access: nil, language: opening.language) else { return }
                 originalLocationCodes[id] = refusal.code
-                if let folder = result.folderAccess?.url {
+                if let folder = folderAccess?.url {
                     openedPaths[id] = SelectedFolderCatalog.listedChildURL(opening.entry.name, in: folder)?.path(percentEncoded: false)
                 }
             case nil:
-                if let id = tabs.openReadOnly(result.file), let folder = result.folderAccess?.url {
+                if let id = tabs.openReadOnly(file), let folder = folderAccess?.url {
                     openedPaths[id] = SelectedFolderCatalog.listedChildURL(opening.entry.name, in: folder)?.path(percentEncoded: false)
                 }
             }
@@ -4555,7 +4569,14 @@ final class WorkspaceSession {
     }
 
     static func readFailure(_ error: Error, language: WorkspaceMenuLanguage = .japanese, fromFolderList: Bool = false) -> String {
-        switch error as? SelectedTextFile.ReadError {
+        if let imageError = error as? LocalImagePreview.PreparationError {
+            return switch imageError {
+            case .inputTooLarge: language.title("20 MiB以下の画像を選んでください。", "Choose an image up to 20 MiB.", "20 MiBいかのがぞうをえらんでください。")
+            case .dimensionsTooLarge: language.title("画像の寸法が大きすぎます。", "The image dimensions are too large.", "がぞうがおおきすぎます。")
+            default: language.title("画像の形式と拡張子を確認してください。", "Check the image format and filename extension.", "がぞうのけいしきとかくちょうしをたしかめてください。")
+            }
+        }
+        return switch error as? SelectedTextFile.ReadError {
         case .tooLarge:
             language.title("10 MiB以下のテキストを選んでください。", "Choose a text file of 10 MiB or less.", "10 MiBまでのてきすとをえらんでください。")
         case .invalidUTF8, .invalidUTF16:
@@ -6144,15 +6165,20 @@ final class WorkspaceSession {
 
     func dismissImagePreview(_ id: UUID) {
         if imagePreviewRequest?.id == id { imagePreviewRequest = nil }
-        if imagePreviewReport?.id == id { imagePreviewReport = nil }
+        if imagePreviewReport?.id == id { imagePreviewReport = queuedImageReports.isEmpty ? nil : queuedImageReports.removeFirst() }
     }
 
     func openImagePreview(
         _ id: UUID, select: () async throws -> SelectedOpenAccess?,
-        read: (URL) async throws -> LocalImagePreview = { try await LocalImagePreview.read(from: $0) }
+        read: ((URL) async throws -> LocalImagePreview)? = nil
     ) async {
         guard let owner = window, let request = imagePreviewRequest, request.id == id,
               activeImagePreviewID == nil else { return }
+        let standalone = !request.isInsertion && !request.isWorkspaceImage
+        let read = read ?? { url in
+            if standalone { return try await LocalImagePreview.readDocument(from: url) }
+            return try await LocalImagePreview.read(from: url)
+        }
         activeImagePreviewID = id
         defer {
             activeImagePreviewID = nil
@@ -6236,6 +6262,10 @@ final class WorkspaceSession {
         } catch {
             guard canContinue() else { return }
             let language = request.language
+            if standalone {
+                imagePreviewNotice = Self.readFailure(error, language: language)
+                return
+            }
             let message: String
             switch error {
             case LocalMarkdownImageReference.ReferenceError.notSameDirectory:
@@ -6331,6 +6361,7 @@ final class WorkspaceSession {
             }
             return true
         }
+        var images: [ImagePreviewReport] = []
         var firstSelected: UUID?
         var firstDiskChange: ReopenedDiskChange?
         var failed = request.selection.skipped
@@ -6338,6 +6369,12 @@ final class WorkspaceSession {
         for access in request.selection.files {
             guard stillCurrent() else { return }
             do {
+                if LocalImagePreview.supportsDocument(named: access.url.lastPathComponent) {
+                    let preview = try await LocalImagePreview.readDocument(from: access.url)
+                    guard stillCurrent() else { return }
+                    images.append(ImagePreviewReport(id: UUID(), language: language, name: access.url.lastPathComponent, image: preview.image))
+                    continue
+                }
                 let file = if let read {
                     try await read(access.url)
                 } else if forEditing {
@@ -6394,6 +6431,10 @@ final class WorkspaceSession {
         }
         guard stillCurrent() else { return }
         if let firstSelected { tabs.select(firstSelected) }
+        if let first = images.first {
+            queuedImageReports = Array(images.dropFirst())
+            imagePreviewReport = first
+        }
         if failed > 0 {
             fileNotice = language.title("開けなかったファイル：\(failed)件。",
                                         failed == 1 ? "1 file could not be opened." : "\(failed) files could not be opened.",
@@ -6427,6 +6468,7 @@ final class WorkspaceSession {
         guard isOpeningDroppedFile(id), let request = pendingOpen, let access = request.droppedAccess else { return }
         await finishOpen(id) { _ in
             guard beginOpenRead(id) else { return nil }
+            if try await previewDocumentIfRequested(access.url, request: id) { return nil }
             let file = if let read {
                 try await read(access.url)
             } else if request.forEditing {
@@ -6548,6 +6590,19 @@ final class WorkspaceSession {
         }
     }
 
+    func previewDocumentIfRequested(_ url: URL, request: UUID) async throws -> Bool {
+        guard let pendingOpen, pendingOpen.id == request, pendingOpen.legacyEncoding == nil,
+              pendingOpen.replacingTabID == nil, pendingOpen.conflictID == nil,
+              LocalImagePreview.supportsDocument(named: url.lastPathComponent) else { return false }
+        let owner = window
+        let preview = try await LocalImagePreview.readDocument(from: url)
+        if window === owner, owner?.attachedSheet == nil, canContinueOpen(request) {
+            imagePreviewReport = ImagePreviewReport(id: request, language: pendingOpen.language,
+                                                    name: url.lastPathComponent, image: preview.image)
+        }
+        return true
+    }
+
     func openSelectedFileForEditing(
         _ request: UUID, choose: (SelectedTextFile.LegacyJapaneseEncoding?) async throws -> SelectedOpenAccess?
     ) async {
@@ -6555,6 +6610,8 @@ final class WorkspaceSession {
         let owner = window
         await finishOpen(request) { encoding in
             guard let access = try await choose(encoding), window === owner, beginOpenRead(request) else { return nil }
+            defer { withExtendedLifetime(access) {} }
+            if try await previewDocumentIfRequested(access.url, request: request) { return nil }
             let file = try await SelectedTextFile.readForEditing(from: access.url, legacyEncoding: encoding)
             return (file, access)
         }

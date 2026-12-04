@@ -32,6 +32,15 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func japaneseTextCarriesAnExplicitUnicodeMap() async throws {
+        let data = try await MarkdownPDFExport.render(source: "# 参考文献\n\n王陽明『伝習録』")
+        let page = try #require(PDFDocument(data: data)?.page(at: 0))
+        #expect(page.string?.contains("王陽明『伝習録』") == true)
+        // PDFKit can recover text from unmapped CID fonts using system knowledge.
+        // Independent extractors also need the mapping inside the exported PDF.
+        #expect(data.range(of: Data("/ToUnicode".utf8)) != nil)
+    }
+
     @Test func exportsConfirmedChaptersInReadingOrderWithIndependentPages() async throws {
         let session = WorkspaceSession(source: "# ClosingMarker")
         let closing = try #require(session.tabs.selectedID)

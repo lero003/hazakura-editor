@@ -10,6 +10,27 @@ struct LocalImagePreviewTests {
     private typealias PreparationError = LocalImagePreview.PreparationError
     private typealias ReadError = SelectedTextFile.ReadError
 
+    @Test func listedImageRequiresTheObservedFileAndMatchingFormat() async throws {
+        try await withFixture { folder in
+            let data = try Self.raster(width: 18, height: 9, type: .png)
+            let url = folder.appending(path: "表紙.PNG")
+            try data.write(to: url)
+            let catalog = try await SelectedFolderCatalog.read(from: folder)
+            let id = try #require(catalog.entries.first?.id)
+            let preview = try await catalog.readImageDocument(id, from: folder)
+            #expect(preview.image.width == 18)
+            try data.write(to: url, options: .atomic)
+            await #expect(throws: SelectedFolderCatalog.ScanError.selectionChanged) {
+                try await catalog.readImageDocument(id, from: folder)
+            }
+            let mislabeled = folder.appending(path: "表紙.webp")
+            try data.write(to: mislabeled)
+            await #expect(throws: PreparationError.unsupportedImage) {
+                try await LocalImagePreview.readDocument(from: mislabeled)
+            }
+        }
+    }
+
     @Test func reducesTheLongSideWithoutFlatteningPNGAlpha() async throws {
         let png = try Self.raster(width: 2_000, height: 1_000, type: .png, alpha: 0.5)
         let preview = try await LocalImagePreview.prepare(png)

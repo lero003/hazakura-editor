@@ -55,6 +55,10 @@ enum MarkdownPDFPaper {
                 html,body { margin:0; padding:0 }
                 body { margin:${inset}px 0 0 ${inset}px; width:${flowWidth}px; height:${flowHeight}px; line-height:1.375; hanging-punctuation:none;
                        column-count:1; column-width:${flowWidth}px; column-gap:${stride-flowWidth}px; column-fill:auto }
+                /* Quartz embeds Unicode maps for TrueType subsets. Keep serif Latin and
+                   prefer a Unicode-mapped system face for Japanese in exported PDFs. */
+                body { font-family: "Times New Roman", "Arial Unicode MS", serif; font-synthesis: none }
+                code,pre { font-family: Menlo, "Arial Unicode MS", monospace }
                 h1,h2,h3,h4,h5,h6 { break-after:avoid-column }
                 tr { break-inside:avoid-column }
                 /* Trailing block spacing can create an empty overflow column. It

@@ -764,11 +764,11 @@ struct ScratchWorkspaceView: View {
                         "えらんだげんこうを \(name) でひらきます。⌘S でもとのふぁいるにほぞんするときも、おなじもじこーどをつかいます。"
                     )
                 } else {
-                    panel.title = language.title("編集する原稿を選ぶ", "Choose a File to Edit", "へんしゅうするげんこうをえらぶ")
+                    panel.title = language.title("ファイルを開く", "Open File", "ふぁいるをひらく")
                     panel.message = language.title(
-                        "選んだ原稿を編集できます。原本への保存は「原本に保存」（⌘S）を選んだときだけ行います。",
-                        "The selected file will open for editing. To write changes to it, choose Save to Original (⌘S).",
-                        "えらんだげんこうをへんしゅうできます。もとのふぁいるには「もとのふぁいるにほぞん」（⌘S）をえらんだときだけかきこみます。"
+                        "原稿は編集用に、画像はプレビューで開きます。",
+                        "Open a manuscript for editing or an image for viewing.",
+                        "げんこうはへんしゅう、がぞうはぷれびゅーでひらきます。"
                     )
                 }
                 panel.prompt = language.title("開く", "Open", "ひらく")
@@ -779,7 +779,7 @@ struct ScratchWorkspaceView: View {
             await session.openSelectedFile(id, displayURL: { displayURL }) { encoding in
                 let language = openLanguage
                 let purpose: OpenPurpose = session.isReopeningFile(id) ? .reopen(encoding, language) : .open(encoding, language)
-                return try await readThroughOpenPanel(for: purpose, selectedURL: { displayURL = $0 }, beforeRead: {
+                return try await readThroughOpenPanel(for: purpose, openRequest: id, selectedURL: { displayURL = $0 }, beforeRead: {
                     session.beginOpenRead(id)
                 }) { session.openRequest == id }
             }
@@ -816,12 +816,12 @@ struct ScratchWorkspaceView: View {
             panel.prompt = language.title("画像を表示", "Show Image", "がぞうをひょうじ")
         } else {
             panel.title = language.title("見る画像を選ぶ", "Choose an Image to Preview", "みるがぞうをえらぶ")
-            panel.message = language.title("PNGまたはJPEGを1枚選んでください。画像や原稿は変更しません。",
-                                           "Select one PNG or JPEG. The image and your drafts won’t be modified.",
-                                           "PNG または JPEG を1まいえらんでください。がぞうやげんこうはかえません。")
+            panel.message = language.title("PNG・JPEG・GIF・WebPをプレビューできます。",
+                                           "Preview a PNG, JPEG, GIF, or WebP image.",
+                                           "PNG・JPEG・GIF・WebPをぷれびゅーできます。")
             panel.prompt = language.title("画像を見る", "Preview Image", "がぞうをみる")
         }
-        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowedContentTypes = request.isInsertion || request.isWorkspaceImage ? [.png, .jpeg] : [.png, .jpeg, .gif, .webP]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.canCreateDirectories = false
@@ -831,19 +831,7 @@ struct ScratchWorkspaceView: View {
         panel.canResolveUbiquitousConflicts = false
 
         return try await withTaskCancellationHandler {
-            guard let access = try await chooseOpenAccess(panel, isCurrent: isCurrent) else { return nil }
-            // OK may arrive while AppKit is still detaching the picker. Hold its
-            // grant, but don't start reading or hand off to SwiftUI until detached.
-            let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: .seconds(2))
-            while window.attachedSheet === panel || panel.sheetParent != nil {
-                try Task.checkCancellation()
-                guard isCurrent(), clock.now < deadline else { return nil }
-                try await clock.sleep(for: .milliseconds(20))
-            }
-            try Task.checkCancellation()
-            guard isCurrent(), window.attachedSheet == nil else { return nil }
-            return access
+            try await chooseOpenAccess(panel, isCurrent: isCurrent)
         } onCancel: {
             Task { @MainActor in
                 // A late task cancellation must not close a different open panel.
@@ -867,7 +855,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private func readThroughOpenPanel(
-        for purpose: OpenPurpose, comparisonID: UUID? = nil, selectedURL: (URL) -> Void = { _ in },
+        for purpose: OpenPurpose, comparisonID: UUID? = nil, openRequest: UUID? = nil, selectedURL: (URL) -> Void = { _ in },
         beforeRead: () -> Bool = { true }, isCurrent: () -> Bool
     ) async throws -> SelectedTextFile? {
         let panel = Self.makeTextFilePanel()
@@ -925,11 +913,12 @@ struct ScratchWorkspaceView: View {
         return try await withChosenOpenURL(panel, comparisonID: comparisonID, isCurrent: isCurrent) { url in
             guard beforeRead() else { throw CancellationError() }
             selectedURL(url)
+            if case .open(nil, _) = purpose, let openRequest, try await session.previewDocumentIfRequested(url, request: openRequest) { return nil }
             if let legacyEncoding {
                 return try await SelectedTextFile.read(from: url, legacyEncoding: legacyEncoding)
             }
             return try await SelectedTextFile.read(from: url)
-        }
+        } ?? nil
     }
 
     private func chooseSidebarRoot(_ id: UUID, reselecting reason: RecentWorkspaceStore.OpenError? = nil)
@@ -1222,10 +1211,10 @@ struct ScratchWorkspaceView: View {
             session.canReadFolderEntry(opening.id) && session.window?.isVisible == true
         }) else { return nil }
         defer { withExtendedLifetime(access) {} }
-        let file = try await opening.catalog.readEntry(opening.entry.id, from: access.url)
+        let result = try await WorkspaceSession.FolderEntryRead.read(opening, access: access)
         guard session.canReadFolderEntry(opening.id), session.window?.isVisible == true else { return nil }
         try Task.checkCancellation()
-        return .init(file: file, folderAccess: opening.forEditing ? access : nil)
+        return result
     }
 
     static func makeFolderPanel(treatsPackagesAsDirectories: Bool = false) -> NSOpenPanel {
@@ -1255,6 +1244,15 @@ struct ScratchWorkspaceView: View {
         // Own the panel's grant before any stale or cancelled callback can exit.
         let access = SelectedOpenAccess(url: url)
         guard isCurrent(), session.window === window else { return nil }
+        // A new preview sheet can be ready while AppKit is still dismissing the picker.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while window.attachedSheet === panel || panel.sheetParent != nil {
+            try Task.checkCancellation()
+            guard isCurrent(), session.window === window, clock.now < deadline else { return nil }
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        guard window.attachedSheet == nil else { return nil }
         try Task.checkCancellation()
         return access
     }

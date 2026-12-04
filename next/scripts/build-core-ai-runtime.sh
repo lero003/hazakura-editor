@@ -172,6 +172,7 @@ assemble_service() {
         codesign --force --sign - --identifier "$service_id" \
             --entitlements "$project/Resources/CoreAIProbe.entitlements" "$bundle"
         codesign --verify --strict --deep "$bundle"
+        python3 "$project/scripts/core-ai-notices.py" "$lock" "$scratch/checkouts" > "$run/CoreAI-Notices.txt"
         swift "$project/scripts/verify-dev-bundles.swift" --core-ai-xpc-service "$bundle"
     } >&2
     printf '%s\n' "$bundle"

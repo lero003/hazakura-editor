@@ -1,13 +1,19 @@
 {
-  "fill": { "automatic-gradient": "display-p3:0.98039,0.96471,0.93333,1.00000" },
+  "fill": { "solid": "srgb:0.98039,0.96863,0.96078,1.00000" },
   "fill-specializations": [
-    { "appearance": "dark", "value": { "automatic-gradient": "display-p3:0.31373,0.21569,0.27451,1.00000" } }
+    { "appearance": "dark", "value": { "solid": "srgb:0.18824,0.14510,0.17255,1.00000" } }
   ],
   "groups": [{
-    "layers": [
-      { "image-name": "01-ring-and-leaves.png", "name": "Ring and leaves", "position": { "scale": 0.80, "translation-in-points": [0, 0] } },
-      { "image-name": "02-sakura.png", "name": "Sakura", "position": { "scale": 0.80, "translation-in-points": [0, 0] } }
-    ]
+    "name": "Hazakura",
+    "layers": [{
+      "image-name": "hazakura-mark-color.svg",
+      "name": "花と葉",
+      "glass": false,
+      "position": { "scale": 0.832, "translation-in-points": [0, 0] }
+    }],
+    "specular": false,
+    "shadow": { "kind": "neutral", "opacity": 0 },
+    "translucency": { "enabled": false, "value": 0 }
   }],
   "supported-platforms": { "squares": ["macOS"] }
 }

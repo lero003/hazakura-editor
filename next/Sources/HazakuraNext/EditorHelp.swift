@@ -36,11 +36,11 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
         switch self {
         case .guide:
             english ? [
-                "Choose Open to edit a Markdown or text file. Choose a workspace folder to browse its files in the left pane. Click × on a tab to close that manuscript.",
+                "Choose Open to edit Markdown or text, or view a PNG, JPEG, GIF, or WebP image. Animated images show their first frame. Choose a workspace folder to browse its files in the left pane. Click × on a tab to close that manuscript.",
                 "Use Preview to read beside your source, or the book button to read one page at a time. Escape returns to editing. The text-size button above the panes adjusts each surface independently.",
                 "Save writes to the original after checking its identity and version. If the original changed, compare it or save a separate copy. Saved Version History lets you compare a recorded version before restoring it."
             ] : [
-                "「開く」でMarkdownやテキストの原稿を選びます。フォルダを選ぶと、左ペインから中の原稿を開けます。タブの×でその原稿を閉じます。",
+                "「開く」からMarkdownやテキストを編集したり、PNG・JPEG・GIF・WebPを表示したりできます。アニメーション画像は先頭の1コマを表示します。フォルダを選ぶと、左ペインから中の原稿を開けます。タブの×でその原稿を閉じます。",
                 "「プレビュー併記」で本文と仕上がりを並べます。本のボタンを押すとページで読めます。Escで編集に戻ります。ペインの上の文字サイズボタンで、本文・プレビュー・一覧の文字を個別に調整できます。",
                 "「保存」は原本とその版を確認して書き込みます。原本が外部で変わったときは、差分を確認するか別名で保存してください。「保存版履歴」では過去の本文と見比べてから編集に戻せます。"
             ]
@@ -82,10 +82,8 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
                 "ワークスペース内のPNG・JPEGをプレビューできます。外部フォルダとHTTPS画像の許可は「設定」で個別に変更できます。対応する画像は書き出すファイルに同梱できます。フルパスと診断情報は「コピー」を選んだときにクリップボードへ送ります。"
             ]
         case .acknowledgements:
-            english ? ["Hazakura Editor is developed by Hazakura Lab. The source is distributed under the Hazakura Editor Source-Available Proprietary License.",
-                       "The native editor uses Swift, SwiftUI, AppKit, TextKit, WebKit, ImageIO and the system zlib library. The distribution bundle includes the repository license and third-party notices. The notices also identify components of other distribution lanes."] :
-                ["Hazakura EditorはHazakura Labが開発しています。ソースにはHazakura Editor Source-Available Proprietary Licenseが適用されます。",
-                 "ネイティブ版はSwift、SwiftUI、AppKit、TextKit、WebKit、ImageIO、システムのzlibを使用しています。配布版にはリポジトリのライセンスと第三者ソフトウェアの通知を同梱しています。通知には他の配布構成の部品も含まれます。"]
+            english ? ["Hazakura Editor is developed by Hazakura Lab. Read the application license and acknowledgements below."] :
+                ["Hazakura EditorはHazakura Labが開発しています。アプリのライセンスと、使用している技術の著作権表示を確認できます。"]
         case .diagnostics:
             english ? ["Review the snapshot below before copying it for support. It is generated on this Mac and includes only the build, macOS version and the settings shown. Copying it does not send a report."] :
                 ["問い合わせに添える場合は、下の内容を確認してコピーしてください。このMacで生成したビルド情報、macOSの版、表示中の設定だけを含みます。コピーした情報は自動送信されません。"]
@@ -152,9 +150,9 @@ struct EditorHelpView: View {
                     }
                 }
                 if topic == .acknowledgements {
-                    ForEach(["LICENSE", "THIRD_PARTY_NOTICES.md"], id: \.self) { name in
+                    ForEach(["LICENSE", "THIRD_PARTY_NOTICES.md", "CoreAI-Notices.txt"], id: \.self) { name in
                         if let url = Bundle.main.url(forResource: name, withExtension: nil) {
-                            DisclosureGroup(name) {
+                            DisclosureGroup(noticeTitle(name)) {
                                 BundledNotice(url: url)
                             }
                         }
@@ -171,6 +169,14 @@ struct EditorHelpView: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }
         .frame(minWidth: 330, minHeight: 300)
+    }
+
+    private func noticeTitle(_ name: String) -> String {
+        switch name {
+        case "LICENSE": language.title("Hazakura Editor のライセンス", "Hazakura Editor License", "はざくらえでぃたのらいせんす")
+        case "CoreAI-Notices.txt": language.title("Core AI とモデルのライセンス", "Core AI and Model Licenses", "Core AI ともでるのらいせんす")
+        default: language.title("使用している技術と謝辞", "Technologies and Acknowledgements", "つかっているぎじゅつとしゃじ")
+        }
     }
 }
 

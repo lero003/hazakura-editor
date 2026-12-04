@@ -63,7 +63,8 @@ plist="$app/Contents/Info.plist"
 [[ $(plutil -extract LSMinimumSystemVersion raw -expect string "$plist") == 26.0 ]]
 [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == net.daringfireball.markdown ]]
 [[ $(plutil -extract CFBundleDocumentTypes.1.LSItemContentTypes.0 raw "$plist") == public.plain-text ]]
-for index in 0 1; do
+[[ $(plutil -extract CFBundleDocumentTypes.2.CFBundleTypeRole raw "$plist") == Viewer ]]
+for index in 0 1 2; do
     [[ $(plutil -extract CFBundleDocumentTypes.$index.LSHandlerRank raw "$plist") == Alternate ]]
 done
 [[ $(xcrun lipo -archs "$app/Contents/MacOS/HazakuraNext") == arm64 ]]
@@ -71,6 +72,7 @@ done
 for resource in LICENSE THIRD_PARTY_NOTICES.md Assets.car HazakuraEditor.icns PrivacyInfo.xcprivacy; do
     [[ -s "$app/Contents/Resources/$resource" ]]
 done
+cmp "$project/Resources/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 rejected 'refusing to replace an existing artifact' bash "$builder" --adhoc-static-check "${flags[@]}"
 /usr/bin/codesign --verify --deep --strict "$app"
 # Use real package tooling without consuming a build number or using credentials.
