@@ -821,6 +821,16 @@ public struct SelectedFolderCatalog: Sendable {
         let revalidate: () throws -> Void
     }
 
+    /// Pin the explicitly displayed workspace chain for an OKF operation.
+    package static func withOKFFolder<T>(_ catalogs: [Self], rootURL: URL,
+                                         _ body: (Int32, () throws -> Void) throws -> T) throws -> T {
+        guard let trail = workspaceTrail(from: catalogs) else { throw ScanError.selectionChanged }
+        return try trail.root.withWorkspaceFolder(in: trail.steps[...], from: rootURL) { folder in
+            try folder.revalidate()
+            return try body(folder.fd, folder.revalidate)
+        }
+    }
+
     private func withWorkspaceFolder<Result>(in trail: ArraySlice<WorkspaceFolderStep>, from url: URL,
                                              _ body: (PinnedWorkspaceFolder) throws -> Result) throws -> Result {
         try Task.checkCancellation()

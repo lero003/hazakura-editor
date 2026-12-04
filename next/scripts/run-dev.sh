@@ -44,6 +44,7 @@ if [[ "$mode" == --build-sandbox-preview || "$mode" == --build-sandbox-save-prev
 fi
 app="$bin_dir/$bundle_name.app"
 mkdir -p "$app/Contents/MacOS"
+bash "$project/scripts/install-editor-resources.sh" "$app/Contents/Resources"
 plist="$app/Contents/Info.plist"
 install -m 644 "$project/Resources/Info.plist" "$plist"
 if [[ -n "$bundle_id" ]]; then

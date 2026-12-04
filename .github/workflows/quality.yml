@@ -30,6 +30,7 @@ jobs:
           VITE_HAZAKURA_DISTRIBUTION_LANE: app-store
       - run: npm run smoke:app-store-surface
       - run: node --test scripts/local-assist-evaluation-checks.test.mjs
+      - run: node next/scripts/build-okf-resource.mjs --check
       - run: node --test docs/archive/pr-71-dashboard/dashboard.test.mjs
   native:
     runs-on: macos-26

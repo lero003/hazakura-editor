@@ -23,6 +23,8 @@ formal certification or complete OKF support. OKF is a knowledge-bundle shape,
 not a book-order or publishing format. Book Scope remains a separate Hazakura
 contract (`docs/superpowers/specs/2026-07-02-v2-book-scope-design.md`).
 
+The native editor bundles the same analysis, localized findings and starter templates in `next/Resources/OKF.js`. Its build-time entry is `next/scripts/okf-entry.ts`. Swift constrains discovery and exclusive starter creation to the selected workspace. Regenerate with `node next/scripts/build-okf-resource.mjs`; Quality CI checks the resource against its sources.
+
 ## Why Pinning Matters
 
 When upstream OKF changes (version, reserved files, frontmatter rules, link

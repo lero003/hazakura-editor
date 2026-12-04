@@ -888,6 +888,17 @@ final class WorkspaceSession {
         return sidebarFolderTrail.count == 1 ? root
             : SelectedOpenAccess(validatedDescendant: url, retaining: root)
     }
+    private(set) var okfRequest: OKFRequest?
+    var canRequestOKF: Bool { canStartPresentationAction && canReuseSidebarFolderAccess }
+
+    func requestOKF(_ action: OKFAction) {
+        guard canRequestOKF, let root = sidebarRootAccess, let parent = retainedSidebarFolderURL else { return }
+        okfRequest = OKFRequest(action: action, catalogs: sidebarFolderTrail.map(\.catalog),
+                                root: root, parent: parent, language: savedMenuLanguage)
+    }
+
+    func dismissOKF() { okfRequest = nil }
+
     var sidebarFolderDepthLimitReached: Bool { sidebarFolderTrail.count > Self.sidebarFolderDepthLimit }
     private var activeFolderReadID: UUID?
     private var sidebarMutationNeedsRefresh: Set<UUID> = []
@@ -1265,7 +1276,7 @@ final class WorkspaceSession {
             pendingSavedHistoryRestore != nil ||
             markdownPreview != nil || bookPreviewRequest != nil ||
             workspaceBookRequest != nil || isLoadingWorkspaceBook ||
-            assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || appearanceSettingsRequest != nil ||
+            assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || okfRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
     }
     var canAddTab: Bool { canChangeTab && tabs.canCreateTab }

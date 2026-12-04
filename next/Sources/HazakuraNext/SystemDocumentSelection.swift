@@ -9,6 +9,15 @@ struct SystemDocumentSelection {
     private var examined = 0
     private var urls: Set<Data> = []
 
+    init() {}
+
+    /// The just-created starter still borrows the workspace's security scope.
+    init(createdFile: SelectedOpenAccess) {
+        files = [createdFile]
+        urls = [Data(createdFile.url.absoluteString.utf8)]
+        examined = 1
+    }
+
     var isEmpty: Bool { files.isEmpty && skipped == 0 }
 
     mutating func append(_ incoming: [URL]) {

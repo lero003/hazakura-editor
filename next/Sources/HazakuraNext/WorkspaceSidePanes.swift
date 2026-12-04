@@ -581,6 +581,11 @@ private struct FolderHeading: View {
             .accessibilityAddTraits(.isHeader)
             .help(title)
             .contextMenu {
+                Menu("OKF v0.2") {
+                    ForEach(OKFAction.allCases, id: \.self) { action in
+                        Button(action.title(language)) { session.requestOKF(action) }
+                    }
+                }.disabled(!session.canRequestOKF)
                 Button(create) {
                     name = ""
                     isNaming = true
@@ -1126,7 +1131,7 @@ private struct WorkspaceMarkdownBlockRow: View {
             let canReuseImage = session.canReuseInsertedWorkspaceImage(leaf, for: revision)
             let buttonTitle = canReuseImage
                 ? language.title("確認済みの画像を表示", "Show Confirmed Image", "たしかめた がぞうを ひょうじ")
-                : language.title("画像を選んで表示…", "Choose Image to Show…", "がぞうをえらんでひょうじ…")
+                : language.title(session.savedMenuLanguage.interfaceText("画像を選んで表示…"), "Choose Image to Show…", "がぞうをえらんでひょうじ…")
             let buttonHint = canReuseImage
                 ? language.title(
                     "画像を選び直さずに表示します。",
@@ -1176,12 +1181,12 @@ private struct ManuscriptImageRow: View {
             if let image {
                 Image(image, scale: 1, label: Text(verbatim: alt)).resizable().scaledToFit().frame(maxHeight: 320)
             } else {
-                Label(alt.isEmpty ? "画像" : alt, systemImage: "photo").foregroundStyle(.secondary)
+                Label(alt.isEmpty ? session.savedMenuLanguage.interfaceText("画像") : alt, systemImage: "photo").foregroundStyle(.secondary)
                 if case .local = reference {
-                    Button("画像を選んで表示…") { selection = true }
+                    Button(session.savedMenuLanguage.interfaceText("画像を選んで表示…")) { selection = true }
                         .disabled(selection || !session.canOfferMarkdownPaneAction(for: revision))
                 }
-                if failed { Text("画像を読み込めませんでした。").font(.caption) }
+                if failed { Text(session.savedMenuLanguage.interfaceText("画像を読み込めませんでした。")).font(.caption) }
             }
         }
         .task(id: reference.permits(session.imageOptions(for: reference, document: revision.documentID))) {

@@ -1,8 +1,18 @@
+import Foundation
+
 /// An explicit app menu preference, independent of macOS and manuscript languages.
 enum WorkspaceMenuLanguage: String, CaseIterable, Sendable {
     case japanese = "ja"
     case english = "en"
     case kana
+
+    /// Look up fixed interface copy only. Manuscripts and filenames never pass through this table.
+    func interfaceText(_ key: String, bundle: Bundle = .main) -> String {
+        guard self != .japanese,
+              let url = bundle.url(forResource: self == .kana ? "ja" : "en", withExtension: "lproj"),
+              let localized = Bundle(url: url) else { return key }
+        return localized.localizedString(forKey: key, value: key, table: self == .kana ? "Kana" : "Localizable")
+    }
 
     var optionTitle: String { title("日本語", "English", "かな") }
     var fileMenu: String { title("ファイル", "File", "ふぁいる") }

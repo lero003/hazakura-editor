@@ -434,6 +434,17 @@ struct ScratchWorkspaceView: View {
             SourceHeadingJumpView(session: session, request: request)
                 .hazakuraSheet()
         }
+        .sheet(item: Binding(get: { session.okfRequest }, set: { if $0 == nil { session.dismissOKF() } })) { request in
+            OKFWorkspaceView(request: request, close: { session.dismissOKF() }, open: { url in
+                guard let window = session.window, let sheet = window.attachedSheet else { return }
+                session.dismissOKF()
+                Task { @MainActor in
+                    guard await panelDetached(sheet, window: window, isCurrent: { session.okfRequest == nil }) else { return }
+                    let access = SelectedOpenAccess(validatedDescendant: url, retaining: request.root)
+                    session.requestSystemDocumentOpen(SystemDocumentSelection(createdFile: access))
+                }
+            }).hazakuraSheet()
+        }
         .sheet(item: Binding(get: { session.appearanceSettingsRequest }, set: { request in
             if request == nil, let appearanceSettingsID { session.dismissAppearanceSettings(appearanceSettingsID) }
         })) { request in
@@ -602,7 +613,7 @@ struct ScratchWorkspaceView: View {
             )
         }
         if session.isSavingOriginal {
-            return session.savedMenuLanguage.title("原本に保存しています…", "Saving to the original file…",
+            return session.savedMenuLanguage.title(session.savedMenuLanguage.interfaceText("原本に保存しています…"), "Saving to the original file…",
                                                    "もとのふぁいるにほぞんしています…")
         }
         if let request = session.firstSaveRequest { return newFileSaveProgress(request) }
@@ -649,7 +660,7 @@ struct ScratchWorkspaceView: View {
             if let nativeEditLimit = session.nativeEditLimitNotice { return notice + "\n" + nativeEditLimit }
             return notice
         }
-        if session.isDiscarding { return "復旧記録を確認しています…" }
+        if session.isDiscarding { return session.savedMenuLanguage.interfaceText("復旧記録を確認しています…") }
         if let notice = session.fileNotice { return notice }
         // Quiet states live in the status bar and document chrome. Only transient or
         // actionable conditions use the notice band above the workspace.
@@ -1407,7 +1418,7 @@ struct ScratchWorkspaceView: View {
             await write(access)
             return
         }
-        guard await savePanelDetached(panel, window: window, isCurrent: isCurrent) else {
+        guard await panelDetached(panel, window: window, isCurrent: isCurrent) else {
             if case .firstSave(let request) = purpose, !Task.isCancelled, session.window === window, window.isVisible,
                window.attachedSheet === panel || panel.sheetParent != nil {
                 session.reportFirstSaveSheetDidNotDetach(request.id)
@@ -1450,11 +1461,11 @@ struct ScratchWorkspaceView: View {
         if savePanel === folderPanel { savePanel = nil }
         guard answer == .OK, let selected = folderPanel.url else { return nil }
         let folder = SelectedOpenAccess(url: selected)
-        guard await savePanelDetached(folderPanel, window: window, isCurrent: isCurrent) else { return nil }
+        guard await panelDetached(folderPanel, window: window, isCurrent: isCurrent) else { return nil }
         return folder
     }
 
-    private func savePanelDetached(_ panel: NSSavePanel, window: NSWindow, isCurrent: () -> Bool) async -> Bool {
+    private func panelDetached(_ panel: NSWindow, window: NSWindow, isCurrent: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while window.attachedSheet === panel || panel.sheetParent != nil {
@@ -1494,8 +1505,8 @@ struct ScratchWorkspaceView: View {
     }
 
     private var documentIdentity: some View {
-        let title = selectedTab.map { WorkspaceSession.title(for: $0) } ?? "新しい原稿"
-        let subtitle = session.sidebarFolderCatalog?.catalog.folderName ?? "Hazakura Editor Next"
+        let title = selectedTab.map { session.tabDisplayTitle(for: $0, in: session.savedMenuLanguage) } ?? session.savedMenuLanguage.interfaceText("新しい原稿")
+        let subtitle = session.sidebarFolderCatalog?.catalog.folderName ?? "Hazakura Editor"
         let isDirty = session.tabs.selectedTabIsDirty
         return HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 0) {
@@ -1509,13 +1520,13 @@ struct ScratchWorkspaceView: View {
                         Circle()
                             .fill(theme.accent)
                             .frame(width: 5, height: 5)
-                            .accessibilityLabel("未保存の変更があります")
+                            .accessibilityLabel(session.savedMenuLanguage.interfaceText("未保存の変更があります"))
                     }
                     if let tab = selectedTab, tab.isReadOnly {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(theme.faintText)
-                            .accessibilityLabel("読み取り専用")
+                            .accessibilityLabel(session.savedMenuLanguage.interfaceText("読み取り専用"))
                     }
                 }
                 Text(verbatim: subtitle)
@@ -1543,12 +1554,12 @@ struct ScratchWorkspaceView: View {
         let readerHelp = language.title("リーダーで原稿を読む", "Read the manuscript in Reader", "りーだーでげんこうをよむ")
         return HStack(spacing: 1) {
             modeSegment(title: language.title("本文のみ", "Editor Only", "ほんぶんのみ"), systemImage: "pencil", isOn: !previewVisible,
-                        help: "プレビューを閉じて編集面を広げる") {
+                        help: session.savedMenuLanguage.interfaceText("プレビューを閉じて編集面を広げる")) {
                 guard previewVisible else { return }
                 session.toggleSidePane(.preview)
             }
             modeSegment(title: opensReader ? readerTitle : language.title("プレビュー併記", "With Preview", "ぷれびゅーをならべる"), systemImage: opensReader ? "book" : "rectangle.split.2x1", isOn: previewVisible,
-                        help: opensReader ? readerHelp : "右ペインにプレビューを表示する") {
+                        help: opensReader ? readerHelp : session.savedMenuLanguage.interfaceText("右ペインにプレビューを表示する")) {
                 if opensReader {
                     session.requestMarkdownPreview()
                 } else if !previewVisible {
@@ -1561,7 +1572,7 @@ struct ScratchWorkspaceView: View {
         .workspaceToolSurface()
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("編集とプレビューの表示")
+        .accessibilityLabel(session.savedMenuLanguage.interfaceText("編集とプレビューの表示"))
     }
 
     private func modeSegment(title: String, systemImage: String, isOn: Bool, help: String,
@@ -1629,14 +1640,14 @@ struct ScratchWorkspaceView: View {
         HStack(spacing: 7) {
             openMenu
             HazakuraToolbarButton(
-                title: session.isSavingOriginal ? "保存中…" : "保存",
+                title: session.isSavingOriginal ? session.savedMenuLanguage.interfaceText("保存中…") : session.savedMenuLanguage.interfaceText("保存"),
                 systemImage: "square.and.arrow.down", iconOnly: true,
                 emphasized: session.tabs.selectedTabIsDirty && session.canSaveDocument,
                 isDisabled: !session.canSaveDocument || !session.canOfferTabBarActions
             ) {
                 session.requestDocumentSave()
             }
-            .help("この原稿を保存（⌘S）")
+            .help(session.savedMenuLanguage.interfaceText("この原稿を保存（⌘S）"))
 
             exportMenu
         }
@@ -1702,7 +1713,7 @@ struct ScratchWorkspaceView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!session.canExport || !session.canOfferTabBarActions)
-        .help("EPUB / PDF / HTML を書き出す")
+        .help(session.savedMenuLanguage.interfaceText("EPUB / PDF / HTML を書き出す"))
     }
 
     // MARK: - Transient notices
@@ -1985,21 +1996,21 @@ struct ScratchWorkspaceView: View {
                 Image(systemName: recoveryStatus == .checkpointed ? "checkmark.circle" : "clock")
                     .font(.system(size: 10))
                     .foregroundStyle(recoveryStatus == .checkpointed ? theme.statusText : theme.warning)
-                Text(recoveryStatus == .checkpointed ? "この版は復旧用に退避済み" : "復旧用の退避は未確認")
+                Text(recoveryStatus == .checkpointed ? session.savedMenuLanguage.interfaceText("この版は復旧用に退避済み") : session.savedMenuLanguage.interfaceText("復旧用の退避は未確認"))
                     .font(.system(size: 10))
                     .foregroundStyle(theme.statusText)
                     .lineLimit(1)
-                    .help("原稿ファイルへの保存とは別に、復旧用の退避があることを示します。")
+                    .help(session.savedMenuLanguage.interfaceText("原稿ファイルへの保存とは別に、復旧用の退避があることを示します。"))
             }
             if let copyStatus = session.selectedCopySaveStatus {
                 statusSeparator
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 9.5))
-                Text(copyStatus == .currentRevision ? "この版のコピーを作成済み" : "以前の版のコピーを作成済み")
+                Text(copyStatus == .currentRevision ? session.savedMenuLanguage.interfaceText("この版のコピーを作成済み") : session.savedMenuLanguage.interfaceText("以前の版のコピーを作成済み"))
                     .font(.system(size: 10))
                     .foregroundStyle(theme.statusText)
                     .lineLimit(1)
-                    .help("コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。")
+                    .help(session.savedMenuLanguage.interfaceText("コピーを作成した時点の記録です。保存先のファイルが現在も同じ状態かは確認しません。"))
             }
             Spacer(minLength: 8)
             if let tab {
@@ -2030,7 +2041,7 @@ struct ScratchWorkspaceView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.statusText)
             } else {
-                Text("タブがありません")
+                Text(session.savedMenuLanguage.interfaceText(session.savedMenuLanguage.interfaceText("タブがありません")))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.statusText)
             }
@@ -2046,12 +2057,12 @@ struct ScratchWorkspaceView: View {
 
     @ViewBuilder
     private func statusCountLabels(characters: Int, lines: Int) -> some View {
-        Text("\(characters.formatted()) 文字")
+        Text(session.savedMenuLanguage.title("\(characters.formatted()) 文字", "\(characters.formatted()) characters", "\(characters.formatted()) もじ"))
             .font(.system(size: 11))
             .monospacedDigit()
             .foregroundStyle(theme.statusText)
         statusSeparator
-        Text("\(lines) 行")
+        Text(session.savedMenuLanguage.title("\(lines) 行", "\(lines) lines", "\(lines) ぎょう"))
             .font(.system(size: 11))
             .monospacedDigit()
             .foregroundStyle(theme.statusText)
@@ -2114,18 +2125,18 @@ struct ScratchWorkspaceView: View {
     }
 
     private var statusStateText: String {
-        if session.isDiscarding { return "復旧記録を確認しています…" }
-        if session.isSavingOriginal { return "原本に保存しています…" }
+        if session.isDiscarding { return session.savedMenuLanguage.interfaceText("復旧記録を確認しています…") }
+        if session.isSavingOriginal { return session.savedMenuLanguage.interfaceText("原本に保存しています…") }
         if let request = session.firstSaveRequest { return newFileSaveProgress(request) }
-        if session.saveCopyRequest != nil { return "コピーを保存しています…" }
-        guard let tab = selectedTab else { return "タブがありません" }
+        if session.saveCopyRequest != nil { return session.savedMenuLanguage.interfaceText("コピーを保存しています…") }
+        guard let tab = selectedTab else { return session.savedMenuLanguage.interfaceText(session.savedMenuLanguage.interfaceText("タブがありません")) }
         if tab.isReadOnly {
-            return tab.isComparisonSnapshot ? "読み取り専用 — 比較時のディスク版" : "読み取り専用 — 開いた時点の原文"
+            return tab.isComparisonSnapshot ? session.savedMenuLanguage.interfaceText("読み取り専用 — 比較時のディスク版") : session.savedMenuLanguage.interfaceText("読み取り専用 — 開いた時点の原文")
         }
-        if session.tabs.selectedTabIsDirty { return "未保存の変更があります" }
-        if session.unboundOriginalCode(for: tab.id) != nil { return "変更なし" }
-        if tab.originalSaveBaseline != nil { return "原本に保存済み" }
-        return "新しい原稿"
+        if session.tabs.selectedTabIsDirty { return session.savedMenuLanguage.interfaceText("未保存の変更があります") }
+        if session.unboundOriginalCode(for: tab.id) != nil { return session.savedMenuLanguage.interfaceText("変更なし") }
+        if tab.originalSaveBaseline != nil { return session.savedMenuLanguage.interfaceText("原本に保存済み") }
+        return session.savedMenuLanguage.interfaceText("新しい原稿")
     }
 
     private var statusStateColor: Color {
@@ -2326,7 +2337,7 @@ struct ScratchWorkspaceView: View {
             .workspaceToolSurface()
 
             if session.tabs.selectedTab?.isReadOnly == true {
-                HazakuraIconButton(systemImage: "doc.on.doc", label: "編集用コピーを開く",
+                HazakuraIconButton(systemImage: "doc.on.doc", label: session.savedMenuLanguage.interfaceText("編集用コピーを開く"),
                                    isDisabled: !session.tabs.canCreateTab) {
                     session.makeEditableCopy()
                 }
@@ -2388,12 +2399,12 @@ struct ScratchWorkspaceView: View {
     private var overflowMenu: some View {
         Menu {
             if session.canRequestAppearanceSettings {
-                Button("設定…", systemImage: "gearshape") { session.requestAppearanceSettings() }
+                Button(session.savedMenuLanguage.interfaceText("設定…"), systemImage: "gearshape") { session.requestAppearanceSettings() }
             }
             if let tab = selectedTab {
                 CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
             }
-            Button(session.supportsEditableOriginals ? "開く…" : "読み取り専用で開く…") {
+            Button(session.supportsEditableOriginals ? session.savedMenuLanguage.interfaceText("開く…") : session.savedMenuLanguage.interfaceText("読み取り専用で開く…")) {
                 if session.supportsEditableOriginals {
                     session.requestOpenForEditing()
                 } else {
@@ -2401,7 +2412,7 @@ struct ScratchWorkspaceView: View {
                 }
             }
             if session.tabs.selectedTab?.isReadOnly == true {
-                Button("編集用コピーを開く") { session.makeEditableCopy() }
+                Button(session.savedMenuLanguage.interfaceText("編集用コピーを開く")) { session.makeEditableCopy() }
                     .disabled(!session.tabs.canCreateTab)
             }
             if session.canSaveCopy {
@@ -2438,7 +2449,7 @@ struct ScratchWorkspaceView: View {
                     .disabled(!session.canRequestRecovery)
             }
             Divider()
-            Button("このタブを閉じる") { session.requestTabClose() }
+            Button(session.savedMenuLanguage.interfaceText("このタブを閉じる")) { session.requestTabClose() }
                 .disabled(!session.canRequestTabClose)
         } label: {
             Image(systemName: "ellipsis")
@@ -2450,8 +2461,8 @@ struct ScratchWorkspaceView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("その他の操作")
-        .accessibilityLabel("その他の操作")
+        .help(session.savedMenuLanguage.interfaceText("その他の操作"))
+        .accessibilityLabel(session.savedMenuLanguage.interfaceText("その他の操作"))
     }
 
     private func tabComparisonMenu(fromID: UUID) -> some View {
@@ -2553,13 +2564,13 @@ struct ScratchWorkspaceView: View {
                         .accessibilityHidden(true)
                 }
             } else {
-                Text("タブがありません")
+                Text(session.savedMenuLanguage.interfaceText("タブがありません"))
                     .font(.system(size: 12))
                     .foregroundStyle(theme.mutedText)
             }
             Spacer(minLength: 8)
             textSizeMenu
-            HazakuraToolbarButton(title: "集中表示を終了", systemImage: "arrow.down.right.and.arrow.up.left",
+            HazakuraToolbarButton(title: session.savedMenuLanguage.interfaceText("集中表示を終了"), systemImage: "arrow.down.right.and.arrow.up.left",
                                   isDisabled: !session.canOfferTabBarActions) {
                 guard session.isZenMode else { return }
                 session.toggleZenMode()

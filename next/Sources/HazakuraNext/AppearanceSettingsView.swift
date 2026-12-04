@@ -37,13 +37,15 @@ struct AppearanceSettingsView: View {
         _menuLanguage = State(initialValue: request.initialMenuLanguage)
     }
 
+    private func ui(_ text: String) -> String { menuLanguage.interfaceText(text) }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 header
                 Spacer()
-                Picker("設定の分類", selection: $section) {
-                    ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker(ui("設定の分類"), selection: $section) {
+                    ForEach(Section.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }.padding(.horizontal, 22).padding(.top, 18)
             ScrollView {
@@ -58,7 +60,7 @@ struct AppearanceSettingsView: View {
                     case .media: imageSection
                     }
                     if saveRejected {
-                        HazakuraNotice(text: "設定を保存できませんでした。変換を確定するか、設定を開き直してください。",
+                        HazakuraNotice(text: ui("設定を保存できませんでした。変換を確定するか、設定を開き直してください。"),
                                        systemImage: "exclamationmark.triangle", tint: theme.warning)
                             .clipShape(.rect(cornerRadius: 6))
                     }
@@ -75,7 +77,7 @@ struct AppearanceSettingsView: View {
             if !open { management?.invalidate(); management = nil }
         })) {
             if let management {
-                CoreAIModelManagementView(management: management, language: request.initialMenuLanguage) {
+                CoreAIModelManagementView(management: management, language: menuLanguage) {
                     management.invalidate()
                     self.management = nil
                 }
@@ -84,68 +86,68 @@ struct AppearanceSettingsView: View {
     }
 
     private var storageSection: some View {
-        settingsCard(title: "保存") {
-            Toggle("編集中の本文を自動バックアップ", isOn: $writing.automaticBackups)
+        settingsCard(title: ui("保存")) {
+            Toggle(ui("編集中の本文を自動バックアップ"), isOn: $writing.automaticBackups)
                 .disabled(session.savedVersionHistoryStore == nil)
-            settingsNote("30秒ごとに、選択中の原本付き原稿の変更をこのMacに記録します。1原稿につき最大30版です。「保存版履歴」から比較・復元できます。")
-            if let message = session.automaticBackupNotice { settingsNote(message) }
+            settingsNote(ui("30秒ごとに、選択中の原本付き原稿の変更をこのMacに記録します。1原稿につき最大30版です。「保存版履歴」から比較・復元できます。"))
+            if let message = session.automaticBackupNotice { settingsNote(ui(message)) }
         }
     }
 
     private var assistSection: some View {
         settingsCard(title: "Local Assist") {
-            Toggle("Local Assist を使用する", isOn: $writing.localAssistEnabled)
-            Toggle("推敲候補の差分を開いて表示", isOn: $writing.assistDiffExpanded)
+            Toggle(ui("Local Assist を使用する"), isOn: $writing.localAssistEnabled)
+            Toggle(ui("推敲候補の差分を開いて表示"), isOn: $writing.assistDiffExpanded)
             settingsNote(systemModelStatus)
             if session.assistSystemCoordinator?.hasCoreAI == true {
-                Toggle("Gemma 4 E4B でローカル推敲する", isOn: $writing.coreAIEnabled)
-                settingsNote("初回は「モデルを管理…」でモデルを取得します。設定を保存した後、本文を選択してツールバーの「推敲」をクリックしてください。")
-                Button("モデルを管理…") { management = session.modelManagementForSettings(request.id) }
+                Toggle(ui("Gemma 4 E4B でローカル推敲する"), isOn: $writing.coreAIEnabled)
+                settingsNote(ui("初回は「モデルを管理…」でモデルを取得します。設定を保存した後、本文を選択してツールバーの「推敲」をクリックしてください。"))
+                Button(ui("モデルを管理…")) { management = session.modelManagementForSettings(request.id) }
             } else {
-                settingsNote("Gemma 4 E4B の推敲には、Appleシリコン、macOS 27.2以降、モデル配信に対応したビルドが必要です。")
+                settingsNote(ui("Gemma 4 E4B の推敲には、Appleシリコン、macOS 27.2以降、モデル配信に対応したビルドが必要です。"))
             }
         }
     }
 
     private var systemModelStatus: String {
-        guard session.assistSystemCoordinator != nil else { return "このビルドではシステムの推敲を利用できません。" }
+        guard session.assistSystemCoordinator != nil else { return ui("このビルドではシステムの推敲を利用できません。") }
         return switch AssistSystemBackend.status() {
-        case .available: "Apple Intelligence の推敲を利用できます。"
-        case .deviceNotEligible: "このMacは Apple Intelligence の対象外です。"
-        case .appleIntelligenceNotEnabled: "Apple Intelligence はシステム設定でオフになっています。"
-        case .modelNotReady: "システムのモデルを準備中です。"
-        case .localeUnsupported: "現在の言語はシステムのモデルに対応していません。"
-        case .unavailable: "現在システムのモデルを利用できません。"
+        case .available: ui("Apple Intelligence の推敲を利用できます。")
+        case .deviceNotEligible: ui("このMacは Apple Intelligence の対象外です。")
+        case .appleIntelligenceNotEnabled: ui("Apple Intelligence はシステム設定でオフになっています。")
+        case .modelNotReady: ui("システムのモデルを準備中です。")
+        case .localeUnsupported: ui("現在の言語はシステムのモデルに対応していません。")
+        case .unavailable: ui("現在システムのモデルを利用できません。")
         }
     }
 
     private var imageSection: some View {
-        settingsCard(title: "原稿の画像") {
-            Toggle("外部フォルダの参照画像を自動で読み込む", isOn: $writing.allowExternalFiles)
-            settingsNote("選択したワークスペース内の画像は自動で表示します。外部の画像は個別に選択することもできます。")
-            Toggle("HTTPSの参照画像を読み込む", isOn: $writing.allowHTTPSImages)
-            settingsNote("オンにすると、プレビューと書き出し時に画像の配信元に接続します。")
-            Toggle("画像を書き出しに含める", isOn: $writing.embedImages)
+        settingsCard(title: ui("原稿の画像")) {
+            Toggle(ui("外部フォルダの参照画像を自動で読み込む"), isOn: $writing.allowExternalFiles)
+            settingsNote(ui("選択したワークスペース内の画像は自動で表示します。外部の画像は個別に選択することもできます。"))
+            Toggle(ui("HTTPSの参照画像を読み込む"), isOn: $writing.allowHTTPSImages)
+            settingsNote(ui("オンにすると、プレビューと書き出し時に画像の配信元に接続します。"))
+            Toggle(ui("画像を書き出しに含める"), isOn: $writing.embedImages)
         }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("設定")
+            Text(ui("設定"))
                 .font(.system(size: 22, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
         }
     }
 
     private var appearanceSection: some View {
-        settingsCard(title: "外観") {
+        settingsCard(title: ui("外観")) {
             HStack(spacing: 12) {
-                Text("テーマ")
+                Text(ui("テーマ"))
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer(minLength: 10)
-                Picker("テーマ", selection: $choice) {
+                Picker(ui("テーマ"), selection: $choice) {
                     ForEach(WorkspaceSession.Appearance.allCases, id: \.self) { option in
-                        Text(option.title).tag(option)
+                        Text(option.menuTitle(in: menuLanguage)).tag(option)
                     }
                 }
                 .labelsHidden()
@@ -153,10 +155,10 @@ struct AppearanceSettingsView: View {
                 .frame(width: 168)
             }
             HStack(spacing: 12) {
-                Text("メニューの言語")
+                Text(ui("表示言語"))
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer(minLength: 10)
-                Picker("メニューの言語 / Menu Language", selection: $menuLanguage) {
+                Picker(ui("表示言語"), selection: $menuLanguage) {
                     ForEach(WorkspaceMenuLanguage.allCases, id: \.self) { language in
                         Text(verbatim: language.optionTitle).tag(language)
                     }
@@ -165,27 +167,27 @@ struct AppearanceSettingsView: View {
                 .pickerStyle(.menu)
                 .frame(width: 168)
             }
-            settingsNote("外観はこのウィンドウに、メニューの言語はメニューバーに適用します。本文の言語や文字コードは変わりません。")
+            settingsNote(ui("保存すると、メニューや画面の表示に反映されます。原稿の内容や文字コードは変わりません。"))
         }
     }
 
     private var writingSection: some View {
-        settingsCard(title: "編集とプレビュー") {
-            Toggle("このウィンドウにプレビューを表示", isOn: $showsCurrentPreview)
-            Toggle("プレビューを自動更新", isOn: $writing.livePreview)
-            Toggle("本文を右端で折り返す", isOn: $writing.wraps)
-            Toggle("空白・タブ・改行を表示", isOn: $writing.invisibleCharacters)
-            Toggle("スペルをチェック", isOn: $writing.spelling)
-            Picker("タブ幅", selection: $writing.tabWidth) {
-                ForEach([2, 4, 8], id: \.self) { Text("\($0) 文字").tag($0) }
+        settingsCard(title: ui("編集とプレビュー")) {
+            Toggle(ui("このウィンドウにプレビューを表示"), isOn: $showsCurrentPreview)
+            Toggle(ui("プレビューを自動更新"), isOn: $writing.livePreview)
+            Toggle(ui("本文を右端で折り返す"), isOn: $writing.wraps)
+            Toggle(ui("空白・タブ・改行を表示"), isOn: $writing.invisibleCharacters)
+            Toggle(ui("スペルをチェック"), isOn: $writing.spelling)
+            Picker(ui("タブ幅"), selection: $writing.tabWidth) {
+                ForEach([2, 4, 8], id: \.self) { Text(menuLanguage.title("\($0) 文字", "\($0) characters", "\($0) もじ")).tag($0) }
             }
-            sizeRow("本文", points: $editorSize)
-            sizeRow("プレビュー", points: $previewSize)
-            sizeRow("ワークスペース", points: $workspaceSize)
+            sizeRow(ui("本文"), points: $editorSize)
+            sizeRow(ui("プレビュー"), points: $previewSize)
+            sizeRow(ui("ワークスペース"), points: $workspaceSize)
             Divider()
-            Toggle("えるモード", isOn: $writing.lMode)
-            sizeRow("えるモード", points: $writing.focusSize)
-            Toggle("えるモードで入力行を中央に保つ", isOn: $writing.typewriter)
+            Toggle(ui("えるモード"), isOn: $writing.lMode)
+            sizeRow(ui("えるモード"), points: $writing.focusSize)
+            Toggle(ui("えるモードで入力行を中央に保つ"), isOn: $writing.typewriter)
         }
     }
 
@@ -198,28 +200,28 @@ struct AppearanceSettingsView: View {
     }
 
     private var displaySection: some View {
-        settingsCard(title: "表示") {
-            Picker("背景の透過", selection: $writing.materialStrength) {
-                Text("オフ").tag(WritingOptions.MaterialStrength.off)
-                Text("控えめ").tag(WritingOptions.MaterialStrength.quiet)
-                Text("標準").tag(WritingOptions.MaterialStrength.normal)
-                Text("強め").tag(WritingOptions.MaterialStrength.clear)
+        settingsCard(title: ui("表示")) {
+            Picker(ui("背景の透過"), selection: $writing.materialStrength) {
+                Text(ui("オフ")).tag(WritingOptions.MaterialStrength.off)
+                Text(ui("控えめ")).tag(WritingOptions.MaterialStrength.quiet)
+                Text(ui("標準")).tag(WritingOptions.MaterialStrength.normal)
+                Text(ui("強め")).tag(WritingOptions.MaterialStrength.clear)
             }
-            MarkdownReaderTextSizePicker(title: "読書を開くときの文字サイズ", selection: $readerTextSize)
-            settingsNote("次に開く読書画面に適用します。編集画面、右ペイン、書き出しには反映しません。")
+            MarkdownReaderTextSizePicker(title: LocalizedStringKey(ui("読書を開くときの文字サイズ")), language: menuLanguage, selection: $readerTextSize)
+            settingsNote(ui("次に開く読書画面に適用します。編集画面、右ペイン、書き出しには反映しません。"))
 
             Rectangle().fill(theme.border).frame(height: 1)
 
-            HazakuraSectionLabel(title: "次のウィンドウのペイン")
+            HazakuraSectionLabel(title: ui("次のウィンドウのペイン"))
             ForEach(WorkspaceSession.SidePane.allCases, id: \.self) { pane in
-                Toggle(pane.title, isOn: Binding(get: { !hiddenSidePanes.contains(pane) }, set: { visible in
+                Toggle(pane.menuTitle(in: menuLanguage), isOn: Binding(get: { !hiddenSidePanes.contains(pane) }, set: { visible in
                     if visible { hiddenSidePanes.remove(pane) }
                     else { hiddenSidePanes.insert(pane) }
                 }))
                 .toggleStyle(.switch)
                 .font(.system(size: 12.5))
             }
-            settingsNote("今のウィンドウの表示・幅は変わりません。")
+            settingsNote(ui("今のウィンドウの表示・幅は変わりません。"))
         }
     }
 
@@ -246,13 +248,13 @@ struct AppearanceSettingsView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(resettingPreferences
-                 ? "初期化はまだ保存していません。「保存」で現在の選択を反映します。"
-                 : "「初期値に戻す」でこの画面の設定を初期値に戻します。変更は「保存」まで反映されません。")
+                 ? ui("初期化はまだ保存していません。「保存」で現在の選択を反映します。")
+                 : ui("「初期値に戻す」でこの画面の設定を初期値に戻します。変更は「保存」まで反映されません。"))
                 .font(.system(size: 11))
                 .foregroundStyle(theme.faintText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("初期値に戻す") {
+                Button(ui("初期値に戻す")) {
                     writing = .init()
                     showsCurrentPreview = true
                     editorSize = 14
@@ -268,9 +270,9 @@ struct AppearanceSettingsView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(theme.mutedText)
                 Spacer()
-                Button("キャンセル") { session.dismissAppearanceSettings(request.id) }
+                Button(ui("キャンセル")) { session.dismissAppearanceSettings(request.id) }
                     .keyboardShortcut(.cancelAction)
-                Button("保存") {
+                Button(ui("保存")) {
                     saveRejected = !session.confirmAppearanceSettings(
                         request.id, choice: choice, readerTextSize: readerTextSize, hiddenSidePanes: hiddenSidePanes,
                         menuLanguage: menuLanguage, resettingPreferences: resettingPreferences, writing: writing,

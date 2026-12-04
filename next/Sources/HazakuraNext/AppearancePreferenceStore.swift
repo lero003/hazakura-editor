@@ -73,6 +73,16 @@ struct AppearancePreferenceStore {
         }
     }
 
+    var needsInitialLanguageChoice: Bool {
+        let record = defaults.persistentDomain(forName: domain)
+        return record?["didChooseDisplayLanguage"] as? Bool != true && record?[Self.menuLanguageKey] == nil
+    }
+
+    func finishInitialLanguageChoice(_ language: WorkspaceMenuLanguage) {
+        saveMenuLanguage(language)
+        defaults.set(true, forKey: "didChooseDisplayLanguage")
+    }
+
     func loadMenuLanguage() -> WorkspaceMenuLanguage {
         guard let value = defaults.persistentDomain(forName: domain)?[Self.menuLanguageKey] as? String else {
             return .japanese

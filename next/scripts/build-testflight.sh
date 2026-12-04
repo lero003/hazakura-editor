@@ -137,6 +137,7 @@ plist="$contents/Info.plist"
 /usr/bin/plutil -insert CFBundleVersion -string "$build_number" "$plist"
 /usr/bin/install -m 755 "$bin_dir/$product" "$contents/MacOS/$product"
 /usr/bin/install -m 644 "$license" "$notices" "$privacy" "$contents/Resources/"
+bash "$project/scripts/install-editor-resources.sh" "$contents/Resources"
 bash "$project/scripts/compile-app-icon.sh" "$contents/Resources"
 if [[ "$static" == false ]]; then
     /usr/bin/install -m 644 "$work/embedded.provisionprofile" "$contents/embedded.provisionprofile"
@@ -225,7 +226,7 @@ macos_entries=("$contents/MacOS"/*)
 resource_entries=("$contents/Resources"/*)
 expected_contents=4 # Info.plist, MacOS, Resources, _CodeSignature
 if [[ "$static" == false ]]; then ((expected_contents += 1)); fi
-expected_resources=5
+expected_resources=8
 if [[ -n "$pack_version" ]]; then
     ((expected_contents += 2))
     ((expected_resources += 1))

@@ -91,6 +91,25 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let store = appearanceStore, store.needsInitialLanguageChoice {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.messageText = "表示言語 / App Language"
+            alert.informativeText = "あとから設定で変更できます。You can change this in Settings."
+            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 200, height: 28), pullsDown: false)
+            let languages = WorkspaceMenuLanguage.allCases
+            picker.addItems(withTitles: languages.map(\.optionTitle))
+            let preferred = Bundle.preferredLocalizations(from: ["ja", "en"]).first
+            picker.selectItem(at: languages.firstIndex(of: preferred == "en" ? .english : .japanese) ?? 0)
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "続ける / Continue")
+            if alert.runModal() == .alertFirstButtonReturn, languages.indices.contains(picker.indexOfSelectedItem) {
+                store.finishInitialLanguageChoice(languages[picker.indexOfSelectedItem])
+            }
+        } else if let store = appearanceStore {
+            // An existing explicit language is a completed choice, including after a later change to Japanese.
+            store.finishInitialLanguageChoice(store.loadMenuLanguage())
+        }
         installMenus()
         showWindow()
         finishStartupDocumentDelivery()
@@ -389,6 +408,12 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         }
         addCommand(language.openFile, #selector(openFile(_:)), supportsEditableOriginals ? "" : "o", to: file)
         addCommand(language.title("画像を開く…", "Open Image…", "がぞうをひらく…"), #selector(openImagePreview(_:)), "", to: file)
+        let okf = addMenu("OKF v0.2", to: file)
+        for (index, action) in OKFAction.allCases.enumerated() {
+            let item = okf.addItem(withTitle: action.title(language), action: #selector(openOKF(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+        }
         let openEncodings = addMenu(language.openWithEncoding, to: file)
         if supportsEditableOriginals {
             addCommand(language.title("Shift-JISで編集用に開く…", "Open as Shift-JIS for Editing…", "Shift-JISでへんしゅうようにひらく…"), #selector(editShiftJIS(_:)), "", to: openEncodings)
@@ -754,7 +779,13 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func undo(_ sender: Any?) { activeUndoManager?.undo() }
     @objc private func redo(_ sender: Any?) { activeUndoManager?.redo() }
 
+    @objc private func openOKF(_ sender: NSMenuItem) {
+        guard OKFAction.allCases.indices.contains(sender.tag) else { return }
+        menuSession?.requestOKF(OKFAction.allCases[sender.tag])
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(openOKF(_:)) { return menuSession?.canRequestOKF == true }
         if item.action == #selector(toggleLMode(_:)) {
             item.state = session?.isLMode == true ? .on : .off
             return menuSession?.canToggleLMode == true
