@@ -32,8 +32,32 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
         }
     }
 
-    func paragraphs(english: Bool) -> [String] {
-        switch self {
+    func paragraphs(english: Bool, isDirectRelease: Bool = false) -> [String] {
+        if isDirectRelease {
+            switch self {
+            case .about:
+                return english ? ["Hazakura Editor for GitHub is a Markdown editor by Hazakura Lab. Write plain text and read your manuscripts as a book."] :
+                    ["Hazakura EditorのGitHub版です。Markdownやプレーンテキストで書き、原稿を本として読み返せます。"]
+            case .privacy:
+                return english ? [
+                    "Hazakura Lab does not collect manuscripts, paths, analytics or crash reports. The app handles your manuscripts, drafts and version history on this Mac.",
+                    "The app does not load HTTPS images. Update and support links open in your browser when you choose them. Downloads from GitHub and files you choose from synced folders are subject to those services’ own policies."
+                ] : [
+                    "葉桜ラボは原稿、ファイルのパス、利用状況、クラッシュレポートを収集しません。原稿、下書き、保存版履歴はこのMacで扱います。",
+                    "アプリはHTTPS画像を取得しません。更新案内やサポートへのリンクは、選んだときにブラウザで開きます。GitHubからのダウンロードと同期フォルダ内のファイルには、各サービスのポリシーが適用されます。"
+                ]
+            case .localData:
+                return english ? [
+                    "The GitHub edition stores preferences, workspace bookmarks, recovery drafts and version history in its own app container. To continue a draft from an older app, save it there as a file and open it here.",
+                    "Use File → Restore Unsaved Drafts to review and open a recovery draft. Use Saved Version History to compare and manage saved versions. Recovery text and history are stored locally without app-level encryption."
+                ] : [
+                    "GitHub版は、設定、ワークスペースのブックマーク、復旧用の下書き、保存版履歴を専用のアプリコンテナに保管します。旧版の下書きは旧版でファイルに保存してから、このアプリで開いてください。",
+                    "下書きは「ファイル」→「未保存の原稿を復元…」で確認して開けます。保存版は「保存版履歴」で比較・管理できます。復旧用の本文と履歴には、アプリ独自の暗号化を施していません。"
+                ]
+            default: break
+            }
+        }
+        return switch self {
         case .guide:
             english ? [
                 "Choose Open to edit Markdown or text, or view a PNG, JPEG, GIF, or WebP image. Animated images show their first frame. Choose a workspace folder to browse its files in the left pane. Click × on a tab to close that manuscript.",
@@ -98,6 +122,7 @@ struct EditorSupportSnapshot: Encodable {
     let version: String
     let build: String
     let lane: String
+    var isDirectRelease: Bool { lane == "direct" }
     let macOS: String
     let wrapsLines: Bool
     let lMode: Bool
@@ -109,6 +134,7 @@ struct EditorSupportSnapshot: Encodable {
         version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
         build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "development"
         switch bundle.bundleIdentifier {
+        case HazakuraNextApp.CandidateLane.direct.rawValue: lane = "direct"
         case "dev.hazakura.editor": lane = "store"
         case "dev.hazakura.editor.next.device-qa.dev": lane = "device-qa"
         default: lane = "development"
@@ -139,7 +165,9 @@ struct EditorHelpView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(topic.title(language)).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                ForEach(topic.paragraphs(english: language == .english), id: \.self) { Text($0).textSelection(.enabled) }
+                ForEach(topic.paragraphs(english: language == .english, isDirectRelease: snapshot.isDirectRelease), id: \.self) {
+                    Text($0).textSelection(.enabled)
+                }
                 if topic == .diagnostics {
                     Text(verbatim: snapshot.json).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     Button {
@@ -158,7 +186,13 @@ struct EditorHelpView: View {
                         }
                     }
                 }
-                if topic == .about { Text(verbatim: "\(snapshot.version) (\(snapshot.build))").foregroundStyle(.secondary) }
+                if topic == .about {
+                    Text(verbatim: "\(snapshot.version) (\(snapshot.build))").foregroundStyle(.secondary)
+                    if snapshot.isDirectRelease {
+                        Link(language.title("最新版を確認", "Check for the Latest Version", "さいしんばんをかくにん"),
+                             destination: URL(string: "https://github.com/lero003/hazakura-editor/releases")!)
+                    }
+                }
                 if topic == .privacy {
                     Link(language.title("公開プライバシーポリシー", "Public Privacy Policy", "こうかいぽりしー"), destination: URL(string: "https://hazakura.dev/hazakura-editor/privacy/")!)
                 }

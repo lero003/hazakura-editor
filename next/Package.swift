@@ -21,7 +21,27 @@ let sandboxProbeProducts: [Product] = enableSandboxProbe ? [
 let sandboxProbeTargets: [Target] = enableSandboxProbe ? [
     .executableTarget(name: sandboxProbeName, dependencies: ["HazakuraNextCore"]),
 ] : []
-let package = coreAIRuntimeBuild ? Package(
+let directReleaseBuild = ProcessInfo.processInfo.environment["HAZAKURA_NEXT_DIRECT_RELEASE_BUILD"] == "1"
+let editorTargets: [Target] = [
+    .target(name: "HazakuraNextCore", exclude: directReleaseBuild ? [
+        "AssistCoreAIHostOperations.swift", "AssistCoreAIManagedPack.swift", "AssistCoreAIServiceExecution.swift",
+        "AssistCoreAIXPCClient.swift", "AssistCoreAIXPCExecutionOwner.swift", "AssistCoreAIXPCServiceListener.swift",
+        "AssistCoreAIXPCServiceSession.swift",
+    ] : []),
+    .target(name: "HazakuraNextEditor", dependencies: ["HazakuraNextCore"]),
+    .executableTarget(
+        name: "HazakuraNext",
+        dependencies: ["HazakuraNextCore", "HazakuraNextEditor"],
+        exclude: directReleaseBuild ? ["AssistSystemBackend.swift", "CoreAIHostConfiguration.swift"] : [],
+        swiftSettings: directReleaseBuild ? [.define("HAZAKURA_DIRECT_RELEASE")] : []
+    ),
+]
+let package = directReleaseBuild ? Package(
+    name: "HazakuraNextDirectRelease",
+    platforms: [.macOS(.v26)],
+    products: [.executable(name: "HazakuraNext", targets: ["HazakuraNext"])],
+    targets: editorTargets
+) : coreAIRuntimeBuild ? Package(
     name: "HazakuraNextCoreAIRuntime",
     platforms: [.macOS("27.2")],
     products: [
@@ -60,13 +80,7 @@ let package = coreAIRuntimeBuild ? Package(
         .executable(name: "HazakuraNextCoreAIProbeHost", targets: ["HazakuraNextCoreAIProbeHost"]),
         .executable(name: "HazakuraNextCoreAIProbeService", targets: ["HazakuraNextCoreAIProbeService"]),
     ] + sandboxProbeProducts,
-    targets: [
-        .target(name: "HazakuraNextCore"),
-        .target(name: "HazakuraNextEditor", dependencies: ["HazakuraNextCore"]),
-        .executableTarget(
-            name: "HazakuraNext",
-            dependencies: ["HazakuraNextCore", "HazakuraNextEditor"]
-        ),
+    targets: editorTargets + [
         .executableTarget(name: "HazakuraNextModelProbe"),
         .executableTarget(name: "HazakuraNextLayoutProbe", dependencies: ["HazakuraNextCore", "HazakuraNextEditor"]),
         .executableTarget(name: "HazakuraNextCoreAIProbeHost", dependencies: ["HazakuraNextCore"]),

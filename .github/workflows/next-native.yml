@@ -1,16 +1,25 @@
 name: Next Native
 on:
   pull_request:
-    paths: ['next/**', '.github/workflows/next-native.yml']
+    paths: ['next/**', '.github/workflows/next-native.yml', 'LICENSE']
   push:
     branches: [main]
-    paths: ['next/**', '.github/workflows/next-native.yml']
+    paths: ['next/**', '.github/workflows/next-native.yml', 'LICENSE']
 permissions:
   contents: read
 concurrency:
   group: next-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  direct-release-bundle:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the direct app and DMG without signing credentials
+        run: bash next/scripts/test-direct-release-bundle.sh
   testflight-package:
     runs-on: macos-26
     timeout-minutes: 15

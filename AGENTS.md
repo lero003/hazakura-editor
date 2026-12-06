@@ -30,6 +30,8 @@ Last reviewed: 2026-12-04（main での開発と作業ツリー）
 | Workspace file ops | 選択 workspace 内に閉じる。フルファイルマネージャにしない。 |
 | OKF review / scaffold | 明示操作のみ。起動時スキャン・自動修正・Book Scope は入れない。 |
 
+第二世代の主な配布先は GitHub Releases。[直接配布ガイド](docs/next-native-direct-release.md)を正本とする。
+
 App Store レーンは Safe Editor 中心（Agent Workbench / 外部 CLI agent を載せない）。
 Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/assist-surface-strategy.md` を正本とする。
 

@@ -64,6 +64,41 @@ struct HazakuraNextLaunchTests {
         }
     }
 
+    @Test func directDistributionRequiresItsOwnBundleAndSandboxHome() throws {
+        let id = "dev.hazakura.editor.direct"
+        let root = "/isolated-home/Library/Containers/"
+        let home = root + id + "/Data"
+        #expect(HazakuraNextApp.LaunchMode.resolve(bundleID: id, arguments: []) == .directRelease)
+        #expect(HazakuraNextApp.LaunchMode.resolve(bundleID: id, arguments: ["--long-sample"]) == .rejectCandidateArgument)
+        #expect(try HazakuraNextApp.candidateSandboxHome(home, true, .direct).path == home)
+        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) {
+            _ = try HazakuraNextApp.candidateSandboxHome(root + "dev.hazakura.editor/Data", true, .direct)
+        }
+        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) {
+            _ = try HazakuraNextApp.candidateSandboxHome(home, false, .direct)
+        }
+    }
+
+    @MainActor
+    @Test func directDistributionKeepsLocalEditingWithStoredNetworkAndAssistPreferencesDisabled() throws {
+        let suite = "direct-release-test-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let preferences = try #require(AppearancePreferenceStore(suiteName: suite))
+        var previous = WritingOptions()
+        previous.allowHTTPSImages = true
+        previous.localAssistEnabled = true
+        previous.coreAIEnabled = true
+        previous.automaticBackups = true
+        preferences.saveWritingOptions(previous)
+        let session = WorkspaceSession(source: "合成原稿", appearanceStore: preferences, isDirectRelease: true)
+        #expect(session.canEditSource)
+        #expect(session.writingOptions.allowHTTPSImages == false)
+        #expect(session.writingOptions.localAssistEnabled == false)
+        #expect(session.writingOptions.coreAIEnabled == false)
+        #expect(session.writingOptions.automaticBackups)
+        #expect(preferences.writingOptions().allowHTTPSImages)
+    }
+
     @Test(arguments: [false, true])
     func candidateRequiresItsOwnSandboxHome(isStore: Bool) throws {
         let id = isStore ? "dev.hazakura.editor" : "dev.hazakura.editor.next.device-qa.dev"
@@ -71,11 +106,12 @@ struct HazakuraNextLaunchTests {
         let root = "/isolated-home/Library/Containers/"
         let expected = root + id + "/Data"
         let resolve = HazakuraNextApp.candidateSandboxHome
-        #expect(try resolve(expected, true, isStore).path == expected)
+        let lane: HazakuraNextApp.CandidateLane = isStore ? .store : .deviceQA
+        #expect(try resolve(expected, true, lane).path == expected)
         for path in ["/isolated-home", root + other + "/Data", root + id + "/Data/subfolder", "/../" + String(expected.dropFirst())] {
-            #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(path, true, isStore) }
+            #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(path, true, lane) }
         }
-        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(expected, false, isStore) }
+        #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) { _ = try resolve(expected, false, lane) }
     }
 
     @MainActor

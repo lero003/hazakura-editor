@@ -121,7 +121,7 @@ done
 # The normal package graph has no dependencies. Never enter a Core AI/probe graph or
 # reuse development build products, even if the caller previously built those lanes.
 swift_build=(/usr/bin/env -u HAZAKURA_NEXT_CORE_AI_RUNTIME_BUILD -u HAZAKURA_NEXT_CORE_AI_SERVICE_ASSEMBLY
-    -u HAZAKURA_NEXT_CORE_AI_SANDBOX_PROBE -u MACOSX_DEPLOYMENT_TARGET
+    -u HAZAKURA_NEXT_CORE_AI_SANDBOX_PROBE -u HAZAKURA_NEXT_DIRECT_RELEASE_BUILD -u MACOSX_DEPLOYMENT_TARGET
     /usr/bin/xcrun swift build --package-path "$project" --scratch-path "$work/swiftpm"
     --triple arm64-apple-macosx26.0 --configuration release --disable-automatic-resolution --product "$product")
 "${swift_build[@]}"

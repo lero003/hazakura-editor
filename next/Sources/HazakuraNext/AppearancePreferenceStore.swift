@@ -143,6 +143,15 @@ struct WritingOptions: Codable, Equatable {
     var allowHTTPSImages = false
     var embedImages = true
 
+    func forDistribution(isDirectRelease: Bool) -> Self {
+        guard isDirectRelease else { return self }
+        var options = self
+        options.localAssistEnabled = false
+        options.coreAIEnabled = false
+        options.allowHTTPSImages = false
+        return options
+    }
+
     enum MaterialStrength: String, Codable {
         case off, quiet, normal, clear
     }

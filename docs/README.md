@@ -7,7 +7,7 @@ Last reviewed: 2026-11-25
 
 作業手順は [AGENTS.md](../AGENTS.md) から。ここには版番号や候補の進捗を転記しない。
 
-Hazakura Editor 5 は [Swift版の開発ガイド](../next/README.md) から起動できます。[実装・検証状況](current-status.md) と [TestFlightの準備手順](next-native-testflight.md) に配布用の情報をまとめています。
+Hazakura Editor 5 は [Swift版の開発ガイド](../next/README.md) から起動できます。[実装・検証状況](current-status.md) と [GitHub直接配布](next-native-direct-release.md) に候補の組立と受入をまとめています。[既存のTestFlight手順](next-native-testflight.md)は別レーンの記録です。
 
 ## 日常で使う文書
 
@@ -27,7 +27,7 @@ Hazakura Editor 5 は [Swift版の開発ガイド](../next/README.md) から起�
 | 対象 | 参照先 |
 |---|---|
 | 手動の受け入れ・外部レビュー | [実機スモーク](smoke-checklist.md)・[外部エージェントレビュー](external-agent-review-workflow.md) |
-| 配布・署名 | [App Storeビルド](app-store-build.md)・[公開前確認](release-pre-check.md)・[ソース公開](source-release-checklist.md)・[DMGプレビュー](dmg-preview-checklist.md) |
+| 配布・署名 | [GitHub直接配布](next-native-direct-release.md)・[App Storeビルド](app-store-build.md)・[公開前確認](release-pre-check.md)・[ソース公開](source-release-checklist.md)・[DMGプレビュー](dmg-preview-checklist.md) |
 | テーマ候補 | [v3.4.1の変更と確認範囲](releases/3.4.1-edohigan-scene.md)・[v3.4テーマの受け入れ記録](releases/3.4.0-theme-atmosphere.md)。次に行う受け入れは作業キューへ |
 | Local Assist / Core AI | [Assist方針](assist-surface-strategy.md)・[会話とDiff](local-assist-conversational-edit-ux.md)・[実装と残る技術ゲート](v2.9-v3-local-assist-plan.md)・[モデルと配布条件](core-ai-production-models.md)・[外部モデルの設計](core-ai-model-source-abstraction.md)・[第二世代の推論と編集の設計](next-native-local-assist-design.md) |
 | Developer向けCLI連携 | [Agent Workbenchの境界](agent-workbench-boundary.md) |

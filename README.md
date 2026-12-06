@@ -4,19 +4,20 @@
 
 # Hazakura Editor
 
-**Markdownで書き、本として読み、ローカルAIで整える。**
+**Markdownで書き、本として読み、手元に保存する。**
 
 Hazakura Editor は、Macで日本語の原稿を書くためのテキストエディタです。Markdownやプレーンテキストをそのまま開き、書いている途中でも、ページをめくって読者の目で読み返せます。
 
 このリポジトリでは **Hazakura Editor 5** を開発しています。現行のアプリは SwiftUI・AppKit・TextKit 2 で実装しており、配布版の対象はAppleシリコン搭載のMac、macOS 26以降です。
 
-[Mac App Store](https://apps.apple.com/jp/app/hazakura-editor/id6778637880?mt=12) · [開発版の使い方](next/README.md) · [検証・配布状況](docs/current-status.md)
+Hazakura Editor 5はGitHubでの直接配布を準備中です。初回のGitHub版では推敲機能とHTTPS画像の取得は提供しません。
+
+[GitHub Releases](https://github.com/lero003/hazakura-editor/releases) · [既存のMac App Store版](https://apps.apple.com/jp/app/hazakura-editor/id6778637880?mt=12) · [開発版の使い方](next/README.md) · [検証・配布状況](docs/current-status.md)
 
 ## 原稿でできること
 
 - **書く** — ファイルやフォルダを開き、複数の原稿をタブで編集できます。右にプレビューを並べたまま書くことも、ペインを閉じて本文に集中することもできます。
 - **読む** — 「読書」で原稿をページ表示に切り替えられます。複数のMarkdown原稿は、章の順番を選んで一冊にまとめられます。
-- **推敲する** — 対応するMacでは、選択した文章について端末内のAIに候補を作らせ、差分を読んでから本文に反映できます。
 - **保存する** — 編集中に原本が変わっていたら、上書きする前に内容を確認できます。中断した下書きの復元や、設定から有効にできる自動バックアップもあります。
 - **書き出す** — 原稿をHTML・PDF・EPUBに書き出せます。挿絵を含める方法や複数章の扱いは[開発版の使い方](next/README.md)を参照してください。
 
@@ -40,7 +41,7 @@ swift test --package-path next --no-parallel
 | --- | --- |
 | 現行アプリのソース | [画面と操作](next/Sources/HazakuraNext/) · [原稿・保存・復旧](next/Sources/HazakuraNextCore/) · [本文エディタ](next/Sources/HazakuraNextEditor/) |
 | アイコン・配布リソース | [next/Resources](next/Resources/) |
-| テスト・ビルド手順 | [Swiftテスト](next/Tests/) · [開発ガイド](next/README.md) · [TestFlight用ビルド](docs/next-native-testflight.md) |
+| テスト・ビルド手順 | [Swiftテスト](next/Tests/) · [開発ガイド](next/README.md) · [GitHub直接配布](docs/next-native-direct-release.md) · [TestFlight用ビルド](docs/next-native-testflight.md) |
 | 開発状況・設計 | [作業キュー](docs/current-work.md) · [信頼境界](docs/security-boundary.md) · [文書索引](docs/README.md) |
 | 旧版の保守 | [Reactの画面](src/) · [Tauriの実装](src-tauri/) · [当時の開発・ビルド手順](https://github.com/lero003/hazakura-editor/blob/7ca0d45726159a28f166a39df7ea63208d3d1e75/README.md) |
 

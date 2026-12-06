@@ -2,7 +2,7 @@
 
 ここにHazakura Editor 5のSwiftパッケージがあります。アプリの起動はリポジトリのルートで `bash next/scripts/run-dev.sh`。編集と設定画面は [HazakuraNext](Sources/HazakuraNext/)、原稿・保存・復旧は [HazakuraNextCore](Sources/HazakuraNextCore/)、本文入力は [HazakuraNextEditor](Sources/HazakuraNextEditor/) にあります。
 
-[ビルドとテスト](#ビルドテスト起動) · [配布構成](../docs/next-native-testflight.md) · [実装・検証状況](../docs/current-status.md)
+[ビルドとテスト](#ビルドテスト起動) · [GitHub直接配布](../docs/next-native-direct-release.md) · [既存のTestFlight構成](../docs/next-native-testflight.md) · [実装・検証状況](../docs/current-status.md)
 
 ## 知識フォルダを点検する
 
@@ -48,7 +48,7 @@
 
 ## ビルド・テスト・起動
 
-通常の開発版はSwift 6.2以上とmacOS 26以降のSDKでビルドできます。配布版の対象はAppleシリコン搭載Macです。Core AIの署名とモデル配信は別のビルド手順を使います。
+通常の開発版はSwift 6.2以上とmacOS 26以降のSDKでビルドできます。配布版の対象はAppleシリコン搭載Macです。GitHub版は公式Releasesから手動更新します。初回版はAIとHTTPS画像取得を含まず、設定・履歴・復旧を専用コンテナに保管します。組立と受入は[直接配布ガイド](../docs/next-native-direct-release.md)を参照してください。
 
 リポジトリのルートから:
 

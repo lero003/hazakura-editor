@@ -12,11 +12,11 @@ struct CandidateSavedHistoryIsolationTests {
     private static let historyLeaf = "HazakuraSecondGenerationV5SavedVersionHistory"
     private static let time = Date(timeIntervalSinceReferenceDate: 123_456)
 
-    @Test(arguments: [false, true])
-    func candidateHistoryRequiresTheMatchingSandboxHome(isStore: Bool) throws {
+    @Test(arguments: [HazakuraNextApp.CandidateLane.store, .deviceQA, .direct])
+    func candidateHistoryRequiresTheMatchingSandboxHome(lane: HazakuraNextApp.CandidateLane) throws {
         let container = "/synthetic/Library/Containers/"
-        let expected = container + (isStore ? Self.storeID : Self.qaID) + "/Data"
-        let other = container + (isStore ? Self.qaID : Self.storeID) + "/Data"
+        let expected = container + lane.rawValue + "/Data"
+        let other = container + (lane == .store ? Self.qaID : Self.storeID) + "/Data"
         for (path, sandboxed) in [
             (expected, false), (other, true), ("/synthetic", true),
             (container + "dev.hazakura.editor.next.dev/Data", true),
@@ -24,9 +24,44 @@ struct CandidateSavedHistoryIsolationTests {
         ] {
             #expect(throws: DraftRecoveryStore.StoreError.unsafeLocation) {
                 _ = try HazakuraNextApp.makeCandidate(home: path, hasSandboxEntitlement: sandboxed,
-                                                      isStore: isStore, title: "Synthetic candidate")
+                                                      lane: lane, title: "Synthetic candidate")
             }
         }
+    }
+
+    @Test func directCandidateSavesOriginalAndOffersRecoveryWithoutAssist() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let home = try fixture.makeHome(HazakuraNextApp.CandidateLane.direct.rawValue)
+        let original = fixture.root.appending(path: "original.md")
+        try Data("# 合成原本\r\n".utf8).write(to: original, options: .withoutOverwriting)
+        let launch = try HazakuraNextApp.makeCandidate(home: home.path, hasSandboxEntitlement: true,
+                                                     lane: .direct, title: "Synthetic candidate")
+        defer { withExtendedLifetime(launch.lease) {} }
+        let window = launch.delegate.prepareWindow()
+        defer { window.close() }
+        let session = try #require(launch.delegate.session)
+        #expect(session.assistSystemCoordinator == nil)
+        #expect(session.canRequestCoreAIManagement == false)
+        let edit = try #require(launch.delegate.makeMainMenu().item(withTitle: "編集")?.submenu)
+        #expect(edit.item(withTitle: "選択範囲を自然な文に整える（オンデバイス）") == nil)
+        #expect(edit.item(withTitle: "Core AIモデルを管理…") == nil)
+
+        session.requestOpenForEditing()
+        let open = try #require(session.openRequest)
+        await session.openSelectedFileForEditing(open, choose: { _ in SelectedOpenAccess(url: original) })
+        let tab = try #require(session.tabs.selectedTab)
+        let edited = "# 合成原本\r\n追記\r\n"
+        session.applyCommittedSource(edited, to: tab.id)
+        let save = try #require(session.requestOriginalSave())
+        await save.value
+        #expect(try Data(contentsOf: original) == Data(edited.utf8))
+
+        let recovery = DraftRecoveryStore(directory: home.appending(path: Self.recoveryLeaf, directoryHint: .isDirectory))
+        let draft = RecoveryDraft(id: UUID(), revision: 1, source: "直接配布版の下書き")
+        try await recovery.checkpoint(draft)
+        let queue = try #require(session.recovery)
+        #expect(try await queue.candidates().contains(draft))
     }
 
     @Test func eachLaneLazilyCreatesItsOwnHistoryWithoutChangingRecoveryOrOtherArchives() async throws {
@@ -142,7 +177,7 @@ struct CandidateSavedHistoryIsolationTests {
         func launch(home: URL, isStore: Bool) throws
             -> (delegate: ScratchApplicationDelegate, lease: DraftRecoveryStore.ApplicationSession) {
             try HazakuraNextApp.makeCandidate(home: home.path, hasSandboxEntitlement: true,
-                                              isStore: isStore, title: "Synthetic candidate")
+                                              lane: isStore ? .store : .deviceQA, title: "Synthetic candidate")
         }
 
         func cleanUp() {

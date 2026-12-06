@@ -1222,6 +1222,7 @@ final class WorkspaceSession {
     let savedVersionHistoryStore: SavedVersionHistoryStore?
     weak var localAssistController: WorkspaceAssistController?
     let assistSystemCoordinator: AssistGenerationCoordinator?
+    let isDirectRelease: Bool
     private let coreAIManagementAccess: CoreAIModelManagement.Access?
     private let bookCompositionStore: BookCompositionStore?
     private let appearanceStore: AppearancePreferenceStore?
@@ -1234,17 +1235,19 @@ final class WorkspaceSession {
          assistSystemCoordinator: AssistGenerationCoordinator? = nil,
          coreAIManagementAccess: CoreAIModelManagement.Access? = nil,
          savedVersionHistoryStore: SavedVersionHistoryStore? = nil,
+         isDirectRelease: Bool = false,
          onMenuLanguageChange: @escaping @MainActor () -> Void = {}) {
         tabs = ScratchTabs(source: source)
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
         self.savedVersionHistoryStore = savedVersionHistoryStore
-        self.assistSystemCoordinator = assistSystemCoordinator
-        self.coreAIManagementAccess = coreAIManagementAccess
+        self.isDirectRelease = isDirectRelease
+        self.assistSystemCoordinator = isDirectRelease ? nil : assistSystemCoordinator
+        self.coreAIManagementAccess = isDirectRelease ? nil : coreAIManagementAccess
         self.bookCompositionStore = bookCompositionStore
         self.appearanceStore = appearanceStore
         openDocumentsExpanded = appearanceStore?.openDocumentsExpanded ?? true
-        self.writingOptions = appearanceStore?.writingOptions() ?? .init()
+        self.writingOptions = (appearanceStore?.writingOptions() ?? .init()).forDistribution(isDirectRelease: isDirectRelease)
         self.recentWorkspaceStore = recentWorkspaceStore
         recentWorkspace = recentWorkspaceStore?.load()
         self.onMenuLanguageChange = onMenuLanguageChange
@@ -1738,7 +1741,7 @@ final class WorkspaceSession {
     func requestAppearanceSettings(opensAssist: Bool = false) {
         guard canRequestAppearanceSettings, let appearanceStore else { return }
         appearanceSettingsRequest = AppearanceSettingsRequest(
-            opensAssistSettings: opensAssist, initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
+            opensAssistSettings: opensAssist && !isDirectRelease, initialChoice: appearance, initialReaderTextSize: readerTextSizeDefault,
             initialHiddenSidePanes: appearanceStore.loadHiddenSidePanes(),
             initialMenuLanguage: appearanceStore.loadMenuLanguage()
         )
@@ -1777,6 +1780,7 @@ final class WorkspaceSession {
             }
         }
         if var writing {
+            writing = writing.forDistribution(isDirectRelease: isDirectRelease)
             writing.tabWidth = [2, 4, 8].contains(writing.tabWidth) ? writing.tabWidth : 2
             writing.focusSize = WorkspaceTextSizeControl.clamped(writing.focusSize)
             if writing.allowExternalFiles != writingOptions.allowExternalFiles || writing.allowHTTPSImages != writingOptions.allowHTTPSImages {

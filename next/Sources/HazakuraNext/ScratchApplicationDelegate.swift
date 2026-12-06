@@ -20,6 +20,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private(set) var session: WorkspaceSession?
     private var helpWindow: NSWindow?
     private let showsDevelopmentMenu: Bool
+    private let isDirectRelease: Bool
     private var exitGate = WindowExitGate()
     private var presentedExit: WindowExitGate.Ticket?
     private var isSavingBeforeExit = false
@@ -56,10 +57,12 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         windowTitle: String = "Hazakura Editor Next — 開発用",
         applicationName: String = "Hazakura Editor Next",
         showsDevelopmentMenu: Bool = true,
+        isDirectRelease: Bool = false,
         presentExit: PresentExit? = nil,
         replyToQuit: @escaping ReplyToQuit = { $0.reply(toApplicationShouldTerminate: $1) }
     ) {
         self.showsDevelopmentMenu = showsDevelopmentMenu
+        self.isDirectRelease = isDirectRelease
         self.source = source
         self.recovery = recovery
         self.recoveryUnavailable = recoveryUnavailable
@@ -71,15 +74,11 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         } else if let savedVersionHistoryStore {
             // Candidates inject a store from their validated sandbox home.
             self.savedVersionHistoryStore = savedVersionHistoryStore
-        } else if Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID,
-                  let directory = try? SavedVersionHistoryStore.defaultDirectory() {
-            // Only the normal development bundle may resolve the development archive.
-            self.savedVersionHistoryStore = SavedVersionHistoryStore(directory: directory)
         } else {
-            self.savedVersionHistoryStore = nil
+            self.savedVersionHistoryStore = Self.developmentHistoryStore()
         }
-        self.assistSystemCoordinator = assistSystemCoordinator
-        self.coreAIManagementAccess = coreAIManagementAccess
+        self.assistSystemCoordinator = isDirectRelease ? nil : assistSystemCoordinator
+        self.coreAIManagementAccess = isDirectRelease ? nil : coreAIManagementAccess
         self.windowTitle = windowTitle
         self.applicationName = applicationName
         let includesRecovery = recovery != nil
@@ -90,12 +89,25 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         self.replyToQuit = replyToQuit
     }
 
+    private static func developmentHistoryStore() -> SavedVersionHistoryStore? {
+        #if HAZAKURA_DIRECT_RELEASE
+        return nil
+        #else
+        guard Bundle.main.bundleIdentifier == AssistCoreAIXPCServiceListener.hostID,
+              let directory = try? SavedVersionHistoryStore.defaultDirectory() else { return nil }
+        return SavedVersionHistoryStore(directory: directory)
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let store = appearanceStore, store.needsInitialLanguageChoice {
             NSApp.activate()
             let alert = NSAlert()
             alert.messageText = "表示言語 / App Language"
             alert.informativeText = "あとから設定で変更できます。You can change this in Settings."
+            if isDirectRelease {
+                alert.informativeText += "\n\nこのGitHub版は別アプリです。設定・保存版履歴・復旧は引き継ぎません。必要な下書きは旧版でファイルに保存してから開いてください。\n\nThis GitHub edition installs separately. Settings, version history and recovery do not carry over. Save any drafts as files in the older app before opening them here."
+            }
             let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 200, height: 28), pullsDown: false)
             let languages = WorkspaceMenuLanguage.allCases
             picker.addItems(withTitles: languages.map(\.optionTitle))
@@ -157,6 +169,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                                        assistSystemCoordinator: assistSystemCoordinator,
                                        coreAIManagementAccess: supportsCoreAIManagement ? coreAIManagementAccess : nil,
                                        savedVersionHistoryStore: savedVersionHistoryStore,
+                                       isDirectRelease: isDirectRelease,
                                        onMenuLanguageChange: { [weak self] in self?.installMenus() })
         let window = makeWindow?() ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),

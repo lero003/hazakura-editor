@@ -45,7 +45,9 @@ struct AppearanceSettingsView: View {
                 header
                 Spacer()
                 Picker(ui("設定の分類"), selection: $section) {
-                    ForEach(Section.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
+                    ForEach(Section.allCases.filter { $0 != .assist || !session.isDirectRelease }, id: \.self) {
+                        Text(ui($0.rawValue)).tag($0)
+                    }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }.padding(.horizontal, 22).padding(.top, 18)
             ScrollView {
@@ -56,7 +58,10 @@ struct AppearanceSettingsView: View {
                         appearanceSection
                         displaySection
                     case .storage: storageSection
-                    case .assist: assistSection
+                    case .assist:
+                        #if !HAZAKURA_DIRECT_RELEASE
+                        assistSection
+                        #endif
                     case .media: imageSection
                     }
                     if saveRejected {
@@ -94,6 +99,7 @@ struct AppearanceSettingsView: View {
         }
     }
 
+    #if !HAZAKURA_DIRECT_RELEASE
     private var assistSection: some View {
         settingsCard(title: "Local Assist") {
             Toggle(ui("Local Assist を使用する"), isOn: $writing.localAssistEnabled)
@@ -120,13 +126,16 @@ struct AppearanceSettingsView: View {
         case .unavailable: ui("現在システムのモデルを利用できません。")
         }
     }
+    #endif
 
     private var imageSection: some View {
         settingsCard(title: ui("原稿の画像")) {
             Toggle(ui("外部フォルダの参照画像を自動で読み込む"), isOn: $writing.allowExternalFiles)
             settingsNote(ui("選択したワークスペース内の画像は自動で表示します。外部の画像は個別に選択することもできます。"))
-            Toggle(ui("HTTPSの参照画像を読み込む"), isOn: $writing.allowHTTPSImages)
-            settingsNote(ui("オンにすると、プレビューと書き出し時に画像の配信元に接続します。"))
+            if !session.isDirectRelease {
+                Toggle(ui("HTTPSの参照画像を読み込む"), isOn: $writing.allowHTTPSImages)
+                settingsNote(ui("オンにすると、プレビューと書き出し時に画像の配信元に接続します。"))
+            }
             Toggle(ui("画像を書き出しに含める"), isOn: $writing.embedImages)
         }
     }

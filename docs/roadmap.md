@@ -419,6 +419,8 @@ written evaluation and scope pin (prefer docx-only spike if ever promoted).
 
 ## Distribution Lanes
 
+第二世代のHazakura Editor 5はGitHub Releasesを主な配布先とする。初回は署名・公証済みDMGと手動更新を採用する。既存のApp Store／TestFlightレーンは維持する。初回のGitHub版に含める機能、署名構成、公開前の判定は[直接配布ガイド](next-native-direct-release.md)を参照。
+
 - **App Store:** Safe Editor + L Mode + Diff / explicit review + on-device
   Local Assist (+ future allowlisted on-device models if accepted by review).
   No External Agent Workbench, CLI launch, arbitrary command execution,
