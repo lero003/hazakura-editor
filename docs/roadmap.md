@@ -5,6 +5,8 @@ Scope: 第一世代の配布計画と第二世代の開発方針
 Authority: Medium
 Last reviewed: 2026-12-03（第二世代の統合開発ビルドと正式判定の区分）
 
+Hazakura Editor 5の配布版はSwift製です。[GitHub直接配布の手順と機能範囲](next-native-direct-release.md)を参照してください。初回のGitHub版はMarkdownの編集・読書・書き出しに対応し、AI推敲は開発構成・旧版に限られます。
+
 ## 現在の方向
 
 Hazakura EditorはMarkdown-first Safe Editor。「Markdownで書き、本として読み、ローカルAIで整える。」を

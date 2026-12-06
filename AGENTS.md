@@ -11,7 +11,7 @@ Last reviewed: 2026-12-04（main での開発と作業ツリー）
 
 `Hazakura Editor` は macOS 向けの **Markdown-first Safe Editor** である。
 
-- 主コピー: **Markdownで書き、本として読み、ローカルAIで整える。**
+- Swift版v5の主コピー: **Markdownで書き、本として読み、手元に保存する。** GitHub版の配布仕様は [直接配布ガイド](docs/next-native-direct-release.md) を参照。
 - 副コピー: メモ帳より賢く、IDEより静か。
 - Markdown / テキスト source が正本。勝手に書き換えない。
 - **Safe Editor が主面**。IDE・Git クライアント・汎用ターミナル・拡張基盤・プロジェクト解析器にはしない。

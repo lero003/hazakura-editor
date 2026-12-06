@@ -3,11 +3,11 @@
 Status: Operational
 Scope: 第二世代の実装・検証と第一世代の候補・配布・過去の証跡
 Authority: High
-Last reviewed: 2026-12-04（第二世代のマウス操作と読書表示）
+Last reviewed: 2026-12-06（GitHub直接配布 RC 1）
 
 ## 第二世代 — macOSネイティブ再構築
 
-- **GitHub直接配布の準備（2026-12-06）** — Hazakura Editor 5の主経路をGitHub Releasesとし、独立したIDと配布用SwiftPM構成を追加。初回はAI・HTTPS画像取得を提供しない。基準ソースは `a42e475b29a9c7650a6e64fcc8c78fdc5d4a3b2f`。Developer ID署名・Apple公証・隔離付きDMGの実機受入・GitHub Releasesへの公開は未実施。[候補作成と受け入れ](next-native-direct-release.md)
+- **[Hazakura Editor 5.0.0 RC 1（GitHub直接配布）](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.1)** — Appleシリコン・macOS 26以降向けのSwift版。配布ビルドは1、コミットは `572ccf4f5e70d4791d128fadf0145fa1a27d926f`。アプリとDMGのDeveloper ID署名、Apple公証、チケット、Gatekeeper、GitHubから再取得したDMGのSHA-256を確認した。初回の隔離付き起動、保存・復旧、実クラウド、旧版との共存・上書き更新は実機受け入れの対象。AI推敲とHTTPS画像取得はRC 1に含まない。[受け入れ手順](next-native-direct-release.md)
   - ローカルのNext Nativeの分割手順でSwift 1,734件、開発バンドル4構成とXPCプローブの検査が合格。直接配布アプリ・DMGはアドホックで組み立て、追加権限・混入プロファイル・別ID・Developer ID署名なしの拒否を確認した。既存TestFlightのアドホック組立と展開検査も通過。直接配布コンテナの起動、実クラウドの保存、IME、上書き更新は署名済みDMGで確認する。
   - GitHubの未解決依存アラート20件はルートのnpm依存と第一世代Rust依存が対象。直接配布はSwiftPMの外部依存なしで構築し、npmから同梱するのは固定済みのOKF資材内の `yaml`。他の経路の依存更新は別作業。[Dependabot一覧](https://github.com/lero003/hazakura-editor/security/dependabot)
 

@@ -5,11 +5,13 @@ Scope: Product direction and non-goals
 Authority: High
 Last reviewed: 2026-08-16 (v2.6 conversation / Diff direction)
 
+Hazakura Editor 5の配布版はSwift製です。[GitHub直接配布の手順と機能範囲](next-native-direct-release.md)を参照してください。初回のGitHub版はMarkdownの編集・読書・書き出しに対応し、AI推敲は開発構成・旧版に限られます。
+
 ## Concept
 
 `Hazakura Editor` は、Markdownで文章を書き、電子書籍のように読み返し、必要な部分だけをローカルAIと整えられるmacOS向け執筆エディタである。
 
-外向きの主コピーは「Markdownで書き、本として読み、ローカルAIで整える。」とする。「メモ帳より賢く、IDEより静か」は製品の性格を表す副コピーとして残す。
+Swift版の外向きの主コピーは「Markdownで書き、本として読み、手元に保存する。」とする。「メモ帳より賢く、IDEより静か」は製品の性格を表す副コピーとして残す。
 
 IDEやDTPを置き換えるのではなく、Markdown sourceを正本に、書く、読む、戻って直す、AI提案を差分で確認する、明示的に書き出す流れをひとつの静かな作業場にまとめる。中の思想としては、信頼しきれないテキストや候補を安全に読み、比べ、明示的に採用するためのSafe Review Editorとして扱う。
 

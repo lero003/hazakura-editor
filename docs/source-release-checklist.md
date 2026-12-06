@@ -5,6 +5,8 @@ Scope: Source-only release readiness
 Authority: High
 Last reviewed: 2026-06-12 (launchable local smoke build)
 
+Hazakura Editor 5の配布版はSwift製です。[GitHub直接配布の手順と機能範囲](next-native-direct-release.md)を参照してください。以下のチェックリストは第一世代の配布用です。
+
 This checklist is for a source-only developer preview release of `Hazakura Editor` / `hazakura-note`.
 
 Source-only means publishing the repository state, tag, source archive, release notes, and build instructions. It does not mean distributing a signed or notarized macOS app.

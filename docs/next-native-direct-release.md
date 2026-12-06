@@ -1,10 +1,10 @@
 # Hazakura Editor 5 のGitHub直接配布
 
-Hazakura Editor 5の主な配布先は[公式GitHub Releases](https://github.com/lero003/hazakura-editor/releases)とする。公開対象はAppleシリコン搭載Mac、macOS 26以降。ここは直接配布の候補作成・受入手順で、既存の[App Store／TestFlight手順](next-native-testflight.md)とはビルド入口が異なる。既存App Store版の取扱いはオーナーの公開判断に含める。
+Hazakura Editor 5はGitHub Releasesで直接配布する。[5.0.0 RC 1の配布ページ](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.1)に、署名・公証済みのDMGとチェックサムがある。公開対象はAppleシリコン搭載Mac、macOS 26以降。ここは直接配布の候補作成・受入手順で、既存の[App Store／TestFlight手順](next-native-testflight.md)とはビルド入口が異なる。既存App Store版の取扱いはオーナーの公開判断に含める。
 
 ## 配布版の構成
 
-- 検証用の初期値は Bundle ID `dev.hazakura.editor.direct`、ファイル名 `Hazakura Editor (GitHub).app`。オーナーが登録可否を確認して初回公開前に確定し、以後の更新でIDと正規Teamを維持する。
+- RC 1のBundle IDは `dev.hazakura.editor.direct`、ファイル名 `Hazakura Editor (GitHub).app`。以後の更新でも同じIDと署名Teamを維持する。
 - Sandbox、選択したファイルの読み書き、アプリスコープのブックマークの3権限を使う。モデル・推論サービス・プロファイル・App Group・デバッグ権限は同梱範囲外。HTTPS参照画像の取得は初回版の対象外とし、ネットワーク権限を付けない。ローカル画像・オフライン編集・原稿の保存と復旧には既存の境界を適用する。
 - 設定・章順・ブックマーク・復旧・保存版履歴は直接配布版のコンテナで管理する。旧版の下書きは旧版で別名のMarkdown／テキストとして保存し、GitHub版で選んで開く。「未保存の原稿を復元…」と「保存版履歴」では、記録の内容を確認して個別に削除できる。自動バックアップはオプトインで、共通保存枠の範囲で1原稿につき最大30版。未保存本文と保存版履歴にはアプリ独自の暗号化を施さない。Macの保管時の保護にはmacOSのFileVaultを利用できる。[AppleのFileVaultガイド](https://support.apple.com/ja-jp/guide/mac-help/mh11785/mac)
 - GitHub版に推敲機能は含まれない。「Hazakura Editor について」の「最新版を確認」から公式Releasesをブラウザで開ける。更新はアプリを終了し、Finderで同じ名前のアプリを置き換える。原稿は更新前に保存する。
