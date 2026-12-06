@@ -9,6 +9,7 @@ Last reviewed: 2026-12-04（第二世代のマウス操作と読書表示）
 
 - **GitHub直接配布の準備（2026-12-06）** — Hazakura Editor 5の主経路をGitHub Releasesとし、独立したIDと配布用SwiftPM構成を追加。初回はAI・HTTPS画像取得を提供しない。基準ソースは `a42e475b29a9c7650a6e64fcc8c78fdc5d4a3b2f`。Developer ID署名・Apple公証・隔離付きDMGの実機受入・GitHub Releasesへの公開は未実施。[候補作成と受け入れ](next-native-direct-release.md)
   - ローカルのNext Nativeの分割手順でSwift 1,734件、開発バンドル4構成とXPCプローブの検査が合格。直接配布アプリ・DMGはアドホックで組み立て、追加権限・混入プロファイル・別ID・Developer ID署名なしの拒否を確認した。既存TestFlightのアドホック組立と展開検査も通過。直接配布コンテナの起動、実クラウドの保存、IME、上書き更新は署名済みDMGで確認する。
+  - GitHubの未解決依存アラート20件はルートのnpm依存と第一世代Rust依存が対象。直接配布はSwiftPMの外部依存なしで構築し、npmから同梱するのは固定済みのOKF資材内の `yaml`。他の経路の依存更新は別作業。[Dependabot一覧](https://github.com/lero003/hazakura-editor/security/dependabot)
 
 - **5.0.0（208）審査提出用候補** — 初回に日本語・English・かなを選べる。設定から変更するとメニューと主要な画面に反映する。配布バンドルの言語は日本語・英語。ワークスペースでは旧版と同じOKF v0.2の点検と2種類のひな形作成を利用できる。別IDの実機で初回選択、設定の切替・再起動、ひな形作成・点検と編集タブへの移動を確認した。UTF-8 BOM・CRLFの保存済みMarkdownとテキストを開き、テキストの追記を同じファイルに保存してバイト列を照合した。署名済みpkgの展開検査とAppleの提出前検証に合格。[審査用の説明](releases/5.0-app-review.md)
 

@@ -54,7 +54,8 @@ verify_app() {
         [[ -z "$(/usr/bin/find . ! -type f ! -type d -print)" ]] || fail 'unexpected symlink or special file inside app'
         /usr/bin/find . -print | LC_ALL=C /usr/bin/sort > "$work/files"
     )
-    LC_ALL=C /usr/bin/sort > "$work/expected-files" <<'FILES'
+    {
+        /bin/cat <<'FILES'
 .
 ./Contents
 ./Contents/Info.plist
@@ -76,8 +77,17 @@ verify_app() {
 ./Contents/_CodeSignature
 ./Contents/_CodeSignature/CodeResources
 FILES
+        if [[ "$mode" == --notarized-dmg ]]; then
+            # stapler writes a separate ticket from the signature's CodeResources.
+            printf '%s\n' './Contents/CodeResources'
+        fi
+    } | LC_ALL=C /usr/bin/sort > "$work/expected-files"
     /usr/bin/cmp -s "$work/files" "$work/expected-files" || fail 'unexpected or missing app payload'
     [[ -x "$binary" ]] || fail 'main executable is not executable'
+    if [[ "$mode" == --notarized-dmg ]]; then
+        [[ -f "$contents/CodeResources" && -s "$contents/CodeResources" && ! -x "$contents/CodeResources" ]] ||
+            fail 'expected a stapled notarization ticket in the mounted app'
+    fi
     local resource
     for resource in Assets.car HazakuraEditor.icns LICENSE OKF.js PrivacyInfo.xcprivacy THIRD_PARTY_NOTICES.md \
                     en.lproj/InfoPlist.strings en.lproj/Localizable.strings ja.lproj/InfoPlist.strings ja.lproj/Kana.strings; do
