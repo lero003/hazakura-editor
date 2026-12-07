@@ -36,7 +36,7 @@ package enum OriginalFileWriter {
     }
 
     package enum SaveError: Error, Equatable {
-        case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed, multipleNames
+        case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
         /// `EACCES` or `EPERM` from opening the parent or creating the private stage there.
         case parentAccessDenied
         /// `EACCES` or `EPERM` from the selected leaf's initial `fstatat` or `openat`.
@@ -59,7 +59,7 @@ package enum OriginalFileWriter {
         _ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL,
         afterReplacement: () throws -> Void, syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Receipt {
-        let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url, replacesLinkedName: attempt.replacesLinkedName,
+        let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url,
                                beforeFinalCheck: {}, afterReplacement: afterReplacement,
                                syncAfterReplacement: syncAfterReplacement)
         let historyTransition: HistoryTransition?
@@ -81,7 +81,7 @@ package enum OriginalFileWriter {
 
     // Synchronous seams for testing the pre/post-commit outcomes with real files.
     static func save(
-        source: String, baseline: SelectedTextFile, at url: URL, replacesLinkedName: Bool = false,
+        source: String, baseline: SelectedTextFile, at url: URL,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void = syncReplacementDirectory
     ) throws -> Outcome {
@@ -132,7 +132,7 @@ package enum OriginalFileWriter {
                       location.leaf.utf8.elementsEqual(destination.leaf.utf8),
                       try matchesParent(parentInfo, at: location.parentPath) else { return .conflict }
                 return try replace(baseline, observedVersion: observed.original, with: proposed, at: coordinated, destination: location,
-                                   parent: parent, parentInfo: parentInfo, original: original, replacesLinkedName: replacesLinkedName,
+                                   parent: parent, parentInfo: parentInfo, original: original,
                                    beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
                                    syncAfterReplacement: syncAfterReplacement)
             }
@@ -164,7 +164,7 @@ package enum OriginalFileWriter {
 
     private static func replace(
         _ baseline: SelectedTextFile, observedVersion: SelectedTextFile.Version, with proposed: Data, at url: URL, destination: Copy.Destination,
-        parent: Int32, parentInfo: stat, original: Int32, replacesLinkedName: Bool,
+        parent: Int32, parentInfo: stat, original: Int32,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
@@ -178,9 +178,6 @@ package enum OriginalFileWriter {
             guard proposed != bytes else { return .unchanged }
             try requireWritable(destination.leaf, in: parent)
             let metadata = try supportedAttributes(original, before, expectedLinks: before.st_nlink)
-            // A coordinated exchange changes only the selected directory entry. Other
-            // hard links keep the old contents. Require the user’s choice for this binding.
-            if before.st_nlink > 1, !replacesLinkedName { throw SaveError.multipleNames }
             guard before.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
             return try publish(proposed, baseline: baseline, original: original, before: before, at: url,
                                destination: destination, parent: parent, parentInfo: parentInfo, attributes: metadata,
@@ -212,7 +209,15 @@ package enum OriginalFileWriter {
             }
         }
         try requirePrivateDirectory(directory, directoryInfo, on: parentInfo.st_dev)
-        let stage = openat(directory, stageLeaf, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
+        // Let the filesystem carry protected origin attributes to a separate inode.
+        // The ordinary staging path remains available on volumes without cloning.
+        var cloned = false
+        if attributes.provenance != nil || attributes.quarantine != nil {
+            cloned = fclonefileat(original, directory, stageLeaf, UInt32(CLONE_NOFOLLOW_ANY)) == 0
+            if !cloned, errno != ENOTSUP, errno != EXDEV { throw SaveError.unsupportedMetadata }
+        }
+        let creation = cloned ? 0 : O_CREAT | O_EXCL
+        let stage = openat(directory, stageLeaf, O_RDWR | creation | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
         guard stage >= 0 else { throw SaveError.accessDenied }
         defer { _ = close(stage) }
         let created = try info(stage)
@@ -229,20 +234,28 @@ package enum OriginalFileWriter {
         let initialAttributes = try supportedAttributes(stage, created)
         // The sandbox stamps new documents. Keep its native stamp untouched. Pin the
         // original and the new inode's attributes independently through the exchange.
-        guard initialAttributes.acl == nil, initialAttributes.finderTags == nil, initialAttributes.finderLabelInfo == nil,
-              attributes.provenance == nil || initialAttributes.provenance == attributes.provenance,
+        guard initialAttributes.acl == nil,
+              initialAttributes.finderTags == nil || initialAttributes.finderTags == attributes.finderTags,
+              initialAttributes.finderLabelInfo == nil || initialAttributes.finderLabelInfo == attributes.finderLabelInfo,
+              attributes.provenance == nil || initialAttributes.provenance != nil,
               canInheritQuarantine(from: attributes.quarantine, onNewFile: initialAttributes.quarantine) else {
             throw SaveError.unsupportedMetadata
         }
         var replacementAttributes = attributes
         replacementAttributes.provenance = initialAttributes.provenance
         replacementAttributes.quarantine = initialAttributes.quarantine
-        guard created.st_mode & 0o777 == 0o600,
+        guard created.st_dev == before.st_dev, created.st_ino != before.st_ino,
+              created.st_mode & 0o777 == (cloned ? before.st_mode & 0o777 : 0o600),
               identifies(directoryInfo, name: stageDirectory, in: parent),
               identifies(created, name: stageLeaf, in: directory) else { throw SaveError.accessDenied }
+        if cloned, ftruncate(stage, 0) != 0 { throw SaveError.accessDenied }
         try Copy.writeAll(proposed, to: stage)
-        try writeAttribute(attributes.finderTags, named: finderTagsName, to: stage)
-        try writeAttribute(attributes.finderLabelInfo, named: finderInfoName, to: stage)
+        if initialAttributes.finderTags == nil {
+            try writeAttribute(attributes.finderTags, named: finderTagsName, to: stage)
+        }
+        if initialAttributes.finderLabelInfo == nil {
+            try writeAttribute(attributes.finderLabelInfo, named: finderInfoName, to: stage)
+        }
         try preservePlainMetadata(before, on: stage)
         try preserveACL(attributes.acl, from: original, on: stage)
         try Copy.sync(stage)
@@ -296,16 +309,21 @@ package enum OriginalFileWriter {
                   samePlainMetadata(current, staged), sameTime(current.st_mtimespec, staged.st_mtimespec) else {
                 throw SaveError.replacementFailed
             }
-            let displacedAttributes = try supportedAttributes(original, displaced, expectedLinks: before.st_nlink)
+            let displacedAttributes = try supportedAttributes(original, displaced, expectedLinks: displaced.st_nlink)
             var expectedDisplaced = attributes
             // Moving an unmarked inode into our sandbox-created directory can
-            // attach the same native quarantine stamp that was pinned on creation.
+            // stamp it with the same local quarantine flags at exchange time.
             if acceptsDisplacedStamp(original: attributes.quarantine, observed: displacedAttributes.quarantine,
                                      native: initialAttributes.quarantine) {
                 expectedDisplaced.quarantine = displacedAttributes.quarantine
             }
+            // The OS may add the staging inode's provenance when moving an
+            // unmarked original into the private directory. Pin that exact value.
+            if attributes.provenance == nil, displacedAttributes.provenance == initialAttributes.provenance {
+                expectedDisplaced.provenance = displacedAttributes.provenance
+            }
             guard displacedAttributes == expectedDisplaced,
-                  try supportedAttributes(stage, current) == replacementAttributes else { throw SaveError.unsupportedMetadata }
+                  try supportedAttributes(stage, current, expectedLinks: current.st_nlink) == replacementAttributes else { throw SaveError.unsupportedMetadata }
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
             if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
@@ -408,11 +426,13 @@ package enum OriginalFileWriter {
         guard let replacement, let new = localDocumentStamp(replacement) else { return false }
         guard let original else { return true }
         guard let old = localDocumentStamp(original) else { return false }
-        return old[0] == new[0] && old[2] == new[2] && !new[1].lexicographicallyPrecedes(old[1])
+        return old[0] == new[0]
     }
 
     static func acceptsDisplacedStamp(original: Data?, observed: Data?, native: Data?) -> Bool {
-        original == nil && observed == native && native.flatMap(localDocumentStamp) != nil
+        guard let native, let observed, localDocumentStamp(native) != nil else { return false }
+        return canInheritQuarantine(from: native, onNewFile: observed)
+            && canInheritQuarantine(from: original, onNewFile: observed)
     }
 
     private static func localDocumentStamp(_ value: Data) -> [Data.SubSequence]? {
@@ -420,8 +440,8 @@ package enum OriginalFileWriter {
         func hex(_ field: Data.SubSequence, width: Int) -> Bool {
             field.count == width && field.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
         }
-        // Flags and the creating agent have to survive byte-for-byte. A local
-        // document has an empty event field. Only its OS creation time can advance.
+        // A local document has no download event. The OS records the saving
+        // application and its clock, which may differ between Macs.
         guard fields.count == 4, hex(fields[0], width: 4), hex(fields[1], width: 8),
               !fields[2].isEmpty, fields[3].isEmpty else { return nil }
         return fields

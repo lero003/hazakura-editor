@@ -1029,7 +1029,7 @@ final class WorkspaceSession {
     }
 
     struct OriginalSaveFollowUpNotice {
-        fileprivate enum Action { case finder, copy, saveAs, replaceLinkedName }
+        fileprivate enum Action { case finder, copy, saveAs }
         fileprivate let action: Action
         let id: UUID
         let language: WorkspaceMenuLanguage
@@ -1059,7 +1059,6 @@ final class WorkspaceSession {
             case .recoveryCopy(_, let message): return recoveryCopyTarget == nil ? nil : message
             case .ordinary(let message), .blockedByComposition(let message): return message
             case .originalSaveFollowUp(let notice):
-                if notice.action == .replaceLinkedName, tabs.selectedTab?.document.revision != notice.revision { return nil }
                 return matchingOriginalSaveAccess(for: notice) != nil ? notice.message : nil
             case .completedExport(let export): return export.message
             case .reopenedDiskChange(let change):
@@ -1157,20 +1156,6 @@ final class WorkspaceSession {
         // The grant changes, the baseline does not. The ordinary writer must still
         // confirm identity, version, bytes and attributes before publishing.
         selectedOriginalAccess[tab.id]?.retainWorkspace(folder)
-        return requestOriginalSave()
-    }
-
-    var linkedOriginalSaveNotice: OriginalSaveFollowUpNotice? {
-        guard case .originalSaveFollowUp(let notice) = currentFileNotice, notice.action == .replaceLinkedName,
-              tabs.selectedTab?.document.revision == notice.revision, matchingOriginalSaveAccess(for: notice) != nil else { return nil }
-        return notice
-    }
-
-    @discardableResult
-    func confirmLinkedOriginalSave(_ id: UUID) -> Task<Void, Never>? {
-        guard canSaveOriginal, let notice = linkedOriginalSaveNotice, notice.id == id,
-              let access = matchingOriginalSaveAccess(for: notice) else { return nil }
-        access.replacesLinkedName = true
         return requestOriginalSave()
     }
 
@@ -5080,12 +5065,6 @@ final class WorkspaceSession {
                 "Could not coordinate writing to the original, so it was not saved.",
                 "もとのふぁいるへのかきこみをちょうせいできなかったため、ほぞんしませんでした。"
             ) + copySuggestion + " [S03]"
-        case .multipleNames:
-            return language.title(
-                "この原稿には複数のファイル名があります。同期フォルダでも起こります。「この名前だけに保存」を選ぶと、このタブでは開いた名前だけを更新し、ほかの名前の本文は以前の版を保ちます。",
-                "This file has multiple names, which can also occur in synced folders. Choose Save Only This Name to update the opened name for this tab. Other names keep their previous contents.",
-                "このげんこうにはなまえがいくつかあります。「このなまえだけにほぞん」をえらぶと、このたぶではひらいたなまえだけをこうしんします。ほかのなまえのほんぶんはまえのままです。"
-            ) + " [S08]"
         case .unsupportedMetadata:
             return language.title(
                 "原本の属性やアクセス権を保てないため、保存を止めました。編集中の本文は別名で保存できます。",
@@ -5121,7 +5100,7 @@ final class WorkspaceSession {
         }
     ) -> Task<Void, Never>? {
         guard canSaveOriginal, let recovery, let id = tabs.selectedID, let access = selectedOriginalAccess[id],
-              let attempt = tabs.prepareOriginalSave(for: id, replacesLinkedName: access.replacesLinkedName) else { return nil }
+              let attempt = tabs.prepareOriginalSave(for: id) else { return nil }
         let owner = window
         let language = savedMenuLanguage
         // Reserve on the command's turn, before any other action can start or close this tab.
@@ -5252,7 +5231,6 @@ final class WorkspaceSession {
                     let action: OriginalSaveFollowUpNotice.Action? = switch failure {
                     case .materializationUnavailable: .finder
                     case .parentAccessDenied: .copy
-                    case .multipleNames: .replaceLinkedName
                     case .unsupportedMetadata: .saveAs
                     case .accessDenied where reported == .parentAccessDenied: .saveAs
                     default: nil

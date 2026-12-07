@@ -441,7 +441,6 @@ struct WorkspaceOriginalSaveTests {
         case .replacementFailed: "S05"
         case .parentAccessDenied: "S06"
         case .materializationUnavailable: "S07"
-        case .multipleNames: "S08"
         }
         try await checkSaveRefusalWithoutRegrant(failure, expectedCode: expectedCode)
     }
@@ -517,7 +516,7 @@ struct WorkspaceOriginalSaveTests {
     }
 
     @Test(arguments: [false, true])
-    func confirmedSaveOnlyReplacesTheSelectedHardLink(externalChange: Bool) async throws {
+    func ordinarySaveOnlyReplacesTheSelectedHardLink(externalChange: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.writeOriginal()
@@ -525,17 +524,9 @@ struct WorkspaceOriginalSaveTests {
         try FileManager.default.linkItem(at: fixture.file, to: alias)
         let session = WorkspaceSession(source: "", recovery: RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: fixture.recoveryDirectory)))
         let tab = try await openForEditing(fixture.file, in: session)
-        session.applyCommittedSource("第一稿", to: tab)
-        await (try #require(session.requestOriginalSave())).value
-        let stale = try #require(session.linkedOriginalSaveNotice)
         session.applyCommittedSource("改稿", to: tab)
-        #expect(session.confirmLinkedOriginalSave(stale.id) == nil)
-        await (try #require(session.requestOriginalSave())).value
-        let notice = try #require(session.linkedOriginalSaveNotice)
-        #expect(try Data(contentsOf: alias) == fixture.originalBytes)
-        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
         if externalChange { try Data("外部の更新".utf8).write(to: alias) }
-        await (try #require(session.confirmLinkedOriginalSave(notice.id))).value
+        await (try #require(session.requestOriginalSave())).value
         if externalChange {
             #expect(session.selectedOriginalSaveConflict != nil)
             #expect(session.tabs.selectedTab?.isDirty == true)

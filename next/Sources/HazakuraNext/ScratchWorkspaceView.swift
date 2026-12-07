@@ -1903,11 +1903,6 @@ struct ScratchWorkspaceView: View {
                                  isDisabled: !session.canSaveCopy) {
                 session.requestRecoveryCopy(target)
             }
-        } else if session.exitNotice == nil, let notice = session.linkedOriginalSaveNotice {
-            HazakuraInlineAction(title: notice.language.title("この名前だけに保存", "Save Only This Name", "このなまえだけにほぞん"),
-                                 isDisabled: !session.canSaveOriginal) {
-                session.confirmLinkedOriginalSave(notice.id)
-            }
         } else if session.exitNotice == nil, let notice = session.originalSaveAsNotice {
             HazakuraInlineAction(title: notice.language.saveAsTitle, isDisabled: !session.canSaveAs) {
                 session.requestOriginalSaveAs(notice.id)

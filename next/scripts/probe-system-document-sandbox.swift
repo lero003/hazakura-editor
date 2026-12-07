@@ -166,7 +166,7 @@ private struct Fixtures {
             case .selectionAccessDenied: fail(.writerSelectedFileDenied)
             case .accessDenied, .materializationUnavailable: fail(.writerOtherAccessDenied)
             case .coordinationFailed: fail(.writerCoordinationFailed)
-            case .unsupportedMetadata, .multipleNames: fail(.writerUnsupportedMetadata)
+            case .unsupportedMetadata: fail(.writerUnsupportedMetadata)
             case .replacementFailed: fail(.writerReplacementFailed)
             }
         } catch {

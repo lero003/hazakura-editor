@@ -6,7 +6,6 @@ final class SelectedOpenAccess {
     let url: URL
     private let needsStop: Bool
     private var folderSelection: SelectedOpenAccess?
-    var replacesLinkedName = false
     var hasFolderSelection: Bool { folderSelection != nil }
 
     /// A file delivered by Finder or a picker keeps its own scope. The caller

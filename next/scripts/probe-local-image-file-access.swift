@@ -240,7 +240,6 @@ struct LocalImageFileAccessProbe {
         case .materializationUnavailable: "materializationUnavailable"
         case .accessDenied: "accessDenied"
         case .coordinationFailed: "coordinationFailed"
-        case .multipleNames: "multipleNames"
         case .unsupportedMetadata: "unsupportedMetadata"
         case .replacementFailed: "replacementFailed"
         }

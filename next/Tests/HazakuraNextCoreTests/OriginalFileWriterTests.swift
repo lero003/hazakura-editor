@@ -27,6 +27,20 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test func verifiesPublishedBytesWhenSyncAddsALinkAfterExchange() async throws {
+        try await withOriginal { url, baseline in
+            let synced = url.deletingLastPathComponent().appending(path: "同期先.md")
+            let outcome = try OriginalFileWriter.save(source: "更新", baseline: baseline, at: url,
+                                                      beforeFinalCheck: {}, afterReplacement: {
+                try FileManager.default.linkItem(at: url, to: synced)
+            })
+            guard case let .saved(saved) = outcome else { Issue.record("Expected verified publication"); return }
+            #expect(saved.source == "更新")
+            #expect(try Data(contentsOf: synced) == saved.originalBytes)
+            #expect(Set(try Self.names(nextTo: url)) == Set([url.lastPathComponent, synced.lastPathComponent]))
+        }
+    }
+
     @Test func savesAtTenMiBAndReusesTheCheckedBaselineWithoutAllowingOversizedWrites() async throws {
         try await withOriginal { url, baseline in
             let mark = Data([0xEF, 0xBB, 0xBF])
@@ -104,10 +118,9 @@ struct OriginalFileWriterTests {
             let alias = url.deletingLastPathComponent().appendingPathComponent("alias.md")
             try FileManager.default.linkItem(at: url, to: alias)
             let baseline = try await SelectedTextFile.read(from: url)
-            await #expect(throws: OriginalFileWriter.SaveError.multipleNames) {
-                try await OriginalFileWriter.save(source: "リンクを切らない", baseline: baseline, at: url)
-            }
-            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            let result = try await OriginalFileWriter.save(source: "更新", baseline: baseline, at: url)
+            guard case let .saved(saved) = result else { Issue.record("Expected save"); return }
+            #expect(try Data(contentsOf: url) == saved.originalBytes)
             #expect(try Data(contentsOf: alias) == baseline.originalBytes)
             #expect(try Self.names(nextTo: url).count == 2)
         }
@@ -542,49 +555,47 @@ struct OriginalFileWriterTests {
         }
     }
 
-    @Test func acceptsNativeDocumentTimestampsWhileKeepingQuarantineRestrictionsAndOrigin() {
+    @Test func acceptsLocalDocumentStampsWhileKeepingQuarantineFlagsAndDownloadEvents() {
         let first = Data("0086;65000001;Hazakura;".utf8)
         let later = Data("0086;65000002;Hazakura;".utf8)
         #expect(OriginalFileWriter.canInheritQuarantine(from: nil, onNewFile: later))
         #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: later))
         #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: first))
         #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: nil))
-        for other in ["0082;65000002;Hazakura;", "0086;65000002;Other;",
+        for other in ["0082;65000002;Hazakura;",
                       "0086;65000002;Hazakura;event", "0086;notatime;Hazakura;"] {
             #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data(other.utf8)))
         }
+        #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data("0086;65000000;Other;".utf8)))
         let download = Data("0086;65000001;Browser;event".utf8)
         #expect(!OriginalFileWriter.canInheritQuarantine(from: download, onNewFile: later))
         #expect(!OriginalFileWriter.canInheritQuarantine(from: Data([255]), onNewFile: later))
     }
 
-    @Test func anUnmarkedDisplacedFileMayGainOnlyThePinnedNativeStamp() {
+    @Test func displacedFileMayGainTheLocalQuarantineStampAtExchangeTime() {
         let stamp = Data("0082;65000001;Hazakura;".utf8)
         let other = Data("0082;65000002;Hazakura;".utf8)
         let event = Data("0082;65000001;Hazakura;download".utf8)
         #expect(OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: stamp, native: stamp))
-        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: other, native: stamp))
-        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: other, observed: stamp, native: stamp))
+        #expect(OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: other, native: stamp))
+        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: event, observed: stamp, native: stamp))
+        #expect(OriginalFileWriter.acceptsDisplacedStamp(original: other, observed: stamp, native: stamp))
         #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: stamp, observed: nil, native: stamp))
         #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: event, native: event))
     }
 
-    @Test func refusesToReplaceAQuarantinedOriginalWithAnUnquarantinedStage() async throws {
+    @Test func preservesOriginalQuarantineAcrossRepeatedSaves() async throws {
         try await withOriginal { url, _ in
-            // Ordinary local test files have no OS-attached quarantine. Only the fixture original gets one.
             try Self.attachFixtureQuarantine(to: url)
-            let baseline = try await SelectedTextFile.read(from: url)
-
-            #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
-                try OriginalFileWriter.save(source: "隔離属性を失わない", baseline: baseline, at: url,
-                                            beforeFinalCheck: {},
-                                            afterReplacement: { Issue.record("Unexpected exchange") })
+            var baseline = try await SelectedTextFile.read(from: url)
+            for text in ["長い原稿を短くする", "稿"] {
+                let outcome = try await OriginalFileWriter.save(source: text, baseline: baseline, at: url)
+                guard case let .saved(saved) = outcome else { Issue.record("Expected a verified save"); return }
+                #expect(saved.source == text)
+                #expect(try Self.quarantine(at: url) == Self.fixtureQuarantine)
+                #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+                baseline = saved
             }
-            let current = try await SelectedTextFile.read(from: url)
-            #expect(current.version == baseline.version)
-            #expect(current.originalBytes == baseline.originalBytes)
-            #expect(try Self.quarantine(at: url) == Self.fixtureQuarantine)
-            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
         }
     }
 

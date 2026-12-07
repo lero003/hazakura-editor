@@ -7,6 +7,8 @@ Last reviewed: 2026-12-07（表編集・ワークスペース・同期フォル�
 
 ## 第二世代 — macOSネイティブ再構築
 
+- **Google Driveの上書き保存（main、未配布）** — macOSが記録する保存アプリ・時刻の違いによるS04を修正した。同期で複数の名前が付いた原稿も初回から通常保存できる。原本の属性を引き継いだ合成原稿で、実際のDrive上でサンドボックスから2回保存して読み戻した。別のMacから同じ原稿を編集する実機試験は未実施。
+
 - **[GitHub 5.0.0 RC 2](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.2)・内部TestFlight 5.0.0（210）配布済み** — HTMLコメントを含む長いMarkdownで表セルを編集すると右プレビューのレイアウトが停止するケースを修正。通常編集とLモードで2つの表の編集を確認した。Finderまたは「開く」で選んだ原稿の親フォルダを初回に許可でき、通常起動は前回のワークスペースと確認できた編集用タブを再開する。Google Driveの合成原稿では、複数の名前を持つ原本への保存、別の起動でのフォルダ許可の復元、2回の保存後のローカルバイト照合を確認。Swift分割テスト1,738件と書類受渡し・親フォルダ許可・原本保存のサンドボックス検査が合格。配布ソースは `ccffd870`。直接配布ビルド2のDMGは署名・公証・Gatekeeper検査を通過し、公開後の再取得でもバイト一致。内部TestFlightは処理完了と内部グループへの割当を確認した。配布版への上書き更新後の実機操作とクラウド側の反映は未確認。[保存・再開の使い方](../next/README.md#原稿を保存する)
 
 - **[Hazakura Editor 5.0.0 RC 1（GitHub直接配布）](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.1)** — Appleシリコン・macOS 26以降向けのSwift版。配布ビルドは1、コミットは `572ccf4f5e70d4791d128fadf0145fa1a27d926f`。アプリとDMGのDeveloper ID署名、Apple公証、チケット、Gatekeeper、GitHubから再取得したDMGのSHA-256を確認した。初回の隔離付き起動、保存・復旧、実クラウド、旧版との共存・上書き更新は実機受け入れの対象。AI推敲とHTTPS画像取得はRC 1に含まない。[受け入れ手順](next-native-direct-release.md)

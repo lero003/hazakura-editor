@@ -33,7 +33,7 @@ struct OriginalSaveSandboxProbe {
             case .parentAccessDenied: fail(.parentAccessDenied)
             case .accessDenied, .materializationUnavailable: fail(.policyDenied)
             case .coordinationFailed: fail(.coordinationFailed)
-            case .unsupportedMetadata, .multipleNames: fail(.metadataRejected)
+            case .unsupportedMetadata: fail(.metadataRejected)
             case .replacementFailed: fail(.replacementFailed)
             }
         } catch is SelectedTextCopyWriter.WriteError {
