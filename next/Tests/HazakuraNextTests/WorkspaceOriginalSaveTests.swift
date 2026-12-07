@@ -441,6 +441,7 @@ struct WorkspaceOriginalSaveTests {
         case .replacementFailed: "S05"
         case .parentAccessDenied: "S06"
         case .materializationUnavailable: "S07"
+        case .multipleNames: "S08"
         }
         try await checkSaveRefusalWithoutRegrant(failure, expectedCode: expectedCode)
     }
@@ -513,6 +514,44 @@ struct WorkspaceOriginalSaveTests {
         #expect(session.tabs.recoveryDraft(for: tab.id) == draft)
         #expect(try await store.drafts() == [draft])
         #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+    }
+
+    @Test(arguments: [false, true])
+    func confirmedSaveOnlyReplacesTheSelectedHardLink(externalChange: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeOriginal()
+        let alias = fixture.directory.appending(path: "ほかの名前.md")
+        try FileManager.default.linkItem(at: fixture.file, to: alias)
+        let session = WorkspaceSession(source: "", recovery: RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: fixture.recoveryDirectory)))
+        let tab = try await openForEditing(fixture.file, in: session)
+        session.applyCommittedSource("第一稿", to: tab)
+        await (try #require(session.requestOriginalSave())).value
+        let stale = try #require(session.linkedOriginalSaveNotice)
+        session.applyCommittedSource("改稿", to: tab)
+        #expect(session.confirmLinkedOriginalSave(stale.id) == nil)
+        await (try #require(session.requestOriginalSave())).value
+        let notice = try #require(session.linkedOriginalSaveNotice)
+        #expect(try Data(contentsOf: alias) == fixture.originalBytes)
+        #expect(try Data(contentsOf: fixture.file) == fixture.originalBytes)
+        if externalChange { try Data("外部の更新".utf8).write(to: alias) }
+        await (try #require(session.confirmLinkedOriginalSave(notice.id))).value
+        if externalChange {
+            #expect(session.selectedOriginalSaveConflict != nil)
+            #expect(session.tabs.selectedTab?.isDirty == true)
+            #expect(try Data(contentsOf: fixture.file) == Data("外部の更新".utf8))
+        } else {
+            let firstBytes = fixture.bom + Data("改稿".utf8)
+            #expect(try Data(contentsOf: fixture.file) == firstBytes)
+            #expect(try Data(contentsOf: alias) == fixture.originalBytes)
+            let nextLink = fixture.directory.appending(path: "同期後の名前.md")
+            try FileManager.default.linkItem(at: fixture.file, to: nextLink)
+            session.applyCommittedSource("第二稿", to: tab)
+            await (try #require(session.requestOriginalSave())).value
+            #expect(session.tabs.selectedTab?.isDirty == false)
+            #expect(try Data(contentsOf: fixture.file) == fixture.bom + Data("第二稿".utf8))
+            #expect(try Data(contentsOf: nextLink) == firstBytes)
+        }
     }
 
     @Test(arguments: [false, true])

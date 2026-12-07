@@ -53,6 +53,20 @@ struct WorkspaceHTMLPreviewTests {
         #expect(reader.allSatisfy { $0.paneHTML == nil })
     }
 
+    @Test func editingMarkdownWithStandaloneCommentsNeedsNoWebContent() async throws {
+        for cell in ["初稿", "改稿"] {
+            let source = "# メモ\n\n<!--\n非表示のメモ\n-->\n\n| 状態 |\n| --- |\n| \(cell) |\n\n<!-- ここまで -->\n"
+            guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+                Issue.record("Expected a Markdown preview")
+                return
+            }
+            #expect(blocks.allSatisfy { $0.paneHTML == nil })
+            let visible = blocks.filter { !$0.isHiddenInWorkspacePane }
+            #expect(visible.map(\.kind) == [.heading(level: 1), .table])
+            #expect(visible.last?.table?.rows.last?.first?.map(\.text).joined() == cell)
+        }
+    }
+
     @Test func detailsKeepsMarkdownAcrossBlankLines() async throws {
         let source = "<details>\n<summary>説明</summary>\n\n本文の **強調**。\n\n</details>\n\n# 次の章"
         guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
@@ -64,8 +78,8 @@ struct WorkspaceHTMLPreviewTests {
             guard case .markup(let text) = part else { return false }
             return text.contains("<details>") && text.contains("<strong>強調</strong>") && text.contains("</details>")
         })
-        #expect(blocks.dropFirst().dropLast().allSatisfy { $0.continuesPaneHTML })
-        #expect(blocks.last?.continuesPaneHTML == false)
+        #expect(blocks.dropFirst().dropLast().allSatisfy { $0.isHiddenInWorkspacePane })
+        #expect(blocks.last?.isHiddenInWorkspacePane == false)
         #expect(blocks.last?.headingLocation?.line == 8)
     }
 

@@ -64,7 +64,9 @@ public struct ScratchTabs {
         package let baseline: SelectedTextFile
         package let draft: RecoveryDraft
         package var source: String { draft.source }
-        fileprivate init(documentID: UUID, baseline: SelectedTextFile, draft: RecoveryDraft) {
+        let replacesLinkedName: Bool
+        fileprivate init(documentID: UUID, baseline: SelectedTextFile, draft: RecoveryDraft, replacesLinkedName: Bool) {
+            self.replacesLinkedName = replacesLinkedName
             self.documentID = documentID
             self.baseline = baseline
             self.draft = draft
@@ -199,10 +201,10 @@ public struct ScratchTabs {
         return true
     }
 
-    package func prepareOriginalSave(for id: UUID) -> OriginalSaveAttempt? {
+    package func prepareOriginalSave(for id: UUID, replacesLinkedName: Bool = false) -> OriginalSaveAttempt? {
         guard !isComposing, let tab = tabs.first(where: { $0.id == id }),
               let baseline = tab.originalSaveBaseline, let draft = tab.recoveryDraft else { return nil }
-        return OriginalSaveAttempt(documentID: id, baseline: baseline, draft: draft)
+        return OriginalSaveAttempt(documentID: id, baseline: baseline, draft: draft, replacesLinkedName: replacesLinkedName)
     }
 
     /// The workspace must match the completion to its active write. Advance only

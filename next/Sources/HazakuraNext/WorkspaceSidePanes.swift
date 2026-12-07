@@ -1023,11 +1023,9 @@ private struct WorkspaceMarkdownResultView: View {
         case .rendered(let blocks):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(blocks.indices, id: \.self) { index in
-                        if !blocks[index].continuesPaneHTML {
-                            WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
-                                                      session: session, language: language, textSize: textSize)
-                        }
+                    ForEach(blocks.indices.filter { !blocks[$0].isHiddenInWorkspacePane }, id: \.self) { index in
+                        WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
+                                                  session: session, language: language, textSize: textSize)
                     }
                 }
                 .scrollTargetLayout()

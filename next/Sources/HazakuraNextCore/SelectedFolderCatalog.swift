@@ -92,7 +92,14 @@ public struct SelectedFolderCatalog: Sendable {
     /// Enumeration still goes through the same identity and volume checks as manual refresh.
     @concurrent
     package func refreshIfDirectoryChanged(from url: URL) async throws -> Self? {
-        let changed = try Self.withFolderPath(url) { path, _ in
+        try await directoryContentsMayHaveChanged(at: url) ? try await refresh(from: url) : nil
+    }
+
+    /// Throws if the path no longer identifies the selected root. A content change
+    /// alone does not invalidate the user's selection.
+    @concurrent
+    package func directoryContentsMayHaveChanged(at url: URL) async throws -> Bool {
+        try Self.withFolderPath(url) { path, _ in
             var current = stat()
             guard fstatat(AT_FDCWD, path, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0,
                   current.st_mode & S_IFMT == S_IFDIR,
@@ -101,7 +108,6 @@ public struct SelectedFolderCatalog: Sendable {
             }
             return rootVersion != ObservedVersion(current)
         }
-        return changed ? try await refresh(from: url) : nil
     }
 
     func refresh(from url: URL, beforePathRevalidation: () throws -> Void) throws -> Self {

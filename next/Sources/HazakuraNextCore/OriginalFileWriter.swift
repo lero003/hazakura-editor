@@ -36,8 +36,8 @@ package enum OriginalFileWriter {
     }
 
     package enum SaveError: Error, Equatable {
-        case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
-        /// `EACCES` or `EPERM` from the initial parent directory `open`.
+        case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed, multipleNames
+        /// `EACCES` or `EPERM` from opening the parent or creating the private stage there.
         case parentAccessDenied
         /// `EACCES` or `EPERM` from the selected leaf's initial `fstatat` or `openat`.
         case selectionAccessDenied
@@ -59,7 +59,7 @@ package enum OriginalFileWriter {
         _ attempt: ScratchTabs.OriginalSaveAttempt, at url: URL,
         afterReplacement: () throws -> Void, syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Receipt {
-        let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url,
+        let outcome = try save(source: attempt.source, baseline: attempt.baseline, at: url, replacesLinkedName: attempt.replacesLinkedName,
                                beforeFinalCheck: {}, afterReplacement: afterReplacement,
                                syncAfterReplacement: syncAfterReplacement)
         let historyTransition: HistoryTransition?
@@ -81,7 +81,7 @@ package enum OriginalFileWriter {
 
     // Synchronous seams for testing the pre/post-commit outcomes with real files.
     static func save(
-        source: String, baseline: SelectedTextFile, at url: URL,
+        source: String, baseline: SelectedTextFile, at url: URL, replacesLinkedName: Bool = false,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void = syncReplacementDirectory
     ) throws -> Outcome {
@@ -132,7 +132,7 @@ package enum OriginalFileWriter {
                       location.leaf.utf8.elementsEqual(destination.leaf.utf8),
                       try matchesParent(parentInfo, at: location.parentPath) else { return .conflict }
                 return try replace(baseline, observedVersion: observed.original, with: proposed, at: coordinated, destination: location,
-                                   parent: parent, parentInfo: parentInfo, original: original,
+                                   parent: parent, parentInfo: parentInfo, original: original, replacesLinkedName: replacesLinkedName,
                                    beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
                                    syncAfterReplacement: syncAfterReplacement)
             }
@@ -164,7 +164,7 @@ package enum OriginalFileWriter {
 
     private static func replace(
         _ baseline: SelectedTextFile, observedVersion: SelectedTextFile.Version, with proposed: Data, at url: URL, destination: Copy.Destination,
-        parent: Int32, parentInfo: stat, original: Int32,
+        parent: Int32, parentInfo: stat, original: Int32, replacesLinkedName: Bool,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
@@ -177,7 +177,10 @@ package enum OriginalFileWriter {
                   matches(version, name: destination.leaf, in: parent) else { return .conflict }
             guard proposed != bytes else { return .unchanged }
             try requireWritable(destination.leaf, in: parent)
-            let metadata = try supportedAttributes(original, before)
+            let metadata = try supportedAttributes(original, before, expectedLinks: before.st_nlink)
+            // A coordinated exchange changes only the selected directory entry. Other
+            // hard links keep the old contents. Require the user’s choice for this binding.
+            if before.st_nlink > 1, !replacesLinkedName { throw SaveError.multipleNames }
             guard before.st_dev == parentInfo.st_dev else { throw SaveError.accessDenied }
             return try publish(proposed, baseline: baseline, original: original, before: before, at: url,
                                destination: destination, parent: parent, parentInfo: parentInfo, attributes: metadata,
@@ -195,7 +198,9 @@ package enum OriginalFileWriter {
         syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
         let stageDirectory = ".hazakura-save-" + UUID().uuidString
-        guard mkdirat(parent, stageDirectory, 0o700) == 0 else { throw SaveError.accessDenied }
+        guard mkdirat(parent, stageDirectory, 0o700) == 0 else {
+            throw isPermissionDenial(errno) ? SaveError.parentAccessDenied : SaveError.accessDenied
+        }
         let directory = openat(parent, stageDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard directory >= 0 else { throw SaveError.accessDenied }
         defer { _ = close(directory) }
@@ -256,7 +261,7 @@ package enum OriginalFileWriter {
         let (latestBytes, latestVersion) = try read(original, before: latest)
         guard latestVersion == SelectedTextFile.Version(before), latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
-        guard try supportedAttributes(original, latest) == attributes,
+        guard try supportedAttributes(original, latest, expectedLinks: before.st_nlink) == attributes,
               try supportedAttributes(stage, try info(stage)) == replacementAttributes else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
@@ -291,7 +296,7 @@ package enum OriginalFileWriter {
                   samePlainMetadata(current, staged), sameTime(current.st_mtimespec, staged.st_mtimespec) else {
                 throw SaveError.replacementFailed
             }
-            let displacedAttributes = try supportedAttributes(original, displaced)
+            let displacedAttributes = try supportedAttributes(original, displaced, expectedLinks: before.st_nlink)
             var expectedDisplaced = attributes
             // Moving an unmarked inode into our sandbox-created directory can
             // attach the same native quarantine stamp that was pinned on creation.
@@ -422,8 +427,8 @@ package enum OriginalFileWriter {
         return fields
     }
 
-    private static func supportedAttributes(_ fd: Int32, _ info: stat) throws -> SupportedAttributes {
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
+    private static func supportedAttributes(_ fd: Int32, _ info: stat, expectedLinks: nlink_t = 1) throws -> SupportedAttributes {
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), expectedLinks > 0, info.st_nlink == expectedLinks,
               info.st_mode & 0o7000 == 0, info.st_flags == 0 else { throw SaveError.unsupportedMetadata }
         // Accept only these exact names, regardless of order. Do not reinterpret
         // Finder tags or set/remove OS-provided security attributes.

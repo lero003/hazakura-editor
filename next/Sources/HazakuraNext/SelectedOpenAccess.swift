@@ -5,7 +5,15 @@ import Foundation
 final class SelectedOpenAccess {
     let url: URL
     private let needsStop: Bool
-    private let folderSelection: SelectedOpenAccess?
+    private var folderSelection: SelectedOpenAccess?
+    var replacesLinkedName = false
+    var hasFolderSelection: Bool { folderSelection != nil }
+
+    /// A file delivered by Finder or a picker keeps its own scope. The caller
+    /// has also matched the explicitly selected workspace to this file.
+    func retainWorkspace(_ folder: SelectedOpenAccess) {
+        folderSelection = folder
+    }
 
     /// NSOpenPanel has already started the implicit scope for its accepted URL.
     /// A resumed workspace supplies whether it explicitly started a scope.

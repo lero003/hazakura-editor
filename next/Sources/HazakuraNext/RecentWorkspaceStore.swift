@@ -2,7 +2,7 @@ import Foundation
 import HazakuraNextCore
 import HazakuraNextEditor
 
-/// A single workspace selected in this generation. A record is never opened at startup.
+/// A single workspace selected in this generation. Resolve its bookmark and validate the folder identity before reuse.
 @MainActor
 struct RecentWorkspaceStore {
     enum Scope: Sendable {
@@ -17,6 +17,9 @@ struct RecentWorkspaceStore {
         let name: String
         fileprivate let path: String
         fileprivate let folderFingerprint: Data
+        func contains(_ file: URL) -> Bool {
+            file.deletingLastPathComponent().pathComponents.starts(with: URL(filePath: path).pathComponents)
+        }
         fileprivate let bookmark: Data
     }
 
@@ -74,6 +77,15 @@ struct RecentWorkspaceStore {
         self.defaults = defaults
         self.domain = suiteName
         self.scope = scope
+    }
+
+    var restoresOnLaunch: Bool {
+        defaults.object(forKey: "restore-workspace-on-launch") as? Bool ?? true
+    }
+
+    func setRestoresOnLaunch(_ value: Bool) {
+        if value { defaults.removeObject(forKey: "restore-workspace-on-launch") }
+        else { defaults.set(false, forKey: "restore-workspace-on-launch") }
     }
 
     func load() -> Record? {

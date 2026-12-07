@@ -936,7 +936,15 @@ struct ScratchWorkspaceView: View {
         async throws -> SelectedOpenAccess? {
         guard let language = session.folderCatalogLanguage(for: id) else { return nil }
         let panel = Self.makeInitialFolderPanel(language: language, sidebar: true)
-        if let reason {
+        if let file = session.workspaceDocumentURL(for: id) {
+            let parent = file.deletingLastPathComponent()
+            panel.directoryURL = parent
+            panel.title = language.title("原稿のフォルダを開く", "Open the Manuscript’s Folder", "げんこうのふぉるだをひらく")
+            panel.message = language.title(
+                "「\(parent.lastPathComponent)」を選ぶと、このフォルダをワークスペースとして記憶し、次回も原稿の編集・保存に使えます。キャンセルすると原稿だけを開きます。",
+                "Choose “\(parent.lastPathComponent)” to remember this workspace for editing and saving. Cancel to open just the file.",
+                "「\(parent.lastPathComponent)」をえらぶと、つぎもこのふぉるだでかいたりほぞんしたりできます。きゃんせるするとげんこうだけをひらきます。")
+        } else if let reason {
             panel.title = language.title("ワークスペースを選び直す", "Choose the Workspace Again", "わーくすぺーすをえらびなおす")
             panel.message = switch reason {
             case .changed:
@@ -953,9 +961,9 @@ struct ScratchWorkspaceView: View {
                                "ぜんかいのふぉるだをよめません。さぎょうするふぉるだをえらんでください。")
             }
         } else if session.remembersWorkspace {
-            panel.message = language.title("最近のワークスペースとして、このフォルダを記憶します。原稿の本文は、原稿を開いたときに読み込みます。",
-                                           "Remember this folder as the last workspace. File contents are read when you open a manuscript.",
-                                           "さいきんのわーくすぺーすとして、このふぉるだをおぼえます。ほんぶんは、げんこうをひらいたときによみこみます。")
+            panel.message = language.title("このフォルダを記憶し、次回の起動時に前回のワークスペースを開きます。",
+                                           "Remember this folder and reopen the last workspace on launch.",
+                                           "このふぉるだをおぼえ、つぎのきどうでまえのわーくすぺーすをひらきます。")
         }
         return try await chooseOpenAccess(panel, isCurrent: {
             switch session.folderCatalogPresentation(for: id) {
@@ -1480,7 +1488,7 @@ struct ScratchWorkspaceView: View {
         guard let window = session.window, let ticket = session.originalSaveFolderSelection(notice.id),
               let folder = await chooseSaveFolder(ticket.file.deletingLastPathComponent(), language: notice.language, window: window,
                   isCurrent: { session.originalSaveCopyNotice?.id == notice.id }) else { return }
-        session.retryOriginalSave(ticket, folder: folder)
+        if let save = session.retryOriginalSave(ticket, folder: folder) { await save.value }
     }
 
     // MARK: - Primary chrome
@@ -1894,6 +1902,11 @@ struct ScratchWorkspaceView: View {
             HazakuraInlineAction(title: session.savedMenuLanguage.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"),
                                  isDisabled: !session.canSaveCopy) {
                 session.requestRecoveryCopy(target)
+            }
+        } else if session.exitNotice == nil, let notice = session.linkedOriginalSaveNotice {
+            HazakuraInlineAction(title: notice.language.title("この名前だけに保存", "Save Only This Name", "このなまえだけにほぞん"),
+                                 isDisabled: !session.canSaveOriginal) {
+                session.confirmLinkedOriginalSave(notice.id)
             }
         } else if session.exitNotice == nil, let notice = session.originalSaveAsNotice {
             HazakuraInlineAction(title: notice.language.saveAsTitle, isDisabled: !session.canSaveAs) {

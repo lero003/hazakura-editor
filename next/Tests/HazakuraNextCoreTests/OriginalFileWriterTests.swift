@@ -104,7 +104,7 @@ struct OriginalFileWriterTests {
             let alias = url.deletingLastPathComponent().appendingPathComponent("alias.md")
             try FileManager.default.linkItem(at: url, to: alias)
             let baseline = try await SelectedTextFile.read(from: url)
-            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
+            await #expect(throws: OriginalFileWriter.SaveError.multipleNames) {
                 try await OriginalFileWriter.save(source: "リンクを切らない", baseline: baseline, at: url)
             }
             #expect(try Data(contentsOf: url) == baseline.originalBytes)

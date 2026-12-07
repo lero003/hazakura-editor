@@ -62,7 +62,7 @@ package enum MarkdownPreview {
         /// Present only for the workspace pane. Source markup is parsed before display.
         fileprivate var htmlFragment: String?
         package fileprivate(set) var paneHTML: HTMLPreviewFragment?
-        package fileprivate(set) var continuesPaneHTML = false
+        package fileprivate(set) var isHiddenInWorkspacePane = false
         package let table: Table?
     }
 
@@ -143,6 +143,7 @@ package enum MarkdownPreview {
             }
             guard !source.isEmpty else { return .rendered([]) }
             guard let fragment = HTMLPreviewFragment(source) else { return .unavailable(.tooComplex) }
+            guard !fragment.parts.isEmpty else { return .rendered([]) }
             return .rendered([Block(kind: .paragraph, containers: [], runs: [], paneHTML: fragment, table: nil)])
         }
         return try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: false,
@@ -336,8 +337,12 @@ package enum MarkdownPreview {
                 }
             }
             guard let fragment = parser.finish() else { return false }
-            blocks[start].paneHTML = fragment
-            for hidden in (start + 1)..<index { blocks[hidden].continuesPaneHTML = true }
+            if fragment.parts.isEmpty {
+                blocks[start].isHiddenInWorkspacePane = true
+            } else {
+                blocks[start].paneHTML = fragment
+            }
+            for hidden in (start + 1)..<index { blocks[hidden].isHiddenInWorkspacePane = true }
         }
         return true
     }

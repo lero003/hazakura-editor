@@ -149,11 +149,19 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func finishStartupDocumentDelivery() {
         guard let session, let selection = startupDocuments else { return }
         startupDocuments = nil
-        if !selection.isEmpty { session.requestSystemDocumentOpen(selection) }
+        if selection.isEmpty {
+            session.restoreWorkspaceOnLaunch()
+        } else {
+            session.requestSystemDocumentOpen(selection)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag, presentedExit == nil { showWindow() }
+        if !flag, presentedExit == nil {
+            let needsRestore = window == nil
+            showWindow()
+            if needsRestore { session?.restoreWorkspaceOnLaunch() }
+        }
         return true
     }
 

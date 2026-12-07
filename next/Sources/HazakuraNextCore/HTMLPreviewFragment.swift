@@ -75,7 +75,7 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
             }
             node = child.pointee.next
         }
-        parts.append(.markup(markup))
+        if !markup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(.markup(markup)) }
         markup = ""
     }
 

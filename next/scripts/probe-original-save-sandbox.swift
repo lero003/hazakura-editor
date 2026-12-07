@@ -33,7 +33,7 @@ struct OriginalSaveSandboxProbe {
             case .parentAccessDenied: fail(.parentAccessDenied)
             case .accessDenied, .materializationUnavailable: fail(.policyDenied)
             case .coordinationFailed: fail(.coordinationFailed)
-            case .unsupportedMetadata: fail(.metadataRejected)
+            case .unsupportedMetadata, .multipleNames: fail(.metadataRejected)
             case .replacementFailed: fail(.replacementFailed)
             }
         } catch is SelectedTextCopyWriter.WriteError {
@@ -172,8 +172,8 @@ struct OriginalSaveSandboxProbe {
                 do {
                     _ = try await OriginalFileWriter.save(attempt, at: original)
                     throw Failure.parentDenialMissing
-                } catch OriginalFileWriter.SaveError.accessDenied {
-                    // The writer can reject a denied parent during staging.
+                } catch OriginalFileWriter.SaveError.parentAccessDenied {
+                    // The parent could be opened, but the OS denied stage creation.
                 } catch SelectedTextCopyWriter.WriteError.accessDenied {
                     // The shared parent policy can also reject before staging.
                 }

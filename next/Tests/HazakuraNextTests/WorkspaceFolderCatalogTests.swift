@@ -98,7 +98,7 @@ struct WorkspaceFolderCatalogTests {
             secondSession.window = window
             let draftID = try #require(secondSession.tabs.selectedID)
             secondSession.applyCommittedSource("未保存の原稿", to: draftID)
-            secondSession.requestRecentWorkspace()
+            secondSession.restoreWorkspaceOnLaunch()
             let resume = try #require(secondSession.folderCatalogRequest)
             await secondSession.readFolderCatalog(resume, reselectRecentRoot: { _ in
                 Issue.record("A valid recent folder must not open a picker.")
@@ -330,6 +330,13 @@ struct WorkspaceFolderCatalogTests {
                 session.requestOpenForEditing()
                 let request = try #require(session.openRequest)
                 await session.openSelectedFileForEditing(request) { _ in SelectedOpenAccess(droppedURL: file) }
+                if file == outside {
+                    // Keep this as a standalone file outside the selected workspace.
+                    let offer = try #require(session.folderCatalogRequest)
+                    await session.readFolderCatalog(offer, chooseSidebarRoot: { nil }) { nil }
+                } else {
+                    #expect(session.folderCatalogRequest == nil)
+                }
             }
             #expect(session.tabs.selectedTab?.document.source == "本文")
             let listed = try #require(session.sidebarFolderCatalog)
@@ -353,6 +360,8 @@ struct WorkspaceFolderCatalogTests {
             reopened.window = window
             let scratchID = try #require(reopened.tabs.selectedID)
             if missingSavedTab { reopened.applyCommittedSource("未保存の原稿", to: scratchID) }
+            reopened.restoreWorkspaceOnLaunch()
+            #expect(reopened.folderCatalogRequest == nil) // Explicitly dismissed above.
             #expect(reopened.tabs.tabs.count == 1)
             reopened.requestRecentWorkspace()
             let resume = try #require(reopened.folderCatalogRequest)
@@ -909,6 +918,8 @@ struct WorkspaceFolderCatalogTests {
             let reopened = WorkspaceSession(source: "", recovery: queue, recentWorkspaceStore: history)
             reopened.window = window
             try await open(file, in: reopened)
+            // Opening a file in the remembered folder restores the sidebar without switching tabs.
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest)) { nil }
             let active = try #require(reopened.tabs.selectedTab)
             let activeBaseline = try #require(active.originalSaveBaseline)
             let edited = "別実体を編集中\n"
@@ -954,6 +965,14 @@ struct WorkspaceFolderCatalogTests {
             try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
             try Data("別の原稿".utf8).write(to: original.appending(path: "別物.md"))
             try Data("移動前の原稿".utf8).write(to: moved.appending(path: "原稿.md"))
+
+            session.restoreWorkspaceOnLaunch()
+            let automatic = try #require(session.folderCatalogRequest)
+            await session.readFolderCatalog(automatic, reselectRecentRoot: { _ in
+                Issue.record("Automatic restore must not request a new folder grant.")
+                return nil
+            }) { nil }
+            #expect(session.sidebarFolderCatalog?.id == previous.id)
 
             session.requestRecentWorkspace()
             let cancelled = try #require(session.folderCatalogRequest)
