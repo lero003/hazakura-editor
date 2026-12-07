@@ -35,8 +35,13 @@ package enum OriginalFileWriter {
         }
     }
 
+    package enum MetadataIssue: String, Sendable {
+        case ownership, flags, links, clone, acl, attributes, changing, quarantine, permissions
+    }
+
     package enum SaveError: Error, Equatable {
-        case coordinationFailed, accessDenied, unsupportedMetadata, replacementFailed
+        case coordinationFailed, accessDenied, replacementFailed
+        case unsupportedMetadata(MetadataIssue)
         /// `EACCES` or `EPERM` from opening the parent or creating the private stage there.
         case parentAccessDenied
         /// `EACCES` or `EPERM` from the selected leaf's initial `fstatat` or `openat`.
@@ -84,6 +89,25 @@ package enum OriginalFileWriter {
         source: String, baseline: SelectedTextFile, at url: URL,
         beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
         syncAfterReplacement: (Int32) throws -> Void = syncReplacementDirectory
+    ) throws -> Outcome {
+        func attempt() throws -> Outcome {
+            try coordinatedSave(source: source, baseline: baseline, at: url,
+                                beforeFinalCheck: beforeFinalCheck, afterReplacement: afterReplacement,
+                                syncAfterReplacement: syncAfterReplacement)
+        }
+        do { return try attempt() } catch is AttributeSnapshotChanged {
+            // Only a pre-exchange failure escapes publish. Reopen and compare
+            // the original baseline bytes again, without reusing a partial snapshot.
+            do { return try attempt() } catch is AttributeSnapshotChanged { throw SaveError.unsupportedMetadata(.changing) }
+        }
+    }
+
+    struct AttributeSnapshotChanged: Error {}
+
+    private static func coordinatedSave(
+        source: String, baseline: SelectedTextFile, at url: URL,
+        beforeFinalCheck: () throws -> Void, afterReplacement: () throws -> Void,
+        syncAfterReplacement: (Int32) throws -> Void
     ) throws -> Outcome {
         try Task.checkCancellation()
         let destination = try validatedDestination(url)
@@ -170,8 +194,10 @@ package enum OriginalFileWriter {
     ) throws -> Outcome {
         do {
             let before = try info(original)
-            guard SelectedTextFile.Version(before) == observedVersion,
-                  matches(observedVersion, name: destination.leaf, in: parent) else { return .conflict }
+            let versionBeforeRead = SelectedTextFile.Version(before)
+            guard matches(versionBeforeRead, name: destination.leaf, in: parent),
+                  versionBeforeRead.matchesContentVersion(of: observedVersion) else { return .conflict }
+            guard versionBeforeRead == observedVersion else { throw AttributeSnapshotChanged() }
             let (bytes, version) = try read(original, before: before)
             guard version == observedVersion, bytes == baseline.originalBytes,
                   matches(version, name: destination.leaf, in: parent) else { return .conflict }
@@ -212,9 +238,10 @@ package enum OriginalFileWriter {
         // Let the filesystem carry protected origin attributes to a separate inode.
         // The ordinary staging path remains available on volumes without cloning.
         var cloned = false
-        if attributes.provenance != nil || attributes.quarantine != nil {
+        if attributes.provenance != nil || attributes.quarantine != nil || !attributes.extra.isEmpty {
             cloned = fclonefileat(original, directory, stageLeaf, UInt32(CLONE_NOFOLLOW_ANY)) == 0
-            if !cloned, errno != ENOTSUP, errno != EXDEV { throw SaveError.unsupportedMetadata }
+            // A provider may deny cloning even when it permits creating a new file.
+            if !cloned, errno == EEXIST { throw SaveError.unsupportedMetadata(.clone) }
         }
         let creation = cloned ? 0 : O_CREAT | O_EXCL
         let stage = openat(directory, stageLeaf, O_RDWR | creation | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
@@ -234,18 +261,22 @@ package enum OriginalFileWriter {
         let initialAttributes = try supportedAttributes(stage, created)
         // The sandbox stamps new documents. Keep its native stamp untouched. Pin the
         // original and the new inode's attributes independently through the exchange.
-        guard initialAttributes.acl == nil,
+        guard initialAttributes.acl == nil else { throw SaveError.unsupportedMetadata(.acl) }
+        guard attributes.extra.allSatisfy({ initialAttributes.extra[$0.key] == $0.value }),
               initialAttributes.finderTags == nil || initialAttributes.finderTags == attributes.finderTags,
-              initialAttributes.finderLabelInfo == nil || initialAttributes.finderLabelInfo == attributes.finderLabelInfo,
-              attributes.provenance == nil || initialAttributes.provenance != nil,
-              canInheritQuarantine(from: attributes.quarantine, onNewFile: initialAttributes.quarantine) else {
-            throw SaveError.unsupportedMetadata
+              initialAttributes.finderLabelInfo == nil || initialAttributes.finderLabelInfo == attributes.finderLabelInfo else {
+            throw SaveError.unsupportedMetadata(.attributes)
+        }
+        // Provenance is issued by the local OS. It is not a portable document property.
+        guard canInheritQuarantine(from: attributes.quarantine, onNewFile: initialAttributes.quarantine) else {
+            throw SaveError.unsupportedMetadata(.quarantine)
         }
         var replacementAttributes = attributes
+        replacementAttributes.extra = initialAttributes.extra
         replacementAttributes.provenance = initialAttributes.provenance
         replacementAttributes.quarantine = initialAttributes.quarantine
         guard created.st_dev == before.st_dev, created.st_ino != before.st_ino,
-              created.st_mode & 0o777 == (cloned ? before.st_mode & 0o777 : 0o600),
+              (cloned || created.st_mode & 0o777 == 0o600),
               identifies(directoryInfo, name: stageDirectory, in: parent),
               identifies(created, name: stageLeaf, in: directory) else { throw SaveError.accessDenied }
         if cloned, ftruncate(stage, 0) != 0 { throw SaveError.accessDenied }
@@ -263,8 +294,9 @@ package enum OriginalFileWriter {
         try Copy.sync(parent)
         let staged = try info(stage)
         let (stagedBytes, stagedVersion) = try read(stage, before: staged)
-        guard stagedBytes == proposed, samePlainMetadata(staged, before) else { throw SaveError.accessDenied }
-        guard try supportedAttributes(stage, staged) == replacementAttributes else { throw SaveError.unsupportedMetadata }
+        guard stagedBytes == proposed, staged.st_uid == before.st_uid, staged.st_gid == before.st_gid,
+              staged.st_mode == before.st_mode else { throw SaveError.accessDenied }
+        guard try supportedAttributes(stage, staged) == replacementAttributes else { throw SaveError.unsupportedMetadata(.attributes) }
         try beforeFinalCheck()
         try requirePrivateDirectory(directory, try info(directory), on: parentInfo.st_dev)
         guard try matchesParent(parentInfo, at: destination.parentPath),
@@ -272,10 +304,13 @@ package enum OriginalFileWriter {
               matches(stagedVersion, name: stageLeaf, in: directory) else { return .conflict }
         let latest = try info(original)
         let (latestBytes, latestVersion) = try read(original, before: latest)
-        guard latestVersion == SelectedTextFile.Version(before), latestBytes == baseline.originalBytes,
+        guard latestVersion.matchesContentVersion(of: baseline.version), latestBytes == baseline.originalBytes,
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
-        guard try supportedAttributes(original, latest, expectedLinks: before.st_nlink) == attributes,
-              try supportedAttributes(stage, try info(stage)) == replacementAttributes else { return .conflict }
+        guard latestVersion == SelectedTextFile.Version(before),
+              try supportedAttributes(original, latest, expectedLinks: before.st_nlink) == attributes else {
+            throw AttributeSnapshotChanged()
+        }
+        guard try supportedAttributes(stage, try info(stage)) == replacementAttributes else { return .conflict }
         try requireWritable(destination.leaf, in: parent)
         guard matches(stagedVersion, name: stageLeaf, in: directory),
               matches(latestVersion, name: destination.leaf, in: parent) else { return .conflict }
@@ -323,7 +358,7 @@ package enum OriginalFileWriter {
                 expectedDisplaced.provenance = displacedAttributes.provenance
             }
             guard displacedAttributes == expectedDisplaced,
-                  try supportedAttributes(stage, current, expectedLinks: current.st_nlink) == replacementAttributes else { throw SaveError.unsupportedMetadata }
+                  try supportedAttributes(stage, current, expectedLinks: current.st_nlink) == replacementAttributes else { throw SaveError.unsupportedMetadata(.attributes) }
             guard lseek(stage, 0, SEEK_SET) == 0 else { throw SaveError.accessDenied }
             let legacy: SelectedTextFile.LegacyJapaneseEncoding?
             if case let .legacyJapanese(encoding) = baseline.format.encoding { legacy = encoding } else { legacy = nil }
@@ -399,11 +434,7 @@ package enum OriginalFileWriter {
     }
 
     private static func hasNoACL(_ fd: Int32) -> Bool {
-        if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
-            _ = acl_free(UnsafeMutableRawPointer(acl))
-            return false
-        }
-        return errno == ENOENT
+        (try? withExtendedACL(fd) { $0 == nil }) == true
     }
 
     private static let finderTagsName = "com.apple.metadata:_kMDItemUserTags"
@@ -412,6 +443,9 @@ package enum OriginalFileWriter {
     private static let quarantineName = "com.apple.quarantine"
 
     private struct SupportedAttributes: Equatable {
+        // Additional document attributes are carried by the filesystem clone, never
+        // installed by name. Compare their bytes before and after publication.
+        var extra: [Data: Data] = [:]
         var acl: Data?
         var finderTags: Data?
         var finderLabelInfo: Data?
@@ -423,13 +457,20 @@ package enum OriginalFileWriter {
     /// unfamiliar record must match exactly. No security attribute is written here.
     static func canInheritQuarantine(from original: Data?, onNewFile replacement: Data?) -> Bool {
         if original == replacement { return true }
-        guard let replacement, let new = localDocumentStamp(replacement) else { return false }
+        // Nothing to inherit from an unmarked source. Keep whatever the OS
+        // assigned, including a record format we do not recognize.
         guard let original else { return true }
-        guard let old = localDocumentStamp(original) else { return false }
-        return old[0] == new[0]
+        guard let replacement, let new = localDocumentStamp(replacement),
+              let old = localDocumentStamp(original) else { return false }
+        if old[0] == new[0] { return true }
+        // These are the two native, event-free sandbox document stamps observed
+        // on different installations. Neither attribute is written or removed.
+        let sandboxFlags = [Data("0082".utf8), Data("0086".utf8)]
+        return sandboxFlags.contains(Data(old[0])) && sandboxFlags.contains(Data(new[0]))
     }
 
     static func acceptsDisplacedStamp(original: Data?, observed: Data?, native: Data?) -> Bool {
+        if original == nil, let observed, observed == native { return true }
         guard let native, let observed, localDocumentStamp(native) != nil else { return false }
         return canInheritQuarantine(from: native, onNewFile: observed)
             && canInheritQuarantine(from: original, onNewFile: observed)
@@ -448,18 +489,20 @@ package enum OriginalFileWriter {
     }
 
     private static func supportedAttributes(_ fd: Int32, _ info: stat, expectedLinks: nlink_t = 1) throws -> SupportedAttributes {
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), expectedLinks > 0, info.st_nlink == expectedLinks,
-              info.st_mode & 0o7000 == 0, info.st_flags == 0 else { throw SaveError.unsupportedMetadata }
-        // Accept only these exact names, regardless of order. Do not reinterpret
-        // Finder tags or set/remove OS-provided security attributes.
-        let capacity = [finderTagsName, finderInfoName, provenanceName, quarantineName].reduce(0) { $0 + $1.utf8.count + 1 }
-        var names = [UInt8](repeating: 0, count: capacity)
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else { throw SaveError.unsupportedMetadata(.ownership) }
+        guard expectedLinks > 0, info.st_nlink == expectedLinks else { throw SaveError.unsupportedMetadata(.links) }
+        guard info.st_mode & 0o7000 == 0, info.st_flags & ~UInt32(UF_COMPRESSED | UF_TRACKED) == 0 else {
+            throw SaveError.unsupportedMetadata(.flags)
+        }
+        // Compression is an on-disk representation, handled by normal reads/writes.
+        var names = [UInt8](repeating: 0, count: 16 * 1024)
+        var remainingBytes = 1024 * 1024
         let count = names.withUnsafeMutableBytes {
-            flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, XATTR_SHOWCOMPRESSION)
+            flistxattr(fd, $0.baseAddress?.assumingMemoryBound(to: CChar.self), $0.count, 0)
         }
         var attributes = SupportedAttributes(acl: try aclSnapshot(fd))
         if count == 0 { return attributes }
-        guard count > 0, count <= names.count, names[count - 1] == 0 else { throw SaveError.unsupportedMetadata }
+        guard count > 0, count <= names.count, names[count - 1] == 0 else { throw SaveError.unsupportedMetadata(.attributes) }
         for name in names.prefix(count - 1).split(separator: 0, omittingEmptySubsequences: false) {
             if name.elementsEqual(finderTagsName.utf8), attributes.finderTags == nil {
                 attributes.finderTags = try readAttribute(finderTagsName, from: fd, limit: 64 * 1024)
@@ -467,17 +510,24 @@ package enum OriginalFileWriter {
                 let bytes = try readAttribute(finderInfoName, from: fd, limit: 32)
                 // Finder.h: FileInfo + ExtendedFileInfo. Allow only kColor (0x000e)
                 // in the big-endian finderFlags field at bytes 8–9.
-                guard bytes.count == 32, bytes[9] & 0x0e != 0,
-                      bytes.enumerated().allSatisfy({ index, byte in
-                          index == 9 ? byte & 0xf1 == 0 : byte == 0
-                      }) else { throw SaveError.unsupportedMetadata }
-                attributes.finderLabelInfo = bytes
+                guard bytes.count == 32 else { throw SaveError.unsupportedMetadata(.attributes) }
+                if bytes[9] & 0x0e != 0, bytes.enumerated().allSatisfy({ index, byte in
+                    index == 9 ? byte & 0xf1 == 0 : byte == 0
+                }) {
+                    attributes.finderLabelInfo = bytes
+                } else {
+                    // Never synthesize other Finder fields. Accept an exact filesystem clone.
+                    attributes.extra[Data(name)] = bytes
+                }
             } else if name.elementsEqual(provenanceName.utf8), attributes.provenance == nil {
                 attributes.provenance = try readAttribute(provenanceName, from: fd, limit: 256)
             } else if name.elementsEqual(quarantineName.utf8), attributes.quarantine == nil {
                 attributes.quarantine = try readAttribute(quarantineName, from: fd, limit: 4 * 1024)
             } else {
-                throw SaveError.unsupportedMetadata
+                guard let key = String(bytes: name, encoding: .utf8) else { throw SaveError.unsupportedMetadata(.attributes) }
+                let bytes = try readAttribute(key, from: fd, limit: remainingBytes)
+                attributes.extra[Data(name)] = bytes
+                remainingBytes -= bytes.count
             }
         }
         return attributes
@@ -485,11 +535,16 @@ package enum OriginalFileWriter {
 
     private static func withExtendedACL<T>(_ fd: Int32, _ use: (acl_t?) throws -> T) throws -> T {
         guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
-            guard errno == ENOENT else { throw SaveError.unsupportedMetadata }
+            guard errno == ENOENT || errno == ENOTSUP else { throw SaveError.unsupportedMetadata(.acl) }
             return try use(nil)
         }
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
-        guard acl_valid(acl) == 0 else { throw SaveError.unsupportedMetadata }
+        guard acl_valid(acl) == 0 else { throw SaveError.unsupportedMetadata(.acl) }
+        var first: acl_entry_t?
+        if acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &first) != 0 {
+            guard errno == EINVAL else { throw SaveError.unsupportedMetadata(.acl) }
+            return try use(nil)
+        }
         return try use(acl)
     }
 
@@ -501,12 +556,12 @@ package enum OriginalFileWriter {
         // A delete denial could prevent removing a staged or displaced inode.
         // Do not start the replacement or change an ACL to bypass that denial.
         var knownPermissions: acl_permset_mask_t = 0
-        guard acl_maximal_permset_mask_np(&knownPermissions) == 0 else { throw SaveError.unsupportedMetadata }
+        guard acl_maximal_permset_mask_np(&knownPermissions) == 0 else { throw SaveError.unsupportedMetadata(.acl) }
         var index = ACL_FIRST_ENTRY
         while true {
             var entry: acl_entry_t?
             if acl_get_entry(acl, index.rawValue, &entry) != 0 {
-                guard errno == EINVAL else { throw SaveError.unsupportedMetadata }
+                guard errno == EINVAL else { throw SaveError.unsupportedMetadata(.acl) }
                 break
             }
             var kind = ACL_UNDEFINED_TAG
@@ -514,19 +569,19 @@ package enum OriginalFileWriter {
             // Do not assume an unknown permission bit cannot grant or deny deletion.
             guard let entry, acl_get_tag_type(entry, &kind) == 0,
                   acl_get_permset_mask_np(entry, &permissions) == 0, permissions & ~knownPermissions == 0,
-                  kind == ACL_EXTENDED_ALLOW || kind == ACL_EXTENDED_DENY else { throw SaveError.unsupportedMetadata }
+                  kind == ACL_EXTENDED_ALLOW || kind == ACL_EXTENDED_DENY else { throw SaveError.unsupportedMetadata(.acl) }
             if kind == ACL_EXTENDED_DENY, permissions & acl_permset_mask_t(ACL_DELETE.rawValue) != 0 {
-                throw SaveError.unsupportedMetadata
+                throw SaveError.unsupportedMetadata(.acl)
             }
             index = ACL_NEXT_ENTRY
         }
 
         // Compare the ordered entries and flags without principal-name lookups.
         let size = acl_size(acl)
-        guard size > 0, size <= 8 * 1024 else { throw SaveError.unsupportedMetadata }
+        guard size > 0, size <= 8 * 1024 else { throw SaveError.unsupportedMetadata(.acl) }
         return try withUnsafeTemporaryAllocation(byteCount: size, alignment: MemoryLayout<UInt64>.alignment) { buffer in
             guard let base = buffer.baseAddress, acl_copy_ext(base, acl, size) == size else {
-                throw SaveError.unsupportedMetadata
+                throw SaveError.unsupportedMetadata(.acl)
             }
             return Data(bytes: base, count: size)
         }
@@ -536,21 +591,28 @@ package enum OriginalFileWriter {
         guard let expected else { return }
         try withExtendedACL(original) { acl in
             guard let acl, try serializedACL(acl) == expected,
-                  acl_set_fd_np(stage, acl, ACL_TYPE_EXTENDED) == 0 else { throw SaveError.unsupportedMetadata }
+                  acl_set_fd_np(stage, acl, ACL_TYPE_EXTENDED) == 0 else { throw SaveError.unsupportedMetadata(.acl) }
         }
     }
 
     private static func readAttribute(_ name: String, from fd: Int32, limit: Int) throws -> Data {
-        var bytes = Data(count: limit)
-        let size = bytes.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, $0.count, 0, 0) }
-        guard size > 0, size <= limit else { throw SaveError.unsupportedMetadata }
-        return bytes.prefix(size)
+        let size = fgetxattr(fd, name, nil, 0, 0, 0)
+        if size < 0, errno == ENOATTR { throw AttributeSnapshotChanged() }
+        guard size >= 0, size <= limit else { throw SaveError.unsupportedMetadata(.attributes) }
+        var bytes = Data(count: size)
+        let read = bytes.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, $0.count, 0, 0) }
+        if read < 0 {
+            if errno == ENOATTR || errno == ERANGE { throw AttributeSnapshotChanged() }
+            throw SaveError.unsupportedMetadata(.attributes)
+        }
+        guard read == size else { throw AttributeSnapshotChanged() }
+        return bytes
     }
 
     private static func writeAttribute(_ bytes: Data?, named name: String, to fd: Int32) throws {
         guard let bytes else { return }
         let result = bytes.withUnsafeBytes { fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_CREATE) }
-        guard result == 0 else { throw SaveError.unsupportedMetadata }
+        guard result == 0 else { throw SaveError.unsupportedMetadata(.attributes) }
     }
 
     private static func preservePlainMetadata(_ original: stat, on stage: Int32) throws {
@@ -558,11 +620,18 @@ package enum OriginalFileWriter {
         attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         attributes.commonattr = UInt32(ATTR_CMN_CRTIME)
         var birth = original.st_birthtimespec
-        if try info(stage).st_gid != original.st_gid {
-            guard fchown(stage, uid_t.max, original.st_gid) == 0 else { throw SaveError.unsupportedMetadata }
+        let initial = try info(stage)
+        if initial.st_gid != original.st_gid {
+            guard fchown(stage, uid_t.max, original.st_gid) == 0 else { throw SaveError.unsupportedMetadata(.permissions) }
         }
-        guard fsetattrlist(stage, &attributes, &birth, MemoryLayout<timespec>.size, 0) == 0,
-              fchmod(stage, original.st_mode & 0o777) == 0 else { throw SaveError.unsupportedMetadata }
+        // Some providers assign creation time themselves. It is not required to
+        // publish verified text, unlike ownership and access permissions.
+        if !sameTime(initial.st_birthtimespec, birth) {
+            _ = fsetattrlist(stage, &attributes, &birth, MemoryLayout<timespec>.size, 0)
+        }
+        if initial.st_mode & 0o777 != original.st_mode & 0o777 {
+            guard fchmod(stage, original.st_mode & 0o777) == 0 else { throw SaveError.unsupportedMetadata(.permissions) }
+        }
     }
 
     private static func samePlainMetadata(_ lhs: stat, _ rhs: stat) -> Bool {

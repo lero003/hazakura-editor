@@ -361,7 +361,7 @@ public enum SelectedTextCopyWriter {
 
     private static func validateParentACL(_ fd: Int32, createsPrivateDirectory: Bool) throws {
         guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
-            guard errno == ENOENT else { throw WriteError.accessDenied }
+            guard errno == ENOENT || errno == ENOTSUP else { throw WriteError.accessDenied }
             return
         }
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }

@@ -27,6 +27,80 @@ struct OriginalFileWriterTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func metadataRetryRechecksTheOriginalBeforePublishing(externalEdit: Bool) async throws {
+        try await withOriginal { url, baseline in
+            var attempts = 0
+            var exchanges = 0
+            let result = try OriginalFileWriter.save(source: "変更", baseline: baseline, at: url, beforeFinalCheck: {
+                attempts += 1
+                if attempts == 1 {
+                    if externalEdit { try Data("外部の版".utf8).write(to: url) }
+                    throw OriginalFileWriter.AttributeSnapshotChanged()
+                }
+            }, afterReplacement: { exchanges += 1 })
+            if externalEdit {
+                guard case .conflict = result else { Issue.record("Expected a conflict"); return }
+                #expect(exchanges == 0)
+                #expect(try Data(contentsOf: url) == Data("外部の版".utf8))
+            } else {
+                guard case let .saved(saved) = result else { Issue.record("Expected save after retry"); return }
+                #expect(saved.source == "変更")
+                #expect(attempts == 2 && exchanges == 1)
+            }
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func metadataArrivingWhileSavingIsPreservedOnRetry() async throws {
+        try await withOriginal { url, baseline in
+            var checks = 0
+            let tag = Data("同期".utf8)
+            let result = try OriginalFileWriter.save(source: "変更", baseline: baseline, at: url, beforeFinalCheck: {
+                checks += 1
+                if checks == 1 { try Self.setFinderTags(tag, at: url) }
+            }, afterReplacement: {})
+            guard case let .saved(saved) = result else { Issue.record("Expected a verified save"); return }
+            #expect(checks == 2)
+            #expect(saved.source == "変更")
+            #expect(try Self.finderTags(at: url, count: tag.count) == tag)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func repeatedMetadataChangesStopBeforeExchangeAndKeepTheOriginal() async throws {
+        try await withOriginal { url, baseline in
+            var checks = 0
+            #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata(.changing)) {
+                try OriginalFileWriter.save(source: "変更", baseline: baseline, at: url, beforeFinalCheck: {
+                    checks += 1
+                    try Self.setFinderTags(Data("同期中\(checks)".utf8), at: url)
+                }, afterReplacement: { Issue.record("Unexpected exchange") })
+            }
+            let bytes = try Data(contentsOf: url)
+            let names = try Self.names(nextTo: url)
+            #expect(checks == 2)
+            #expect(bytes == baseline.originalBytes)
+            #expect(names == [url.lastPathComponent])
+        }
+    }
+
+    @Test func concurrentSavesFromTheSameBaselineKeepTheFirstPublishedEdit() async throws {
+        try await withOriginal { url, baseline in
+            async let a = OriginalFileWriter.save(source: "Aの編集", baseline: baseline, at: url)
+            async let b = OriginalFileWriter.save(source: "Bの編集", baseline: baseline, at: url)
+            let results = try await [a, b]
+            let saved = results.compactMap { outcome -> SelectedTextFile? in
+                if case let .saved(file) = outcome { return file }
+                return nil
+            }
+            #expect(saved.count == 1)
+            #expect(results.count { if case .conflict = $0 { true } else { false } } == 1)
+            #expect(try Data(contentsOf: url) == saved.first?.originalBytes)
+            #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
+        }
+    }
+
     @Test func verifiesPublishedBytesWhenSyncAddsALinkAfterExchange() async throws {
         try await withOriginal { url, baseline in
             let synced = url.deletingLastPathComponent().appending(path: "同期先.md")
@@ -394,7 +468,7 @@ struct OriginalFileWriterTests {
             defer { try? Self.setACL(["allow:readattr"], at: url) }
             let originalACL = try Self.observedACL(at: url)
             let baseline = try await SelectedTextFile.read(from: url)
-            let expected: OriginalFileWriter.SaveError = permission == "write" ? .accessDenied : .unsupportedMetadata
+            let expected: OriginalFileWriter.SaveError = permission == "write" ? .accessDenied : .unsupportedMetadata(.acl)
             #expect(throws: expected) {
                 try OriginalFileWriter.save(source: "保存不可", baseline: baseline, at: url,
                                             beforeFinalCheck: { Issue.record("Unexpected staging") },
@@ -511,7 +585,7 @@ struct OriginalFileWriterTests {
     }
 
     @Test(arguments: [0, 8, 9, 24])
-    func rejectsFinderInfoThatAlsoContainsNonLabelBits(byte: Int) async throws {
+    func preservesClonedFinderInfoThatAlsoContainsNonLabelBits(byte: Int) async throws {
         try await withOriginal { url, _ in
             let tags = try PropertyListSerialization.data(fromPropertyList: ["確認用\n6"], format: .binary, options: 0)
             try Self.setFinderTags(tags, at: url)
@@ -521,12 +595,9 @@ struct OriginalFileWriterTests {
             try Self.setFinderInfo(finderInfo, at: url)
             let baseline = try await SelectedTextFile.read(from: url)
 
-            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
-                try await OriginalFileWriter.save(source: "未保存の原稿", baseline: baseline, at: url)
-            }
-            let current = try await SelectedTextFile.read(from: url)
-            #expect(current.version == baseline.version)
-            #expect(current.originalBytes == baseline.originalBytes)
+            let result = try await OriginalFileWriter.save(source: "保存した原稿", baseline: baseline, at: url)
+            guard case let .saved(saved) = result else { Issue.record("Expected save"); return }
+            #expect(saved.source == "保存した原稿")
             #expect(try Self.finderTags(at: url, count: tags.count) == tags)
             #expect(try Self.finderInfo(at: url) == finderInfo)
             #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
@@ -562,12 +633,14 @@ struct OriginalFileWriterTests {
         #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: later))
         #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: first))
         #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: nil))
-        for other in ["0082;65000002;Hazakura;",
-                      "0086;65000002;Hazakura;event", "0086;notatime;Hazakura;"] {
+        for other in ["0086;65000002;Hazakura;event", "0086;notatime;Hazakura;"] {
             #expect(!OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data(other.utf8)))
         }
         #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data("0086;65000000;Other;".utf8)))
+        // macOS makes its own quarantine record on the receiving machine.
+        #expect(OriginalFileWriter.canInheritQuarantine(from: first, onNewFile: Data("0082;65000002;Hazakura;".utf8)))
         let download = Data("0086;65000001;Browser;event".utf8)
+        #expect(OriginalFileWriter.canInheritQuarantine(from: nil, onNewFile: download))
         #expect(!OriginalFileWriter.canInheritQuarantine(from: download, onNewFile: later))
         #expect(!OriginalFileWriter.canInheritQuarantine(from: Data([255]), onNewFile: later))
     }
@@ -581,7 +654,7 @@ struct OriginalFileWriterTests {
         #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: event, observed: stamp, native: stamp))
         #expect(OriginalFileWriter.acceptsDisplacedStamp(original: other, observed: stamp, native: stamp))
         #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: stamp, observed: nil, native: stamp))
-        #expect(!OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: event, native: event))
+        #expect(OriginalFileWriter.acceptsDisplacedStamp(original: nil, observed: event, native: event))
     }
 
     @Test func preservesOriginalQuarantineAcrossRepeatedSaves() async throws {
@@ -619,21 +692,23 @@ struct OriginalFileWriterTests {
         }
     }
 
-    @Test func unsupportedExtendedAttributesAreNotSilentlyDropped() async throws {
+    @Test func syncedMetadataIsPreservedAcrossEditsFromSeparateOpenSessions() async throws {
         try await withOriginal { url, _ in
             let name = "com.example.hazakura-synthetic"
             let content = Data("残す属性".utf8)
             let status = content.withUnsafeBytes { setxattr(url.path, name, $0.baseAddress, $0.count, 0, 0) }
             try #require(status == 0)
-            let baseline = try await SelectedTextFile.read(from: url)
-            await #expect(throws: OriginalFileWriter.SaveError.unsupportedMetadata) {
-                try await OriginalFileWriter.save(source: "属性を失わない", baseline: baseline, at: url)
+            for edit in ["Aで追記", "Bで変更", "再びAで保存"] {
+                let reopened = try await SelectedTextFile.read(from: url)
+                let outcome = try await OriginalFileWriter.save(source: edit, baseline: reopened, at: url)
+                guard case let .saved(saved) = outcome else { Issue.record("Expected a verified save"); return }
+                #expect(saved.source == edit)
             }
             var observed = Data(count: content.count)
             let count = observed.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, $0.count, 0, 0) }
             #expect(count == content.count)
             #expect(observed == content)
-            #expect(try Data(contentsOf: url) == baseline.originalBytes)
+            #expect(try await SelectedTextFile.read(from: url).source == "再びAで保存")
             #expect(try Self.names(nextTo: url) == [url.lastPathComponent])
         }
     }

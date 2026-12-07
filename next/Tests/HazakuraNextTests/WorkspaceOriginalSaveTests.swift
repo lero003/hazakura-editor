@@ -430,14 +430,14 @@ struct WorkspaceOriginalSaveTests {
         #expect(try Data(contentsOf: picked) == diskBytes)
     }
 
-    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata, .replacementFailed,
+    @Test(arguments: [OriginalFileWriter.SaveError.accessDenied, .coordinationFailed, .unsupportedMetadata(.attributes), .replacementFailed,
                       .parentAccessDenied, .materializationUnavailable])
     func otherSaveFailuresDoNotAllowAReselectionToRefreshTheGrant(_ failure: OriginalFileWriter.SaveError) async throws {
         let expectedCode = switch failure {
         case .selectionAccessDenied: "S01"
         case .accessDenied: "S02"
         case .coordinationFailed: "S03"
-        case .unsupportedMetadata: "S04"
+        case .unsupportedMetadata: "S04/attributes"
         case .replacementFailed: "S05"
         case .parentAccessDenied: "S06"
         case .materializationUnavailable: "S07"
@@ -593,7 +593,7 @@ struct WorkspaceOriginalSaveTests {
         try await reselect(fixture.file, in: session, tracking: AccessLifetime())
         let tab = try #require(session.tabs.selectedTab)
         session.applyCommittedSource("新しい本文", to: tab.id)
-        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.unsupportedMetadata })).value
+        await (try #require(session.requestOriginalSave { _, _ in throw OriginalFileWriter.SaveError.unsupportedMetadata(.attributes) })).value
         let notice = try #require(session.originalSaveAsNotice)
         session.requestOriginalSaveAs(UUID())
         #expect(session.firstSaveRequest == nil)
@@ -1006,11 +1006,7 @@ struct WorkspaceOriginalSaveTests {
         defer { fixture.remove() }
         let original = Data("原稿\r\n".utf8)
         try original.write(to: fixture.file, options: .withoutOverwriting)
-        let attribute = Data("合成属性".utf8)
-        let status = attribute.withUnsafeBytes {
-            setxattr(fixture.file.path, "com.example.hazakura-synthetic", $0.baseAddress, $0.count, 0, 0)
-        }
-        try #require(status == 0)
+        try #require(chmod(fixture.file.path, 0o4600) == 0)
         let store = DraftRecoveryStore(directory: fixture.recoveryDirectory)
         let session = WorkspaceSession(source: "合成原稿", recovery: RecoveryCheckpointQueue(store: store))
         let id = try await openForEditing(fixture.file, in: session)

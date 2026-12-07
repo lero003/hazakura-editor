@@ -5065,12 +5065,18 @@ final class WorkspaceSession {
                 "Could not coordinate writing to the original, so it was not saved.",
                 "もとのふぁいるへのかきこみをちょうせいできなかったため、ほぞんしませんでした。"
             ) + copySuggestion + " [S03]"
-        case .unsupportedMetadata:
+        case .unsupportedMetadata(.changing):
+            return language.title(
+                "保存中に原本の属性が変わりました。少し待ってから、もう一度⌘Sで保存してください。",
+                "The file’s metadata changed during saving. Wait a moment, then press ⌘S again.",
+                "ほぞんちゅうに、ふぁいるのじょうほうがかわりました。すこしまってから、もういちど⌘Sでほぞんしてください。"
+            ) + " [S04/changing]"
+        case .unsupportedMetadata(let issue):
             return language.title(
                 "原本の属性やアクセス権を保てないため、保存を止めました。編集中の本文は別名で保存できます。",
                 "Saving stopped because the original file’s metadata or permissions could not be preserved. Use Save As to keep your edits in a new file.",
                 "もとのふぁいるのじょうほうをたもてないため、ほぞんをとめました。かきかけのぶんはべつめいでほぞんできます。"
-            ) + " [S04]"
+            ) + " [S04/\(issue.rawValue)]"
         case .replacementFailed:
             return language.title(
                 "原本を置き換えられなかったため、保存しませんでした。",
