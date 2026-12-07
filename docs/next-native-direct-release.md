@@ -1,6 +1,6 @@
 # Hazakura Editor 5 のGitHub直接配布
 
-Hazakura Editor 5はGitHub Releasesで直接配布する。[5.0.0 RC 2の配布ページ](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.2)に、署名・公証済みのDMGとチェックサムがある。公開対象はAppleシリコン搭載Mac、macOS 26以降。ここは直接配布の候補作成・受入手順で、既存の[App Store／TestFlight手順](next-native-testflight.md)とはビルド入口が異なる。既存App Store版の取扱いはオーナーの公開判断に含める。
+Hazakura Editor 5はGitHub Releasesで直接配布する。[5.0.0 RC 3の配布ページ](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.3)に、署名・公証済みのDMGとチェックサムがある。公開対象はAppleシリコン搭載Mac、macOS 26以降。ここは直接配布の候補作成・受入手順で、既存の[App Store／TestFlight手順](next-native-testflight.md)とはビルド入口が異なる。既存App Store版の取扱いはオーナーの公開判断に含める。
 
 ## 配布版の構成
 
