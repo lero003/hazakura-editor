@@ -3,6 +3,10 @@
 Status: 第二世代の内部TestFlight配信と実機検証の記録。
 
 
+## 5.0.0（212）の同期中の原本保存
+
+2026-12-07、ソース `dd0dea52` のビルド212を内部グループに配信した。CIと署名済みpkgの提出前検証を通過し、App Store Connectで `VALID`・`IN_BETA_TESTING` と内部グループへの割当を確認した。[同期中の保存と競合の検証](current-status.md)
+
 ## 5.0.0（211）のGoogle Drive上書き保存
 
 2026-12-07、ソース `5baedf2c` のビルド211を既存の内部グループに配信した。Quality・Next NativeのCI、署名済みpkgの展開検査、Appleの提出前検証が合格。App Store Connectで処理完了、`VALID`、`IN_BETA_TESTING`、内部グループ1件への割当を確認した。[保存の変更点と検証範囲](current-status.md)

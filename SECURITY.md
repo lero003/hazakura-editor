@@ -4,7 +4,7 @@ Hazakura Editorは、利用者が選択した原稿を端末上で編集する�
 
 ## 報告対象
 
-GitHub直接配布版の報告対象は、[5.0.0 RC 3](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.3) です。開発中の構成や既存App Store版で見つけた問題も報告できます。その際は入手元と版・ビルド番号を添えてください。
+GitHub直接配布版の報告対象は、[5.0.0 RC 4](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.4) です。開発中の構成や既存App Store版で見つけた問題も報告できます。その際は入手元と版・ビルド番号を添えてください。
 
 ## 報告方法
 
