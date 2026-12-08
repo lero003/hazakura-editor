@@ -74,6 +74,7 @@ package enum MarkdownPreview {
     package struct Run: Sendable, Equatable {
         package let text: String
         var inlineMarkup: String? = nil
+        fileprivate var requiresHTMLView: Bool { inlineMarkup != nil && inlineMarkup != "<br>" }
         package let emphasis: Bool
         package let strong: Bool
         package let code: Bool
@@ -315,8 +316,8 @@ package enum MarkdownPreview {
             try Task.checkCancellation()
             let start = index
             let block = blocks[start]
-            let hasInline = block.runs.contains { $0.inlineMarkup != nil } ||
-                block.table?.rows.contains { $0.contains { $0.contains { $0.inlineMarkup != nil && $0.inlineMarkup != "<br>" } } } == true
+            let hasInline = block.runs.contains(where: \.requiresHTMLView) ||
+                block.table?.rows.contains { row in row.contains { $0.contains(where: \.requiresHTMLView) } } == true
             index += 1
             guard block.htmlFragment != nil || hasInline else { continue }
             guard let parser = HTMLPreviewFragment.Parser() else { return false }
@@ -444,14 +445,7 @@ package enum MarkdownPreview {
             while rows.count <= rowIndex {
                 rows.append(Array(repeating: [], count: columns.count))
             }
-            let projected: Run
-            let scalars = parsed.unicodeScalars[run.range]
-            if inline.contains(.inlineHTML), scalars.prefix(7).count <= 6,
-               ["<br>", "<br/>", "<br />"].contains(String(String.UnicodeScalarView(scalars)).lowercased()) {
-                projected = Run(text: "\n", inlineMarkup: "<br>", emphasis: false, strong: false, code: false, strikethrough: false)
-            } else {
-                projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML)
-            }
+            let projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML, tableCell: true)
             rows[rowIndex][columnIndex].append(projected)
             return true
         }
@@ -747,12 +741,19 @@ package enum MarkdownPreview {
         _ run: AttributedString.Runs.Run,
         in parsed: AttributedString,
         inline: InlinePresentationIntent,
-        siblingImage: LocalMarkdownImageReference.Leaf? = nil, paneHTML: Bool = false
+        siblingImage: LocalMarkdownImageReference.Leaf? = nil, paneHTML: Bool = false, tableCell: Bool = false
     ) -> Run {
         var text = ""
         var style = inline
         var siblingFigure: SiblingFigure?
         if inline.contains(.inlineHTML) {
+            // A plain inline break needs no WebKit view when the live preview refreshes.
+            // Keep its markup for mixed HTML fragments and for exported table cells.
+            let scalars = parsed.unicodeScalars[run.range]
+            if (paneHTML || tableCell), scalars.prefix(7).count <= 6,
+               ["<br>", "<br/>", "<br />"].contains(String(String.UnicodeScalarView(scalars)).lowercased()) {
+                return Run(text: "\n", inlineMarkup: "<br>", emphasis: false, strong: false, code: false, strikethrough: false)
+            }
             text = "［HTML非表示］"
             style = []
         } else {

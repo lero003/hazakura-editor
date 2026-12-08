@@ -1063,7 +1063,12 @@ private struct WorkspaceMarkdownResultView: View {
                     .padding(.bottom, 40)
                     .textSelection(.enabled)
                 }
-                .scrollPosition(id: $visibleBlock, anchor: .topLeading)
+                // Reader only needs to know what is visible. A two-way scroll position
+                // can keep requesting layout when an edit moves the tracked block.
+                // Even a small visible slice counts for a table taller than the viewport.
+                .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.001) { visible in
+                    visibleBlock = visible.min()
+                }
                 .onChange(of: readingPosition(in: blocks.indices), initial: true) { _, position in
                     guard session.markdownPreviewRevision == revision, session.paneComparisonReport == nil else { return }
                     readerPosition = position
@@ -1164,7 +1169,6 @@ private struct WorkspaceMarkdownBlockRow: View {
         let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, paneWidth: width, language: language)
         if let html = block.paneHTML {
             WorkspaceHTMLFragmentView(fragment: html, revision: revision, session: session, points: textSize)
-                .id(revision)
         } else if let run = block.runs.first, let destination = run.imageDestination,
            let reference = ManuscriptImages.Reference(destination, manuscript: session.mediaBase(for: revision.documentID)),
            run.siblingImage == nil || reference.permits(session.imageOptions(for: reference, document: revision.documentID)) {

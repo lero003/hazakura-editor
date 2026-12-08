@@ -27,6 +27,8 @@ struct WorkspaceHTMLFragmentView: View {
                 HTMLPaneContent(fragment: fragment, images: images, session: session, revision: revision,
                                 points: points, ink: cssColor(theme.text), paper: cssColor(theme.paper), height: $height)
                     .id(images)
+                    // Text-only HTML updates in place. Loaded image data belongs to one revision.
+                    .id(images.isEmpty ? nil : revision)
             } else { Color.clear }
         }
         .frame(height: height)

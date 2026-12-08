@@ -342,6 +342,22 @@ struct MarkdownPreviewTests {
         }
     }
 
+    @Test(arguments: ["<br>", "<BR/>", "<br />"])
+    func editingAnotherParagraphKeepsInlineBreaksInNativePreview(tag: String) async throws {
+        for inserted in ["", "追記\n\n"] {
+            let source = "見出し\n\n" + inserted + "- 項目\n  前半" + tag + "**後半**"
+            guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source),
+                  let item = blocks.last else { Issue.record("Expected a list item"); return }
+            #expect(blocks.allSatisfy { $0.paneHTML == nil })
+            #expect(item.runs.map(\.text).joined().hasSuffix("前半\n後半"))
+            #expect(item.runs.last?.strong == true)
+        }
+        guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(
+            "前<mark>中" + tag + "後</mark>") else { Issue.record("Expected inline HTML"); return }
+        let fragment = try #require(blocks.first?.paneHTML)
+        #expect(fragment.parts.contains { if case let .markup(text) = $0 { text.contains("<mark>中<br>後</mark>") } else { false } })
+    }
+
     @Test(arguments: [(8, 32), (9, 32), (8, 33), (8, 1_002)])
     func tableDimensionLimitsAreInclusive(columns: Int, rows: Int) async throws {
         let blocks = try await render("前\n\n" + tableSource(columns: columns, rows: rows) + "\n\n後")
