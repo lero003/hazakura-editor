@@ -107,8 +107,7 @@ package enum MarkdownPreview {
     private static let blockLimit = 2_000
     private static let runsPerBlockLimit = 512
     private static let tableColumnLimit = 8
-    private static let tableRowLimit = 32
-    private static let workspaceTableRowLimit = 1_001 // Header + 1,000 body rows.
+    private static let tableRowLimit = 1_001 // Header + 1,000 body rows.
     private static let intentDepthLimit = 32
     // Charge parsed runs and intent components even for fallbacks, and every cell in displayed tables.
     private static let projectionWorkLimit = 8_192
@@ -193,8 +192,7 @@ package enum MarkdownPreview {
         var currentTable: TableProjection?
         var seenListItems: Set<Int> = []
         let maximumBlocks = forExport ? 12_000 : blockLimit
-        var budget = ProjectionBudget(remaining: forExport ? 65_536 : projectionWorkLimit,
-                                      workspaceTableWork: paneHTML ? 65_536 : nil)
+        var budget = ProjectionBudget(remaining: forExport ? 65_536 : projectionWorkLimit)
         var sourceLines: SourceLines?
         var headingSpans: [HeadingSpan?] = []
         for (index, run) in parsed.runs.enumerated() {
@@ -357,14 +355,13 @@ package enum MarkdownPreview {
 
     private struct ProjectionBudget {
         var remaining: Int
-        // Long tables in the scrolling pane have their own document-wide allowance.
-        // Reader/export and non-table blocks retain their existing budgets.
-        var workspaceTableWork: Int?
+        // Charge all tables in the document against the same allowance in every presentation.
+        var tableWork = 65_536
 
         mutating func charge(_ cost: Int, table: Bool) -> Bool {
-            if table, let available = workspaceTableWork {
-                guard cost <= available else { return false }
-                workspaceTableWork = available - cost
+            if table {
+                guard cost <= tableWork else { return false }
+                tableWork -= cost
             } else {
                 guard cost <= remaining else { return false }
                 remaining -= cost
@@ -392,7 +389,6 @@ package enum MarkdownPreview {
         private var row: (index: Int, identity: Int)?
         private var cell: (index: Int, identity: Int)?
         private var seenIdentities: Set<Int> = []
-        private var runCount = 0
 
         mutating func append(
             _ run: AttributedString.Runs.Run,
@@ -400,7 +396,7 @@ package enum MarkdownPreview {
             inline: InlinePresentationIntent,
             components: [PresentationIntent.IntentType], paneHTML: Bool
         ) -> Bool {
-            guard runCount < (paneHTML ? 16_384 : runsPerBlockLimit), !inline.contains(.blockHTML), components.count >= 3,
+            guard !inline.contains(.blockHTML), components.count >= 3,
                   case .tableCell(let columnIndex) = components[0].kind,
                   case .table(let columns) = components[2].kind,
                   columns.count <= tableColumnLimit, columns.indices.contains(columnIndex) else { return false }
@@ -410,7 +406,7 @@ package enum MarkdownPreview {
             case .tableRow(let index) where index > 0: rowIndex = index
             default: return false
             }
-            guard rowIndex < (paneHTML ? workspaceTableRowLimit : tableRowLimit) else { return false }
+            guard rowIndex < tableRowLimit else { return false }
 
             let suffix = components[2...]
             if let tableAndWrappers {
@@ -448,14 +444,15 @@ package enum MarkdownPreview {
             while rows.count <= rowIndex {
                 rows.append(Array(repeating: [], count: columns.count))
             }
-            var projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML)
-            if let tag = projected.inlineMarkup, tag.utf8.count <= 6, ["<br>", "<br/>", "<br />"].contains(tag.lowercased()) {
-                // Keep the tag for surrounding HTML containers, and use a real line break
-                // when this Markdown table can be drawn directly in the workspace pane.
+            let projected: Run
+            let scalars = parsed.unicodeScalars[run.range]
+            if inline.contains(.inlineHTML), scalars.prefix(7).count <= 6,
+               ["<br>", "<br/>", "<br />"].contains(String(String.UnicodeScalarView(scalars)).lowercased()) {
                 projected = Run(text: "\n", inlineMarkup: "<br>", emphasis: false, strong: false, code: false, strikethrough: false)
+            } else {
+                projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML)
             }
             rows[rowIndex][columnIndex].append(projected)
-            runCount += 1
             return true
         }
     }

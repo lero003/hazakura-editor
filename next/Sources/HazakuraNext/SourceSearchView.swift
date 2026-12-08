@@ -36,9 +36,9 @@ struct SourceSearchView: View {
                       text: Binding(get: { input }, set: { updateQuery($0) }))
                 .focused($isSearchFieldFocused)
                 .onSubmit(performPrimaryAction)
-            Text(language.title("この原稿だけを検索します。最大512バイト、CR・LFなし。",
-                                "Searches this document only. Up to 512 bytes, no CR or LF.",
-                                "このげんこうだけをさがします。512ばいとまで、CR・LFなし。"))
+            Text(language.title("この原稿だけを検索します。最大\(SourceSearch.inputByteLimit)バイト、CR・LFなし。",
+                                "Searches this document only. Up to \(SourceSearch.inputByteLimit) bytes, no CR or LF.",
+                                "このげんこうだけをさがします。\(SourceSearch.inputByteLimit)ばいとまで、CR・LFなし。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if session.canReplaceSourceSearchMatch {
@@ -46,9 +46,9 @@ struct SourceSearchView: View {
                 if showsReplacement {
                     TextField(language.title("置換後の文字列", "Replace with", "おきかえたあとのもじ"),
                               text: Binding(get: { replacement }, set: { updateReplacement($0) }))
-                    Text(language.title("1件ずつ、または全件を置換。空欄なら一致箇所を削除します（最大512バイト、改行なし）。",
-                                        "Replace one or all matches. Leave blank to delete. Up to 512 bytes, no line breaks.",
-                                        "1けんずつ、またはぜんぶをおきかえます。からならみつかったもじをけします（512ばいとまで、かいぎょうなし）。"))
+                    Text(language.title("1件ずつ、または全件を置換。空欄なら一致箇所を削除します（最大\(SourceSearch.inputByteLimit)バイト、改行なし）。",
+                                        "Replace one or all matches. Leave blank to delete. Up to \(SourceSearch.inputByteLimit) bytes, no line breaks.",
+                                        "1けんずつ、またはぜんぶをおきかえます。からならみつかったもじをけします（\(SourceSearch.inputByteLimit)ばいとまで、かいぎょうなし）。"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

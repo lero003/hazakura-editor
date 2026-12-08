@@ -3,17 +3,19 @@ import Foundation
 import Testing
 
 struct SourceSearchTests {
-    @Test(arguments: ["", "a\rb", "a\nb", "a\r\nb", String(repeating: "é", count: 256) + "a"])
+    @Test(arguments: ["", "a\rb", "a\nb", "a\r\nb", String(repeating: "é", count: 4_096) + "a"])
     func rejectsInvalidQueries(query: String) {
         #expect(SourceSearch.canSearch(query) == false)
         #expect(SourceSearch.search(query, in: query) == nil)
     }
 
-    @Test func acceptsExactly512UTF8BytesWithoutTrimming() throws {
-        let query = " " + String(repeating: "あ", count: 170) + " "
+    @Test func acceptsEightKiBOfJapaneseWithoutTrimming() throws {
+        let query = " " + String(repeating: "あ", count: 2_730) + " "
+        #expect(query.utf8.count == 8_192)
         #expect(SourceSearch.canSearch(query))
+        #expect(SourceSearch.canUseReplacement(query))
         let result = try #require(SourceSearch.search(query, in: query))
-        #expect(result.matches.map(\.range) == [NSRange(location: 0, length: 172)])
+        #expect(result.matches.map(\.range) == [NSRange(location: 0, length: query.utf16.count)])
     }
 
     @Test func distinguishesAnEmptyResultFromRejectedInput() throws {

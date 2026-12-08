@@ -342,14 +342,14 @@ struct MarkdownPreviewTests {
         }
     }
 
-    @Test(arguments: [(8, 32), (9, 32), (8, 33)])
+    @Test(arguments: [(8, 32), (9, 32), (8, 33), (8, 1_002)])
     func tableDimensionLimitsAreInclusive(columns: Int, rows: Int) async throws {
         let blocks = try await render("前\n\n" + tableSource(columns: columns, rows: rows) + "\n\n後")
 
-        if columns == 8, rows == 32 {
+        if columns == 8, rows <= 1_001 {
             #expect(blocks.map(\.kind) == [.paragraph, .table, .paragraph])
             let table = try #require(blocks.first { $0.kind == .table }?.table)
-            #expect(cellText(table.rows) == Array(repeating: Array(repeating: "値", count: 8), count: 32))
+            #expect(cellText(table.rows) == Array(repeating: Array(repeating: "値", count: columns), count: rows))
         } else {
             #expect(blocks.map(\.kind) == [.paragraph, .unsupported(.table), .paragraph])
             #expect(blocks.allSatisfy { $0.table == nil })
@@ -357,40 +357,29 @@ struct MarkdownPreviewTests {
         }
     }
 
-    @Test func tableRunLimitFallsBackWithoutDiscardingSurroundingBlocks() async throws {
-        let prefix = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| "
-        let suffix = " | |\n\n後"
-        let atLimit = String(repeating: "`甲` 乙 ", count: 255)
-        let bounded = try await render(prefix + atLimit + suffix)
-        #expect(bounded.map(\.kind) == [.paragraph, .table, .paragraph])
-        let table = try #require(bounded.first { $0.kind == .table }?.table)
-        var runCount = 0
-        for row in table.rows {
-            for cell in row { runCount += cell.count }
-        }
-        #expect(runCount == 512)
-
-        let excessive = try await render(prefix + atLimit + "`甲`" + suffix)
-        #expect(excessive.map(\.kind) == [.paragraph, .unsupported(.table), .paragraph])
-        #expect(excessive.allSatisfy { $0.table == nil })
-        #expect(excessive.map(text) == ["前", "", "後"])
+    @Test func tableCanUseMoreInlineStylesThanASingleParagraph() async throws {
+        let richCell = String(repeating: "`甲` 乙 ", count: 320)
+        let blocks = try await render("| 列 |\n| --- |\n| " + richCell + "|")
+        let cell = try #require(blocks.first?.table?.rows.last?.first)
+        #expect(cell.filter(\.code).count == 320)
+        #expect(cell.map(\.text).joined().hasPrefix("甲 乙 甲 乙"))
     }
 
     @Test func tableFallbacksStillCountTowardCumulativeProjectionWork() async throws {
-        let table = tableSource(columns: 9, rows: 32)
+        let table = tableSource(columns: 9, rows: 250)
         let source = Array(repeating: table, count: 8).joined(separator: "\n\n")
         #expect(try await MarkdownPreview.render(source) == .unavailable(.tooComplex))
     }
 
     @Test func sparseTablesCountEmptySlotsTowardDocumentWork() async throws {
-        let emptyRow = String(repeating: "| ", count: 8) + "|"
-        let separator = String(repeating: "| --- ", count: 8) + "|"
-        let lastRow = "| 終点 " + String(repeating: "| ", count: 7) + "|"
-        let table = ([emptyRow, separator] + Array(repeating: emptyRow, count: 30) + [lastRow]).joined(separator: "\n")
-        let bounded = Array(repeating: table, count: 31).joined(separator: "\n\n")
+        let emptyRow = "|||||||||"
+        let separator = String(repeating: "|---", count: 8) + "|"
+        let lastRow = "|終点||||||||"
+        let table = ([emptyRow, separator] + Array(repeating: emptyRow, count: 998) + [lastRow]).joined(separator: "\n")
+        let bounded = Array(repeating: table, count: 8).joined(separator: "\n\n")
         let blocks = try await render(bounded)
-        #expect(blocks.count == 31)
-        #expect(blocks.allSatisfy { $0.table?.rows.count == 32 })
+        #expect(blocks.count == 8)
+        #expect(blocks.allSatisfy { $0.table?.rows.count == 1_000 })
         #expect(try await MarkdownPreview.render(bounded + "\n\n" + table) == .unavailable(.tooComplex))
     }
 

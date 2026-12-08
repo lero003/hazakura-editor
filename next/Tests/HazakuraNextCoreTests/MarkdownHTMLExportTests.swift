@@ -2,6 +2,25 @@
 import Testing
 
 struct MarkdownHTMLExportTests {
+    @Test func readerAndExportKeepTheLastRowAndCellBreaksInLongTables() async throws {
+        let source = "|番号|本文|\n|---|---|\n"
+            + String(repeating: "|項目|本文|\n", count: 999) + "|最後|上<BR />下|"
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source) else {
+            Issue.record("Expected a rendered manuscript"); return
+        }
+        let rows = try #require(blocks.first?.table?.rows)
+        #expect(rows.count == 1_001)
+        #expect(rows.last?.last?.map(\.text).joined() == "上\n下")
+        let html = try await MarkdownHTMLExport.render(source: source)
+        let pdfHTML = try await MarkdownHTMLExport.renderForPDF(source: source)
+        let epub = try await MarkdownHTMLExport.projectedBlocksForSingleEPUB(source: source)
+        let xhtml = try MarkdownHTMLExport.renderXHTMLFragment(epub[...])
+        for document in [html, pdfHTML, xhtml] {
+            #expect(document.components(separatedBy: "<tr>").count == 1_002)
+            #expect(document.contains("<td>最後</td><td>上<br />下</td>"))
+        }
+    }
+
     @Test func exportsStandaloneDocumentWithBasicSemantics() async throws {
         let html = try await MarkdownHTMLExport.render(source: """
             ## 見出し👩‍💻

@@ -744,6 +744,12 @@ struct MarkdownPreviewBlockView: View {
                                       label: annotations.table) { runs, isHeader in
                         tableCell(runs, isHeader: isHeader)
                     }
+                } else if table.rows.count > 32 {
+                    MarkdownTableRows(table: table, widths: nil) { runs, isHeader in
+                        tableCell(runs, isHeader: isHeader)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(annotations.table)
                 } else {
                     tableGrid(table)
                 }
@@ -863,29 +869,38 @@ private struct MarkdownPaneTable<Cell: View>: View {
     let viewport: CGFloat
     let label: String
     @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
-    @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
         let contentWidth = preferredWidths.reduce(0, +)
         let borders = CGFloat(preferredWidths.count + 1)
         let scale = max(1, (viewport - borders) / max(1, contentWidth))
         let widths = preferredWidths.map { $0 * scale }
-        rows(widths: widths)
+        MarkdownTableRows(table: table, widths: widths, cell: cell)
             .frame(width: max(viewport, contentWidth + borders))
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: label))
     }
+}
 
-    private func rows(widths: [CGFloat]) -> some View {
+/// An explicit width preserves content-based columns in the workspace. In Reader,
+/// equal flexible columns wrap to fit the page or spread without horizontal scrolling.
+private struct MarkdownTableRows<Cell: View>: View {
+    let table: MarkdownPreview.Table
+    let widths: [CGFloat]?
+    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
+    @Environment(\.hazakuraTheme) private var theme
+
+    var body: some View {
         LazyVStack(alignment: .leading, spacing: 1) {
             ForEach(table.rows.indices, id: \.self) { index in
                 HStack(alignment: .top, spacing: 0) {
-                    ForEach(widths.indices, id: \.self) { column in
+                    ForEach(table.rows[index].indices, id: \.self) { column in
                         if column > 0 {
                             Rectangle().fill(theme.border).frame(width: 1).accessibilityHidden(true)
                         }
                         cell(table.rows[index][column], index == 0)
-                            .frame(width: widths[column], alignment: .topLeading)
+                            .frame(width: widths?[column], alignment: .topLeading)
+                            .frame(maxWidth: widths == nil ? .infinity : nil, alignment: .topLeading)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

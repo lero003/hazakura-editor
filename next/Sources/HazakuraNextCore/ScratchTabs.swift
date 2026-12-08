@@ -106,7 +106,7 @@ public struct ScratchTabs {
     }
 
     // A scratch tab retains an entire native editor, including its undo history.
-    public static let limit = 8
+    public static let limit = 32
 
     public private(set) var tabs: [Tab]
     public private(set) var selectedID: UUID?

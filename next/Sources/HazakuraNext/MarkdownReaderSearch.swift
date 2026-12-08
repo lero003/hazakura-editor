@@ -3,7 +3,7 @@ import HazakuraNextCore
 
 /// Searches rendered preview snapshots, not their Markdown source.
 enum MarkdownReaderSearch {
-    static let queryByteLimit = 512
+    static let queryByteLimit = SourceSearch.inputByteLimit
 
     struct Request: Identifiable {
         let id = UUID()

@@ -39,13 +39,13 @@ struct MarkdownReaderSearchTests {
     }
 
     @Test func appliesUTF8ByteLimitBeforeTrimming() async throws {
-        let query = String(repeating: "é", count: 256)
+        let query = String(repeating: "é", count: 4_096)
         let blocks = try await render(query)
 
-        #expect(MarkdownReaderSearch.queryByteLimit == 512)
+        #expect(MarkdownReaderSearch.queryByteLimit == 8_192)
         #expect(try await MarkdownReaderSearch.search(query, in: blocks) == .matches([0]))
         #expect(try await MarkdownReaderSearch.search(query + " ", in: blocks) == .queryTooLong)
-        #expect(try await MarkdownReaderSearch.search(String(repeating: " ", count: 513), in: blocks) == .queryTooLong)
+        #expect(try await MarkdownReaderSearch.search(String(repeating: " ", count: 8_193), in: blocks) == .queryTooLong)
     }
 
     @Test func returnsEachMatchingBlockOnceInGlobalOrderAcrossChapters() async throws {

@@ -34,10 +34,10 @@ struct WorkspaceBookSessionTests {
             session.applyCommittedSource("名前のない下書き か\u{3099}\r\n", to: scratchID)
             session.applyCommittedSource("# 保存していない章\r\n\r\n下書きだけの本文", to: chapterTab.id)
             await fixture.recovery.waitForCurrentWorker()
-            for _ in 2..<8 { session.newTab() }
+            for _ in 2..<ScratchTabs.limit { session.newTab() }
             session.selectTab(chapterTab.id)
             let tabs = session.tabs.tabs
-            try #require(tabs.count == 8)
+            try #require(tabs.count == ScratchTabs.limit)
             try #require(session.tabs.canCreateTab == false)
             try #require(session.tabs.selectedID == chapterTab.id)
             let drafts = session.tabs.recoveryDrafts

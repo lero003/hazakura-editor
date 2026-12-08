@@ -32,6 +32,15 @@ struct MarkdownPDFExportTests {
         }
     }
 
+    @Test func keepsTheFirstAndLastRowsOfAThreeHundredRowTable() async throws {
+        let rows = (1...300).map { "| ID-\($0)-end | 本文 |" }.joined(separator: "\n")
+        let data = try await MarkdownPDFExport.render(source: "| 番号 | 本文 |\n| --- | --- |\n" + rows)
+        let pdf = try #require(PDFDocument(data: data))
+        #expect(pdf.pageCount > 1)
+        let text = try #require(pdf.string)
+        for index in 1...300 { #expect(text.contains("ID-\(index)-end")) }
+    }
+
     @Test func japaneseTextCarriesAnExplicitUnicodeMap() async throws {
         let data = try await MarkdownPDFExport.render(source: "# 参考文献\n\n王陽明『伝習録』")
         let page = try #require(PDFDocument(data: data)?.page(at: 0))

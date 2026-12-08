@@ -65,7 +65,7 @@ struct RecentWorkspaceStore {
     }
 
     private nonisolated static let bookmarkLimit = 64 * 1024
-    private static let tabsLimit = 32 * 1024
+    private static let tabsLimit = ScratchTabs.limit * 4 * 1024
     private static let key = "recent-workspace-v1"
     private static let tabsKey = "recent-workspace-tabs-v1"
     private let defaults: UserDefaults

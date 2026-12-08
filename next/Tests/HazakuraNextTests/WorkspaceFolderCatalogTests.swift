@@ -413,6 +413,46 @@ struct WorkspaceFolderCatalogTests {
         }
     }
 
+    @Test func reopensThirtyTwoWorkspaceManuscriptsInOrderWithTheSelectedTab() async throws {
+        try await withFixture { parent, _ in
+            let workspace = parent.appending(path: "原稿", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+            let names = (1...32).map { "章\($0)" }
+            let files = try names.map { name in
+                let url = workspace.appending(path: name + ".md")
+                try Data(name.utf8).write(to: url, options: .withoutOverwriting)
+                return url
+            }
+            let suite = "hazakura-next-tests.many-tabs.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let history = try #require(RecentWorkspaceStore(suiteName: suite, scope: .local))
+            let recovery = RecoveryCheckpointQueue(store: DraftRecoveryStore(directory: parent.appending(path: ".recovery")))
+            let window = makeWindow()
+            defer { withExtendedLifetime(window) {} }
+            let session = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: history)
+            session.window = window
+            _ = try await selectSidebarRoot(workspace, in: session)
+            _ = session.prepareTabClose() // Use all 32 slots for saved manuscripts.
+            try #require(session.tabs.tabs.isEmpty)
+            var batch = SystemDocumentSelection()
+            batch.append(files)
+            try #require(session.requestSystemDocumentOpen(batch))
+            await session.readSystemDocuments(try #require(session.systemDocumentRequestID))
+            try #require(session.tabs.tabs.map(\.document.source) == names)
+            session.selectTab(session.tabs.tabs[24].id)
+            session.rememberWorkspaceTabsOnExit()
+            session.window = nil
+
+            let reopened = WorkspaceSession(source: "", recovery: recovery, recentWorkspaceStore: history)
+            reopened.window = window
+            reopened.requestRecentWorkspace()
+            await reopened.readFolderCatalog(try #require(reopened.folderCatalogRequest)) { nil }
+            #expect(reopened.tabs.tabs.map(\.document.source) == names)
+            #expect(reopened.tabs.selectedTab?.document.source == names[24])
+        }
+    }
+
     @Test func resumingReorderedSameNameTabsUsesSavedFilesAndPreservesRecovery() async throws {
         try await withFixture { parent, _ in
             let workspace = parent.appending(path: "作業", directoryHint: .isDirectory)
@@ -820,7 +860,7 @@ struct WorkspaceFolderCatalogTests {
             reopened.applyCommittedSource(draftSource, to: draftID)
             let draft = try #require(reopened.tabs.recoveryDraft(for: draftID))
             let fullIDs = reopened.tabs.tabs.map(\.id)
-            try #require(fullIDs.count == 8 && reopened.tabs.selectedTab?.isDirty == true)
+            try #require(fullIDs.count == ScratchTabs.limit && reopened.tabs.selectedTab?.isDirty == true)
             await queue.waitForCurrentWorker()
             try #require(try await queue.candidates() == [draft])
 

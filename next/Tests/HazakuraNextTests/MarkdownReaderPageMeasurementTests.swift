@@ -6,6 +6,21 @@ import Testing
 
 @MainActor
 struct MarkdownReaderPageMeasurementTests {
+    @Test func longTableHasItsOwnScrollablePageBetweenTheSurroundingBlocks() async throws {
+        let source = "前\n\n|左|右|\n|---|---|\n" + String(repeating: "|値|値|\n", count: 999)
+            + "|最後|一<br>二|\n\n後"
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source) else {
+            Issue.record("Expected rendered blocks"); return
+        }
+        try #require(blocks.map(\.kind) == [.paragraph, .table, .paragraph])
+        let key = try #require(MarkdownReaderPagePane.LayoutKey(viewport: CGSize(width: 400, height: 600),
+            scrollerGutter: 16, environment: EnvironmentValues()))
+        let measurement = try await MarkdownReaderPagePane.measure(blocks, at: key)
+        let page = try #require(measurement.pages.pageIndex(containing: 1))
+        #expect(measurement.pages.pages[page].range == 1..<2)
+        #expect(measurement.pages.pages[page].requiresScrolling)
+    }
+
     @Test func sharedReaderRowsReflowAndKeepTheirBlockAnchors() async throws {
         let source = """
             # 桜

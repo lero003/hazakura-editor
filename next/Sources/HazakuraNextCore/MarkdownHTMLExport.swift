@@ -400,7 +400,13 @@ package enum MarkdownHTMLExport {
             try output.appendMarkup("<tr>")
             for cell in row {
                 try output.appendMarkup(index == 0 ? "<th scope=\"col\">" : "<td>")
-                for run in cell { try appendInlineRun(run, to: &output) }
+                for run in cell {
+                    if !output.paneMarkup, run.inlineMarkup == "<br>" {
+                        try output.appendMarkup("<br />")
+                    } else {
+                        try appendInlineRun(run, to: &output)
+                    }
+                }
                 try output.appendMarkup(index == 0 ? "</th>" : "</td>")
             }
             try output.appendMarkup("</tr>\n")

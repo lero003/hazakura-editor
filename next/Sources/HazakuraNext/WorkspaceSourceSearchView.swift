@@ -95,9 +95,9 @@ struct WorkspaceSourceSearchView: View {
         switch phase {
         case .idle:
             if !query.isEmpty && !SourceSearch.canSearch(query) {
-                message(language.title("改行を含まない文字列（最大512バイト）を入力してください。",
-                                       "Enter up to 512 bytes of text without line breaks.",
-                                       "かいぎょうをふくまないもじを、512ばいとまでいれてください。"))
+                message(language.title("改行を含まない文字列（最大\(SourceSearch.inputByteLimit)バイト）を入力してください。",
+                                       "Enter up to \(SourceSearch.inputByteLimit) bytes of text without line breaks.",
+                                       "かいぎょうをふくまないもじを、\(SourceSearch.inputByteLimit)ばいとまでいれてください。"))
             } else {
                 message(language.title("文字列を入力し、Returnキーまたは「検索」で検索を始めます。",
                                        "Enter text, then press Return or choose Search.",

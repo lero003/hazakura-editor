@@ -812,7 +812,7 @@ struct WorkspaceOriginalComparisonTests {
             let capturedSource = "外部変更\r\n次の行\r最後の行\n"
             let capturedBytes = Data([0xFE, 0xFF]) + (try #require(capturedSource.data(using: .utf16BigEndian)))
             try capturedBytes.write(to: url, options: []) // Keep the file identity; only change its bytes.
-            while session.tabs.tabs.count < 7 {
+            while session.tabs.tabs.count < ScratchTabs.limit - 1 {
                 let added = session.tabs.newTab()
                 try #require(added != nil)
             }
@@ -835,7 +835,7 @@ struct WorkspaceOriginalComparisonTests {
             #expect(session.comparisonReport == nil)
             #expect(session.isBusy == false)
             #expect(session.tabs.selectedID == openedID)
-            #expect(session.tabs.tabs.count == 8)
+            #expect(session.tabs.tabs.count == ScratchTabs.limit)
             #expect(session.tabs.tabs.filter { $0.id != openedID }.map(\.id) == oldTabs.map(\.id))
             let opened = try #require(session.tabs.selectedTab)
             let openedSnapshot = try #require(opened.selectedFile)
@@ -935,7 +935,7 @@ struct WorkspaceOriginalComparisonTests {
                 session.tabs.setComposing(true, in: documentID)
                 try #require(session.tabs.isComposing)
             case .full:
-                while session.tabs.tabs.count < 8 {
+                while session.tabs.tabs.count < ScratchTabs.limit {
                     let added = session.tabs.newTab()
                     try #require(added != nil)
                 }

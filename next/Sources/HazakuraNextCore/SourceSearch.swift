@@ -16,6 +16,7 @@ package enum SourceSearch {
         package let allMatches: [Match]?
     }
 
+    package static let inputByteLimit = 8 * 1_024
     private static let matchLimit = 64
     package static let replacementLimit = 1_024
     // Accept decoded originals (including Japanese encodings) within the recovery budget.
@@ -24,13 +25,13 @@ package enum SourceSearch {
 
     package static func canSearch(_ query: String) -> Bool {
         let bytes = query.utf8
-        return !bytes.isEmpty && bytes.count <= 512 && !bytes.contains { $0 == 0x0D || $0 == 0x0A }
+        return !bytes.isEmpty && bytes.prefix(inputByteLimit + 1).count <= inputByteLimit && !bytes.contains { $0 == 0x0D || $0 == 0x0A }
     }
 
     /// Literal, single-line input. Empty text deliberately deletes the chosen match.
     package static func canUseReplacement(_ text: String) -> Bool {
         let bytes = text.utf8
-        return bytes.count <= 512
+        return bytes.prefix(inputByteLimit + 1).count <= inputByteLimit
             && !bytes.contains { ($0 < 0x20 && $0 != 0x09) || $0 == 0x7F }
             && !text.unicodeScalars.contains(where: CharacterSet.newlines.contains)
     }

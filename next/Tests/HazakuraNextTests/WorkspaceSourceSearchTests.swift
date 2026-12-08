@@ -602,7 +602,7 @@ struct WorkspaceSourceSearchTests {
         #expect(editor.string == "別の本文")
     }
 
-    @Test(arguments: ["Moon", ""], [false, true])
+    @Test(arguments: ["Moon", "", String(repeating: "長めの置換文", count: 40)], [false, true])
     func replacementUsesOneNativeEditAndUndo(_ replacement: String, all: Bool) async throws {
         _ = NSApplication.shared
         let prefix = all ? String(repeating: "花。\r\n", count: 63) : ""
@@ -731,7 +731,7 @@ struct WorkspaceSourceSearchTests {
         let match = try #require(report.results.matches.first)
         #expect(!session.requestSourceReplacement(request.id, reportID: obsolete.id, matchID: staleMatch.id, text: "置換"))
         #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "と"))
-        for rejected in ["\u{0}", "\r", "\u{85}", "\u{2028}", "\u{2029}", String(repeating: "x", count: 513)] {
+        for rejected in ["\u{0}", "\r", "\u{85}", "\u{2028}", "\u{2029}", String(repeating: "x", count: SourceSearch.inputByteLimit + 1)] {
             #expect(!session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: rejected))
         }
         try #require(session.requestSourceReplacement(request.id, reportID: report.id, matchID: match.id, text: "の"))

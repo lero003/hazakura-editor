@@ -89,7 +89,7 @@ struct MarkdownBookSearchTests {
     }
 
     @Test func distinguishesEmptyAndOverLimitQueriesBeforeTrimming() async throws {
-        let limitQuery = String(repeating: "é", count: 256)
+        let limitQuery = String(repeating: "é", count: 4_096)
         let first = source(limitQuery)
         let sections = try await MarkdownBookPreview.render([first, source("")])
 
@@ -99,7 +99,7 @@ struct MarkdownBookSearchTests {
             .init(sectionID: first.id, blockIndex: 0),
         ]))
         #expect(try await MarkdownReaderSearch.searchBook(limitQuery + " ", in: sections) == .queryTooLong)
-        #expect(try await MarkdownReaderSearch.searchBook(String(repeating: " ", count: 513), in: sections) == .queryTooLong)
+        #expect(try await MarkdownReaderSearch.searchBook(String(repeating: " ", count: 8_193), in: sections) == .queryTooLong)
     }
 
     private func source(_ text: String, title: String = "原稿", id: UUID = UUID()) -> MarkdownBookPreview.Source {

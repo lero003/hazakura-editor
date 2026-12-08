@@ -410,6 +410,14 @@ struct MarkdownEPUBExportTests {
         #expect(try nodes("a", in: nav).map(\.stringValue) == [h1])
     }
 
+    @Test func retainsAllThousandTableRowsInThePackagedChapter() async throws {
+        let rows = (1...1_000).map { "|\($0)|本文|" }.joined(separator: "\n")
+        let files = try await exportedFiles("|番号|本文|\n|---|---|\n" + rows)
+        let chapter = String(decoding: try #require(files["EPUB/chapter-1.xhtml"]), as: UTF8.self)
+        #expect(chapter.components(separatedBy: "<tr>").count == 1_002)
+        #expect(chapter.contains("<td>1000</td><td>本文</td>"))
+    }
+
     @Test func includesSemanticTableInTheReadingChapterWithoutActiveReferences() async throws {
         let files = try await exportedFiles("""
             # 章
