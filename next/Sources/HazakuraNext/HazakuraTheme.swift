@@ -215,6 +215,37 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var workspaceIsComposing = false
+}
+
+/// Keep controls in their last committed appearance while the editor owns marked text.
+/// Action handlers still check their current availability at the point of use.
+private struct WorkspaceControlAvailability: ViewModifier {
+    @Environment(\.workspaceIsComposing) private var composing
+    @State private var lastDisabled: Bool?
+    let disabled: Bool
+    let disabledOpacity: Double
+
+    func body(content: Content) -> some View {
+        let visuallyDisabled = composing ? (lastDisabled ?? disabled) : disabled
+        content
+            .disabled(visuallyDisabled)
+            .opacity(visuallyDisabled ? disabledOpacity : 1)
+            .allowsHitTesting(!disabled)
+            .accessibilityRespondsToUserInteraction(!disabled)
+            .onChange(of: composing ? nil : disabled, initial: true) { _, committed in
+                if let committed { lastDisabled = committed }
+            }
+    }
+}
+
+extension View {
+    func workspaceControlDisabled(_ disabled: Bool, opacity: Double = 1) -> some View {
+        modifier(WorkspaceControlAvailability(disabled: disabled, disabledOpacity: opacity))
+    }
+}
+
 /// A quiet icon button used in title bars, pane headers, and tab strips.
 struct HazakuraIconButton: View {
     let systemImage: String
@@ -227,7 +258,9 @@ struct HazakuraIconButton: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !isDisabled { action() }
+        } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 12.5, weight: .medium))
                 .frame(width: 26, height: 24)
@@ -236,11 +269,10 @@ struct HazakuraIconButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
+        .workspaceControlDisabled(isDisabled, opacity: 0.45)
         .accessibilityLabel(Text(label))
         .help(help ?? label)
         .onHover { hovering = $0 }
-        .opacity(isDisabled ? 0.45 : 1)
     }
 
     private var background: Color {
@@ -261,7 +293,9 @@ struct HazakuraToolbarButton: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !isDisabled { action() }
+        } label: {
             HStack(spacing: 6) {
                 if let systemImage {
                     Image(systemName: systemImage)
@@ -280,8 +314,7 @@ struct HazakuraToolbarButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
+        .workspaceControlDisabled(isDisabled, opacity: 0.45)
         .onHover { hovering = $0 }
         .help(title)
     }
@@ -343,7 +376,9 @@ struct HazakuraInlineAction: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !isDisabled { action() }
+        } label: {
             Text(title)
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(theme.accent)
@@ -353,8 +388,7 @@ struct HazakuraInlineAction: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
+        .workspaceControlDisabled(isDisabled, opacity: 0.45)
         .onHover { hovering = $0 }
         .help(title)
     }

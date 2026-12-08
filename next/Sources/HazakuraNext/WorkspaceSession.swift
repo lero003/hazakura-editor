@@ -4585,12 +4585,7 @@ final class WorkspaceSession {
         } catch {
             guard !Task.isCancelled, folderInputIsCommitted, folderCatalogPresentation(for: id) != nil else { return }
             let language = request.language
-            let limit = SelectedFolderCatalog.entryLimit
             let reason: String = switch error as? SelectedFolderCatalog.ScanError {
-            case .tooManyEntries:
-                language.title("直下の一覧は表示対象\(limit)件、非表示を含めて\(SelectedFolderCatalog.scanLimit)項目までです。項目の少ないフォルダを選んでください。",
-                               "Choose a folder containing at most \(limit) listable items and \(SelectedFolderCatalog.scanLimit) items in total.",
-                               "すぐしたのいちらんはひょうじするものが\(limit)けん、かくれているものもふくめて\(SelectedFolderCatalog.scanLimit)こうもくまでです。こうもくのすくないふぉるだをえらんでください。")
             case .changedWhileScanning, .selectionChanged, .entryNotListed:
                 language.title("一覧の取得中にフォルダが変わりました。選び直してください。",
                                "The folder changed while listing manuscripts. Select it again.",

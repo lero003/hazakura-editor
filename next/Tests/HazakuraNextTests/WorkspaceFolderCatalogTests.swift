@@ -2659,8 +2659,8 @@ struct WorkspaceFolderCatalogTests {
             }
             #expect(session.fileNotice == "Could not open the manuscript from the list. The file changed while it was being read. Select it again.")
         } else {
-            await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.tooManyEntries }
-            #expect(session.fileNotice == "Could not list manuscripts in the folder. Choose a folder containing at most \(SelectedFolderCatalog.entryLimit) listable items and \(SelectedFolderCatalog.scanLimit) items in total.")
+            await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.accessDenied }
+            #expect(session.fileNotice == "Could not list manuscripts in the folder. Choose a local folder without links in its path and check your access permissions.")
         }
         #expect(!session.isBusy)
         #expect(session.tabs.tabs.map(\.id) == [draftID])
@@ -2942,16 +2942,16 @@ struct WorkspaceFolderCatalogTests {
     }
 
     @Test(arguments: [false, true])
-    func sidebarMarkdownCreationSeparatesCreationFromTheListRefresh(_ exceedsLimit: Bool) async throws {
+    func sidebarMarkdownCreationRefreshesTheListWithManyHiddenFiles(_ manyHiddenFiles: Bool) async throws {
         let domain = "dev.hazakura.sidebar-creation-language-test.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = try #require(AppearancePreferenceStore(suiteName: domain))
-        store.saveMenuLanguage(exceedsLimit ? .kana : .english)
+        store.saveMenuLanguage(manyHiddenFiles ? .kana : .english)
         try await withFixture { root, initialCatalog in
-            if exceedsLimit {
+            if manyHiddenFiles {
                 let existingCount = try FileManager.default.contentsOfDirectory(atPath: root.path).count
-                for index in existingCount..<SelectedFolderCatalog.scanLimit {
+                for index in existingCount..<2_048 {
                     try Data().write(to: root.appending(path: ".excluded-\(index)"))
                 }
             }
@@ -2966,12 +2966,12 @@ struct WorkspaceFolderCatalogTests {
             let initialID = try #require(session.folderCatalogRequest)
             await session.readFolderCatalog(initialID) { catalog }
 
-            store.saveMenuLanguage(exceedsLimit ? .english : .kana)
+            store.saveMenuLanguage(manyHiddenFiles ? .english : .kana)
             try #require(session.requestSidebarMarkdownCreation(reportID: initialID, presentationID: presentationID, name: "新規.md"))
             let id = try #require(session.folderCatalogRequest)
             store.saveMenuLanguage(.japanese)
             let banner = ScratchWorkspaceView(session: session).banner
-            if exceedsLimit {
+            if manyHiddenFiles {
                 #expect(banner == "Choose the folder again to confirm where to create the manuscript.")
             } else {
                 #expect(banner == "ふぉるだをえらびなおして、つくるばしょをかくにんしてください。")
@@ -2981,14 +2981,9 @@ struct WorkspaceFolderCatalogTests {
             #expect(try Data(contentsOf: root.appending(path: "新規.md")).isEmpty)
             #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
             #expect(session.folderCatalogRequest == nil && !session.isBusy)
-            if exceedsLimit {
-                #expect(session.sidebarFolderCatalog?.id == initialID)
-                #expect(session.fileNotice == "Created “新規.md”, but could not refresh the list.")
-            } else {
-                #expect(session.sidebarFolderCatalog?.id != initialID)
-                #expect(session.sidebarFolderCatalog?.catalog.names.contains("新規.md") == true)
-                #expect(session.fileNotice == "「新規.md」をつくりました。")
-            }
+            #expect(session.sidebarFolderCatalog?.id != initialID)
+            #expect(session.sidebarFolderCatalog?.catalog.names.contains("新規.md") == true)
+            #expect(session.fileNotice == (manyHiddenFiles ? "Created “新規.md”." : "「新規.md」をつくりました。"))
             let visibleNames = try #require(session.sidebarFolderCatalog?.catalog.names)
             #expect(Set(initialCatalog.names).isSubset(of: Set(visibleNames)))
         }
@@ -3070,7 +3065,7 @@ struct WorkspaceFolderCatalogTests {
     }
 
     enum ChildCreationOutcome: CaseIterable {
-        case refreshed, exceedsLimit, wrongFolder, wrongAncestor, cancelled, composing
+        case refreshed, manyHiddenFiles, wrongFolder, wrongAncestor, cancelled, composing
     }
 
     @Test(arguments: ChildCreationOutcome.allCases)
@@ -3081,8 +3076,8 @@ struct WorkspaceFolderCatalogTests {
             let name = "新規.md"
             let newFile = child.appending(path: name)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-            if outcome == .exceedsLimit {
-                for index in 0..<SelectedFolderCatalog.scanLimit {
+            if outcome == .manyHiddenFiles {
+                for index in 0..<2_048 {
                     try Data().write(to: child.appending(path: ".excluded-\(index)"))
                 }
             }
@@ -3125,12 +3120,12 @@ struct WorkspaceFolderCatalogTests {
             #expect(session.tabs.selectedID == draft && session.tabs.recoveryDrafts == drafts)
             #expect(FileManager.default.fileExists(atPath: parent.appending(path: name).path) == false)
             #expect(FileManager.default.fileExists(atPath: root.appending(path: name).path) == false)
-            if outcome == .refreshed || outcome == .exceedsLimit {
+            if outcome == .refreshed || outcome == .manyHiddenFiles {
                 #expect(try Data(contentsOf: newFile).isEmpty)
             } else {
                 #expect(FileManager.default.fileExists(atPath: newFile.path) == false)
             }
-            if outcome == .refreshed {
+            if outcome == .refreshed || outcome == .manyHiddenFiles {
                 #expect(session.sidebarFolderCatalog?.id == id)
                 #expect(session.sidebarFolderCatalog?.catalog.names == [name])
                 #expect(session.fileNotice == "「\(name)」を作成しました。")
@@ -3146,7 +3141,6 @@ struct WorkspaceFolderCatalogTests {
             } else {
                 #expect(session.sidebarFolderCatalog?.id == childID)
                 switch outcome {
-                case .exceedsLimit: #expect(session.fileNotice?.contains("作成しましたが、一覧を更新できませんでした") == true)
                 case .wrongFolder, .wrongAncestor: #expect(session.fileNotice?.contains("原稿を作成できませんでした") == true)
                 default: #expect(session.fileNotice == nil)
                 }
@@ -3155,7 +3149,7 @@ struct WorkspaceFolderCatalogTests {
             }
             let current = try #require(session.sidebarFolderCatalog?.id)
             session.returnToSidebarParent(from: current)
-            if outcome == .refreshed {
+            if outcome == .refreshed || outcome == .manyHiddenFiles {
                 let updatedParentID = try #require(session.sidebarFolderCatalog?.id)
                 session.returnToSidebarParent(from: updatedParentID)
             }
@@ -3701,11 +3695,10 @@ struct WorkspaceFolderCatalogTests {
         let session = WorkspaceSession(source: "サンプル")
         session.requestFolderCatalog()
         let id = try #require(session.folderCatalogRequest)
-        await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.tooManyEntries }
+        await session.readFolderCatalog(id) { throw SelectedFolderCatalog.ScanError.accessDenied }
         #expect(session.folderCatalogReport == nil)
         #expect(session.folderCatalogRequest == nil)
-        #expect(session.fileNotice?.contains("512") == true)
-        #expect(session.fileNotice?.contains("2048") == true)
+        #expect(session.fileNotice?.contains("アクセス権を確認") == true)
         #expect(session.isBusy == false)
     }
 

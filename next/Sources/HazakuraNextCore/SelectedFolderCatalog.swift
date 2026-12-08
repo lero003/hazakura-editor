@@ -45,11 +45,6 @@ public struct SelectedFolderCatalog: Sendable {
     public let entries: [Entry]
     public let subfolders: [Subfolder]
     public var names: [String] { entries.map(\.name) }
-    /// Maximum visible files and eligible subfolders combined.
-    public static let entryLimit = 512
-    /// Maximum raw entries visited, including excluded names but not `.` and `..`.
-    public static let scanLimit = 2_048
-
     package var workspaceRootFingerprint: Data { rootVersion.workspaceRootFingerprint }
 
     private let rootVersion: ObservedVersion
@@ -58,7 +53,7 @@ public struct SelectedFolderCatalog: Sendable {
     private let listedLeafID: Data?
 
     public enum ScanError: Error, Equatable {
-        case invalidLocation, accessDenied, tooManyEntries, changedWhileScanning
+        case invalidLocation, accessDenied, changedWhileScanning
         case entryNotListed, selectionChanged
     }
 
@@ -990,7 +985,6 @@ public struct SelectedFolderCatalog: Sendable {
                 }
             default: break
             }
-            guard entries.count + subfolders.count <= entryLimit else { throw ScanError.tooManyEntries }
             return false
         }
         // Stable byte order; do not collapse canonically equivalent names.
@@ -1002,19 +996,14 @@ public struct SelectedFolderCatalog: Sendable {
 
     private static func hasExactLeaf(_ id: Data, in stream: UnsafeMutablePointer<DIR>) throws -> Bool {
         rewinddir(stream)
-        do {
-            return try visitDirectory(stream) { bytes, _ in id.elementsEqual(bytes) }
-        } catch ScanError.tooManyEntries {
-            throw ScanError.selectionChanged
-        }
+        return try visitDirectory(stream) { bytes, _ in id.elementsEqual(bytes) }
     }
 
-    /// Bound raw work separately from the number of rows the listing retains.
+    /// Stream the selected directory and stop as soon as an exact-name lookup succeeds.
     private static func visitDirectory(
         _ stream: UnsafeMutablePointer<DIR>,
         _ visit: (UnsafeRawBufferPointer.SubSequence, UnsafePointer<CChar>) throws -> Bool
     ) throws -> Bool {
-        var count = 0
         while true {
             try Task.checkCancellation()
             errno = 0
@@ -1026,9 +1015,6 @@ public struct SelectedFolderCatalog: Sendable {
             let found = try withUnsafeBytes(of: &entry.pointee.d_name) { storage in
                 let bytes = storage.prefix(length)
                 if isDotEntry(bytes) { return false }
-                // Count even invalid or excluded names, not just displayed entries.
-                count += 1
-                guard count <= scanLimit else { throw ScanError.tooManyEntries }
                 guard length > 0, length < storage.count, storage[length] == 0,
                       let base = storage.bindMemory(to: CChar.self).baseAddress else { return false }
                 return try visit(bytes, base)

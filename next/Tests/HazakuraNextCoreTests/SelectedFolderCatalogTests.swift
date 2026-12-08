@@ -770,10 +770,10 @@ struct SelectedFolderCatalogTests {
         }
     }
 
-    @Test func refreshRejectsExceedingTheRawScanLimitWithExcludedItems() async throws {
+    @Test func refreshIgnoresThousandsOfExcludedItems() async throws {
         try await withFixture { root in
             let before = try await SelectedFolderCatalog.read(from: root, includingSubfolders: true)
-            for index in 0..<SelectedFolderCatalog.scanLimit {
+            for index in 0..<2_048 {
                 try Data().write(to: root.appending(path: ".excluded-\(index)"))
             }
             let atLimit = try await before.refresh(from: root)
@@ -781,9 +781,8 @@ struct SelectedFolderCatalogTests {
             #expect(atLimit.subfolders.isEmpty)
 
             try Data().write(to: root.appending(path: ".over-limit"))
-            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
-                try await atLimit.refresh(from: root)
-            }
+            let refreshed = try await atLimit.refresh(from: root)
+            #expect(refreshed.names.isEmpty && refreshed.subfolders.isEmpty)
         }
     }
 
@@ -910,11 +909,11 @@ struct SelectedFolderCatalogTests {
         }
     }
 
-    @Test func childBudgetCountsHiddenItemsTowardItsRawScanLimit() async throws {
+    @Test func childRefreshIgnoresThousandsOfHiddenItems() async throws {
         try await withFixture { parent in
             let child = parent.appending(path: "章", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
-            for index in 0..<SelectedFolderCatalog.scanLimit {
+            for index in 0..<2_048 {
                 try Data().write(to: child.appending(path: ".excluded-\(index)"))
             }
             let catalog = try await SelectedFolderCatalog.read(from: parent, includingSubfolders: true)
@@ -926,9 +925,8 @@ struct SelectedFolderCatalogTests {
             try Data().write(to: child.appending(path: ".over-limit"))
             let refreshed = try await catalog.refresh(from: parent)
             let refreshedRow = try #require(refreshed.subfolders.first)
-            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
-                try await refreshed.readSubfolder(refreshedRow.id, from: parent)
-            }
+            let updatedChild = try await refreshed.readSubfolder(refreshedRow.id, from: parent)
+            #expect(updatedChild.names.isEmpty && updatedChild.subfolders.isEmpty)
         }
     }
 
@@ -1061,13 +1059,12 @@ struct SelectedFolderCatalogTests {
         }
     }
 
-    @Test func countsHiddenAndNoncandidateEntriesAtTheRawScanLimit() async throws {
-        #expect(SelectedFolderCatalog.scanLimit == 2_048)
+    @Test func largeFilesOnlyListingSkipsHiddenNamesAndSubfolders() async throws {
         try await withFixture { folder in
             let empty = try await SelectedFolderCatalog.read(from: folder)
             #expect(empty.names.isEmpty)
             try Data().write(to: folder.appending(path: "visible.md"))
-            for number in 1..<SelectedFolderCatalog.scanLimit {
+            for number in 1..<2_048 {
                 if number.isMultiple(of: 2) {
                     try Data().write(to: folder.appending(path: ".hidden-\(number).txt"))
                 } else {
@@ -1083,16 +1080,14 @@ struct SelectedFolderCatalogTests {
             try FileManager.default.createDirectory(
                 at: folder.appending(path: "extra", directoryHint: .isDirectory), withIntermediateDirectories: false
             )
-            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
-                try await SelectedFolderCatalog.read(from: folder)
-            }
+            let updated = try await SelectedFolderCatalog.read(from: folder)
+            #expect(updated.names == ["visible.md"])
         }
     }
 
-    @Test func capsTheCombinedNumberOfVisibleFilesAndChildFolders() async throws {
-        #expect(SelectedFolderCatalog.entryLimit == 512)
+    @Test func listsAllVisibleFilesAndChildFolders() async throws {
         try await withFixture { folder in
-            let fileCount = SelectedFolderCatalog.entryLimit - 1
+            let fileCount = 512 - 1
             for number in 0..<fileCount {
                 try Data().write(to: folder.appending(path: "visible-\(number).md"))
             }
@@ -1105,19 +1100,32 @@ struct SelectedFolderCatalogTests {
 
             try fm.createDirectory(at: folder.appending(path: "extra", directoryHint: .isDirectory),
                                    withIntermediateDirectories: false)
-            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
-                try await SelectedFolderCatalog.read(from: folder, includingSubfolders: true)
-            }
+            let all = try await SelectedFolderCatalog.read(from: folder, includingSubfolders: true)
+            #expect(all.subfolders.count == 2 && all.entries.count == fileCount)
             // The same child folders do not consume display rows in files-only mode.
             try Data().write(to: folder.appending(path: "last-visible.md"))
             let filesOnly = try await SelectedFolderCatalog.read(from: folder)
-            #expect(filesOnly.entries.count == SelectedFolderCatalog.entryLimit)
+            #expect(filesOnly.entries.count == 512)
             #expect(filesOnly.subfolders.isEmpty)
 
             try Data().write(to: folder.appending(path: "extra-visible.md"))
-            await #expect(throws: SelectedFolderCatalog.ScanError.tooManyEntries) {
-                try await SelectedFolderCatalog.read(from: folder)
+            let allFiles = try await SelectedFolderCatalog.read(from: folder)
+            #expect(allFiles.entries.count == 513 && allFiles.names.contains("extra-visible.md"))
+        }
+    }
+
+    @Test func listsAndOpensEveryManuscriptBeyondTheFormerFolderLimits() async throws {
+        try await withFixture { folder in
+            for index in 0..<2_100 {
+                try Data().write(to: folder.appending(path: "章-\(index).md"))
             }
+            let last = "末尾.md"
+            let bytes = Data("末尾の原稿".utf8)
+            try bytes.write(to: folder.appending(path: last))
+            let catalog = try await SelectedFolderCatalog.read(from: folder, includingSubfolders: true)
+            #expect(catalog.entries.count == 2_101)
+            let id = try #require(catalog.entries.first(where: { $0.name == last })?.id)
+            #expect(try await catalog.readEntry(id, from: folder).originalBytes == bytes)
         }
     }
 

@@ -77,7 +77,7 @@ struct ScratchWorkspaceView: View {
     private var selectedTab: ScratchTabs.Tab? { session.tabs.selectedTab }
 
     var body: some View {
-        attachingSheets(to: workspaceContent)
+        attachingSheets(to: workspaceContent.environment(\.workspaceIsComposing, session.tabs.isComposing))
     }
 
     private var workspaceContent: some View {
@@ -524,52 +524,41 @@ struct ScratchWorkspaceView: View {
     }
 
     var banner: String {
-        let isComposing = session.tabs.isComposing
         let exportRequest = session.exportRequest
         let comparisonLanguage = session.comparisonOperationLanguage
         let folderID = session.folderCatalogRequest
         let folderLanguage = folderID.flatMap { session.folderCatalogLanguage(for: $0) }
         let opening = session.folderEntryOpening
-        let compositionLanguage = exportRequest?.language ?? comparisonLanguage ?? folderLanguage ?? opening?.language ?? openLanguage
-        let compositionNotice = compositionLanguage.title(
-            "タブ操作や終了の前に、変換を確定またはキャンセルしてください。",
-            "Confirm or cancel text composition before using tabs or quitting.",
-            "たぶのそうさやしゅうりょうのまえに、へんかんをかくていするか、とりけしてください。"
-        )
         if session.isFinishingCancelledOpen {
-            let waitingNotice = openLanguage.title(
+            return openLanguage.title(
                 "読込みを中止しました。処理の終了を待っています…",
                 "Reading canceled. Waiting for the operation to finish…",
                 "よみこみをちゅうししました。しょりがおわるのをまっています…"
             )
-            return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if session.isFinishingCancelledExport, let request = exportRequest {
-            let waitingNotice = request.language.title(
+            return request.language.title(
                 "書き出しを中止しました。生成処理の終了を待っています…",
                 "Export canceled. Waiting for generation to finish…",
                 "かきだしをちゅうししました。つくるしょりがおわるのをまっています…"
             )
-            return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if session.isFinishingCancelledComparison, let language = comparisonLanguage {
-            let waitingNotice = session.isCheckingOriginalDisk
+            return session.isCheckingOriginalDisk
                 ? language.title("原本の確認を中止しました。処理の終了を待っています…",
                                  "Original check canceled. Waiting for the read to finish…",
                                  "げんぽんのかくにんをちゅうししました。よみとりがおわるのをまっています…")
                 : language.title("比較を中止しました。処理の終了を待っています…",
                                  "Comparison canceled. Waiting for the operation to finish…",
                                  "ひかくをちゅうししました。しょりがおわるのをまっています…")
-            return isComposing ? "\(waitingNotice)\n\(compositionNotice)" : waitingNotice
         }
         if session.isCheckingOriginalDisk, let language = comparisonLanguage {
             return language.title("原本の変更を確認しています…", "Checking the original for changes…", "げんぽんのへんこうをかくにんしています…")
         }
         if let request = session.imagePreviewRequest, session.imagePreviewReadingID == request.id {
-            let readingNotice = request.language.title("画像を読み込んでいます…", "Reading image…", "がぞうをよみこんでいます…")
-            return isComposing ? "\(readingNotice)\n\(session.fileCompositionNotice ?? compositionNotice)" : readingNotice
+            return request.language.title("画像を読み込んでいます…", "Reading image…", "がぞうをよみこんでいます…")
         }
-        if isComposing { return session.fileCompositionNotice ?? compositionNotice }
+        if let notice = session.fileCompositionNotice { return notice }
         if let language = session.systemDocumentLanguage {
             return session.systemDocumentRequestID != nil
                 ? language.title("原稿を開いています…", "Opening manuscripts…", "げんこうをひらいています…")
@@ -1509,7 +1498,7 @@ struct ScratchWorkspaceView: View {
         .padding(.leading, 82)
         .padding(.trailing, 12)
         .frame(height: 46)
-        .disabled(!session.canOfferTabBarActions)
+        .workspaceControlDisabled(!session.canOfferTabBarActions)
     }
 
     private var documentIdentity: some View {
@@ -1574,7 +1563,7 @@ struct ScratchWorkspaceView: View {
                     session.toggleSidePane(.preview)
                 }
             }
-            .disabled(layout == nil || (opensReader && !session.canPreviewMarkdown))
+            .workspaceControlDisabled(layout == nil || (opensReader && !session.canPreviewMarkdown))
         }
         .padding(2)
         .workspaceToolSurface()
@@ -1635,7 +1624,7 @@ struct ScratchWorkspaceView: View {
                 showsAssistGuide = false
                 session.requestAppearanceSettings(opensAssist: true)
             }
-            .disabled(!session.canRequestAppearanceSettings)
+            .workspaceControlDisabled(!session.canRequestAppearanceSettings)
             Button { showsAssistGuide = false } label: { Image(systemName: "xmark") }
                 .accessibilityLabel(language.title("閉じる", "Close", "とじる"))
         }
@@ -1650,7 +1639,7 @@ struct ScratchWorkspaceView: View {
             HazakuraToolbarButton(
                 title: session.isSavingOriginal ? session.savedMenuLanguage.interfaceText("保存中…") : session.savedMenuLanguage.interfaceText("保存"),
                 systemImage: "square.and.arrow.down", iconOnly: true,
-                emphasized: session.tabs.selectedTabIsDirty && session.canSaveDocument,
+                emphasized: session.tabs.selectedTabIsDirty,
                 isDisabled: !session.canSaveDocument || !session.canOfferTabBarActions
             ) {
                 session.requestDocumentSave()
@@ -1698,7 +1687,7 @@ struct ScratchWorkspaceView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!session.canOfferTabBarActions)
+        .workspaceControlDisabled(!session.canOfferTabBarActions)
         .help(language.title("原稿ファイルまたはワークスペースフォルダを開く",
                              "Open a manuscript file or a workspace folder.",
                              "げんこうふぁいる、またはわーくすぺーすふぉるだをひらく"))
@@ -1720,7 +1709,7 @@ struct ScratchWorkspaceView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!session.canExport || !session.canOfferTabBarActions)
+        .workspaceControlDisabled(!session.canExport || !session.canOfferTabBarActions)
         .help(session.savedMenuLanguage.interfaceText("EPUB / PDF / HTML を書き出す"))
     }
 
@@ -2355,7 +2344,7 @@ struct ScratchWorkspaceView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
-        .disabled(!session.canOfferTabBarActions)
+        .workspaceControlDisabled(!session.canOfferTabBarActions)
     }
 
     private var textSizeMenu: some View {
@@ -2371,15 +2360,14 @@ struct ScratchWorkspaceView: View {
             session.newTab()
         } label: {
             Label(title, systemImage: "plus")
+                .labelStyle(.iconOnly)
                 .font(.system(size: 12))
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(minHeight: 30)
+                .frame(width: 30, height: 30)
                 .foregroundStyle(theme.mutedText)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(!session.canAddTab)
+        .workspaceControlDisabled(!session.canAddTab)
         .help(language.title("新しい原稿をタブで開く（⌘T）", "Open a new draft in a tab (⌘T)",
                              "あたらしいげんこうをたぶでひらく（⌘T）"))
     }
@@ -2439,7 +2427,7 @@ struct ScratchWorkspaceView: View {
             Button(session.savedMenuLanguage.title("読書表示で開く", "Open in Reader", "どくしょひょうじでひらく")) {
                 session.requestMarkdownPreview()
             }
-            .disabled(!session.canPreviewMarkdown)
+            .workspaceControlDisabled(!session.canPreviewMarkdown)
             Group {
                 Button(session.savedMenuLanguage.title("本文を小さく", "Smaller Editor Text", "ほんぶんをちいさく")) {
                     editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize - 1)
@@ -2458,7 +2446,7 @@ struct ScratchWorkspaceView: View {
             }
             Divider()
             Button(session.savedMenuLanguage.interfaceText("このタブを閉じる")) { session.requestTabClose() }
-                .disabled(!session.canRequestTabClose)
+                .workspaceControlDisabled(!session.canRequestTabClose)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12.5, weight: .semibold))
@@ -2484,7 +2472,7 @@ struct ScratchWorkspaceView: View {
                 }
             }
         }
-        .disabled(!session.canCompareTabs)
+        .workspaceControlDisabled(!session.canCompareTabs)
     }
 
     @Environment(\.colorSchemeContrast) private var tabContrast
@@ -2536,7 +2524,7 @@ struct ScratchWorkspaceView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(closeTitle)
             .help(closeTitle)
-            .disabled(!session.canRequestTabClose)
+            .workspaceControlDisabled(!session.canRequestTabClose)
         }
         .contextMenu {
             CopyFilePathAction(path: session.fullPath(for: tab.id), language: language)

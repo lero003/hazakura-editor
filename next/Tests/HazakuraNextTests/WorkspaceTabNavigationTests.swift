@@ -6,6 +6,18 @@ import Testing
 
 @MainActor
 struct WorkspaceTabNavigationTests {
+    @Test func ordinaryCompositionKeepsTheWorkspaceBannerAndSelectedDraftStable() throws {
+        let session = WorkspaceSession(source: "日本語の原稿")
+        let id = try #require(session.tabs.selectedID)
+        let before = ScratchWorkspaceView(session: session).banner
+        session.tabs.setComposing(true, in: id)
+        #expect(ScratchWorkspaceView(session: session).banner == before)
+        session.newTab()
+        #expect(session.tabs.selectedID == id)
+        session.tabs.setComposing(false, in: id)
+        #expect(ScratchWorkspaceView(session: session).banner == before)
+    }
+
     @Test(arguments: [(WorkspaceMenuLanguage.japanese, "、未保存の変更あり"),
                       (.english, ", Unsaved changes"), (.kana, "、みほぞんのへんこうあり")])
     func anInactiveModifiedTabKeepsItsUnsavedAccessibilityLabel(language: WorkspaceMenuLanguage, suffix: String) throws {
