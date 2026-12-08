@@ -628,6 +628,7 @@ struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
     var textSize: MarkdownReaderTextSize = .standard
     var panePoints: CGFloat?
+    var paneWidth: CGFloat?
     private var fonts: MarkdownBlockTypography { .init(points: panePoints ?? (textSize == .large ? 20 : 15)) }
     let language: WorkspaceMenuLanguage
     @Environment(\.hazakuraTheme) private var theme
@@ -737,13 +738,12 @@ struct MarkdownPreviewBlockView: View {
                 .accessibilityLabel(annotations.divider)
         case .table:
             if let table = block.table {
-                if panePoints != nil {
-                    let widths = paneColumnWidths(table)
-                    ScrollView(.horizontal) {
-                        tableGrid(table, columnWidths: widths)
-                            .fixedSize()
+                if let paneWidth {
+                    MarkdownPaneTable(table: table, preferredWidths: paneColumnWidths(table),
+                                      viewport: paneWidth - CGFloat(min(block.containers.count, 4)) * 12 - (isQuote ? 30 : 0),
+                                      label: annotations.table) { runs, isHeader in
+                        tableCell(runs, isHeader: isHeader)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     tableGrid(table)
                 }
@@ -759,33 +759,28 @@ struct MarkdownPreviewBlockView: View {
     // without forcing short dates and numeric columns to take the same width.
     private func paneColumnWidths(_ table: MarkdownPreview.Table) -> [CGFloat] {
         let size = fonts.calloutPoints
+        let maximumWidth = size * 22 + 18
+        let headerFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let bodyFont = NSFont.systemFont(ofSize: size)
         var widths = Array(repeating: size * 3 + 18, count: table.rows.first?.count ?? 0)
         for (rowIndex, row) in table.rows.enumerated() {
-            let font = NSFont.systemFont(ofSize: size, weight: rowIndex == 0 ? .semibold : .regular)
-            for (column, runs) in row.enumerated() {
+            let font = rowIndex == 0 ? headerFont : bodyFont
+            for (column, runs) in row.enumerated() where widths[column] < maximumWidth {
                 let text = String(runs.lazy.flatMap(\.text).prefix(64)) as NSString
                 let measured = ceil(text.size(withAttributes: [.font: font]).width)
-                widths[column] = max(widths[column], min(size * 22, measured + 2) + 18)
+                widths[column] = max(widths[column], min(maximumWidth, measured + 20))
             }
         }
         return widths
     }
 
-    private func tableGrid(_ table: MarkdownPreview.Table, columnWidths: [CGFloat]? = nil) -> some View {
+    private func tableGrid(_ table: MarkdownPreview.Table) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 1, verticalSpacing: 1) {
             ForEach(table.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
                     ForEach(table.rows[row].indices, id: \.self) { column in
-                        let runs = table.rows[row][column]
-                        let isHeader = row == 0
-                        Text(styledText(runs, baseFont: isHeader ? fonts.calloutFont.weight(.semibold) : fonts.calloutFont))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .frame(width: columnWidths?[column], alignment: .topLeading)
-                            .frame(maxWidth: columnWidths == nil ? .infinity : nil, alignment: .topLeading)
-                            .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
-                            .accessibilityAddTraits(isHeader ? .isHeader : [])
+                        tableCell(table.rows[row][column], isHeader: row == 0)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                 }
                 .background(row == 0 ? theme.accentSoft : theme.paper)
@@ -798,6 +793,15 @@ struct MarkdownPreviewBlockView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(annotations.table)
+    }
+
+    private func tableCell(_ runs: [MarkdownPreview.Run], isHeader: Bool) -> some View {
+        Text(styledText(runs, baseFont: isHeader ? fonts.calloutFont.weight(.semibold) : fonts.calloutFont))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
+            .accessibilityAddTraits(isHeader ? .isHeader : [])
     }
 
     private func unsupportedContent(_ kind: MarkdownPreview.Unsupported) -> some View {
@@ -849,5 +853,46 @@ struct MarkdownPreviewBlockView: View {
             if run.strikethrough { fragment.swiftUI.strikethroughStyle = .single }
             text.append(fragment)
         }
+    }
+}
+
+/// Rows share column widths, so the vertical preview can lay them out lazily.
+private struct MarkdownPaneTable<Cell: View>: View {
+    let table: MarkdownPreview.Table
+    let preferredWidths: [CGFloat]
+    let viewport: CGFloat
+    let label: String
+    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
+    @Environment(\.hazakuraTheme) private var theme
+
+    var body: some View {
+        let contentWidth = preferredWidths.reduce(0, +)
+        let borders = CGFloat(preferredWidths.count + 1)
+        let scale = max(1, (viewport - borders) / max(1, contentWidth))
+        let widths = preferredWidths.map { $0 * scale }
+        rows(widths: widths)
+            .frame(width: max(viewport, contentWidth + borders))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: label))
+    }
+
+    private func rows(widths: [CGFloat]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 1) {
+            ForEach(table.rows.indices, id: \.self) { index in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(widths.indices, id: \.self) { column in
+                        if column > 0 {
+                            Rectangle().fill(theme.border).frame(width: 1).accessibilityHidden(true)
+                        }
+                        cell(table.rows[index][column], index == 0)
+                            .frame(width: widths[column], alignment: .topLeading)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .background(index == 0 ? theme.accentSoft : theme.paper)
+            }
+        }
+        .padding(1)
+        .background(theme.border)
     }
 }

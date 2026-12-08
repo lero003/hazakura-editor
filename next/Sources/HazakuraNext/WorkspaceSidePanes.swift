@@ -1004,6 +1004,12 @@ private extension WorkspaceMenuLanguage {
     }
 }
 
+private extension MarkdownPreview.Block {
+    var nativePaneTable: MarkdownPreview.Table? {
+        isHiddenInWorkspacePane || paneHTML != nil ? nil : table
+    }
+}
+
 private struct WorkspaceMarkdownResultView: View {
     let result: MarkdownPreview.Result
     let revision: WorkspaceSession.MarkdownPreviewRevision
@@ -1021,24 +1027,34 @@ private struct WorkspaceMarkdownResultView: View {
                                           "ひょうじするほんぶんがありません。"),
                            symbol: "doc.text")
         case .rendered(let blocks):
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(blocks.indices.filter { !blocks[$0].isHiddenInWorkspacePane }, id: \.self) { index in
-                        WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
-                                                  session: session, language: language, textSize: textSize)
+            GeometryReader { geometry in
+                let largestTable = blocks.lazy.compactMap(\.nativePaneTable).map(\.rows.count).max() ?? 0
+                let inset: CGFloat = 26
+                let width = max(1, geometry.size.width - 2 * inset)
+                // One scroll view owns both axes. A horizontal scroll view around an
+                // entire tall table would lay out offscreen rows during live edits.
+                ScrollView(largestTable > 0 ? [.horizontal, .vertical] : .vertical) {
+                    Group {
+                        if largestTable > 32 {
+                            // The table itself loads rows lazily. Measure the surrounding
+                            // blocks so jumping to the bottom lands on the last paragraph.
+                            VStack(alignment: .leading, spacing: 18) { blockRows(blocks, width: width) }
+                                .scrollTargetLayout()
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 18) { blockRows(blocks, width: width) }
+                                .scrollTargetLayout()
+                        }
                     }
+                    .padding(.horizontal, inset)
+                    .padding(.top, 22)
+                    .padding(.bottom, 40)
+                    .textSelection(.enabled)
                 }
-                .scrollTargetLayout()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 26)
-                .padding(.top, 22)
-                .padding(.bottom, 40)
-                .textSelection(.enabled)
-            }
-            .scrollPosition(id: $visibleBlock, anchor: .top)
-            .onChange(of: readingPosition(in: blocks.indices), initial: true) { _, position in
-                guard session.markdownPreviewRevision == revision, session.paneComparisonReport == nil else { return }
-                readerPosition = position
+                .scrollPosition(id: $visibleBlock, anchor: .topLeading)
+                .onChange(of: readingPosition(in: blocks.indices), initial: true) { _, position in
+                    guard session.markdownPreviewRevision == revision, session.paneComparisonReport == nil else { return }
+                    readerPosition = position
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if session.hasWorkspaceFigureForExport(for: revision) {
@@ -1068,6 +1084,14 @@ private struct WorkspaceMarkdownResultView: View {
                 "Could not parse the Markdown. You can still read the source in the editor.",
                 "Markdownをよみとれませんでした。げんぶんはへんしゅうぺいんでかくにんできます。"
             ), symbol: "exclamationmark.triangle")
+        }
+    }
+
+    private func blockRows(_ blocks: [MarkdownPreview.Block], width: CGFloat) -> some View {
+        ForEach(blocks.indices.filter { !blocks[$0].isHiddenInWorkspacePane }, id: \.self) { index in
+            WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
+                                      session: session, language: language, textSize: textSize, width: width)
+                .frame(width: blocks[index].nativePaneTable == nil ? width : nil, alignment: .leading)
         }
     }
 
@@ -1121,9 +1145,10 @@ private struct WorkspaceMarkdownBlockRow: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: CGFloat
+    let width: CGFloat
 
     var body: some View {
-        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, language: language)
+        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, paneWidth: width, language: language)
         if let html = block.paneHTML {
             WorkspaceHTMLFragmentView(fragment: html, revision: revision, session: session, points: textSize)
                 .id(revision)

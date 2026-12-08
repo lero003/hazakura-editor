@@ -108,6 +108,7 @@ package enum MarkdownPreview {
     private static let runsPerBlockLimit = 512
     private static let tableColumnLimit = 8
     private static let tableRowLimit = 32
+    private static let workspaceTableRowLimit = 1_001 // Header + 1,000 body rows.
     private static let intentDepthLimit = 32
     // Charge parsed runs and intent components even for fallbacks, and every cell in displayed tables.
     private static let projectionWorkLimit = 8_192
@@ -192,21 +193,22 @@ package enum MarkdownPreview {
         var currentTable: TableProjection?
         var seenListItems: Set<Int> = []
         let maximumBlocks = forExport ? 12_000 : blockLimit
-        var remainingWork = forExport ? 65_536 : projectionWorkLimit
+        var budget = ProjectionBudget(remaining: forExport ? 65_536 : projectionWorkLimit,
+                                      workspaceTableWork: paneHTML ? 65_536 : nil)
         var sourceLines: SourceLines?
         var headingSpans: [HeadingSpan?] = []
         for (index, run) in parsed.runs.enumerated() {
             if index.isMultiple(of: 128) { try Task.checkCancellation() }
             let components = run.presentationIntent?.components ?? []
-            guard components.count <= intentDepthLimit, components.count < remainingWork else {
+            let inline = run.inlinePresentationIntent ?? []
+            guard components.count <= intentDepthLimit else { return .unavailable(.tooComplex) }
+            let (key, kind) = blockDetails(components, isBlockHTML: inline.contains(.blockHTML))
+            guard budget.charge(1 + components.count, table: kind == .table) else {
                 try Task.checkCancellation()
                 return .unavailable(.tooComplex)
             }
-            remainingWork -= 1 + components.count
-            let inline = run.inlinePresentationIntent ?? []
-            let (key, kind) = blockDetails(components, isBlockHTML: inline.contains(.blockHTML))
             if currentKey != key {
-                guard finishTable(currentTable, in: &blocks, remainingWork: &remainingWork) else {
+                guard finishTable(currentTable, in: &blocks, budget: &budget) else {
                     try Task.checkCancellation()
                     return .unavailable(.tooComplex)
                 }
@@ -297,7 +299,7 @@ package enum MarkdownPreview {
                 blocks[blockIndex].runs.append(projected)
             }
         }
-        guard finishTable(currentTable, in: &blocks, remainingWork: &remainingWork) else {
+        guard finishTable(currentTable, in: &blocks, budget: &budget) else {
             try Task.checkCancellation()
             return .unavailable(.tooComplex)
         }
@@ -316,7 +318,7 @@ package enum MarkdownPreview {
             let start = index
             let block = blocks[start]
             let hasInline = block.runs.contains { $0.inlineMarkup != nil } ||
-                block.table?.rows.contains { $0.contains { $0.contains { $0.inlineMarkup != nil } } } == true
+                block.table?.rows.contains { $0.contains { $0.contains { $0.inlineMarkup != nil && $0.inlineMarkup != "<br>" } } } == true
             index += 1
             guard block.htmlFragment != nil || hasInline else { continue }
             guard let parser = HTMLPreviewFragment.Parser() else { return false }
@@ -336,7 +338,13 @@ package enum MarkdownPreview {
                     guard try parser.append(MarkdownHTMLExport.paneFragment(blocks[first..<index])) else { return false }
                 }
             }
-            guard let fragment = parser.finish() else { return false }
+            guard let fragment = parser.finish() else {
+                try Task.checkCancellation()
+                // A large Markdown table can exceed the HTML fragment's node budget.
+                // Its validated cells still carry inert display text and line breaks.
+                if block.table != nil && block.htmlFragment == nil { continue }
+                return false
+            }
             if fragment.parts.isEmpty {
                 blocks[start].isHiddenInWorkspacePane = true
             } else {
@@ -347,14 +355,31 @@ package enum MarkdownPreview {
         return true
     }
 
+    private struct ProjectionBudget {
+        var remaining: Int
+        // Long tables in the scrolling pane have their own document-wide allowance.
+        // Reader/export and non-table blocks retain their existing budgets.
+        var workspaceTableWork: Int?
+
+        mutating func charge(_ cost: Int, table: Bool) -> Bool {
+            if table, let available = workspaceTableWork {
+                guard cost <= available else { return false }
+                workspaceTableWork = available - cost
+            } else {
+                guard cost <= remaining else { return false }
+                remaining -= cost
+            }
+            return true
+        }
+    }
+
     private static func finishTable(
-        _ projection: TableProjection?, in blocks: inout [Block], remainingWork: inout Int
+        _ projection: TableProjection?, in blocks: inout [Block], budget: inout ProjectionBudget
     ) -> Bool {
         guard let projection else { return true }
         // Empty slots cost work in search and rendering even if Foundation omitted their runs.
         let cellCount = projection.rows.reduce(0) { $0 + $1.count }
-        guard cellCount <= remainingWork else { return false }
-        remainingWork -= cellCount
+        guard budget.charge(cellCount, table: true) else { return false }
         let index = blocks.count - 1
         blocks[index] = Block(kind: .table, containers: blocks[index].containers, runs: [],
                               table: Table(rows: projection.rows))
@@ -375,7 +400,7 @@ package enum MarkdownPreview {
             inline: InlinePresentationIntent,
             components: [PresentationIntent.IntentType], paneHTML: Bool
         ) -> Bool {
-            guard runCount < runsPerBlockLimit, !inline.contains(.blockHTML), components.count >= 3,
+            guard runCount < (paneHTML ? 16_384 : runsPerBlockLimit), !inline.contains(.blockHTML), components.count >= 3,
                   case .tableCell(let columnIndex) = components[0].kind,
                   case .table(let columns) = components[2].kind,
                   columns.count <= tableColumnLimit, columns.indices.contains(columnIndex) else { return false }
@@ -385,7 +410,7 @@ package enum MarkdownPreview {
             case .tableRow(let index) where index > 0: rowIndex = index
             default: return false
             }
-            guard rowIndex < tableRowLimit else { return false }
+            guard rowIndex < (paneHTML ? workspaceTableRowLimit : tableRowLimit) else { return false }
 
             let suffix = components[2...]
             if let tableAndWrappers {
@@ -423,7 +448,13 @@ package enum MarkdownPreview {
             while rows.count <= rowIndex {
                 rows.append(Array(repeating: [], count: columns.count))
             }
-            rows[rowIndex][columnIndex].append(displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML))
+            var projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML)
+            if let tag = projected.inlineMarkup, tag.utf8.count <= 6, ["<br>", "<br/>", "<br />"].contains(tag.lowercased()) {
+                // Keep the tag for surrounding HTML containers, and use a real line break
+                // when this Markdown table can be drawn directly in the workspace pane.
+                projected = Run(text: "\n", inlineMarkup: "<br>", emphasis: false, strong: false, code: false, strikethrough: false)
+            }
+            rows[rowIndex][columnIndex].append(projected)
             runCount += 1
             return true
         }

@@ -143,7 +143,7 @@ struct HTMLPaneWebView: NSViewRepresentable {
             body { margin: 0; display: flow-root; font: \(points)px/1.55 Georgia, serif; overflow-wrap: anywhere }
             body > :first-child { margin-top: 0 } body > :last-child { margin-bottom: 0 }
             img { max-width: 100%; max-height: 320px; height: auto; object-fit: contain; vertical-align: middle }
-            table { border-collapse: collapse } td, th { border: 1px solid; padding: .25em .55em }
+            table { border-collapse: collapse; width: 100% } td, th { border: 1px solid; padding: .25em .55em; vertical-align: top }
             pre { white-space: pre-wrap } summary { cursor: pointer }
             </style></head><body>\(content)</body></html>
             """

@@ -296,6 +296,52 @@ struct MarkdownPreviewTests {
         #expect(blocks.compactMap(\.table).map { cellText($0.rows) } == [[["項目", "値"], ["一", "二"]], [["最後"]]])
     }
 
+    @Test(arguments: [33, 300, 1_000, 1_001])
+    func workspacePreviewKeepsLongTablesTogether(bodyRows: Int) async throws {
+        let middle = String(repeating: "| 値 | 値 | 値 | 値 | 値 | 値 | 値 | 値 |\n", count: bodyRows - 1)
+        let source = "前\n\n" + tableSource(columns: 8, rows: 1) + "\n" + middle
+            + "| 末尾 | **太字** | | | | | | 最終列 |\n\n後"
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+            Issue.record("Expected the table and surrounding paragraphs"); return
+        }
+        let kind: MarkdownPreview.Block.Kind = bodyRows <= 1_000 ? .table : .unsupported(.table)
+        #expect(blocks.map(\.kind) == [.paragraph, kind, .paragraph])
+        if kind == .table {
+            let rows = try #require(blocks[1].table?.rows)
+            #expect(rows.count == bodyRows + 1)
+            #expect(rows.last?.last?.first?.text == "最終列")
+            #expect(rows.last?[1].first?.strong == true)
+        }
+    }
+
+    @Test func largeWorkspaceTableWithInlineHTMLCanFallBackToItsNativeCells() async throws {
+        let source = tableSource(columns: 8, rows: 500) + "\n| <mark>終点</mark> | A<br>B | | | | | | 末尾 |"
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+            Issue.record("Expected a readable table after reaching the HTML node limit"); return
+        }
+        let last = try #require(blocks.first?.table?.rows.last)
+        #expect(blocks.first?.paneHTML == nil)
+        #expect(last.first?.map(\.text).joined().contains("終点") == true)
+        #expect(last[1].map(\.text).joined() == "A\nB")
+        #expect(last.last?.first?.text == "末尾")
+    }
+
+    @Test func workspaceTableDisplaysLineBreaksAndKeepsInlineMarkupWhenNeeded() async throws {
+        for tag in ["<br>", "<BR/>", "<br />"] {
+            let source = "| 項目 | 説明 |\n| --- | --- |\n| 短文 | 一\(tag)二 |"
+            guard case let .rendered(blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+                Issue.record("Expected a table"); return
+            }
+            let block = try #require(blocks.first)
+            #expect(block.paneHTML == nil)
+            #expect(block.table?.rows.last?.last?.map(\.text).joined() == "一\n二")
+            let mixed = source.replacingOccurrences(of: "短文", with: "<mark>短文</mark>")
+            guard case let .rendered(styled) = try await MarkdownPreview.renderForWorkspacePreview(mixed),
+                  let html = styled.first?.paneHTML else { Issue.record("Expected sanitized HTML"); return }
+            #expect(html.parts.contains { if case let .markup(text) = $0 { text.contains("<br>") } else { false } })
+        }
+    }
+
     @Test(arguments: [(8, 32), (9, 32), (8, 33)])
     func tableDimensionLimitsAreInclusive(columns: Int, rows: Int) async throws {
         let blocks = try await render("前\n\n" + tableSource(columns: columns, rows: rows) + "\n\n後")
