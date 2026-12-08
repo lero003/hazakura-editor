@@ -525,12 +525,16 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         if scroll.preferences?.typewriter == true, scroll.isFocusLayout, isActive, window?.firstResponder === self,
            !hasMarkedText(), selectedRange().length == 0, let window {
             let rect = convert(window.convertFromScreen(firstRect(forCharacterRange: selectedRange(), actualRange: nil)), from: nil)
-            if !rect.isEmpty {
+            // An insertion caret normally has zero width. Only its vertical extent matters.
+            if rect.height > 0, rect.midY.isFinite {
                 let clip = scroll.contentView
                 var bounds = clip.bounds
                 bounds.origin.y = rect.midY - bounds.height / 2
-                clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
-                scroll.reflectScrolledClipView(clip)
+                let origin = clip.constrainBoundsRect(bounds).origin
+                if abs(origin.y - clip.bounds.origin.y) >= 0.5 {
+                    clip.scroll(to: origin)
+                    scroll.reflectScrolledClipView(clip)
+                }
             }
         }
     }

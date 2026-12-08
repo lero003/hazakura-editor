@@ -338,6 +338,47 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func focusLayoutWaitsForCompositionBeforeSchedulingAnotherHeadingScan() async throws {
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scroll = TextKitEditor.makeScrollView(initialText: "# 見出し\n本文", isFocusLayout: true, coordinator: coordinator)
+        let window = makeWindow(containing: scroll)
+        defer { TextKitEditor.dismantleNSView(scroll, coordinator: coordinator); window.contentView = nil }
+        let editor = try #require(scroll.documentView as? MarkdownTextView)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scroll)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        setMarkedText("へんかん", in: editor)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scroll)
+        try #require(editor.hasMarkedText())
+        for _ in 0..<3 { editor.updateHeadingMarkers() }
+        #expect(editor.headingMarkers.update == nil)
+        editor.insertText("変換", replacementRange: implicitRange)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scroll)
+        #expect(editor.headingMarkers.hasBodyFont)
+        #expect(editor.string == "# 見出し\n本文変換")
+    }
+
+    @Test
+    func typewriterCentersTheCommittedInsertionLineInFocusMode() throws {
+        let source = (0..<90).map { "第\($0)行の本文" }.joined(separator: "\n")
+        let scroll = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: nil)
+        let window = makeWindow(containing: scroll)
+        defer { window.contentView = nil }
+        let editor = try #require(scroll.documentView as? NSTextView)
+        TextKitEditor.setDisplayPreferences(.init(wraps: true, invisibles: false, spelling: false,
+                                                 tabWidth: 4, focusSize: 20, typewriter: true), in: scroll)
+        try #require(window.makeFirstResponder(editor))
+        let location = (source as NSString).range(of: "第45行").location
+        editor.setSelectedRange(NSRange(location: location, length: 0))
+        editor.scrollRangeToVisible(editor.selectedRange())
+        editor.insertText("追加", replacementRange: implicitRange)
+        let caret = editor.convert(window.convertFromScreen(
+            editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)), from: nil)
+        try #require(caret.height > 0)
+        #expect(abs(scroll.documentVisibleRect.midY - caret.midY) <= 2)
+        #expect(editor.string == (source as NSString).replacingCharacters(in: NSRange(location: location, length: 0), with: "追加"))
+    }
+
+    @Test
     func focusLayoutTogglePreservesSourceSelectionUndoAndTheNativeEditor() throws {
         let source = "# 原稿 👩‍💻\r\n- `e\u{0301}`\r" + String(repeating: "本文\n", count: 120)
         let insertion = "冒頭\n"

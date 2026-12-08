@@ -739,7 +739,7 @@ struct MarkdownPreviewBlockView: View {
         case .table:
             if let table = block.table {
                 if let paneWidth {
-                    MarkdownPaneTable(table: table, preferredWidths: paneColumnWidths(table),
+                    MarkdownPaneTable(table: table, points: fonts.calloutPoints,
                                       viewport: paneWidth - CGFloat(min(block.containers.count, 4)) * 12 - (isQuote ? 30 : 0),
                                       label: annotations.table) { runs, isHeader in
                         tableCell(runs, isHeader: isHeader)
@@ -759,25 +759,6 @@ struct MarkdownPreviewBlockView: View {
         case .unsupported(let kind):
             unsupportedContent(kind)
         }
-    }
-
-    // Measure each column independently. Cap long prose so a notes column wraps,
-    // without forcing short dates and numeric columns to take the same width.
-    private func paneColumnWidths(_ table: MarkdownPreview.Table) -> [CGFloat] {
-        let size = fonts.calloutPoints
-        let maximumWidth = size * 22 + 18
-        let headerFont = NSFont.systemFont(ofSize: size, weight: .semibold)
-        let bodyFont = NSFont.systemFont(ofSize: size)
-        var widths = Array(repeating: size * 3 + 18, count: table.rows.first?.count ?? 0)
-        for (rowIndex, row) in table.rows.enumerated() {
-            let font = rowIndex == 0 ? headerFont : bodyFont
-            for (column, runs) in row.enumerated() where widths[column] < maximumWidth {
-                let text = String(runs.lazy.flatMap(\.text).prefix(64)) as NSString
-                let measured = ceil(text.size(withAttributes: [.font: font]).width)
-                widths[column] = max(widths[column], min(maximumWidth, measured + 20))
-            }
-        }
-        return widths
     }
 
     private func tableGrid(_ table: MarkdownPreview.Table) -> some View {
@@ -862,15 +843,43 @@ struct MarkdownPreviewBlockView: View {
     }
 }
 
+/// Intrinsic widths depend on cell contents and font size, not the current viewport.
+@MainActor
+final class MarkdownTableColumnMeasurement {
+    private var cached: (table: MarkdownPreview.Table, points: CGFloat, widths: [CGFloat])?
+
+    // Measure each column independently. Cap long prose so a notes column wraps,
+    // without forcing short dates and numeric columns to take the same width.
+    func widths(for table: MarkdownPreview.Table, points size: CGFloat) -> [CGFloat] {
+        if let cached, cached.points == size, cached.table == table { return cached.widths }
+        let maximumWidth = size * 22 + 18
+        let headerFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let bodyFont = NSFont.systemFont(ofSize: size)
+        var widths = Array(repeating: size * 3 + 18, count: table.rows.first?.count ?? 0)
+        for (rowIndex, row) in table.rows.enumerated() {
+            let font = rowIndex == 0 ? headerFont : bodyFont
+            for (column, runs) in row.enumerated() where widths[column] < maximumWidth {
+                let text = String(runs.lazy.flatMap(\.text).prefix(64)) as NSString
+                let measured = ceil(text.size(withAttributes: [.font: font]).width)
+                widths[column] = max(widths[column], min(maximumWidth, measured + 20))
+            }
+        }
+        cached = (table, size, widths)
+        return widths
+    }
+}
+
 /// Rows share column widths, so the vertical preview can lay them out lazily.
 private struct MarkdownPaneTable<Cell: View>: View {
     let table: MarkdownPreview.Table
-    let preferredWidths: [CGFloat]
+    let points: CGFloat
+    @State private var measurement = MarkdownTableColumnMeasurement()
     let viewport: CGFloat
     let label: String
     @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
 
     var body: some View {
+        let preferredWidths = measurement.widths(for: table, points: points)
         let contentWidth = preferredWidths.reduce(0, +)
         let borders = CGFloat(preferredWidths.count + 1)
         let scale = max(1, (viewport - borders) / max(1, contentWidth))

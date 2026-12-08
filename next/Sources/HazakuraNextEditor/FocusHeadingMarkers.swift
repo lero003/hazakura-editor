@@ -102,7 +102,7 @@ final class FocusHeadingMarkers {
     }
 
     func schedule(in view: MarkdownTextView) {
-        guard enabled, needsProjection, update == nil else { return }
+        guard enabled, needsProjection, update == nil, !view.hasMarkedText() else { return }
         update = Task { [weak self, weak view] in
             defer { if !Task.isCancelled { self?.update = nil } }
             // Enter after storage processing. Then coalesce input before starting a parse.

@@ -5,6 +5,25 @@ import Testing
 
 @MainActor
 struct WorkspacePreviewPaneTests {
+    @Test func tableColumnMeasurementsFollowCellEditsAndFontChanges() async throws {
+        func table(_ body: String) async throws -> MarkdownPreview.Table? {
+            let source = "| 見出し | 数 |\n| --- | --- |\n| " + body + " | 2 |"
+            guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source) else {
+                return nil
+            }
+            return blocks.first?.table
+        }
+        let short = try #require(await table("小"))
+        let longer = try #require(await table("長い文章を含む欄"))
+        let measurement = MarkdownTableColumnMeasurement()
+        let original = measurement.widths(for: short, points: 14)
+        let edited = measurement.widths(for: longer, points: 14)
+        #expect(edited[0] > original[0])
+        #expect(edited[1] == original[1])
+        #expect(measurement.widths(for: longer, points: 20)[0] > edited[0])
+        #expect(measurement.widths(for: short, points: 14) == original)
+    }
+
     @Test func widePreviewCanUseAvailableScreenSpace() throws {
         let session = WorkspaceSession(source: "")
         #expect(session.resizeSidePane(.preview, to: 850, workspaceWidth: 1600))
