@@ -3,9 +3,13 @@
 Status: Operational
 Scope: 第二世代の実装・検証と第一世代の候補・配布・過去の証跡
 Authority: High
-Last reviewed: 2026-12-09（右プレビューを開いて原稿を編集したときの応答）
+Last reviewed: 2026-12-09（GitHub 5.0.0 RC 8の公開、テキストファイル対応拡充、設定画面の整理）
 
 ## 第二世代 — macOSネイティブ再構築
+
+- **[GitHub 5.0.0 RC 8](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.8) 配布済み** — 直接配布ビルド8には、`.js`・`.ts`・`.tsx`・`.json`・`.yaml`・`.env` など一般テキスト・開発系ファイルの Finder「このアプリケーションで開く」・Dock ドロップ対応（`CFBundleDocumentTypes` へ `public.text` / `public.source-code` / `public.data` を `Alternate` で追加し、非Markdownファイルの誤ハイライトを抑制）、設定画面の「Reading text size」英語漏れ修正および「文字サイズ」カード統合・スイッチ統一・英語／かな訳補完を収録した。さらに RC 7（ビルド7、`09eec909`、公開DMG再取得・公証・Gatekeeper確認済み）までの読書モード組版高速化・キーボード操作・インライン並列／統合差分・3モード表示切替（本文のみ／並べて表示／プレビューのみ）・静かなテーマアニメーション・GitHub Releases 手動アップデート確認を引き継いでいる。配布ソースは `3f3ed5a3`。Swift分割テスト1,600件（146スイート、PDF・Probe・XPC・FullRecoveryFirstSave・Supervisor・Handoff系は除外）と直接配布・TestFlight静的バンドル検査・開発ビルドが通過。公開DMGを再取得し、SHA-256、Developer ID署名、Apple公証チケット、Gatekeeperを検証した。
+
+- **[GitHub 5.0.0 RC 7](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.7) 配布済み** — 直接配布ビルド7には、AppKit レイアウト計測の再利用による読書モード組版の高速化、読書キーボード操作・進捗バー・スリム上部バー、日本語向けプレビュー改行・リンククリック・3モード切替、作業画面内インライン差分、Lモード・集中表示の整理と軽量入力補助、静かなテーマアニメーション、手動アップデート確認を収録した。配布ソースは `09eec909`。Swift分割テスト1,599件（同除外条件）と直接配布静的検査が通過。公開DMGを再取得し、SHA-256、Developer ID署名、Apple公証チケット、Gatekeeperを検証した。
 
 - **[GitHub 5.0.0 RC 6](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.6) 配布済み** — 直接配布ビルド6には右プレビューの改行フリーズ、表の再計測、Lモードの変換と入力行の位置の修正を収録した。配布ソースは `eabb85b7`。Swift分割テスト1,758件と配布ソースのCIが通過。公開DMGを再取得し、SHA-256、署名、公証チケット、Gatekeeperを検証した。
 
