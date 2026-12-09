@@ -3,9 +3,11 @@
 Status: Operational
 Scope: 第二世代の実装・検証と第一世代の候補・配布・過去の証跡
 Authority: High
-Last reviewed: 2026-12-09（GitHub 5.0.0 RC 8の公開、テキストファイル対応拡充、設定画面の整理）
+Last reviewed: 2026-12-09（GitHub 5.0.0 RC 9の公開、夜光・曙光アニメーション、大容量ファイル・32列表対応、読書モード刷新）
 
 ## 第二世代 — macOSネイティブ再構築
+
+- **[GitHub 5.0.0 RC 9](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.9) 配布済み** — 直接配布ビルド9には、夜光・曙光の 20fps 背景アニメーション（`ThemeAmbientParticles` による夜光の2層オーロラ／星屑／流れ星・曙光の4条斜光サンビーム／朝雲／渡り鳥／陽光粒子／12条光芒）、単一行テキスト（1段落 `64 KiB` → `1 MiB`、行数 `10万行` → `25万行`、`NativeEditAdmission` ゼロコピー集計）と独立 `.html`/`.htm` プレビュー上限（入力 `2 MiB`・ノード `32,768`・深度 `64`・画像 `64`）の緩和、Markdown 表の `32列` 拡大・列揃え（`:---`/`:---:`/`---:`）・`MarkdownTableColumnLayout` による散文表フィットと独立横スクロール、読書モードのスマート表対応・12pt紙面・見開き背表紙・目次／検索／`Aa` 設定ポップオーバー刷新、テーマ継承コマンドパレット／クイックオープン／見出し移動、8テーマ視覚スウォッチと即時設定プレビュー、引用の二重縦線解消、ステータスバーの読了時間目安、および「本文のみ」→「プレビューのみ」直接切替時に「表示する原稿がありません。」となっていた不具合の修正を収録した。さらに L モード（`⌘⇧L`・ツールバー・設定カード）／集中表示（`⌘⇧J`）の操作導線を復帰したが、**現時点の L モードは左右余白と書体切替のみで本来の WYSIWYG モードとしては機能していないため、今後改善が必要**である旨を明記している。配布ソースは `b8a43131`。CI 順 Swift テスト全 11 段階（計 1,779 件）、直販ビルド、4 種の開発バンドル静的検証、直接配布バンドル／DMG 静的検証が通過。公開 DMG を再取得し、SHA-256、Developer ID 署名、Apple 公証チケット、Gatekeeper（`verify-direct-release.sh --notarized-dmg`）を検証した。
 
 - **[GitHub 5.0.0 RC 8](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.8) 配布済み** — 直接配布ビルド8には、`.js`・`.ts`・`.tsx`・`.json`・`.yaml`・`.env` など一般テキスト・開発系ファイルの Finder「このアプリケーションで開く」・Dock ドロップ対応（`CFBundleDocumentTypes` へ `public.text` / `public.source-code` / `public.data` を `Alternate` で追加し、非Markdownファイルの誤ハイライトを抑制）、設定画面の「Reading text size」英語漏れ修正および「文字サイズ」カード統合・スイッチ統一・英語／かな訳補完を収録した。さらに RC 7（ビルド7、`09eec909`、公開DMG再取得・公証・Gatekeeper確認済み）までの読書モード組版高速化・キーボード操作・インライン並列／統合差分・3モード表示切替（本文のみ／並べて表示／プレビューのみ）・静かなテーマアニメーション・GitHub Releases 手動アップデート確認を引き継いでいる。配布ソースは `3f3ed5a3`。Swift分割テスト1,600件（146スイート、PDF・Probe・XPC・FullRecoveryFirstSave・Supervisor・Handoff系は除外）と直接配布・TestFlight静的バンドル検査・開発ビルドが通過。公開DMGを再取得し、SHA-256、Developer ID署名、Apple公証チケット、Gatekeeperを検証した。
 
