@@ -118,6 +118,9 @@ struct DevelopmentBundle {
             }
         expectedTypes.append(["CFBundleTypeName": "Image", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
                               "LSItemContentTypes": ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp"]])
+        expectedTypes.append(["CFBundleTypeName": "Text and Source Files", "CFBundleTypeRole": "Editor",
+                              "LSHandlerRank": "Alternate",
+                              "LSItemContentTypes": ["public.text", "public.source-code", "public.data"]])
         guard let types = plist[key] as? NSArray, types.isEqual(to: expectedTypes) else {
             throw Failure(reason: "\(name): unexpected document type registrations in the signed Info.plist")
         }

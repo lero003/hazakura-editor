@@ -48,6 +48,12 @@
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key><array><string>public.png</string><string>public.jpeg</string><string>com.compuserve.gif</string><string>org.webmproject.webp</string></array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Text and Source Files</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.text</string><string>public.source-code</string><string>public.data</string></array>
+        </dict>
     </array>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>

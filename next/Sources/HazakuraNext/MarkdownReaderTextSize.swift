@@ -40,17 +40,17 @@ struct MarkdownBlockTypography {
 }
 
 struct MarkdownReaderTextSizePicker: View {
-    var title: LocalizedStringKey? = nil
+    var title: String? = nil
     var language: WorkspaceMenuLanguage = .japanese
     @Binding var selection: MarkdownReaderTextSize
 
     var body: some View {
         Picker(selection: $selection) {
             ForEach(MarkdownReaderTextSize.allCases, id: \.self) { size in
-                Text(size.title(in: language)).tag(size)
+                Text(verbatim: size.title(in: language)).tag(size)
             }
         } label: {
-            title.map { Text($0) } ?? Text(language.title("本文の文字サイズ", "Text Size", "ほんぶんのもじのおおきさ"))
+            Text(verbatim: title ?? language.title("本文の文字サイズ", "Text Size", "ほんぶんのもじのおおきさ"))
         }
         .pickerStyle(.menu)
         .fixedSize()

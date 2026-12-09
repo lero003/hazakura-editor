@@ -64,7 +64,8 @@ plist="$app/Contents/Info.plist"
 [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == net.daringfireball.markdown ]]
 [[ $(plutil -extract CFBundleDocumentTypes.1.LSItemContentTypes.0 raw "$plist") == public.plain-text ]]
 [[ $(plutil -extract CFBundleDocumentTypes.2.CFBundleTypeRole raw "$plist") == Viewer ]]
-for index in 0 1 2; do
+[[ $(plutil -extract CFBundleDocumentTypes.3.LSItemContentTypes.0 raw "$plist") == public.text ]]
+for index in 0 1 2 3; do
     [[ $(plutil -extract CFBundleDocumentTypes.$index.LSHandlerRank raw "$plist") == Alternate ]]
 done
 [[ $(xcrun lipo -archs "$app/Contents/MacOS/HazakuraNext") == arm64 ]]

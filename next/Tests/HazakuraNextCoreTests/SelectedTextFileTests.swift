@@ -728,6 +728,40 @@ struct SelectedTextFileTests {
         }
     }
 
+    @Test func opensCommonDeveloperTextFilesAndStillRejectsBinaries() async throws {
+        try await withFixture { folder in
+            let samples: [(name: String, content: String)] = [
+                ("app.js", "export const greeting = () => 'hello';\n"),
+                ("index.ts", "export interface Note { readonly title: string; }\n"),
+                ("Component.tsx", "export const View = () => <main>Text</main>;\n"),
+                ("config.json", "{\n  \"name\": \"hazakura\"\n}\n"),
+                ("ci.yaml", "name: CI\non: [push]\n"),
+                (".env", "APP_ENV=development\n"),
+                ("Makefile", "all:\n\techo ok\n"),
+            ]
+            for sample in samples {
+                let url = folder.appending(path: sample.name)
+                let bytes = Data(sample.content.utf8)
+                try bytes.write(to: url)
+                let readOnly = try await SelectedTextFile.read(from: url)
+                #expect(readOnly.name == sample.name)
+                #expect(readOnly.source == sample.content)
+                #expect(readOnly.originalBytes == bytes)
+
+                let editable = try await SelectedTextFile.readForEditing(from: url)
+                #expect(editable.name == sample.name)
+                #expect(editable.source == sample.content)
+                #expect(editable.originalBytes == bytes)
+            }
+
+            let binaryURL = folder.appending(path: "payload.js")
+            try Data([0x41, 0x00, 0x42, 0x43]).write(to: binaryURL)
+            await #expect(throws: SelectedTextFile.ReadError.nonTextControls) {
+                try await SelectedTextFile.read(from: binaryURL)
+            }
+        }
+    }
+
     private func withFixture(_ test: (URL) async throws -> Void) async throws {
         // Foundation can preserve the /var alias even after resolving symlinks.
         let temporary = FileManager.default.temporaryDirectory

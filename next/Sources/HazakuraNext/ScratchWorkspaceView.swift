@@ -2109,7 +2109,7 @@ struct ScratchWorkspaceView: View {
             Spacer(minLength: 8)
             if let tab {
                 let source = tab.document.source
-                Text("Markdown")
+                Text(documentTypeLabel(for: tab))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.statusText)
                 if let bytes = immediateBytes ?? summary?.bytes {
@@ -2135,7 +2135,7 @@ struct ScratchWorkspaceView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.statusText)
             } else {
-                Text(session.savedMenuLanguage.interfaceText(session.savedMenuLanguage.interfaceText("タブがありません")))
+                Text(session.savedMenuLanguage.interfaceText("タブがありません"))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.statusText)
             }
@@ -2166,6 +2166,43 @@ struct ScratchWorkspaceView: View {
         // Native UTF-8 has a byte count; AppKit-backed UTF-16 may need a full traversal to get it.
         guard source.isContiguousUTF8 || source.utf16.count < asynchronousStatusThreshold else { return nil }
         return source.utf8.count
+    }
+
+    private func tabFilename(for tab: ScratchTabs.Tab) -> String? {
+        tab.originalSaveBaseline?.name ?? tab.selectedFile?.name ?? tab.copyOrigin?.name
+    }
+
+    private func isMarkdownSyntaxTarget(for tab: ScratchTabs.Tab) -> Bool {
+        guard let name = tabFilename(for: tab) else { return true }
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ext.isEmpty || ["md", "markdown", "mdx"].contains(ext)
+    }
+
+    private func documentTypeLabel(for tab: ScratchTabs.Tab) -> String {
+        guard let name = tabFilename(for: tab) else { return "Markdown" }
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "", "md", "markdown", "mdx": return "Markdown"
+        case "js", "mjs", "cjs", "jsx": return "JavaScript"
+        case "ts", "mts", "cts", "tsx": return "TypeScript"
+        case "json", "jsonc": return "JSON"
+        case "html", "htm": return "HTML"
+        case "css", "scss", "less": return "CSS"
+        case "yml", "yaml": return "YAML"
+        case "toml": return "TOML"
+        case "xml", "svg": return "XML"
+        case "swift": return "Swift"
+        case "rs": return "Rust"
+        case "py": return "Python"
+        case "rb": return "Ruby"
+        case "go": return "Go"
+        case "sh", "zsh", "bash": return "Shell"
+        case "sql": return "SQL"
+        case "c", "h", "cpp", "cc", "hpp": return "C/C++"
+        case "java": return "Java"
+        case "kt", "kts": return "Kotlin"
+        default: return "Text"
+        }
     }
 
     private func updateStatusCounts(for id: StatusCountID) async {
@@ -2714,7 +2751,7 @@ struct ScratchWorkspaceView: View {
                     tabWidth: session.writingOptions.tabWidth,
                     focusSize: session.writingOptions.focusSize,
                     typewriter: session.writingOptions.typewriter,
-                    syntaxHighlighting: session.writingOptions.syntaxHighlighting,
+                    syntaxHighlighting: session.writingOptions.syntaxHighlighting && isMarkdownSyntaxTarget(for: tab),
                     smartEditing: session.writingOptions.smartEditing,
                     ink: NSColor(theme.text),
                     accentInk: NSColor(theme.accent),
