@@ -10,11 +10,11 @@ Hazakura Editor は、Macで日本語の原稿を書くためのテキストエ�
 
 このリポジトリでは **Hazakura Editor 5** を開発しています。現行のアプリは SwiftUI・AppKit・TextKit 2 で実装しており、配布版の対象はAppleシリコン搭載のMac、macOS 26以降です。
 
-## v5.0.0 RC 5を試す
+## v5.0.0 RC 6を試す
 
-[GitHubでv5.0.0 RC 5を開く](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.5)。Appleシリコン搭載Mac（macOS 26以降）で、Assets の `HazakuraEditor-5.0.0-rc-build5-macos-arm64.dmg` を開き、`Hazakura Editor (GitHub).app` を「アプリケーション」にコピーしてください。Developer ID署名・Apple公証済みです。同じページに検証用の `SHA256SUMS.txt` があります。
+[GitHubでv5.0.0 RC 6を開く](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.6)。Appleシリコン搭載Mac（macOS 26以降）で、Assets の `HazakuraEditor-5.0.0-rc-build6-macos-arm64.dmg` を開き、`Hazakura Editor (GitHub).app` を「アプリケーション」にコピーしてください。Developer ID署名・Apple公証済みです。同じページに検証用の `SHA256SUMS.txt` があります。
 
-RC 5は正式公開前の評価版です。まずコピーした原稿でお試しください。GitHub版の初回リリースにはAI推敲とHTTPS画像の取得を含みません。旧版の設定・履歴・復旧用の下書きは別に保管されます。必要な下書きは旧版でファイルに保存してから開いてください。
+RC 6は正式公開前の評価版です。まずコピーした原稿でお試しください。GitHub版の初回リリースにはAI推敲とHTTPS画像の取得を含みません。旧版の設定・履歴・復旧用の下書きは別に保管されます。必要な下書きは旧版でファイルに保存してから開いてください。
 
 [開発版の使い方](next/README.md) · [検証・配布状況](docs/current-status.md) · [旧App Store版の案内](https://apps.apple.com/jp/app/hazakura-editor/id6778637880?mt=12)
 

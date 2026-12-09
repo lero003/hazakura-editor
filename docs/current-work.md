@@ -7,7 +7,7 @@ Last reviewed: 2026-12-01（第二世代の比較基準と着手順）
 
 ## Active Queue
 
-**Hazakura Editor 5の配布優先はGitHub直接配布。** [直接配布の受け入れ](next-native-direct-release.md)に従い、署名・公証済みRC 5をブラウザから取得し、隔離付き初回起動、保存・復旧・旧版との共存・更新を実機で確認する。App Store既存版と内部TestFlightの処理はオーナーの別判断。下の統合開発・AIの項目は、直接配布の初回公開条件には含めない。
+**Hazakura Editor 5の配布優先はGitHub直接配布。** [直接配布の受け入れ](next-native-direct-release.md)に従い、署名・公証済みRC 6をブラウザから取得し、隔離付き初回起動、保存・復旧・旧版との共存・更新を実機で確認する。App Store既存版と内部TestFlightの処理はオーナーの別判断。下の統合開発・AIの項目は、直接配布の初回公開条件には含めない。
 
 **目標は、日常の主要操作が一通り成立し、UI/UXを横断レビューできる通常の統合開発 `.app`。** [統合ビルドの完了条件](next-native-candidate-plan.md#integrated-development-build)で区切る。第一世代との全機能一致は求めない。通常操作を止める制限は、権限・実体と版の照合・外部競合・原稿と復旧・IMEを維持したまま、操作が成立する経路に置き換える。確認は、上書き先の意図が曖昧な場合や競合など、利用者の判断が必要なときに限る。
 
