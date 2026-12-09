@@ -191,7 +191,7 @@ struct MarkdownReaderPagePane: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         )
-        .task(id: key, priority: .utility) { await repaginate(at: key) }
+        .task(id: key, priority: .userInitiated) { await repaginate(at: key) }
     }
 
     private func pageColumns(_ measurement: Measurement, visible: Range<Int>, columns: Int, width: CGFloat,
@@ -333,6 +333,7 @@ struct MarkdownReaderPagePane: View {
             }
         }
         .font(.callout)
+        .frame(minHeight: 32)
         .padding(.horizontal, 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(language.title("ページ送り", "Page Navigation", "ぺーじおくり")))
@@ -391,9 +392,27 @@ struct MarkdownReaderPagePane: View {
         let pageHeight: CGFloat
         private let rowStyle: RowStyle
         let includesSourceReveal: Bool
-        private let textSize: MarkdownReaderTextSize
-        private let language: WorkspaceMenuLanguage
+        let textSize: MarkdownReaderTextSize
+        let language: WorkspaceMenuLanguage
         let figureBlockIndex: Int?
+
+        var dynamicTypeScale: CGFloat {
+            switch rowStyle.dynamicTypeSize {
+            case .xSmall: 0.85
+            case .small: 0.90
+            case .medium: 0.95
+            case .large: 1.00
+            case .xLarge: 1.10
+            case .xxLarge: 1.20
+            case .xxxLarge: 1.35
+            case .accessibility1: 1.50
+            case .accessibility2: 1.65
+            case .accessibility3: 1.80
+            case .accessibility4: 1.95
+            case .accessibility5: 2.10
+            @unknown default: 1.00
+            }
+        }
 
         private struct RowStyle: Equatable {
             let displayScale: CGFloat
@@ -471,7 +490,8 @@ struct MarkdownReaderPagePane: View {
     @MainActor static func measure(_ blocks: [MarkdownPreview.Block], at key: LayoutKey,
                                    workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
                                    isCurrent: @MainActor () -> Bool = { true }) async throws -> Measurement {
-        let batchSize = 8
+        let batchSize = 64
+        let measurer = MarkdownReaderBlockMeasurer(key: key)
         var heights: [CGFloat] = []
         heights.reserveCapacity(blocks.count)
         for (index, block) in blocks.enumerated() {
@@ -479,23 +499,314 @@ struct MarkdownReaderPagePane: View {
                 if index > 0 { await Task.yield() }
                 guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
             }
-            let height = try autoreleasepool {
-                let figure: (image: CGImage, fallback: String)?
-                if index == key.figureBlockIndex, let workspaceImage, let candidate = siblingFigure(in: block) {
-                    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
-                    figure = workspaceImage(index, candidate.leaf).map { ($0, candidate.fallback) }
-                    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
-                } else {
-                    figure = nil
-                }
-                let reveal: ((MarkdownPreview.HeadingLocation) -> Void)? = key.includesSourceReveal ? { _ in } : nil
-                let host = NSHostingController(rootView: key.row(block, isSearchResult: false, reveal: reveal, figure: figure))
-                return host.sizeThatFits(in: CGSize(width: key.rowWidth, height: .greatestFiniteMagnitude)).height
-            }.rounded(.up)
+            let figure: (image: CGImage, fallback: String)?
+            if index == key.figureBlockIndex, let workspaceImage, let candidate = siblingFigure(in: block) {
+                guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+                figure = workspaceImage(index, candidate.leaf).map { ($0, candidate.fallback) }
+                guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+            } else {
+                figure = nil
+            }
+            let height = measurer.measureHeight(of: block, figure: figure)
             heights.append(height)
         }
         guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
         return try Measurement(rowHeights: heights, at: key)
+    }
+}
+
+/// Reuses one AppKit text layout stack to measure all Markdown blocks rapidly off-screen.
+@MainActor
+private final class MarkdownReaderBlockMeasurer {
+    private struct FontCacheKey: Hashable {
+        let size: CGFloat
+        let weightRaw: CGFloat
+        let strong: Bool
+        let emphasis: Bool
+        let code: Bool
+        let isSerif: Bool
+    }
+
+    private let key: MarkdownReaderPagePane.LayoutKey
+    private let points: CGFloat
+    private let calloutPoints: CGFloat
+    private let codePoints: CGFloat
+    private let bodyFont: NSFont
+    private let calloutFont: NSFont
+    private let calloutSemiboldFont: NSFont
+    private let codeFont: NSFont
+    private let markerFont: NSFont
+    private let annotations: MarkdownPreviewAnnotations
+    private let textStorage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private let textContainer = NSTextContainer()
+    private var fontCache: [FontCacheKey: NSFont] = [:]
+
+    init(key: MarkdownReaderPagePane.LayoutKey) {
+        self.key = key
+        let scale = key.dynamicTypeScale
+        let points = (key.textSize == .large ? 20 : 15) * scale
+        self.points = points
+        self.calloutPoints = Self.scaled(12.5, 18, points: points)
+        self.codePoints = Self.scaled(12.5, 17, points: points)
+        self.bodyFont = Self.serifFont(size: points, weight: .regular)
+        self.calloutFont = NSFont.systemFont(ofSize: calloutPoints)
+        self.calloutSemiboldFont = NSFont.systemFont(ofSize: calloutPoints, weight: .semibold)
+        self.codeFont = NSFont.monospacedSystemFont(ofSize: codePoints, weight: .regular)
+        self.markerFont = key.textSize == .large ? bodyFont : NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        self.annotations = MarkdownPreviewAnnotations(language: key.language)
+
+        textContainer.lineFragmentPadding = 0
+        textContainer.maximumNumberOfLines = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+    }
+
+    private static func scaled(_ standard: CGFloat, _ large: CGFloat, points: CGFloat) -> CGFloat {
+        if points <= 15 { return standard * points / 15 }
+        if points >= 20 { return large * points / 20 }
+        return standard + (large - standard) * (points - 15) / 5
+    }
+
+    private static func serifFont(size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        guard let descriptor = base.fontDescriptor.withDesign(.serif),
+              let serif = NSFont(descriptor: descriptor, size: size) else {
+            return base
+        }
+        return serif
+    }
+
+    private func headingFont(level: Int) -> NSFont {
+        let base: CGFloat = switch level {
+        case 1: 27
+        case 2: 22
+        case 3: 17
+        case 4: 15.5
+        default: 14.5
+        }
+        let large: CGFloat = switch level {
+        case 1: 34
+        case 2: 29
+        case 3: 26
+        case 4: 23
+        default: 21
+        }
+        return Self.serifFont(size: Self.scaled(base, large, points: points), weight: .semibold)
+    }
+
+    private func resolvedFont(baseSize: CGFloat, baseWeight: NSFont.Weight, isSerif: Bool,
+                              strong: Bool, emphasis: Bool, code: Bool) -> NSFont {
+        let cacheKey = FontCacheKey(size: baseSize, weightRaw: baseWeight.rawValue,
+                                    strong: strong, emphasis: emphasis, code: code, isSerif: isSerif)
+        if let cached = fontCache[cacheKey] { return cached }
+        let weight: NSFont.Weight = strong ? .bold : baseWeight
+        var font: NSFont
+        if code {
+            font = NSFont.monospacedSystemFont(ofSize: baseSize, weight: weight)
+        } else if isSerif {
+            font = Self.serifFont(size: baseSize, weight: weight)
+        } else {
+            font = NSFont.systemFont(ofSize: baseSize, weight: weight)
+        }
+        if emphasis {
+            font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        }
+        fontCache[cacheKey] = font
+        return font
+    }
+
+    func measureHeight(of block: MarkdownPreview.Block,
+                       figure: (image: CGImage, fallback: String)?) -> CGFloat {
+        if let figure {
+            let w = CGFloat(figure.image.width)
+            let h = CGFloat(figure.image.height)
+            guard w > 0, h > 0 else { return 0 }
+            let scale = min(1, 320 / h)
+            let maxW = w * scale
+            let maxH = h * scale
+            let fitW = min(key.rowWidth, maxW)
+            return (maxW > 0 ? maxH * (fitW / maxW) : maxH).rounded(.up)
+        }
+
+        let isQuote = block.containers.contains {
+            if case .quote = $0 { return true }
+            return false
+        }
+        let leadingIndent = CGFloat(min(block.containers.count, 4)) * 12 + (isQuote ? 10 : 0)
+        let quoteHorizontalPadding: CGFloat = isQuote ? 20 : 0
+        let quoteVerticalPadding: CGFloat = isQuote ? 14 : 0
+        let availableWidth = max(1, key.rowWidth - leadingIndent - quoteHorizontalPadding)
+
+        let markers: [String] = block.containers.compactMap { container in
+            switch container {
+            case .quote: "│"
+            case .listItem(let item): item.marker
+            }
+        }
+        let contentWidth: CGFloat
+        let markerTopHeight: CGFloat
+        if markers.isEmpty {
+            contentWidth = availableWidth
+            markerTopHeight = 0
+        } else {
+            let markerString = markers.joined(separator: " ")
+            if markers.count <= 3 {
+                let markerWidth = ceil((markerString as NSString).size(withAttributes: [.font: markerFont]).width)
+                contentWidth = max(1, availableWidth - markerWidth - 8)
+                markerTopHeight = 0
+            } else {
+                markerTopHeight = measurePlainText(markerString, font: markerFont, lineSpacing: 0, width: availableWidth) + 4
+                contentWidth = availableWidth
+            }
+        }
+
+        let contentHeight: CGFloat
+        switch block.kind {
+        case .heading(let level):
+            let lineSpacing = max(2, points * 0.14)
+            let ruleExtra: CGFloat = level == 1 ? 7.5 : (level == 2 ? 7 : 0)
+            let font = headingFont(level: level)
+            contentHeight = measureRuns(block.runs, baseFont: font, baseWeight: .semibold, isSerif: true,
+                                        lineSpacing: lineSpacing, width: contentWidth) + ruleExtra
+        case .paragraph:
+            let lineSpacing = max(6, points * 0.45)
+            contentHeight = measureRuns(block.runs, baseFont: bodyFont, baseWeight: .regular, isSerif: true,
+                                        lineSpacing: lineSpacing, width: contentWidth)
+        case .codeBlock:
+            let text = block.runs.map(\.text).joined()
+            contentHeight = measurePlainText(text, font: codeFont, lineSpacing: 4, width: max(1, contentWidth - 28)) + 24
+        case .thematicBreak:
+            contentHeight = 21
+        case .table:
+            if let table = block.table, !table.rows.isEmpty {
+                contentHeight = measureTable(table, width: contentWidth)
+            } else {
+                contentHeight = measureUnsupported(.table, runs: block.runs, width: contentWidth)
+            }
+        case .unsupported(let kind):
+            contentHeight = measureUnsupported(kind, runs: block.runs, width: contentWidth)
+        }
+
+        let minRow: CGFloat = (!markers.isEmpty && markers.count <= 3) ? singleLineHeight(markerFont) : 0
+        return max(1, markerTopHeight + max(contentHeight, minRow) + quoteVerticalPadding).rounded(.up)
+    }
+
+    private func measureUnsupported(_ kind: MarkdownPreview.Unsupported, runs: [MarkdownPreview.Run],
+                                    width: CGFloat) -> CGFloat {
+        let innerWidth = max(1, width - 20)
+        var total = measurePlainText(annotations.unsupported(kind), font: calloutSemiboldFont,
+                                     lineSpacing: 0, width: innerWidth)
+        if !runs.isEmpty {
+            let text = runs.map(\.text).joined()
+            let mono = NSFont.monospacedSystemFont(ofSize: calloutPoints, weight: .regular)
+            total += 4 + measurePlainText(text, font: mono, lineSpacing: 0, width: innerWidth)
+        }
+        return total + 20
+    }
+
+    private func measureTable(_ table: MarkdownPreview.Table, width: CGFloat) -> CGFloat {
+        let columnCount = max(1, table.rows[0].count)
+        let availableTableWidth = max(1, width - CGFloat(columnCount + 1))
+        let colWidths: [CGFloat]
+        if table.rows.count > 32 {
+            colWidths = Array(repeating: availableTableWidth / CGFloat(columnCount), count: columnCount)
+        } else {
+            var maxWidths = Array(repeating: CGFloat(0), count: columnCount)
+            for (rowIndex, row) in table.rows.enumerated() {
+                let font = rowIndex == 0 ? calloutSemiboldFont : calloutFont
+                for column in 0..<min(columnCount, row.count) {
+                    let cellText = row[column].map(\.text).joined()
+                    let w = ceil((cellText as NSString).size(withAttributes: [.font: font]).width) + 18
+                    maxWidths[column] = max(maxWidths[column], min(availableTableWidth, max(w, 18)))
+                }
+            }
+            let minCol = min(24, availableTableWidth / CGFloat(columnCount))
+            let sumWidths = maxWidths.reduce(0, +)
+            if sumWidths <= 0 {
+                colWidths = Array(repeating: availableTableWidth / CGFloat(columnCount), count: columnCount)
+            } else {
+                let scaled = maxWidths.map { max(minCol, availableTableWidth * ($0 / sumWidths)) }
+                let totalScaled = scaled.reduce(0, +)
+                colWidths = totalScaled > availableTableWidth
+                    ? scaled.map { $0 * (availableTableWidth / totalScaled) }
+                    : scaled
+            }
+        }
+
+        let isLargeTable = table.rows.count > 32
+        let earlyExitLimit = max(key.pageHeight * 2, 1_200)
+        let emptyCellHeight = singleLineHeight(calloutFont) + 14
+        var totalHeight: CGFloat = 0
+
+        for (rowIndex, row) in table.rows.enumerated() {
+            if rowIndex > 0 { totalHeight += 1 }
+            let isHeader = rowIndex == 0
+            let cellFont = isHeader ? calloutSemiboldFont : calloutFont
+            let cellWeight: NSFont.Weight = isHeader ? .semibold : .regular
+            var rowHeight = isHeader ? (singleLineHeight(calloutSemiboldFont) + 14) : emptyCellHeight
+            for column in 0..<min(columnCount, row.count) {
+                let cellRuns = row[column]
+                if !cellRuns.isEmpty {
+                    let cellWidth = max(1, colWidths[column] - 18)
+                    let h = measureRuns(cellRuns, baseFont: cellFont, baseWeight: cellWeight, isSerif: false,
+                                        lineSpacing: 0, width: cellWidth) + 14
+                    rowHeight = max(rowHeight, h)
+                }
+            }
+            totalHeight += rowHeight
+            if isLargeTable, totalHeight > earlyExitLimit {
+                return totalHeight + 2
+            }
+        }
+        return totalHeight + 2
+    }
+
+    private func measureRuns(_ runs: [MarkdownPreview.Run], baseFont: NSFont, baseWeight: NSFont.Weight,
+                             isSerif: Bool, lineSpacing: CGFloat, width: CGFloat) -> CGFloat {
+        guard !runs.isEmpty else { return singleLineHeight(baseFont) }
+        let paragraphStyle = makeParagraphStyle(lineSpacing: lineSpacing)
+        let result = NSMutableAttributedString()
+        let baseSize = baseFont.pointSize
+        for run in runs where !run.text.isEmpty {
+            let font = resolvedFont(baseSize: baseSize, baseWeight: baseWeight, isSerif: isSerif,
+                                    strong: run.strong, emphasis: run.emphasis, code: run.code)
+            result.append(NSAttributedString(string: run.text, attributes: [
+                .font: font,
+                .paragraphStyle: paragraphStyle
+            ]))
+        }
+        return measureAttributed(result, fallbackFont: baseFont, width: width)
+    }
+
+    private func measurePlainText(_ text: String, font: NSFont, lineSpacing: CGFloat, width: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return singleLineHeight(font) }
+        let paragraphStyle = makeParagraphStyle(lineSpacing: lineSpacing)
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: font,
+            .paragraphStyle: paragraphStyle
+        ])
+        return measureAttributed(attributed, fallbackFont: font, width: width)
+    }
+
+    private func measureAttributed(_ attributed: NSAttributedString, fallbackFont: NSFont, width: CGFloat) -> CGFloat {
+        guard attributed.length > 0 else { return singleLineHeight(fallbackFont) }
+        textContainer.containerSize = CGSize(width: max(1, width), height: .greatestFiniteMagnitude)
+        textStorage.setAttributedString(attributed)
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        return max(singleLineHeight(fallbackFont), ceil(used.height))
+    }
+
+    private func makeParagraphStyle(lineSpacing: CGFloat) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        if lineSpacing > 0 { style.lineSpacing = lineSpacing }
+        return style
+    }
+
+    private func singleLineHeight(_ font: NSFont) -> CGFloat {
+        ceil(layoutManager.defaultLineHeight(for: font))
     }
 }
 

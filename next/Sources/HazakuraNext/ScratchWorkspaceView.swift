@@ -235,7 +235,8 @@ struct ScratchWorkspaceView: View {
                     .overlay(theme.navigation.opacity(materialTint))
                     .accessibilityHidden(true)
             }
-            WorkspaceThemeWash(choice: session.paletteChoice, animate: session.writingOptions.themeAnimation)
+            WorkspaceThemeWash(choice: session.paletteChoice,
+                               animate: session.writingOptions.themeAnimation && session.markdownPreview == nil)
             editorTextSizeShortcuts
         }
         .disabled(session.markdownPreview != nil)

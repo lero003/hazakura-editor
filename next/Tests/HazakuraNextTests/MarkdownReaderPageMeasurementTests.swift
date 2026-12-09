@@ -160,6 +160,70 @@ struct MarkdownReaderPageMeasurementTests {
         }
     }
 
+    @Test func realisticManuscriptPaginatesQuicklyAndMatchesRowProportions() async throws {
+        let section = """
+            ## 春の記録
+
+            朝の川辺を歩くと、風が草の葉を揺らしていました。
+            橋の向こうから通学の足音が聞こえます。
+
+            > **朝の風**を感じ、*水音*を聞く。
+
+            - ひとつ目の覚書
+            - ふたつ目の覚書
+
+            ```swift
+            let count = 3
+            print("桜")
+            ```
+
+            | 項目 | 状態 |
+            | --- | --- |
+            | 風 | 穏やか |
+            | 花 | 五分咲き |
+
+            """
+        let source = "# 長編テスト\n\n" + String(repeating: section, count: 42)
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source, preservesSoftBreaks: true) else {
+            Issue.record("Expected rendered blocks")
+            return
+        }
+        try #require(blocks.count >= 250)
+        _ = NSApplication.shared
+
+        let key = try #require(MarkdownReaderPagePane.LayoutKey(
+            viewport: CGSize(width: 620, height: 680),
+            scrollerGutter: 16,
+            environment: EnvironmentValues()
+        ))
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        _ = try await MarkdownReaderPagePane.measure(Array(blocks.prefix(64)), at: key)
+        let prefixElapsed = start.duration(to: clock.now)
+        #expect(prefixElapsed < .seconds(1))
+
+        let measurement = try await MarkdownReaderPagePane.measure(blocks, at: key)
+
+        #expect(measurement.rowHeights.count == blocks.count)
+        #expect(measurement.pages.pages.count > 1)
+        #expect(measurement.pages.pages.flatMap(\.range) == Array(blocks.indices))
+
+        // Verify sample blocks remain closely proportional to actual SwiftUI row layout.
+        let sampleKinds: [MarkdownPreview.Block.Kind] = [.heading(level: 2), .paragraph, .codeBlock, .table]
+        for kind in sampleKinds {
+            if let index = blocks.firstIndex(where: { $0.kind == kind }) {
+                let hostingHeight = height(
+                    of: MarkdownReaderBlockRow(block: blocks[index], isSearchResult: false, reveal: { _ in }),
+                    width: key.rowWidth
+                )
+                let measured = measurement.rowHeights[index]
+                let ratio = measured / max(1, hostingHeight)
+                #expect(ratio >= 0.6 && ratio <= 1.6, "Kind \(kind) ratio out of bounds: \(ratio)")
+            }
+        }
+    }
+
     private func heights(of blocks: [MarkdownPreview.Block], width: CGFloat) throws -> [CGFloat] {
         try blocks.map { block in
             let measured = height(of: MarkdownReaderBlockRow(block: block, isSearchResult: false, reveal: { _ in }), width: width)
