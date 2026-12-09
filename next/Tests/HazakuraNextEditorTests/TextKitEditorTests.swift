@@ -147,7 +147,11 @@ struct TextKitEditorTests {
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
         #expect(coloredRanges() == expectedMarkers)
 
-        TextKitEditor.setFocusLayout(false, in: scrollView)
+        TextKitEditor.setDisplayPreferences(
+            .init(wraps: true, invisibles: false, spelling: false, tabWidth: 4,
+                  focusSize: 18, typewriter: false, syntaxHighlighting: false),
+            in: scrollView
+        )
         #expect(coloredRanges().isEmpty)
         #expect(view.textLayoutManager === manager)
         #expect(view.undoManager === undo)
@@ -187,7 +191,7 @@ struct TextKitEditorTests {
         }
 
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(dimmedRanges().isEmpty)
+        #expect(dimmedRanges() == [marker], "Syntax highlighting dims the quote marker even in normal layout.")
 
         TextKitEditor.setFocusLayout(true, in: scrollView)
         let focusFont = try #require(view.font)
@@ -219,7 +223,11 @@ struct TextKitEditorTests {
         #expect(dimmedRanges() == [marker])
         #expect(view.string.utf8.elementsEqual(source.utf8))
 
-        TextKitEditor.setFocusLayout(false, in: scrollView)
+        TextKitEditor.setDisplayPreferences(
+            .init(wraps: true, invisibles: false, spelling: false, tabWidth: 4,
+                  focusSize: 18, typewriter: false, syntaxHighlighting: false),
+            in: scrollView
+        )
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
         #expect(dimmedRanges().isEmpty)
         #expect(view.string.utf8.elementsEqual(source.utf8))
@@ -242,17 +250,25 @@ struct TextKitEditorTests {
         let baseFont = try #require(storage.attribute(.font, at: expected.location, effectiveRange: nil) as? NSFont)
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
 
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: NSRange(location: 0, length: title.utf16.count))
-        var colored: [NSRange] = []
+        let bodyRange = NSRange(location: 0, length: title.utf16.count)
+        for offset in 0..<storage.length {
+            #expect(storage.attribute(.font, at: offset, effectiveRange: nil) as? NSFont == baseFont)
+        }
+        var coloredMuted: [NSRange] = []
+        var coloredAccent: [NSRange] = []
         let origin = manager.documentRange.location
         manager.enumerateRenderingAttributes(from: origin, reverse: false) { manager, attributes, range in
+            let nsRange = NSRange(location: manager.offset(from: origin, to: range.location),
+                                  length: manager.offset(from: range.location, to: range.endLocation))
             if attributes[.foregroundColor] as? NSColor == .secondaryLabelColor {
-                colored.append(NSRange(location: manager.offset(from: origin, to: range.location),
-                                       length: manager.offset(from: range.location, to: range.endLocation)))
+                coloredMuted.append(nsRange)
+            } else if attributes[.foregroundColor] as? NSColor == .controlAccentColor {
+                coloredAccent.append(nsRange)
             }
             return true
         }
-        #expect(colored == [expected])
+        #expect(coloredMuted == [expected])
+        #expect(coloredAccent == [bodyRange])
         #expect(storage.attribute(.foregroundColor, at: expected.location, effectiveRange: nil) as? NSColor != .secondaryLabelColor)
         #expect(view.string.utf8.elementsEqual(source.utf8))
     }
@@ -353,7 +369,7 @@ struct TextKitEditorTests {
         #expect(editor.headingMarkers.update == nil)
         editor.insertText("変換", replacementRange: implicitRange)
         await TextKitEditor.waitForFocusMarkerUpdate(in: scroll)
-        #expect(editor.headingMarkers.hasBodyFont)
+        #expect(editor.headingMarkers.hasStyledMarkers)
         #expect(editor.string == "# 見出し\n本文変換")
     }
 
@@ -444,126 +460,53 @@ struct TextKitEditorTests {
         #expect(textView.textLayoutManager === layoutManager)
     }
 
-    @Test
-    func focusHeadingTypographyPreservesNativeHistoryAndClearsOnCharacterEdit() async throws {
-        let prefix = "前書き👩‍💻\r\n\r\n"
-        let heading = "桜の見出し 👩‍💻"
-        let tail = "\(heading) ##\r\n\r\n続き e\u{0301}"
-        let source = prefix + "x# " + tail
-        let headed = prefix + "## " + tail
-        let markerStart = prefix.utf16.count
-        let body = NSRange(location: markerStart + 3, length: heading.utf16.count)
-        var reported: [[UInt8]] = []
-        let coordinator = TextKitEditor.Coordinator { reported.append(Array($0.utf8)) }
-        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
-        let window = makeWindow(containing: scrollView)
-        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
-        let view = try #require(scrollView.documentView as? NSTextView)
-        let manager = try #require(view.textLayoutManager)
-        let storage = try #require(view.textContentStorage?.textStorage)
-        let baseFont = try #require(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
-        let undo = try #require(view.undoManager)
-        undo.groupsByEvent = false
-        undo.beginUndoGrouping()
-        view.insertText("#", replacementRange: NSRange(location: markerStart, length: 1))
-        view.breakUndoCoalescing()
-        undo.endUndoGrouping()
-        try #require(undo.canUndo)
-        let selection = NSRange(location: body.location, length: 2)
-        view.setSelectedRange(selection)
-        let typingFont = view.typingAttributes[.font] as? NSFont
-
-        func headingLineHeight() throws -> CGFloat {
-            let location = try #require(manager.location(manager.documentRange.location, offsetBy: body.location))
-            var height: CGFloat?
-            manager.enumerateTextLayoutFragments(from: location, options: [.ensuresLayout]) {
-                height = $0.textLineFragments.first?.typographicBounds.height
-                return false
-            }
-            return try #require(height)
-        }
-        let baseLineHeight = try headingLineHeight()
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        #expect(try headingLineHeight() > baseLineHeight)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: body)
-        #expect(view.string.utf8.elementsEqual(headed.utf8))
-        #expect(reported == [Array(headed.utf8)])
-        #expect(view.selectedRange() == selection)
-        #expect(view.typingAttributes[.font] as? NSFont == typingFont)
-        #expect(window.firstResponder === view)
-        #expect(view.textLayoutManager === manager)
-        #expect(view.undoManager === undo)
-
-        // Check the old buffer before AppKit replays any characters, not just after re-projection.
-        let probe = UndoReplayProbe {
-            #expect(view.string.utf8.elementsEqual(headed.utf8))
-            self.expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        }
-        let notifications = NotificationCenter.default
-        notifications.addObserver(probe, selector: #selector(UndoReplayProbe.willUndo(_:)),
-                                  name: Notification.Name.NSUndoManagerWillUndoChange, object: undo)
-        defer { notifications.removeObserver(probe) }
-        undo.undo()
-        #expect(probe.calls == 1)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
-        let undoneSelection = view.selectedRange()
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        #expect(view.selectedRange() == undoneSelection)
-        #expect(undo.canUndo == false)
-        try #require(undo.canRedo)
-        undo.redo()
-        let redoneSelection = view.selectedRange()
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: body)
-        #expect(view.string.utf8.elementsEqual(headed.utf8))
-        #expect(view.selectedRange() == redoneSelection)
-
-        // A normal insertion that demotes the active heading retires its old font synchronously.
-        undo.beginUndoGrouping()
-        view.insertText("x", replacementRange: NSRange(location: markerStart, length: 0))
-        view.breakUndoCoalescing()
-        undo.endUndoGrouping()
-        let demoted = prefix + "x## " + tail
-        expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        #expect(view.string.utf8.elementsEqual(demoted.utf8))
-        #expect(reported == [headed, source, headed, demoted].map { Array($0.utf8) })
-    }
-
     @Test(arguments: [true, false])
-    func focusHeadingTypographyWaitsForMarkedTextToCommitOrCancel(commits: Bool) async throws {
+    func syntaxHighlightingStylesWithoutMutatingStorageOrUndoAndWaitsForMarkedText(commits: Bool) async throws {
         let heading = "題名👩‍💻"
         let prefix = "## "
-        let tail = " ##\r\n\r\n本文 e\u{0301}"
+        let tail = " ##\r\n\r\n- 箇条書き `code` [link](https://example.com)"
         let source = prefix + heading + tail
-        let body = NSRange(location: prefix.utf16.count, length: heading.utf16.count)
+        let accent = NSColor.systemPink
+        let muted = NSColor.systemGray
+        let code = NSColor.systemTeal
         var events: [EditorEvent] = []
         let coordinator = TextKitEditor.Coordinator(onCompositionChange: { events.append(.composing($0)) }) {
             events.append(.source($0))
         }
-        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
         let window = makeWindow(containing: scrollView)
         defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        TextKitEditor.setDisplayPreferences(
+            .init(wraps: true, invisibles: false, spelling: false, tabWidth: 4, focusSize: 18,
+                  typewriter: false, syntaxHighlighting: true, smartEditing: true,
+                  accentInk: accent, mutedInk: muted, codeInk: code),
+            in: scrollView
+        )
         let view = try #require(scrollView.documentView as? NSTextView)
         let storage = try #require(view.textContentStorage?.textStorage)
+        let manager = try #require(view.textLayoutManager)
         let baseFont = try #require(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: body)
         #expect(events.isEmpty)
 
-        view.setSelectedRange(NSRange(location: body.upperBound, length: 0))
+        // Storage fonts must remain uniform and untouched by syntax highlighting.
+        for offset in 0..<storage.length {
+            #expect(storage.attribute(.font, at: offset, effectiveRange: nil) as? NSFont == baseFont)
+        }
+        var renderedColors: [NSColor] = []
+        manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { _, attrs, _ in
+            if let color = attrs[.foregroundColor] as? NSColor { renderedColors.append(color) }
+            return true
+        }
+        #expect(renderedColors.contains(accent))
+        #expect(renderedColors.contains(muted))
+        #expect(renderedColors.contains(code))
+
+        let insertAt = prefix.utf16.count + heading.utf16.count
+        view.setSelectedRange(NSRange(location: insertAt, length: 0))
         setMarkedText("かな", in: view)
         try #require(view.hasMarkedText())
-        expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        let markedRange = view.markedRange()
-        let markedSelection = view.selectedRange()
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont)
-        #expect(view.string.utf8.elementsEqual((prefix + heading + "かな" + tail).utf8))
-        #expect(view.markedRange() == markedRange)
-        #expect(view.selectedRange() == markedSelection)
         #expect(events == [.composing(true)])
 
         let committedInput = commits ? "仮名" : ""
@@ -575,115 +518,60 @@ struct TextKitEditorTests {
             view.unmarkText()
         }
         #expect(view.hasMarkedText() == false)
-        let finalSelection = view.selectedRange()
         await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        let finalBody = NSRange(location: body.location, length: body.length + committedInput.utf16.count)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: finalBody)
         #expect(view.string.utf8.elementsEqual(expected.utf8))
-        #expect(view.selectedRange() == finalSelection)
         #expect(events == (commits ? [.composing(true), .source(expected), .composing(false)]
                                   : [.composing(true), .composing(false)]))
-    }
-
-    @Test
-    func retiringFocusLayoutDuringFontNotificationDoesNotPublishOldPresentation() async throws {
-        let source = "# 桜の見出し\n\n本文"
-        let coordinator = TextKitEditor.Coordinator { _ in Issue.record("Presentation must not publish new source.") }
-        let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: coordinator)
-        let window = makeWindow(containing: scrollView)
-        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
-        let view = try #require(scrollView.documentView as? NSTextView)
-        let normalFont = try #require(view.font)
-        let manager = try #require(view.textLayoutManager)
-        let storage = try #require(view.textContentStorage?.textStorage)
-        TextKitEditor.setFocusLayout(true, in: scrollView)
-        let probe = FontNotificationProbe { TextKitEditor.setFocusLayout(false, in: scrollView) }
-        let notifications = NotificationCenter.default
-        notifications.addObserver(probe, selector: #selector(FontNotificationProbe.didEdit(_:)),
-                                  name: NSTextStorage.didProcessEditingNotification, object: storage)
-        defer { notifications.removeObserver(probe) }
-
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        // Observe the layout request deferred until the synchronous attribute edit unwinds.
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
+        for offset in 0..<storage.length {
+            #expect(storage.attribute(.font, at: offset, effectiveRange: nil) as? NSFont == baseFont)
         }
-        #expect(probe.triggered)
-        #expect(view.font == normalFont)
-        expectHeadingBodyFont(in: storage, baseFont: normalFont)
-        var hasMarkerColor = false
-        manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { _, attributes, _ in
-            hasMarkerColor = hasMarkerColor || attributes[.foregroundColor] as? NSColor == .secondaryLabelColor
-            return true
-        }
-        #expect(!hasMarkerColor)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
     }
 
     @Test
-    func headingFontRemovalRejectsAnEditWithAChangedSelectionAndRestoresPresentation() async throws {
-        let source = "# 桜の見出し\n\n本文"
-        let coordinator = TextKitEditor.Coordinator { _ in Issue.record("The obsolete edit must not be published.") }
-        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
+    func smartEditingContinuesListsIndentsTabsAndWrapsSelectionWithOneStepUndo() throws {
+        let initial = "- 一つ目"
+        let scrollView = TextKitEditor.makeScrollView(initialText: initial, coordinator: nil)
         let window = makeWindow(containing: scrollView)
-        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
-        let view = try #require(scrollView.documentView as? NSTextView)
-        let storage = try #require(view.textContentStorage?.textStorage)
-        let baseFont = try #require(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
-        let body = NSRange(location: 2, length: "桜の見出し".utf16.count)
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: body)
-        view.setSelectedRange(body)
-        let movedSelection = NSRange(location: source.utf16.count, length: 0)
-        let probe = FontNotificationProbe { view.setSelectedRange(movedSelection) }
-        let notifications = NotificationCenter.default
-        notifications.addObserver(probe, selector: #selector(FontNotificationProbe.didEdit(_:)),
-                                  name: NSTextStorage.didProcessEditingNotification, object: storage)
-        defer { notifications.removeObserver(probe) }
+        defer { window.contentView = nil }
+        let textView = try #require(scrollView.documentView as? NSTextView)
+        let undo = try #require(textView.undoManager)
+        try #require(window.makeFirstResponder(textView))
 
-        view.insertText("別の本文", replacementRange: implicitRange)
-        #expect(probe.triggered)
-        #expect(view.selectedRange() == movedSelection)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
-        expectHeadingBodyFont(in: storage, baseFont: baseFont, body: body)
-    }
-
-    @Test
-    func headingFontRemovalRechecksUndoPermissionAfterTheSynchronousNotification() async throws {
-        let source = "# 桜の見出し\n\n本文"
-        let policy = EditPolicy()
-        var reported: [String] = []
-        let coordinator = TextKitEditor.Coordinator(canEdit: { policy.permitsEdits }) { reported.append($0) }
-        let scrollView = TextKitEditor.makeScrollView(initialText: source, isFocusLayout: true, coordinator: coordinator)
-        let window = makeWindow(containing: scrollView)
-        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
-        let view = try #require(scrollView.documentView as? NSTextView)
-        let undo = try #require(view.undoManager)
-        let storage = try #require(view.textContentStorage?.textStorage)
-        undo.groupsByEvent = false
-        undo.beginUndoGrouping()
-        view.insertText("。", replacementRange: NSRange(location: source.utf16.count, length: 0))
-        view.breakUndoCoalescing()
-        undo.endUndoGrouping()
-        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        // Return on non-empty bullet inserts "- ".
+        textView.setSelectedRange(NSRange(location: initial.utf16.count, length: 0))
+        textView.insertNewline(nil)
+        #expect(textView.string == "- 一つ目\n- ")
         try #require(undo.canUndo)
-        let probe = FontNotificationProbe { policy.permitsEdits = false }
-        let notifications = NotificationCenter.default
-        notifications.addObserver(probe, selector: #selector(FontNotificationProbe.didEdit(_:)),
-                                  name: NSTextStorage.didProcessEditingNotification, object: storage)
-        defer { notifications.removeObserver(probe) }
+
+        // Second Return on empty bullet terminates list item.
+        textView.insertNewline(nil)
+        #expect(textView.string == "- 一つ目\n")
+
+        // Tab indents a list line.
+        textView.setSelectedRange(NSRange(location: 4, length: 0))
+        textView.insertTab(nil)
+        #expect(textView.string == "  - 一つ目\n")
+
+        // Backtab outdents it back.
+        textView.insertBacktab(nil)
+        #expect(textView.string == "- 一つ目\n")
+
+        // Single-line selection wrap with Japanese corner bracket.
+        let targetRange = NSRange(location: 2, length: 3)
+        textView.setSelectedRange(targetRange)
+        textView.insertText("「", replacementRange: implicitRange)
+        #expect(textView.string == "- 「一つ目」\n")
+        #expect(textView.selectedRange() == NSRange(location: 3, length: 3))
 
         undo.undo()
-        #expect(probe.triggered)
-        let edited = source + "。"
-        #expect(view.string.utf8.elementsEqual(edited.utf8))
-        #expect(reported == [edited])
-        policy.permitsEdits = true
-        try #require(undo.canUndo)
-        undo.undo()
-        #expect(view.string.utf8.elementsEqual(source.utf8))
-        #expect(reported == [edited, source])
+        #expect(textView.string == "- 一つ目\n")
+
+        // IME marked text suppresses smart newline / wrap.
+        textView.setSelectedRange(NSRange(location: 2, length: 3))
+        setMarkedText("かな", in: textView)
+        try #require(textView.hasMarkedText())
+        textView.insertText("`", replacementRange: NSRange(location: 2, length: 2))
+        #expect(textView.hasMarkedText() == false)
     }
 
     @Test
@@ -1902,57 +1790,6 @@ struct TextKitEditorTests {
     @MainActor
     private final class EditPolicy {
         var permitsEdits = true
-    }
-
-    private func expectHeadingBodyFont(
-        in storage: NSTextStorage, baseFont: NSFont, body: NSRange? = nil,
-        sourceLocation: SourceLocation = #_sourceLocation
-    ) {
-        var enlarged: [Int] = []
-        var neitherBaseNorLarger: [Int] = []
-        for offset in 0..<storage.length {
-            let font = storage.attribute(.font, at: offset, effectiveRange: nil) as? NSFont
-            if let font, font.pointSize > baseFont.pointSize {
-                enlarged.append(offset)
-            } else if font != baseFont {
-                neitherBaseNorLarger.append(offset)
-            }
-        }
-        let bodyOffsets = body.map { Array($0.location..<$0.upperBound) } ?? []
-        #expect(enlarged == bodyOffsets, "Only the verified heading body should be enlarged.", sourceLocation: sourceLocation)
-        #expect(neitherBaseNorLarger.isEmpty, "The base font should stay intact outside heading bodies.", sourceLocation: sourceLocation)
-    }
-
-    @MainActor
-    private final class UndoReplayProbe: NSObject {
-        private let onWillUndo: @MainActor () -> Void
-        private(set) var calls = 0
-
-        init(_ onWillUndo: @escaping @MainActor () -> Void) {
-            self.onWillUndo = onWillUndo
-        }
-
-        @objc func willUndo(_ notification: Notification) {
-            calls += 1
-            onWillUndo()
-        }
-    }
-
-    @MainActor
-    private final class FontNotificationProbe: NSObject {
-        private let onFontChange: @MainActor () -> Void
-        private(set) var triggered = false
-
-        init(_ onFontChange: @escaping @MainActor () -> Void) {
-            self.onFontChange = onFontChange
-        }
-
-        @objc func didEdit(_ notification: Notification) {
-            guard !triggered, let storage = notification.object as? NSTextStorage,
-                  storage.editedMask == .editedAttributes else { return }
-            triggered = true
-            onFontChange()
-        }
     }
 
     private enum EditorEvent: Equatable {

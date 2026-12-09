@@ -32,6 +32,354 @@ package enum LineDiff {
         rows.filter { $0.kind != .unchanged }
     }
 
+    package struct UTF16Span: Sendable, Equatable {
+        package let location: Int
+        package let length: Int
+
+        package init(location: Int, length: Int) {
+            self.location = location
+            self.length = length
+        }
+    }
+
+    package struct SplitRow: Sendable, Equatable, Identifiable {
+        package enum Kind: Sendable, Equatable { case unchanged, modified, removed, added }
+
+        package let id: Int
+        package let kind: Kind
+        package let hunkIndex: Int?
+        package let beforeLine: Int?
+        package let beforeText: String?
+        package let beforeEnding: Row.Ending?
+        package let beforeHighlight: UTF16Span?
+        package let afterLine: Int?
+        package let afterText: String?
+        package let afterEnding: Row.Ending?
+        package let afterHighlight: UTF16Span?
+    }
+
+    package enum DisplayItem: Sendable, Equatable, Identifiable {
+        case section(id: String, heading: String)
+        case row(SplitRow)
+        case collapsed(id: String, startRowIndex: Int, count: Int)
+
+        package var id: String {
+            switch self {
+            case .section(let id, _): return id
+            case .row(let row): return "row-\(row.id)"
+            case .collapsed(let id, _, _): return id
+            }
+        }
+    }
+
+    package struct Summary: Sendable, Equatable {
+        package let addedLines: Int
+        package let removedLines: Int
+        package let modifiedLines: Int
+        package let hunkCount: Int
+
+        package init(addedLines: Int, removedLines: Int, modifiedLines: Int, hunkCount: Int) {
+            self.addedLines = addedLines
+            self.removedLines = removedLines
+            self.modifiedLines = modifiedLines
+            self.hunkCount = hunkCount
+        }
+    }
+
+    package static func splitRows(from rows: [Row]) -> [SplitRow] {
+        var result: [SplitRow] = []
+        result.reserveCapacity(rows.count)
+        var index = 0
+        var hunkCounter = 0
+
+        while index < rows.count {
+            let row = rows[index]
+            if row.kind == .unchanged {
+                result.append(SplitRow(
+                    id: result.count,
+                    kind: .unchanged,
+                    hunkIndex: nil,
+                    beforeLine: row.beforeLine,
+                    beforeText: row.text,
+                    beforeEnding: row.ending,
+                    beforeHighlight: nil,
+                    afterLine: row.afterLine,
+                    afterText: row.text,
+                    afterEnding: row.ending,
+                    afterHighlight: nil
+                ))
+                index += 1
+                continue
+            }
+
+            let hunk = hunkCounter
+            hunkCounter += 1
+            while index < rows.count, rows[index].kind != .unchanged {
+                var removed: [Row] = []
+                while index < rows.count, rows[index].kind == .removed {
+                    removed.append(rows[index])
+                    index += 1
+                }
+                var added: [Row] = []
+                while index < rows.count, rows[index].kind == .added {
+                    added.append(rows[index])
+                    index += 1
+                }
+                let pairedCount = min(removed.count, added.count)
+                for k in 0..<pairedCount {
+                    let lhs = removed[k]
+                    let rhs = added[k]
+                    let highlights = inlineChangeSpans(before: lhs.text, after: rhs.text)
+                    result.append(SplitRow(
+                        id: result.count,
+                        kind: .modified,
+                        hunkIndex: hunk,
+                        beforeLine: lhs.beforeLine,
+                        beforeText: lhs.text,
+                        beforeEnding: lhs.ending,
+                        beforeHighlight: highlights.before,
+                        afterLine: rhs.afterLine,
+                        afterText: rhs.text,
+                        afterEnding: rhs.ending,
+                        afterHighlight: highlights.after
+                    ))
+                }
+                for k in pairedCount..<removed.count {
+                    let lhs = removed[k]
+                    result.append(SplitRow(
+                        id: result.count,
+                        kind: .removed,
+                        hunkIndex: hunk,
+                        beforeLine: lhs.beforeLine,
+                        beforeText: lhs.text,
+                        beforeEnding: lhs.ending,
+                        beforeHighlight: nil,
+                        afterLine: nil,
+                        afterText: nil,
+                        afterEnding: nil,
+                        afterHighlight: nil
+                    ))
+                }
+                for k in pairedCount..<added.count {
+                    let rhs = added[k]
+                    result.append(SplitRow(
+                        id: result.count,
+                        kind: .added,
+                        hunkIndex: hunk,
+                        beforeLine: nil,
+                        beforeText: nil,
+                        beforeEnding: nil,
+                        beforeHighlight: nil,
+                        afterLine: rhs.afterLine,
+                        afterText: rhs.text,
+                        afterEnding: rhs.ending,
+                        afterHighlight: nil
+                    ))
+                }
+            }
+        }
+        return result
+    }
+
+    package static func displayItems(
+        from splitRows: [SplitRow],
+        contextRadius: Int = 3,
+        expandedCollapseIDs: Set<String> = []
+    ) -> (items: [DisplayItem], summary: Summary, hunkRowIDs: [Int]) {
+        guard !splitRows.isEmpty else {
+            return ([], Summary(addedLines: 0, removedLines: 0, modifiedLines: 0, hunkCount: 0), [])
+        }
+
+        let radius = max(0, contextRadius)
+        var visible = Array(repeating: false, count: splitRows.count)
+        var addedLines = 0
+        var removedLines = 0
+        var modifiedLines = 0
+        var hunkRowIDs: [Int] = []
+        var lastRecordedHunk: Int?
+
+        for i in splitRows.indices {
+            let row = splitRows[i]
+            switch row.kind {
+            case .unchanged:
+                continue
+            case .added:
+                addedLines += 1
+            case .removed:
+                removedLines += 1
+            case .modified:
+                modifiedLines += 1
+            }
+            if let hunk = row.hunkIndex, hunk != lastRecordedHunk {
+                lastRecordedHunk = hunk
+                hunkRowIDs.append(row.id)
+            }
+            let lower = max(0, i - radius)
+            let upper = min(splitRows.count - 1, i + radius)
+            for k in lower...upper {
+                visible[k] = true
+            }
+        }
+
+        let summary = Summary(
+            addedLines: addedLines,
+            removedLines: removedLines,
+            modifiedLines: modifiedLines,
+            hunkCount: hunkRowIDs.count
+        )
+
+        // Precompute active ATX heading before each row.
+        var headingAt: [String?] = Array(repeating: nil, count: splitRows.count)
+        var currentHeading: String?
+        for i in splitRows.indices {
+            headingAt[i] = currentHeading
+            let lineText = splitRows[i].afterText ?? splitRows[i].beforeText
+            if let lineText, let parsed = extractATXHeading(from: lineText) {
+                currentHeading = parsed
+            }
+        }
+
+        var items: [DisplayItem] = []
+        items.reserveCapacity(splitRows.count)
+        var lastShownHeading: String?
+        var recentlyVisibleHeadings: Set<String> = []
+        var index = 0
+
+        while index < splitRows.count {
+            if !visible[index] {
+                let start = index
+                while index < splitRows.count, !visible[index] {
+                    index += 1
+                }
+                let count = index - start
+                let collapseID = "collapse-\(splitRows[start].id)"
+                if expandedCollapseIDs.contains(collapseID) || count <= 2 {
+                    for k in start..<index {
+                        let row = splitRows[k]
+                        items.append(.row(row))
+                        if let text = row.afterText ?? row.beforeText,
+                           let h = extractATXHeading(from: text) {
+                            recentlyVisibleHeadings.insert(h)
+                        }
+                    }
+                } else {
+                    recentlyVisibleHeadings.removeAll()
+                    items.append(.collapsed(id: collapseID, startRowIndex: start, count: count))
+                }
+                continue
+            }
+
+            let row = splitRows[index]
+            if row.kind != .unchanged,
+               let heading = headingAt[index],
+               heading != lastShownHeading,
+               !recentlyVisibleHeadings.contains(heading) {
+                lastShownHeading = heading
+                items.append(.section(id: "section-\(row.id)", heading: heading))
+            }
+            if let text = row.afterText ?? row.beforeText,
+               let h = extractATXHeading(from: text) {
+                lastShownHeading = h
+                recentlyVisibleHeadings.insert(h)
+            }
+            items.append(.row(row))
+            index += 1
+        }
+
+        return (items, summary, hunkRowIDs)
+    }
+
+    private static func inlineChangeSpans(
+        before: String,
+        after: String
+    ) -> (before: UTF16Span?, after: UTF16Span?) {
+        guard before.utf8.count <= 2_048, after.utf8.count <= 2_048 else {
+            return (nil, nil)
+        }
+        var bPrefix = before.startIndex
+        var aPrefix = after.startIndex
+        while bPrefix < before.endIndex, aPrefix < after.endIndex, before[bPrefix] == after[aPrefix] {
+            bPrefix = before.index(after: bPrefix)
+            aPrefix = after.index(after: aPrefix)
+        }
+
+        var bSuffix = before.endIndex
+        var aSuffix = after.endIndex
+        while bSuffix > bPrefix, aSuffix > aPrefix {
+            let bPrev = before.index(before: bSuffix)
+            let aPrev = after.index(before: aSuffix)
+            guard before[bPrev] == after[aPrev] else { break }
+            bSuffix = bPrev
+            aSuffix = aPrev
+        }
+
+        // Only add character-level emphasis when the lines share some unchanged prefix or suffix.
+        let hasSharedAnchor = bPrefix > before.startIndex || bSuffix < before.endIndex
+        guard hasSharedAnchor else { return (nil, nil) }
+
+        func utf16Span(_ start: String.Index, _ end: String.Index, in string: String) -> UTF16Span? {
+            let length = string.utf16.distance(from: start, to: end)
+            guard length > 0 else { return nil }
+            let location = string.utf16.distance(from: string.startIndex, to: start)
+            return UTF16Span(location: location, length: length)
+        }
+
+        return (utf16Span(bPrefix, bSuffix, in: before), utf16Span(aPrefix, aSuffix, in: after))
+    }
+
+    private static func extractATXHeading(from line: String) -> String? {
+        var idx = line.startIndex
+        var spaces = 0
+        while idx < line.endIndex, line[idx] == " ", spaces < 4 {
+            spaces += 1
+            idx = line.index(after: idx)
+        }
+        guard spaces <= 3 else { return nil }
+        var hashes = 0
+        while idx < line.endIndex, line[idx] == "#" {
+            hashes += 1
+            idx = line.index(after: idx)
+        }
+        guard (1...6).contains(hashes), idx < line.endIndex, line[idx] == " " || line[idx] == "\t" else {
+            return nil
+        }
+        let raw = String(line[idx...])
+        let body = trimSpacesAndTabs(raw)
+        guard !body.isEmpty else { return nil }
+        var end = body.endIndex
+        while end > body.startIndex, body[body.index(before: end)] == "#" {
+            end = body.index(before: end)
+        }
+        let stripped: String
+        if end < body.endIndex, end > body.startIndex,
+           body[body.index(before: end)] == " " || body[body.index(before: end)] == "\t" {
+            stripped = trimSpacesAndTabs(String(body[..<end]))
+        } else if end == body.startIndex {
+            stripped = ""
+        } else {
+            stripped = body
+        }
+        let title = stripped.isEmpty ? body : stripped
+        return String(title.prefix(60))
+    }
+
+    private static func trimSpacesAndTabs(_ value: String) -> String {
+        var start = value.startIndex
+        var end = value.endIndex
+        while start < end, value[start] == " " || value[start] == "\t" {
+            start = value.index(after: start)
+        }
+        while end > start {
+            let prev = value.index(before: end)
+            if value[prev] == " " || value[prev] == "\t" {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return String(value[start..<end])
+    }
+
     // The row budgets are combined. Exact equality can use the editor's per-source byte budget.
     private static let equalityByteLimit = RecoveryDraft.sourceByteLimit
     private static let byteLimit = 4 * 1_024 * 1_024

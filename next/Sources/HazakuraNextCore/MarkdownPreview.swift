@@ -22,7 +22,7 @@ package enum MarkdownPreview {
     }
 
     package struct ListItem: Sendable, Equatable {
-        let listID: Int
+        package let listID: Int
         let itemID: Int
         let ordinal: Int?
         let startsItem: Bool
@@ -81,6 +81,7 @@ package enum MarkdownPreview {
         package let strikethrough: Bool
         package fileprivate(set) var imageDestination: URL? = nil
         package fileprivate(set) var imageAlt: String? = nil
+        package fileprivate(set) var linkDestination: URL? = nil
         fileprivate(set) var siblingFigure: SiblingFigure? = nil
         /// Inert name only, available to opted-in projections for a later explicit file selection.
         package var siblingImage: LocalMarkdownImageReference.Leaf? { siblingFigure?.leaf }
@@ -100,9 +101,14 @@ package enum MarkdownPreview {
     // Foundation's parser cannot be interrupted mid-call. Keep explicit Reader
     // projections serial even when a dismissed sheet is still finishing its scan.
     private actor ReaderProjection {
-        func render(_ source: String, includesReadingAnchors: Bool, includesSiblingImages: Bool) throws -> Result {
+        func render(
+            _ source: String, includesReadingAnchors: Bool, includesSiblingImages: Bool,
+            preservesSoftBreaks: Bool, includesLinkDestinations: Bool
+        ) throws -> Result {
             try MarkdownPreview.project(source, includesReadingAnchors: includesReadingAnchors,
-                                        includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages)
+                                        includesQuoteMarkers: false, includesSiblingImages: includesSiblingImages,
+                                        preservesSoftBreaks: preservesSoftBreaks,
+                                        includesLinkDestinations: includesLinkDestinations)
         }
     }
     private static let blockLimit = 2_000
@@ -116,14 +122,17 @@ package enum MarkdownPreview {
     /// Sibling image metadata is opt-in and never opens files.
     @concurrent
     package static func renderForReader(
-        _ source: String, includesReadingAnchors: Bool = true, includesSiblingImages: Bool = false
+        _ source: String, includesReadingAnchors: Bool = true, includesSiblingImages: Bool = false,
+        preservesSoftBreaks: Bool = false, includesLinkDestinations: Bool = false
     ) async throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(readerByteLimit + 1).count <= readerByteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
         return try await readerProjection.render(source, includesReadingAnchors: includesReadingAnchors,
-                                                 includesSiblingImages: includesSiblingImages)
+                                                 includesSiblingImages: includesSiblingImages,
+                                                 preservesSoftBreaks: preservesSoftBreaks,
+                                                 includesLinkDestinations: includesLinkDestinations)
     }
 
     @concurrent
@@ -136,7 +145,10 @@ package enum MarkdownPreview {
 
     /// Opt-in metadata for the right workspace pane only. Parsing does not open files.
     @concurrent
-    package static func renderForWorkspacePreview(_ source: String, isHTMLDocument: Bool = false) async throws -> Result {
+    package static func renderForWorkspacePreview(
+        _ source: String, isHTMLDocument: Bool = false,
+        preservesSoftBreaks: Bool = false, includesLinkDestinations: Bool = false
+    ) async throws -> Result {
         if isHTMLDocument {
             try Task.checkCancellation()
             guard source.utf8.prefix(standardInputByteLimit + 1).count <= standardInputByteLimit else {
@@ -148,7 +160,9 @@ package enum MarkdownPreview {
             return .rendered([Block(kind: .paragraph, containers: [], runs: [], paneHTML: fragment, table: nil)])
         }
         return try projectBounded(source, byteLimit: standardInputByteLimit, includesReadingAnchors: false,
-                           includesQuoteMarkers: false, includesSiblingImages: true, paneHTML: true)
+                                  includesQuoteMarkers: false, includesSiblingImages: true, paneHTML: true,
+                                  preservesSoftBreaks: preservesSoftBreaks,
+                                  includesLinkDestinations: includesLinkDestinations)
     }
 
     /// Explicit manuscript exports can spend more work than the interactive preview.
@@ -160,18 +174,22 @@ package enum MarkdownPreview {
 
     private static func projectBounded(
         _ source: String, byteLimit: Int, includesReadingAnchors: Bool, includesQuoteMarkers: Bool,
-        includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false
+        includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false,
+        preservesSoftBreaks: Bool = false, includesLinkDestinations: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         let admitted = source.utf8.prefix(byteLimit + 1).count <= byteLimit
         try Task.checkCancellation()
         guard admitted else { return .unavailable(.inputTooLarge) }
         return try project(source, includesReadingAnchors: includesReadingAnchors, includesQuoteMarkers: includesQuoteMarkers,
-                           includesSiblingImages: includesSiblingImages, paneHTML: paneHTML, forExport: forExport)
+                           includesSiblingImages: includesSiblingImages, paneHTML: paneHTML, forExport: forExport,
+                           preservesSoftBreaks: preservesSoftBreaks, includesLinkDestinations: includesLinkDestinations)
     }
 
     private static func project(
-        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool, includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false
+        _ source: String, includesReadingAnchors: Bool, includesQuoteMarkers: Bool,
+        includesSiblingImages: Bool = false, paneHTML: Bool = false, forExport: Bool = false,
+        preservesSoftBreaks: Bool = false, includesLinkDestinations: Bool = false
     ) throws -> Result {
         try Task.checkCancellation()
         // Parse in memory with no base URL or extended attributes. The parser's attributed
@@ -230,7 +248,8 @@ package enum MarkdownPreview {
             case .thematicBreak, .unsupported:
                 continue
             case .table:
-                if currentTable?.append(run, in: parsed, inline: inline, components: components, paneHTML: paneHTML) == false {
+                if currentTable?.append(run, in: parsed, inline: inline, components: components, paneHTML: paneHTML,
+                                        includesLinkDestinations: includesLinkDestinations) == false {
                     currentTable = nil
                 }
             case .paragraph, .heading, .codeBlock:
@@ -277,7 +296,10 @@ package enum MarkdownPreview {
                         blocks[blockIndex].runs[0].siblingFigure = nil
                     }
                 }
-                var projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage, paneHTML: paneHTML)
+                var projected = displayRun(run, in: parsed, inline: inline, siblingImage: siblingImage,
+                                           paneHTML: paneHTML,
+                                           preservesSoftBreaks: preservesSoftBreaks && kind != .codeBlock,
+                                           includesLinkDestinations: includesLinkDestinations)
                 if let imageDestination {
                     var alt = ""
                     alt.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
@@ -395,7 +417,8 @@ package enum MarkdownPreview {
             _ run: AttributedString.Runs.Run,
             in parsed: AttributedString,
             inline: InlinePresentationIntent,
-            components: [PresentationIntent.IntentType], paneHTML: Bool
+            components: [PresentationIntent.IntentType], paneHTML: Bool,
+            includesLinkDestinations: Bool = false
         ) -> Bool {
             guard !inline.contains(.blockHTML), components.count >= 3,
                   case .tableCell(let columnIndex) = components[0].kind,
@@ -445,7 +468,8 @@ package enum MarkdownPreview {
             while rows.count <= rowIndex {
                 rows.append(Array(repeating: [], count: columns.count))
             }
-            let projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML, tableCell: true)
+            let projected = displayRun(run, in: parsed, inline: inline, paneHTML: paneHTML, tableCell: true,
+                                       includesLinkDestinations: includesLinkDestinations)
             rows[rowIndex][columnIndex].append(projected)
             return true
         }
@@ -741,11 +765,13 @@ package enum MarkdownPreview {
         _ run: AttributedString.Runs.Run,
         in parsed: AttributedString,
         inline: InlinePresentationIntent,
-        siblingImage: LocalMarkdownImageReference.Leaf? = nil, paneHTML: Bool = false, tableCell: Bool = false
+        siblingImage: LocalMarkdownImageReference.Leaf? = nil, paneHTML: Bool = false, tableCell: Bool = false,
+        preservesSoftBreaks: Bool = false, includesLinkDestinations: Bool = false
     ) -> Run {
         var text = ""
         var style = inline
         var siblingFigure: SiblingFigure?
+        var linkDestination: URL?
         if inline.contains(.inlineHTML) {
             // A plain inline break needs no WebKit view when the live preview refreshes.
             // Keep its markup for mixed HTML fragments and for exported table cells.
@@ -756,6 +782,9 @@ package enum MarkdownPreview {
             }
             text = "［HTML非表示］"
             style = []
+        } else if preservesSoftBreaks && inline.contains(.softBreak) {
+            text = "\n"
+            style = []
         } else {
             // A Foundation run can end inside a grapheme cluster. Preserve its exact scalars.
             text.unicodeScalars.append(contentsOf: parsed.unicodeScalars[run.range])
@@ -764,15 +793,17 @@ package enum MarkdownPreview {
                 if let siblingImage { siblingFigure = SiblingFigure(leaf: siblingImage, alt: alt) }
                 text = alt.isEmpty ? "［画像］" : "［画像：\(alt)］"
                 style = []
+            } else if includesLinkDestinations, let link = run.link {
+                linkDestination = link
             }
-            // Deliberately ignore link destinations; even an autolink is just visible text.
+            // Deliberately ignore link destinations unless opted in for preview click handling.
         }
         var markup: String?
         if paneHTML, inline.contains(.inlineHTML) {
             markup = String(String.UnicodeScalarView(parsed.unicodeScalars[run.range]))
         }
         return Run(text: text, inlineMarkup: markup, emphasis: style.contains(.emphasized), strong: style.contains(.stronglyEmphasized),
-                   code: style.contains(.code), strikethrough: style.contains(.strikethrough), siblingFigure: siblingFigure)
+                   code: style.contains(.code), strikethrough: style.contains(.strikethrough), linkDestination: linkDestination, siblingFigure: siblingFigure)
     }
 }
 

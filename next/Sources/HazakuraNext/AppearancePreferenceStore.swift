@@ -142,6 +142,26 @@ struct WritingOptions: Codable, Equatable {
     var allowExternalFiles = false
     var allowHTTPSImages = false
     var embedImages = true
+    private var disablePreviewSoftBreaks: Bool?
+    var previewSoftBreaks: Bool {
+        get { disablePreviewSoftBreaks != true }
+        set { disablePreviewSoftBreaks = newValue ? nil : true }
+    }
+    private var disableSmartEditing: Bool?
+    var smartEditing: Bool {
+        get { disableSmartEditing != true }
+        set { disableSmartEditing = newValue ? nil : true }
+    }
+    private var disableSyntaxHighlighting: Bool?
+    var syntaxHighlighting: Bool {
+        get { disableSyntaxHighlighting != true }
+        set { disableSyntaxHighlighting = newValue ? nil : true }
+    }
+    private var disableThemeAnimation: Bool?
+    var themeAnimation: Bool {
+        get { disableThemeAnimation != true }
+        set { disableThemeAnimation = newValue ? nil : true }
+    }
 
     func forDistribution(isDirectRelease: Bool) -> Self {
         guard isDirectRelease else { return self }

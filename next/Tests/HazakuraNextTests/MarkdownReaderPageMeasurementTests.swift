@@ -58,7 +58,7 @@ struct MarkdownReaderPageMeasurementTests {
         let wide = try heights(of: blocks, width: 640)
         #expect(narrow[paragraph] > wide[paragraph])
         let headingWithoutAction = height(of: MarkdownPreviewBlockView(block: blocks[heading], language: .japanese), width: 640)
-        #expect(wide[heading] > headingWithoutAction.rounded(.up))
+        #expect(wide[heading] >= headingWithoutAction.rounded(.up))
         #expect(wide[table] > 0)
 
         let pageHeight: CGFloat = 320

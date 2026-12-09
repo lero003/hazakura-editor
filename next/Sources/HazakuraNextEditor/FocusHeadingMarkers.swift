@@ -1,19 +1,42 @@
 import AppKit
 import HazakuraNextCore
 
-/// Presents verified headings and simple quote markers without modifying the Markdown characters.
+/// Applies lightweight, font-invariant Markdown syntax highlighting via TextKit 2
+/// `renderingAttributes` so source bytes, Undo history, and IME composition stay untouched.
 @MainActor
 final class FocusHeadingMarkers {
     private static let ownedMarker = NSAttributedString.Key("HazakuraNext.FocusHeadingMarker")
+
+    private enum HighlightRole {
+        case muted
+        case accent
+        case code
+
+        func color(accent: NSColor, muted: NSColor, code: NSColor) -> NSColor {
+            switch self {
+            case .muted: return muted
+            case .accent: return accent
+            case .code: return code
+            }
+        }
+    }
+
+    private struct StyledRange {
+        let offsets: NSRange
+        let role: HighlightRole
+        let range: NSTextRange
+    }
+
     private var enabled = false
     private var needsProjection = true
     private var needsCleanup = false
-    private var markers: [(offsets: NSRange, range: NSTextRange)] = []
-    // The plain-text storage otherwise uses the uniform editor font. Match our
-    // distinct font in the current storage rather than retaining pre-edit offsets.
-    private var appliedBodyFont: NSFont?
-    var hasBodyFont: Bool { appliedBodyFont != nil }
+    private var markers: [StyledRange] = []
+    private var accentColor: NSColor = .controlAccentColor
+    private var mutedColor: NSColor = .secondaryLabelColor
+    private var codeColor: NSColor = .systemBrown
     private(set) var update: Task<Void, Never>?
+
+    var hasStyledMarkers: Bool { !markers.isEmpty }
 
     func installValidator(in manager: NSTextLayoutManager) {
         guard manager.renderingAttributesValidator == nil else { return }
@@ -22,12 +45,26 @@ final class FocusHeadingMarkers {
         }
     }
 
-    func configure(in view: MarkdownTextView, enabled: Bool) {
-        if self.enabled != enabled {
+    func configure(
+        in view: MarkdownTextView,
+        enabled: Bool,
+        accentColor: NSColor? = nil,
+        mutedColor: NSColor? = nil,
+        codeColor: NSColor? = nil
+    ) {
+        let nextAccent = accentColor ?? .controlAccentColor
+        let nextMuted = mutedColor ?? .secondaryLabelColor
+        let nextCode = codeColor ?? .systemBrown
+        let colorsChanged = self.accentColor != nextAccent
+            || self.mutedColor != nextMuted
+            || self.codeColor != nextCode
+        self.accentColor = nextAccent
+        self.mutedColor = nextMuted
+        self.codeColor = nextCode
+
+        if self.enabled != enabled || colorsChanged {
             self.enabled = enabled
             invalidate(in: view)
-        } else if !enabled {
-            clearBodyFont(in: view)
         }
         schedule(in: view)
     }
@@ -35,7 +72,6 @@ final class FocusHeadingMarkers {
     func invalidate(in view: MarkdownTextView) {
         discardProjection()
         clearOwnedColor(in: view)
-        clearBodyFont(in: view)
     }
 
     func sourceWillProcess(in view: MarkdownTextView) {
@@ -56,49 +92,19 @@ final class FocusHeadingMarkers {
         guard needsCleanup else { return }
         needsCleanup = false
         guard let manager = view.textLayoutManager else { return }
-        var owned: [(range: NSTextRange, hasMarkerColor: Bool)] = []
+        var owned: [NSTextRange] = []
         manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { _, attributes, range in
             if attributes[Self.ownedMarker] as? Bool == true {
-                owned.append((range, attributes[.foregroundColor] as? NSColor == .secondaryLabelColor))
+                owned.append(range)
             }
             return true
         }
         // Use the manager's current ranges, not the coordinates of the retired source.
-        for item in owned {
-            if item.hasMarkerColor { manager.removeRenderingAttribute(.foregroundColor, for: item.range) }
-            manager.removeRenderingAttribute(Self.ownedMarker, for: item.range)
+        for range in owned {
+            manager.removeRenderingAttribute(.foregroundColor, for: range)
+            manager.removeRenderingAttribute(Self.ownedMarker, for: range)
         }
         if !owned.isEmpty { view.needsDisplay = true }
-    }
-
-    func clearBodyFont(in view: MarkdownTextView) {
-        guard let appliedBodyFont, !view.isChangingHeadingFont, !view.hasMarkedText(), let baseFont = view.presentationFont,
-              let storage = view.textContentStorage?.textStorage else { return }
-        var ranges: [NSRange] = []
-        storage.enumerateAttribute(.font, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            if value as? NSFont == appliedBodyFont { ranges.append(range) }
-        }
-        if !ranges.isEmpty {
-            guard view.updateHeadingFontAttributes({ storage in
-                for range in ranges { storage.addAttribute(.font, value: baseFont, range: range) }
-            }) else { return }
-        }
-        if view.typingAttributes[.font] as? NSFont == appliedBodyFont {
-            view.typingAttributes[.font] = baseFont
-        }
-        self.appliedBodyFont = nil
-    }
-
-    private func applyBodyFont(_ blocks: [MarkdownPreview.Block], in view: MarkdownTextView) {
-        guard appliedBodyFont == nil, let baseFont = view.presentationFont else { return }
-        let ranges = blocks.compactMap { $0.headingLocation?.plainBodyRange }
-        guard !ranges.isEmpty else { return }
-        let font = NSFont.systemFont(ofSize: baseFont.pointSize + 4, weight: .semibold)
-        // Attribute notifications can synchronously retire the current display.
-        appliedBodyFont = font
-        if !view.updateHeadingFontAttributes({ storage in
-            for range in ranges { storage.addAttribute(.font, value: font, range: range) }
-        }) { appliedBodyFont = nil }
     }
 
     func schedule(in view: MarkdownTextView) {
@@ -109,7 +115,6 @@ final class FocusHeadingMarkers {
             guard !Task.isCancelled else { return }
             if let view, !view.isProcessingEdit {
                 self?.clearOwnedColor(in: view)
-                self?.clearBodyFont(in: view)
             }
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard !Task.isCancelled else { return }
@@ -120,25 +125,22 @@ final class FocusHeadingMarkers {
                   SourceEquality.matches(view.string, source) else { return }
             needsProjection = false
             guard case let .rendered(blocks) = result, let manager = view.textLayoutManager else { return }
-            applyBodyFont(blocks, in: view)
             guard !Task.isCancelled, enabled, view.window != nil, !view.hasMarkedText(),
-                  SourceEquality.matches(view.string, source) else {
-                clearBodyFont(in: view)
-                return
-            }
+                  SourceEquality.matches(view.string, source) else { return }
+
             let origin = manager.documentRange.location
-            let syntaxRanges = blocks.flatMap { block in
-                if let quote = block.quoteMarkerRange { return [quote] }
-                return block.headingLocation?.markerRanges ?? []
-            }.sorted { $0.location < $1.location }
-            markers = syntaxRanges.compactMap { marker in
-                guard let start = manager.location(origin, offsetBy: marker.location),
-                      let end = manager.location(start, offsetBy: marker.length),
+            let specs = Self.collectHighlightSpecs(source: source, blocks: blocks)
+            markers = specs.compactMap { spec in
+                guard spec.offsets.length > 0,
+                      let start = manager.location(origin, offsetBy: spec.offsets.location),
+                      let end = manager.location(start, offsetBy: spec.offsets.length),
                       let range = NSTextRange(location: start, end: end) else { return nil }
-                return (marker, range)
+                return StyledRange(offsets: spec.offsets, role: spec.role, range: range)
             }
             // A snapshot can arrive after its fragments have already been drawn.
-            for marker in markers { applyColor(to: marker.range, manager: manager) }
+            for marker in markers {
+                applyColor(marker.role, to: marker.range, manager: manager)
+            }
             if !markers.isEmpty { view.needsDisplay = true }
         }
     }
@@ -150,7 +152,7 @@ final class FocusHeadingMarkers {
         let lower = manager.offset(from: origin, to: fragmentRange.location)
         let upper = manager.offset(from: origin, to: fragmentRange.endLocation)
         guard lower >= 0, upper > lower else { return }
-        // Verified heading lines are in source order; look up only the overlapping markers.
+        // Highlight specs are sorted and non-overlapping in UTF-16 source order.
         var first = 0
         var last = markers.count
         while first < last {
@@ -161,15 +163,300 @@ final class FocusHeadingMarkers {
             let marker = markers[index]
             if marker.offsets.location >= upper { break }
             if let intersection = fragmentRange.intersection(marker.range), !intersection.isEmpty {
-                applyColor(to: intersection, manager: manager)
+                applyColor(marker.role, to: intersection, manager: manager)
             }
         }
     }
 
-    private func applyColor(to range: NSTextRange, manager: NSTextLayoutManager) {
-        // Outside IME this is the editor's only foreground-color rendering override.
-        // Tag it so cleanup can follow TextKit's own ranges after unanticipated edits.
+    private func applyColor(_ role: HighlightRole, to range: NSTextRange, manager: NSTextLayoutManager) {
+        // Tag every rendering override so cleanup removes only attributes owned by this highlighter.
         manager.addRenderingAttribute(Self.ownedMarker, value: true, for: range)
-        manager.addRenderingAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, for: range)
+        manager.addRenderingAttribute(
+            .foregroundColor,
+            value: role.color(accent: accentColor, muted: mutedColor, code: codeColor),
+            for: range
+        )
+    }
+
+    // MARK: - Pure UTF-16 Highlight Extraction
+
+    private static func collectHighlightSpecs(
+        source: String,
+        blocks: [MarkdownPreview.Block]
+    ) -> [(offsets: NSRange, role: HighlightRole)] {
+        var collected: [(offsets: NSRange, role: HighlightRole)] = []
+        var excludedForInlineScan: [NSRange] = []
+
+        for block in blocks {
+            if let quote = block.quoteMarkerRange, quote.length > 0 {
+                collected.append((quote, .muted))
+            }
+            if let heading = block.headingLocation {
+                for marker in heading.markerRanges where marker.length > 0 {
+                    collected.append((marker, .muted))
+                }
+                if let body = heading.plainBodyRange, body.length > 0 {
+                    collected.append((body, .accent))
+                }
+            }
+        }
+
+        let ns = source as NSString
+        let totalLength = ns.length
+        var offset = 0
+        var openFenceChar: unichar = 0
+        var openFenceLength = 0
+
+        while offset < totalLength {
+            var lineStart = 0
+            var lineEnd = 0
+            var contentEnd = 0
+            ns.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentEnd, for: NSRange(location: offset, length: 0))
+            let lineRange = NSRange(location: lineStart, length: contentEnd - lineStart)
+            offset = max(lineEnd, offset + 1)
+            guard lineRange.length > 0 else { continue }
+
+            let lineText = ns.substring(with: lineRange)
+            if openFenceChar != 0 {
+                excludedForInlineScan.append(lineRange)
+                collected.append((lineRange, .code))
+                if let close = fenceDelimiter(in: lineText),
+                   close.char == openFenceChar,
+                   close.count >= openFenceLength,
+                   close.isClosingCandidate {
+                    openFenceChar = 0
+                    openFenceLength = 0
+                }
+                continue
+            }
+
+            if let open = fenceDelimiter(in: lineText) {
+                openFenceChar = open.char
+                openFenceLength = open.count
+                excludedForInlineScan.append(lineRange)
+                collected.append((lineRange, .code))
+                continue
+            }
+
+            if let listMarker = listMarkerUTF16Range(in: lineText, lineLocation: lineRange.location) {
+                collected.append((listMarker, .accent))
+            }
+        }
+
+        // Scan single-line inline code and Markdown links outside fenced code blocks.
+        let inlineRanges = scanInlineSyntax(in: ns, excludedLineRanges: excludedForInlineScan)
+        collected.append(contentsOf: inlineRanges)
+
+        return normalizeNonOverlapping(collected)
+    }
+
+    private struct FenceDelimiter {
+        let char: unichar
+        let count: Int
+        let isClosingCandidate: Bool
+    }
+
+    private static func fenceDelimiter(in line: String) -> FenceDelimiter? {
+        let ns = line as NSString
+        var index = 0
+        var leadingSpaces = 0
+        while index < ns.length, ns.character(at: index) == 32, leadingSpaces < 4 {
+            leadingSpaces += 1
+            index += 1
+        }
+        guard leadingSpaces <= 3, index < ns.length else { return nil }
+        let ch = ns.character(at: index)
+        guard ch == 96 || ch == 126 else { return nil } // '`' or '~'
+        var count = 0
+        while index + count < ns.length, ns.character(at: index + count) == ch {
+            count += 1
+        }
+        guard count >= 3 else { return nil }
+        let restStart = index + count
+        var restHasNonSpace = false
+        var restHasBacktick = false
+        for i in restStart..<ns.length {
+            let c = ns.character(at: i)
+            if c == 96 { restHasBacktick = true }
+            if c != 32 && c != 9 { restHasNonSpace = true }
+        }
+        if ch == 96 && restHasBacktick { return nil }
+        return FenceDelimiter(char: ch, count: count, isClosingCandidate: !restHasNonSpace)
+    }
+
+    private static func listMarkerUTF16Range(in line: String, lineLocation: Int) -> NSRange? {
+        let ns = line as NSString
+        var index = 0
+        while index < ns.length {
+            let ch = ns.character(at: index)
+            if ch == 32 || ch == 9 || ch == 62 { // ' ', '\t', '>'
+                index += 1
+            } else {
+                break
+            }
+        }
+        guard index < ns.length else { return nil }
+        let markerStart = index
+        let first = ns.character(at: index)
+        var markerEnd: Int?
+        if (first == 45 || first == 42 || first == 43), index + 1 < ns.length { // '-', '*', '+'
+            let next = ns.character(at: index + 1)
+            if next == 32 || next == 9 {
+                markerEnd = index + 1
+                // Include optional task checkbox `- [ ]` / `- [x]`
+                let afterSpace = index + 2
+                if afterSpace + 2 < ns.length,
+                   ns.character(at: afterSpace) == 91, // '['
+                   ns.character(at: afterSpace + 2) == 93 { // ']'
+                    let stateChar = ns.character(at: afterSpace + 1)
+                    if stateChar == 32 || stateChar == 120 || stateChar == 88 {
+                        if afterSpace + 3 == ns.length || ns.character(at: afterSpace + 3) == 32 || ns.character(at: afterSpace + 3) == 9 {
+                            markerEnd = afterSpace + 3
+                        }
+                    }
+                }
+            }
+        } else if first >= 48 && first <= 57 { // '0'...'9'
+            var digits = 0
+            while index + digits < ns.length {
+                let d = ns.character(at: index + digits)
+                guard d >= 48 && d <= 57, digits < 9 else { break }
+                digits += 1
+            }
+            let delimIndex = index + digits
+            if digits > 0, delimIndex + 1 < ns.length {
+                let delim = ns.character(at: delimIndex)
+                let after = ns.character(at: delimIndex + 1)
+                if (delim == 46 || delim == 41), (after == 32 || after == 9) { // '.' or ')'
+                    markerEnd = delimIndex + 1
+                }
+            }
+        }
+        guard let markerEnd, markerEnd > markerStart else { return nil }
+        return NSRange(location: lineLocation + markerStart, length: markerEnd - markerStart)
+    }
+
+    private static func scanInlineSyntax(
+        in ns: NSString,
+        excludedLineRanges: [NSRange]
+    ) -> [(offsets: NSRange, role: HighlightRole)] {
+        var result: [(offsets: NSRange, role: HighlightRole)] = []
+        let total = ns.length
+        var excludedIndex = 0
+        var offset = 0
+
+        while offset < total {
+            var lineStart = 0
+            var lineEnd = 0
+            var contentEnd = 0
+            ns.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentEnd, for: NSRange(location: offset, length: 0))
+            let lineRange = NSRange(location: lineStart, length: contentEnd - lineStart)
+            offset = max(lineEnd, offset + 1)
+            while excludedIndex < excludedLineRanges.count,
+                  excludedLineRanges[excludedIndex].upperBound <= lineRange.location {
+                excludedIndex += 1
+            }
+            if excludedIndex < excludedLineRanges.count,
+               NSIntersectionRange(excludedLineRanges[excludedIndex], lineRange).length > 0 {
+                continue
+            }
+            guard lineRange.length >= 2 else { continue }
+
+            var cursor = lineRange.location
+            let limit = lineRange.upperBound
+            while cursor < limit {
+                let ch = ns.character(at: cursor)
+                if ch == 92, cursor + 1 < limit { // backslash escape
+                    cursor += 2
+                    continue
+                }
+                if ch == 96 { // inline code `...`
+                    var tickCount = 0
+                    while cursor + tickCount < limit, ns.character(at: cursor + tickCount) == 96 {
+                        tickCount += 1
+                    }
+                    var search = cursor + tickCount
+                    var closingRange: NSRange?
+                    while search < limit {
+                        if ns.character(at: search) == 96 {
+                            var closeCount = 0
+                            while search + closeCount < limit, ns.character(at: search + closeCount) == 96 {
+                                closeCount += 1
+                            }
+                            if closeCount == tickCount {
+                                closingRange = NSRange(location: cursor, length: (search + closeCount) - cursor)
+                                break
+                            }
+                            search += closeCount
+                        } else {
+                            search += 1
+                        }
+                    }
+                    if let closingRange {
+                        result.append((closingRange, .code))
+                        cursor = closingRange.upperBound
+                        continue
+                    }
+                    cursor += tickCount
+                    continue
+                }
+
+                // Inline Markdown link: [label](url) -> mute brackets and `(url)`
+                if ch == 91 { // '['
+                    var closeBracket = cursor + 1
+                    var foundClose = false
+                    while closeBracket < limit {
+                        let inner = ns.character(at: closeBracket)
+                        if inner == 92 { closeBracket += 2; continue }
+                        if inner == 96 || inner == 10 || inner == 13 { break }
+                        if inner == 93 { foundClose = true; break } // ']'
+                        closeBracket += 1
+                    }
+                    if foundClose, closeBracket + 1 < limit, ns.character(at: closeBracket + 1) == 40 { // '('
+                        var closeParen = closeBracket + 2
+                        var depth = 1
+                        while closeParen < limit, depth > 0 {
+                            let c = ns.character(at: closeParen)
+                            if c == 92 { closeParen += 2; continue }
+                            if c == 40 { depth += 1 }
+                            else if c == 41 { depth -= 1; if depth == 0 { break } }
+                            closeParen += 1
+                        }
+                        if depth == 0, closeParen < limit {
+                            result.append((NSRange(location: cursor, length: 1), .muted))
+                            let urlRangeLength = closeParen - closeBracket + 1
+                            result.append((NSRange(location: closeBracket, length: urlRangeLength), .muted))
+                            cursor = closeParen + 1
+                            continue
+                        }
+                    }
+                }
+                cursor += 1
+            }
+        }
+        return result
+    }
+
+    private static func normalizeNonOverlapping(
+        _ items: [(offsets: NSRange, role: HighlightRole)]
+    ) -> [(offsets: NSRange, role: HighlightRole)] {
+        let sorted = items
+            .filter { $0.offsets.length > 0 }
+            .sorted {
+                if $0.offsets.location != $1.offsets.location {
+                    return $0.offsets.location < $1.offsets.location
+                }
+                return $0.offsets.length > $1.offsets.length
+            }
+        var nonOverlapping: [(offsets: NSRange, role: HighlightRole)] = []
+        nonOverlapping.reserveCapacity(sorted.count)
+        var maxUpperBound = 0
+        for item in sorted {
+            if item.offsets.location >= maxUpperBound {
+                nonOverlapping.append(item)
+                maxUpperBound = item.offsets.upperBound
+            }
+        }
+        return nonOverlapping
     }
 }

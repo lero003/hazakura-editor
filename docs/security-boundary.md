@@ -7,7 +7,7 @@ Last reviewed: 2026-09-23 (Core AI managed pack update boundary)
 
 ## 第二世代のGitHub直接配布
 
-直接配布アプリは独立したBundle IDとSandboxコンテナを使う。既存版の設定・履歴・復旧は読み込まない。署名時に許す権限はSandbox、ユーザー選択ファイルの読み書き、アプリスコープのブックマークの3つ。GitHub版では推敲とHTTPS画像の取得を無効化し、ネットワーク権限を付けない。「最新版を確認」は明示操作で公式Releasesをブラウザに渡す。
+直接配布アプリは独立したBundle IDとSandboxコンテナを使う。既存版の設定・履歴・復旧は読み込まない。署名時に許す権限はSandbox、ユーザー選択ファイルの読み書き、アプリスコープのブックマーク、利用者が明示操作で起動するGitHub Releases更新確認用の送信通信（`com.apple.security.network.client`）の4つ。GitHub版では推敲とHTTPS画像の取得を無効化し、起動時の自動通信・テレメトリは行わない。更新確認は明示操作時のみ一時セッションで `api.github.com` の公開メタデータを照会し、検証済み公式Releases URLだけをブラウザへ渡す。
 
 配布版はDeveloper ID署名、Team、Hardened Runtime、タイムスタンプ、許可権限を実物から照合し、アプリとDMGの公証・Gatekeeper・最終バイトの検査を行う。[候補の受け入れ](next-native-direct-release.md) · [非公開報告窓口](../SECURITY.md)
 

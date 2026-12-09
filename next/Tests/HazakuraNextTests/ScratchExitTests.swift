@@ -378,7 +378,7 @@ struct ScratchExitTests {
         let session = try #require(delegate.session)
         #expect(window.isVisible == false)
         for selector in ["newTab:", "openFile:", "exportHTML:", "exportPDF:", "exportEPUB:",
-                         "toggleLMode:", "toggleZenMode:", "jumpToSourceLine:", "searchSource:"] {
+                         "jumpToSourceLine:", "searchSource:"] {
             let action = NSSelectorFromString(selector)
             try #require(delegate.responds(to: action))
             let item = NSMenuItem(title: "Command", action: action, keyEquivalent: "")
@@ -392,15 +392,6 @@ struct ScratchExitTests {
         #expect(session.sourceSearchRequest == nil)
         #expect(session.isLMode == false)
 
-        session.toggleLMode()
-        let toggle = NSSelectorFromString("toggleLMode:")
-        let item = NSMenuItem(title: "えるモード", action: toggle, keyEquivalent: "")
-        #expect(delegate.validateMenuItem(item) == false)
-        #expect(item.state == .on)
-        _ = delegate.perform(toggle, with: nil)
-        #expect(session.isLMode)
-        #expect(session.isZenMode == false)
-
         let pane = WorkspaceSession.SidePane.preview
         let paneToggle = NSSelectorFromString("toggleSidePane:")
         try #require(delegate.responds(to: paneToggle))
@@ -413,14 +404,6 @@ struct ScratchExitTests {
         session.toggleSidePane(pane)
         #expect(delegate.validateMenuItem(paneItem) == false)
         #expect(paneItem.state == .off)
-
-        session.toggleZenMode()
-        let zenToggle = NSSelectorFromString("toggleZenMode:")
-        let zenItem = NSMenuItem(title: "集中表示", action: zenToggle, keyEquivalent: "")
-        #expect(delegate.validateMenuItem(zenItem) == false)
-        #expect(zenItem.state == .on)
-        _ = delegate.perform(zenToggle, with: nil)
-        #expect(session.isZenMode)
     }
 
     @Test func appearanceMenuReflectsOverrideButCannotChangeAnOffscreenWindow() throws {

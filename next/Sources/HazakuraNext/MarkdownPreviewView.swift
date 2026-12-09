@@ -4,6 +4,7 @@ import HazakuraNextEditor
 import SwiftUI
 
 struct MarkdownPreviewView: View {
+    @Environment(\.hazakuraTheme) private var theme
     private let onClose: () -> Void
     @State private var phase = Phase.loading
     @State private var revealRejected = false
@@ -13,10 +14,12 @@ struct MarkdownPreviewView: View {
     private let source: String
     private let readingResume: MarkdownReadingResume
     private let initialTextSize: MarkdownReaderTextSize
+    private let preservesSoftBreaks: Bool
     private let language: WorkspaceMenuLanguage
     private let isCurrent: () -> Bool
     private let workspaceFigureIndex: (() -> Int?)?
     private let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
+    private let onOpenLink: ((URL) -> Void)?
     private let rememberReadingBlock: (Int, MarkdownReadingAnchor?) -> Void
     private let reveal: (MarkdownPreview.HeadingLocation) -> Bool
 
@@ -31,9 +34,11 @@ struct MarkdownPreviewView: View {
 
     init(
         title: String, source: String, readingResume: MarkdownReadingResume, initialTextSize: MarkdownReaderTextSize,
+        preservesSoftBreaks: Bool = true,
         language: WorkspaceMenuLanguage, isCurrent: @escaping () -> Bool, onClose: @escaping () -> Void,
         workspaceFigureIndex: (() -> Int?)? = nil,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil,
+        onOpenLink: ((URL) -> Void)? = nil,
         rememberReadingBlock: @escaping (Int, MarkdownReadingAnchor?) -> Void,
         reveal: @escaping (MarkdownPreview.HeadingLocation) -> Bool
     ) {
@@ -41,30 +46,42 @@ struct MarkdownPreviewView: View {
         self.source = source
         self.readingResume = readingResume
         self.initialTextSize = initialTextSize
+        self.preservesSoftBreaks = preservesSoftBreaks
         self.language = language
         self.onClose = onClose
         self.isCurrent = isCurrent
         self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
+        self.onOpenLink = onOpenLink
         self.rememberReadingBlock = rememberReadingBlock
         self.reveal = reveal
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                header
-                Spacer()
-                closeButton
+        VStack(alignment: .leading, spacing: 0) {
+            if case .rendered = phase {
+                // Rendered reading pane supplies its own unified slim top bar.
+            } else {
+                HStack {
+                    header
+                    Spacer()
+                    closeButton
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 26)
+                .padding(.bottom, 12)
+                Divider()
             }
-            Divider()
-            if revealRejected { revealWarning }
+            if revealRejected {
+                revealWarning
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(20)
-        .padding(.top, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.windowBackground)
         // Each reader presentation owns one immutable snapshot and its render task.
         .task(priority: .userInitiated) { await render() }
     }
@@ -171,9 +188,12 @@ struct MarkdownPreviewView: View {
             notice(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
         } else {
             MarkdownPreviewReadingPane(
+                title: title,
                 blocks: blocks, outline: outline, readingBlockIndex: resume.blockIndex,
                 initialTextSize: initialTextSize, language: language,
                 workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage,
+                onOpenLink: onOpenLink,
+                onClose: close,
                 rememberReadingBlock: { index in
                     rememberReadingBlock(index, MarkdownReadingAnchor.capture(blockIndex: index, in: blocks))
                 },
@@ -201,7 +221,10 @@ struct MarkdownPreviewView: View {
         guard !Task.isCancelled, !isClosing, isCurrent(), case .loading = phase else { return }
         let outcome: Phase
         do {
-            let projection = try await MarkdownPreview.renderForReader(source, includesSiblingImages: workspaceImage != nil)
+            let projection = try await MarkdownPreview.renderForReader(
+                source, includesSiblingImages: workspaceImage != nil,
+                preservesSoftBreaks: preservesSoftBreaks, includesLinkDestinations: onOpenLink != nil
+            )
             guard !Task.isCancelled, !isClosing, isCurrent() else { return }
             switch projection {
             case .rendered(let blocks):
@@ -236,11 +259,14 @@ struct MarkdownPreviewView: View {
 
 private struct MarkdownPreviewReadingPane: View {
     @Environment(\.hazakuraTheme) private var theme
+    let title: String
     let blocks: [MarkdownPreview.Block]
     let outline: MarkdownPreviewOutline
     let language: WorkspaceMenuLanguage
     let workspaceFigureIndex: (() -> Int?)?
     let workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?
+    let onOpenLink: ((URL) -> Void)?
+    let onClose: () -> Void
     let rememberReadingBlock: (Int) -> Void
     let readerIsCurrent: () -> Bool
     let reveal: (MarkdownPreview.HeadingLocation) -> Void
@@ -249,6 +275,7 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var pageJumpID = UUID()
     @State private var prefersSpread = false
     @State private var textSize: MarkdownReaderTextSize
+    @State private var showsTypographyPopover = false
     @State private var showsSearch = false
     @State private var searchQuery = ""
     @State private var searchRequest: MarkdownReaderSearch.Request?
@@ -257,18 +284,24 @@ private struct MarkdownPreviewReadingPane: View {
     @FocusState private var searchFieldFocused: Bool
 
     init(
+        title: String,
         blocks: [MarkdownPreview.Block], outline: MarkdownPreviewOutline,
         readingBlockIndex: Int?, initialTextSize: MarkdownReaderTextSize, language: WorkspaceMenuLanguage,
         workspaceFigureIndex: (() -> Int?)?,
         workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)?,
+        onOpenLink: ((URL) -> Void)?,
+        onClose: @escaping () -> Void,
         rememberReadingBlock: @escaping (Int) -> Void,
         readerIsCurrent: @escaping () -> Bool, reveal: @escaping (MarkdownPreview.HeadingLocation) -> Void
     ) {
+        self.title = title
         self.blocks = blocks
         self.outline = outline
         self.language = language
         self.workspaceFigureIndex = workspaceFigureIndex
         self.workspaceImage = workspaceImage
+        self.onOpenLink = onOpenLink
+        self.onClose = onClose
         self.rememberReadingBlock = rememberReadingBlock
         self.readerIsCurrent = readerIsCurrent
         self.reveal = reveal
@@ -278,6 +311,23 @@ private struct MarkdownPreviewReadingPane: View {
         } else {
             _readingBlock = State(initialValue: blocks.startIndex)
         }
+    }
+
+    private func toggleSearch() {
+        showsSearch.toggle()
+        if !showsSearch {
+            searchFieldFocused = false
+            searchQuery = ""
+            clearSearchResult()
+        }
+    }
+
+    private func closeSearch() {
+        guard showsSearch else { return }
+        showsSearch = false
+        searchFieldFocused = false
+        searchQuery = ""
+        clearSearchResult()
     }
 
     private func jump(to blockIndex: Int) {
@@ -319,25 +369,41 @@ private struct MarkdownPreviewReadingPane: View {
     var body: some View {
         let submitted = searchRequest
         let displayedSize = textSize
-        VStack(alignment: .leading, spacing: 8) {
-            readingControls
-            MarkdownReaderTextSizePicker(language: language, selection: Binding(get: { textSize }, set: { if readerIsCurrent() { textSize = $0 } }))
+        VStack(alignment: .leading, spacing: 10) {
+            readingTopBar
             if showsSearch {
                 searchControls
+                    .padding(.horizontal, 16)
             }
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 if showsOutline {
                     outlineList { entry in jump(to: entry.id) }
-                        .frame(width: 195)
-                    Divider()
+                        .frame(width: 210)
+                        .background(theme.paper, in: .rect(cornerRadius: 10))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border, lineWidth: 1)
+                        }
                 }
                 MarkdownReaderPagePane(
                     blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
                     isCurrent: { textSize == displayedSize && readerIsCurrent() },
                     jump: jump(to:), reveal: reveal, textSize: displayedSize, language: language,
-                    workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage, prefersSpread: $prefersSpread
+                    workspaceFigureIndex: workspaceFigureIndex, workspaceImage: workspaceImage,
+                    prefersSpread: $prefersSpread,
+                    showsFooterSpreadToggle: false,
+                    onOpenLink: onOpenLink,
+                    onToggleSearch: {
+                        if !showsSearch { showsSearch = true }
+                        searchFieldFocused = true
+                    },
+                    onClose: {
+                        if showsSearch { closeSearch() } else { onClose() }
+                    },
+                    onEscapeInTextField: closeSearch
                 )
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
         }
         .task(id: submitted?.id) {
             guard let submitted, submitted.isActive(searchRequest, readerIsCurrent: readerIsCurrent) else { return }
@@ -350,29 +416,65 @@ private struct MarkdownPreviewReadingPane: View {
 
     private var searchText: String { language.title("本文を検索", "Search Text", "ほんぶんをけんさく") }
 
-    private var readingControls: some View {
+    private var readingTopBar: some View {
         let outlineLabel = showsOutline ? language.title("目次を隠す", "Hide Contents", "もくじをかくす")
                                         : language.title("目次を表示", "Show Contents", "もくじをひょうじ")
         let searchLabel = showsSearch ? language.title("検索を閉じる", "Close Search", "けんさくをとじる") : searchText
         return HStack(spacing: 12) {
+            Button(action: onClose) {
+                Label(language.title("編集に戻る", "Return to Editor", "へんしゅうにもどる"), systemImage: "chevron.backward")
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
+
+            Text(verbatim: title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 8)
+
             if !outline.entries.isEmpty {
-                Button {
+                HazakuraIconButton(systemImage: "list.bullet.indent", label: outlineLabel, isOn: showsOutline) {
                     showsOutline.toggle()
-                } label: {
-                    Label(outlineLabel, systemImage: "list.bullet.indent")
                 }
             }
-            Button {
-                showsSearch.toggle()
-                if !showsSearch {
-                    searchFieldFocused = false
-                    searchQuery = ""
-                    clearSearchResult()
-                }
-            } label: {
-                Label(searchLabel, systemImage: "magnifyingglass")
+            HazakuraIconButton(systemImage: "magnifyingglass", label: searchLabel,
+                               help: searchLabel + " (⌘F)", isOn: showsSearch) {
+                toggleSearch()
             }
-            Spacer()
+            HazakuraIconButton(systemImage: "textformat.size",
+                               label: language.title("表示設定", "Display Settings", "ひょうじせってい"),
+                               isOn: showsTypographyPopover) {
+                showsTypographyPopover.toggle()
+            }
+            .popover(isPresented: $showsTypographyPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    MarkdownReaderTextSizePicker(language: language, selection: Binding(
+                        get: { textSize }, set: { if readerIsCurrent() { textSize = $0 } }
+                    ))
+                    Toggle(language.title("見開き表示", "Two-Page Spread", "みひらきひょうじ"),
+                           isOn: Binding(get: { prefersSpread }, set: { enabled in
+                               guard readerIsCurrent() else { return }
+                               prefersSpread = enabled
+                           }))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(14)
+                .frame(minWidth: 220)
+            }
+        }
+        .padding(.leading, 82)
+        .padding(.trailing, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(theme.border).frame(height: 1)
         }
     }
 
@@ -402,6 +504,10 @@ private struct MarkdownPreviewReadingPane: View {
             }))
             .focused($searchFieldFocused)
             .onAppear { searchFieldFocused = true }
+            .onSubmit {
+                if searchResult != nil { moveSearchSelection(by: 1) }
+                else { submitSearch() }
+            }
             Button(label, action: submitSearch)
                 .disabled(searchRequest != nil && searchResult == nil)
                 .accessibilityHint(hint)
@@ -556,24 +662,44 @@ struct MarkdownReaderBlockRow: View {
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
     var textSize: MarkdownReaderTextSize = .standard
+    var onOpenLink: ((URL) -> Void)? = nil
     var language: WorkspaceMenuLanguage = .japanese
+    @Environment(\.hazakuraTheme) private var theme
+    @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            MarkdownPreviewBlockView(block: block, textSize: textSize, language: language)
-                .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
-            if let reveal, let location = block.headingLocation {
-                Button(language.title("原文の\(location.line)行目へ", "Go to Source Line \(location.line)",
-                                      "げんぶんの\(location.line)ぎょうめへ")) { reveal(location) }
-                    .font(.callout)
-                    .accessibilityHint(language.title(
-                        "プレビューを閉じて、この見出しの原文を表示します。",
-                        "Closes this view and shows the source for this heading.",
-                        "このがめんをとじて、このみだしのげんぶんをひょうじします。"
-                    ))
-            }
+        let revealTitle = block.headingLocation.map {
+            language.title("原文の\($0.line)行目へ", "Go to Source Line \($0.line)", "げんぶんの\($0.line)ぎょうめへ")
         }
-        .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
+        MarkdownPreviewBlockView(block: block, textSize: textSize, onOpenLink: onOpenLink, language: language)
+            .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
+            .overlay(alignment: .topTrailing) {
+                if let reveal, let location = block.headingLocation, isHovering, let revealTitle {
+                    Button {
+                        reveal(location)
+                    } label: {
+                        Image(systemName: "pencil.line")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.mutedText)
+                            .padding(5)
+                            .background(theme.surface.opacity(0.92), in: .capsule)
+                            .overlay { Capsule().strokeBorder(theme.border, lineWidth: 1) }
+                    }
+                    .buttonStyle(.plain)
+                    .help(revealTitle)
+                    .accessibilityLabel(revealTitle)
+                }
+            }
+            .onHover { isHovering = $0 }
+            .contextMenu {
+                if let reveal, let location = block.headingLocation, let revealTitle {
+                    Button(revealTitle, systemImage: "pencil.line") { reveal(location) }
+                }
+            }
+            .accessibilityAction(named: Text(revealTitle ?? "")) {
+                if let reveal, let location = block.headingLocation { reveal(location) }
+            }
+            .modifier(MarkdownReaderSearchHighlight(isSearchResult: isSearchResult))
     }
 }
 
@@ -624,11 +750,41 @@ struct MarkdownPreviewAnnotations {
     }
 }
 
+struct MarkdownPreviewBlockSpacing {
+    static func topSpacing(before block: MarkdownPreview.Block, previous: MarkdownPreview.Block?) -> CGFloat {
+        guard let previous else { return 0 }
+        if isSameList(block, previous) { return 5 }
+        switch block.kind {
+        case .heading(let level):
+            return level <= 2 ? 24 : 18
+        case .codeBlock, .table, .thematicBreak:
+            return 16
+        case .paragraph, .unsupported:
+            if case .heading = previous.kind { return 8 }
+            if previous.kind == .codeBlock || previous.kind == .table || previous.kind == .thematicBreak { return 16 }
+            return 14
+        }
+    }
+
+    private static func isSameList(_ block: MarkdownPreview.Block, _ previous: MarkdownPreview.Block) -> Bool {
+        guard let currentID = listID(for: block), let previousID = listID(for: previous) else { return false }
+        return currentID == previousID
+    }
+
+    private static func listID(for block: MarkdownPreview.Block) -> Int? {
+        for container in block.containers.reversed() {
+            if case .listItem(let item) = container { return item.listID }
+        }
+        return nil
+    }
+}
+
 struct MarkdownPreviewBlockView: View {
     let block: MarkdownPreview.Block
     var textSize: MarkdownReaderTextSize = .standard
     var panePoints: CGFloat?
     var paneWidth: CGFloat?
+    var onOpenLink: ((URL) -> Void)? = nil
     private var fonts: MarkdownBlockTypography { .init(points: panePoints ?? (textSize == .large ? 20 : 15)) }
     let language: WorkspaceMenuLanguage
     @Environment(\.hazakuraTheme) private var theme
@@ -679,6 +835,10 @@ struct MarkdownPreviewBlockView: View {
             }
         }
         .accessibilityElement(children: block.kind == .table ? .contain : .combine)
+        .environment(\.openURL, OpenURLAction { url in
+            onOpenLink?(url)
+            return .handled
+        })
     }
 
     private typealias ContainerMarker = (symbol: String, label: String)
@@ -708,9 +868,27 @@ struct MarkdownPreviewBlockView: View {
     @ViewBuilder
     private var content: some View {
         switch block.kind {
-        case .heading, .paragraph:
+        case .heading(let level):
+            VStack(alignment: .leading, spacing: level <= 2 ? 6 : 0) {
+                Text(styledText(block.runs, baseFont: baseFont))
+                    .lineSpacing(max(2, fonts.points * 0.14))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(theme.text)
+                if level == 1 {
+                    Rectangle()
+                        .fill(theme.accent.opacity(0.32))
+                        .frame(height: 1.5)
+                        .accessibilityHidden(true)
+                } else if level == 2 {
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
+        case .paragraph:
             Text(styledText(block.runs, baseFont: baseFont))
-                .lineSpacing(isHeading ? 2 : 7)
+                .lineSpacing(max(6, fonts.points * 0.45))
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(theme.text)
         case .codeBlock:
@@ -731,9 +909,9 @@ struct MarkdownPreviewBlockView: View {
                 .accessibilityLabel(Text(verbatim: annotations.codeBlock(text)))
         case .thematicBreak:
             Rectangle()
-                .fill(theme.border)
+                .fill(theme.borderStrong.opacity(0.7))
                 .frame(height: 1)
-                .padding(.vertical, 7)
+                .padding(.vertical, 10)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(annotations.divider)
         case .table:
@@ -833,11 +1011,19 @@ struct MarkdownPreviewBlockView: View {
             // Build from plain strings and allowlisted styles only, never parser attributes.
             var fragment = AttributedString(run.text)
             var font = baseFont
-            if run.code { font = font.monospaced() }
+            if run.code {
+                font = font.monospaced()
+                fragment.swiftUI.backgroundColor = theme.accentSoft.opacity(0.45)
+            }
             if run.strong { font = font.bold() }
             if run.emphasis { font = font.italic() }
             fragment.swiftUI.font = font
             if run.strikethrough { fragment.swiftUI.strikethroughStyle = .single }
+            if onOpenLink != nil, let destination = run.linkDestination {
+                fragment.link = destination
+                fragment.swiftUI.foregroundColor = theme.accent
+                fragment.swiftUI.underlineStyle = .single
+            }
             text.append(fragment)
         }
     }

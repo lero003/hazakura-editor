@@ -17,20 +17,51 @@ struct MarkdownReaderPagePane: View {
     var workspaceFigureIndex: (() -> Int?)? = nil
     var workspaceImage: ((Int, LocalMarkdownImageReference.Leaf) -> CGImage?)? = nil
     @Binding var prefersSpread: Bool
+    var showsFooterSpreadToggle: Bool = true
+    var onOpenLink: ((URL) -> Void)? = nil
+    var onToggleSearch: (() -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+    var onEscapeInTextField: (() -> Void)? = nil
 
     @Environment(\.self) private var environment
     @State private var viewport: CGSize?
     @State private var completed: (key: LayoutKey, measurement: Measurement?)?
 
+    private var bookSize: CGSize? {
+        guard let viewport else { return nil }
+        let horizontalDesk: CGFloat = viewport.width > 640 ? 36 : 8
+        let verticalDesk: CGFloat = viewport.height > 400 ? 12 : 4
+        let availableWidth = max(1, viewport.width - horizontalDesk)
+        let maxBookWidth: CGFloat = prefersSpread ? 1_360 : 720
+        return CGSize(
+            width: min(availableWidth, maxBookWidth),
+            height: max(1, viewport.height - verticalDesk)
+        )
+    }
+
+    private var bookContentInset: (horizontal: CGFloat, vertical: CGFloat) {
+        guard let bookSize else { return (0, 0) }
+        return (bookSize.width > 560 ? 16 : 4, bookSize.height > 400 ? 12 : 4)
+    }
+
+    private var bookContentSize: CGSize? {
+        guard let bookSize else { return nil }
+        let inset = bookContentInset
+        return CGSize(
+            width: max(1, bookSize.width - inset.horizontal * 2),
+            height: max(1, bookSize.height - inset.vertical * 2)
+        )
+    }
+
     private var columns: Int {
-        MarkdownReaderSpread.columns(in: viewport?.width ?? 0, prefersSpread: prefersSpread)
+        MarkdownReaderSpread.columns(in: bookContentSize?.width ?? 0, prefersSpread: prefersSpread)
     }
 
     private var layoutKey: LayoutKey? {
-        guard let viewport else { return nil }
-        let columnWidth = MarkdownReaderSpread.columnWidth(in: viewport.width, columns: columns)
+        guard let bookContentSize else { return nil }
+        let columnWidth = MarkdownReaderSpread.columnWidth(in: bookContentSize.width, columns: columns)
         // Reserve scroller space in each column so page content never changes the row proposal.
-        return LayoutKey(viewport: CGSize(width: columnWidth, height: viewport.height),
+        return LayoutKey(viewport: CGSize(width: columnWidth, height: bookContentSize.height),
                          scrollerGutter: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy),
                          environment: environment, includesSourceReveal: reveal != nil, textSize: textSize,
                          language: language, figureBlockIndex: liveFigureBlockIndex)
@@ -61,28 +92,55 @@ struct MarkdownReaderPagePane: View {
                 MarkdownReaderSpread.pageRange(containing: $0, pageCount: layout.pages.count, columns: columns)
             }
         }
-        return VStack(spacing: 8) {
+        let previousBlock = visible.flatMap { firstBlock(ofGroupContaining: $0.lowerBound - 1, in: pages, columns: columns) }
+        let nextBlock = visible.flatMap { firstBlock(ofGroupContaining: $0.upperBound, in: pages, columns: columns) }
+        let firstBlockInDoc = blocks.isEmpty ? nil : blocks.startIndex
+        let lastPageBlock = pages.flatMap { layout in
+            layout.pages.isEmpty ? nil : firstBlock(ofGroupContaining: layout.pages.count - 1, in: layout, columns: columns)
+        }
+        return VStack(spacing: 10) {
             // Measure the allocated viewport, not the fixed-width pages from the previous layout.
             GeometryReader { geometry in
-                if let viewport, viewport == geometry.size, let key, let measurement, let visible {
-                    pageColumns(measurement, visible: visible, columns: columns, width: viewport.width, at: key)
-                } else if blocks.isEmpty {
-                    Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
-                        .padding(LayoutKey.padding)
-                } else if viewport == geometry.size, key == nil || result != nil {
-                    // Even when a block cannot be measured, keep the manuscript readable a block at a time.
-                    ScrollView {
-                        MarkdownReaderBlockRow(block: blocks[readingBlock], isSearchResult: activeSearchBlock == readingBlock,
-                                               reveal: reveal, textSize: textSize, language: language)
+                let activeBook = bookSize
+                let activeContent = bookContentSize
+                let contentInset = bookContentInset
+                ZStack {
+                    if let viewport, viewport == geometry.size, let activeBook, let activeContent,
+                       let key, let measurement, let visible {
+                        pageColumns(measurement, visible: visible, columns: columns, width: activeContent.width, at: key)
+                            .frame(width: activeContent.width, height: activeContent.height)
+                            .padding(.horizontal, contentInset.horizontal)
+                            .padding(.vertical, contentInset.vertical)
+                            .frame(width: activeBook.width, height: activeBook.height)
+                            .background(theme.paper, in: .rect(cornerRadius: 10))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(theme.borderStrong.opacity(0.6), lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+                    } else if blocks.isEmpty {
+                        Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
+                            .padding(LayoutKey.padding)
+                            .frame(width: activeBook?.width, height: activeBook?.height, alignment: .topLeading)
+                            .background(theme.paper, in: .rect(cornerRadius: 10))
+                    } else if viewport == geometry.size, key == nil || result != nil {
+                        // Even when a block cannot be measured, keep the manuscript readable a block at a time.
+                        ScrollView {
+                            MarkdownReaderBlockRow(block: blocks[readingBlock], isSearchResult: activeSearchBlock == readingBlock,
+                                                   reveal: reveal, textSize: textSize, onOpenLink: onOpenLink, language: language)
+                                .padding(LayoutKey.padding)
+                        }
+                        .id(readingBlock)
+                        .frame(width: activeBook?.width, height: activeBook?.height)
+                        .background(theme.paper, in: .rect(cornerRadius: 10))
+                    } else {
+                        ProgressView(language.title("ページを組版中…", "Laying out pages…", "ぺーじをならべています…"))
                             .padding(LayoutKey.padding)
                     }
-                    .id(readingBlock)
-                } else {
-                    ProgressView(language.title("ページを組版中…", "Laying out pages…", "ぺーじをならべています…"))
-                        .padding(LayoutKey.padding)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(theme.paper, in: .rect(cornerRadius: 8))
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
             if viewport != nil, !blocks.isEmpty, key == nil || (result != nil && measurement == nil) {
                 HStack {
@@ -103,20 +161,62 @@ struct MarkdownReaderPagePane: View {
                 pageNavigation(pages, visible: visible, columns: columns, at: key)
             }
         }
+        .background(
+            ReaderKeyMonitor(
+                onPrevious: {
+                    if key == nil || (result != nil && measurement == nil) {
+                        if isCurrent(), readingBlock > 0 { jump(readingBlock - 1) }
+                    } else {
+                        go(to: previousBlock, columns: columns, at: key)
+                    }
+                },
+                onNext: {
+                    if key == nil || (result != nil && measurement == nil) {
+                        if isCurrent(), readingBlock + 1 < blocks.count { jump(readingBlock + 1) }
+                    } else {
+                        go(to: nextBlock, columns: columns, at: key)
+                    }
+                },
+                onFirst: {
+                    if let firstBlockInDoc { jump(firstBlockInDoc) }
+                },
+                onLast: {
+                    if let lastPageBlock { jump(lastPageBlock) }
+                },
+                onToggleSearch: onToggleSearch,
+                onClose: onClose,
+                onEscapeInTextField: onEscapeInTextField
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        )
         .task(id: key, priority: .utility) { await repaginate(at: key) }
     }
 
     private func pageColumns(_ measurement: Measurement, visible: Range<Int>, columns: Int, width: CGFloat,
                              at key: LayoutKey) -> some View {
         let columnWidth = MarkdownReaderSpread.columnWidth(in: width, columns: columns)
-        return HStack(alignment: .top, spacing: MarkdownReaderSpread.gap) {
-            ForEach(visible, id: \.self) { index in
-                pageContent(measurement, index: index, at: key)
-                    .frame(width: columnWidth)
+        return ZStack {
+            HStack(alignment: .top, spacing: MarkdownReaderSpread.gap) {
+                ForEach(visible, id: \.self) { index in
+                    pageContent(measurement, index: index, at: key)
+                        .frame(width: columnWidth)
+                }
+                if columns == 2, visible.count == 1 {
+                    // Keep the last, unpaired page at the same width and on the leading side.
+                    Color.clear.frame(width: columnWidth).accessibilityHidden(true)
+                }
             }
-            if columns == 2, visible.count == 1 {
-                // Keep the last, unpaired page at the same width and on the leading side.
-                Color.clear.frame(width: columnWidth).accessibilityHidden(true)
+            if columns == 2 {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.08), .black.opacity(0.14), .black.opacity(0.06), .clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(width: 24)
+                .frame(maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         // This reader presents horizontal text: earlier pages are on the left.
@@ -138,7 +238,7 @@ struct MarkdownReaderPagePane: View {
                 VStack(alignment: .leading, spacing: LayoutKey.spacing) {
                     ForEach(page.range, id: \.self) { index in
                         key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: revealHeading,
-                                figure: visibleFigure(at: index, key: key))
+                                figure: visibleFigure(at: index, key: key), onOpenLink: onOpenLink)
                             .frame(minHeight: measurement.rowHeights[index], alignment: .topLeading)
                             .id(index)
                     }
@@ -176,41 +276,64 @@ struct MarkdownReaderPagePane: View {
         let nextLabel = columns == 2
             ? language.title("次の見開きへ", "Next Spread", "つぎのみひらきへ")
             : language.title("次のページへ", "Next Page", "つぎのぺーじへ")
-        return HStack(spacing: 8) {
+        let progress = if let visible, let pages, !pages.pages.isEmpty {
+            Double(visible.upperBound) / Double(pages.pages.count)
+        } else {
+            0.0
+        }
+        return HStack(spacing: 12) {
             Button(previousLabel, systemImage: "chevron.left") { go(to: previous, columns: columns, at: key) }
                 .labelStyle(.iconOnly)
-                .help(Text(previousLabel))
+                .buttonStyle(.borderless)
+                .help(Text(previousLabel + " (←)"))
                 .disabled(previous == nil)
             Spacer(minLength: 0)
             if let visible, let pages {
-                pageCount(visible, total: pages.pages.count)
-                    .lineLimit(1)
-                    .monospacedDigit()
+                VStack(spacing: 4) {
+                    pageCount(visible, total: pages.pages.count)
+                        .lineLimit(1)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.mutedText)
+                    GeometryReader { bar in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(theme.border)
+                            Capsule()
+                                .fill(theme.accent)
+                                .frame(width: max(4, bar.size.width * progress))
+                        }
+                    }
+                    .frame(width: 140, height: 3)
+                    .accessibilityHidden(true)
+                }
             }
             Spacer(minLength: 0)
             Button(nextLabel, systemImage: "chevron.right") { go(to: next, columns: columns, at: key) }
                 .labelStyle(.iconOnly)
-                .help(Text(nextLabel))
+                .buttonStyle(.borderless)
+                .help(Text(nextLabel + " (→ / Space)"))
                 .disabled(next == nil)
-            Divider().frame(height: 16)
-            Toggle(language.title("見開き", "Two-Page Spread", "みひらき"),
-                   isOn: Binding(get: { prefersSpread }, set: { enabled in
-                       guard isCurrent() else { return }
-                       prefersSpread = enabled
-                   }))
-                .toggleStyle(.checkbox)
-                .help(Text(language.title(
-                    "横幅が足りないときは一時的に1ページで表示します。",
-                    "Shows one page at a time when there isn’t enough room for two.",
-                    "よこはばがたりないときは、いちじてきに1ぺーじでひょうじします。"
-                )))
-            if prefersSpread, columns == 1, viewport != nil {
-                Text(language.title("幅不足のため1ページ", "Too narrow for two pages", "はばがたりないため1ぺーじ"))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            if showsFooterSpreadToggle {
+                Divider().frame(height: 16)
+                Toggle(language.title("見開き", "Two-Page Spread", "みひらき"),
+                       isOn: Binding(get: { prefersSpread }, set: { enabled in
+                           guard isCurrent() else { return }
+                           prefersSpread = enabled
+                       }))
+                    .toggleStyle(.checkbox)
+                    .help(Text(language.title(
+                        "横幅が足りないときは一時的に1ページで表示します。",
+                        "Shows one page at a time when there isn’t enough room for two.",
+                        "よこはばがたりないときは、いちじてきに1ぺーじでひょうじします。"
+                    )))
+                if prefersSpread, columns == 1, viewport != nil {
+                    Text(language.title("幅不足のため1ページ", "Too narrow for two pages", "はばがたりないため1ぺーじ"))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .font(.callout)
+        .padding(.horizontal, 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(language.title("ページ送り", "Page Navigation", "ぺーじおくり")))
     }
@@ -262,7 +385,7 @@ struct MarkdownReaderPagePane: View {
 
     struct LayoutKey: Equatable {
         static let padding: CGFloat = 12
-        static let spacing: CGFloat = 12
+        static let spacing: CGFloat = 14
 
         let rowWidth: CGFloat
         let pageHeight: CGFloat
@@ -306,14 +429,15 @@ struct MarkdownReaderPagePane: View {
 
         @MainActor func row(_ block: MarkdownPreview.Block, isSearchResult: Bool,
                             reveal: ((MarkdownPreview.HeadingLocation) -> Void)?,
-                            figure: (image: CGImage, fallback: String)? = nil) -> some View {
+                            figure: (image: CGImage, fallback: String)? = nil,
+                            onOpenLink: ((URL) -> Void)? = nil) -> some View {
             Group {
                 if let figure {
                     MarkdownReaderWorkspaceFigure(image: figure.image, fallback: figure.fallback,
                                                   isSearchResult: isSearchResult)
                 } else {
                     MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
-                                           textSize: textSize, language: language)
+                                           textSize: textSize, onOpenLink: onOpenLink, language: language)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -372,5 +496,138 @@ struct MarkdownReaderPagePane: View {
         }
         guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
         return try Measurement(rowHeights: heights, at: key)
+    }
+}
+
+private struct ReaderKeyMonitor: NSViewRepresentable {
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onFirst: () -> Void
+    let onLast: () -> Void
+    let onToggleSearch: (() -> Void)?
+    let onClose: (() -> Void)?
+    let onEscapeInTextField: (() -> Void)?
+
+    final class Coordinator {
+        var onPrevious: () -> Void
+        var onNext: () -> Void
+        var onFirst: () -> Void
+        var onLast: () -> Void
+        var onToggleSearch: (() -> Void)?
+        var onClose: (() -> Void)?
+        var onEscapeInTextField: (() -> Void)?
+        weak var hostView: NSView?
+        private var monitor: Any?
+
+        init(
+            onPrevious: @escaping () -> Void, onNext: @escaping () -> Void,
+            onFirst: @escaping () -> Void, onLast: @escaping () -> Void,
+            onToggleSearch: (() -> Void)?, onClose: (() -> Void)?, onEscapeInTextField: (() -> Void)?
+        ) {
+            self.onPrevious = onPrevious
+            self.onNext = onNext
+            self.onFirst = onFirst
+            self.onLast = onLast
+            self.onToggleSearch = onToggleSearch
+            self.onClose = onClose
+            self.onEscapeInTextField = onEscapeInTextField
+        }
+
+        @MainActor
+        func start() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.hostView?.window,
+                      event.window === window, window.isKeyWindow, window.attachedSheet == nil else {
+                    return event
+                }
+                let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
+                   let onToggleSearch = self.onToggleSearch {
+                    onToggleSearch()
+                    return nil
+                }
+                if let textView = window.firstResponder as? NSTextView {
+                    if event.keyCode == 53, !textView.hasMarkedText(), let onEscape = self.onEscapeInTextField {
+                        onEscape()
+                        return nil
+                    }
+                    return event
+                }
+                switch event.keyCode {
+                case 53: // Esc
+                    if let onClose = self.onClose {
+                        onClose()
+                        return nil
+                    }
+                case 123, 116: // Left Arrow, Page Up
+                    if modifiers.isEmpty {
+                        self.onPrevious()
+                        return nil
+                    }
+                case 124, 121: // Right Arrow, Page Down
+                    if modifiers.isEmpty {
+                        self.onNext()
+                        return nil
+                    }
+                case 49: // Space
+                    if modifiers == .shift {
+                        self.onPrevious()
+                        return nil
+                    } else if modifiers.isEmpty {
+                        self.onNext()
+                        return nil
+                    }
+                case 115: // Home
+                    if modifiers.isEmpty {
+                        self.onFirst()
+                        return nil
+                    }
+                case 119: // End
+                    if modifiers.isEmpty {
+                        self.onLast()
+                        return nil
+                    }
+                default:
+                    break
+                }
+                return event
+            }
+        }
+
+        @MainActor
+        func stop() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPrevious: onPrevious, onNext: onNext, onFirst: onFirst, onLast: onLast,
+                    onToggleSearch: onToggleSearch, onClose: onClose, onEscapeInTextField: onEscapeInTextField)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.hostView = view
+        context.coordinator.start()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostView = nsView
+        context.coordinator.onPrevious = onPrevious
+        context.coordinator.onNext = onNext
+        context.coordinator.onFirst = onFirst
+        context.coordinator.onLast = onLast
+        context.coordinator.onToggleSearch = onToggleSearch
+        context.coordinator.onClose = onClose
+        context.coordinator.onEscapeInTextField = onEscapeInTextField
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stop()
     }
 }

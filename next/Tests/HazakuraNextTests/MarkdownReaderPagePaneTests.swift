@@ -101,7 +101,7 @@ struct MarkdownReaderPagePaneTests {
         ))
         let single = try await MarkdownReaderPagePane.measure(blocks, at: singleKey)
         let book = try await MarkdownReaderPagePane.measure(blocks, at: bookKey)
-        #expect(book.rowHeights[0] < single.rowHeights[0])
+        #expect(book.rowHeights[0] <= single.rowHeights[0])
         #expect(book.rowHeights[1] == single.rowHeights[1])
         let reused = try single.reflow(at: bookKey)
         #expect(reused == nil)

@@ -177,6 +177,9 @@ struct AppearanceSettingsView: View {
                 .frame(width: 168)
             }
             settingsNote(ui("保存すると、メニューや画面の表示に反映されます。原稿の内容や文字コードは変わりません。"))
+            Rectangle().fill(theme.border).frame(height: 1)
+            Toggle(ui("テーマの静かなアニメーション"), isOn: $writing.themeAnimation)
+            settingsNote(ui("名前付きテーマの背景光や余白のイラストを静かに動かします。動作を抑える設定がオンのときは自動で止まります。"))
         }
     }
 
@@ -184,6 +187,7 @@ struct AppearanceSettingsView: View {
         settingsCard(title: ui("編集とプレビュー")) {
             Toggle(ui("このウィンドウにプレビューを表示"), isOn: $showsCurrentPreview)
             Toggle(ui("プレビューを自動更新"), isOn: $writing.livePreview)
+            Toggle(ui("プレビューで単発改行を折り返す"), isOn: $writing.previewSoftBreaks)
             Toggle(ui("本文を右端で折り返す"), isOn: $writing.wraps)
             Toggle(ui("空白・タブ・改行を表示"), isOn: $writing.invisibleCharacters)
             Toggle(ui("スペルをチェック"), isOn: $writing.spelling)
@@ -194,9 +198,8 @@ struct AppearanceSettingsView: View {
             sizeRow(ui("プレビュー"), points: $previewSize)
             sizeRow(ui("ワークスペース"), points: $workspaceSize)
             Divider()
-            Toggle(ui("えるモード"), isOn: $writing.lMode)
-            sizeRow(ui("えるモード"), points: $writing.focusSize)
-            Toggle(ui("えるモードで入力行を中央に保つ"), isOn: $writing.typewriter)
+            Toggle(ui("Markdown構文をハイライト"), isOn: $writing.syntaxHighlighting)
+            Toggle(ui("リスト・括弧の入力補助"), isOn: $writing.smartEditing)
         }
     }
 

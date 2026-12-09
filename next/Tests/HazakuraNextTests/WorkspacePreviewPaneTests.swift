@@ -600,6 +600,33 @@ struct WorkspacePreviewPaneTests {
         #expect(session.canToggleSidePane)
     }
 
+    @Test func previewOnlyModeHidesEditorWhilePreservingSidebarAndResetsOnZen() throws {
+        let session = WorkspaceSession(source: "# タイトル\n本文")
+        let id = try #require(session.tabs.selectedID)
+        #expect(session.workspaceDisplayMode == .split)
+        #expect(session.isPreviewOnly == false)
+
+        session.setWorkspaceDisplayMode(.previewOnly)
+        #expect(session.isPreviewOnly)
+        #expect(session.workspaceDisplayMode == .previewOnly)
+        let previewOnly = session.workspacePaneLayout(width: 1_000)
+        #expect(previewOnly.editorWidth == 0)
+        #expect(previewOnly.sidebarWidth != nil)
+        #expect((previewOnly.previewWidth ?? 0) > 700)
+
+        let narrowPreviewOnly = WorkspacePaneLayout(width: 600, isFocused: false, showsDocuments: false, isPreviewOnly: true)
+        #expect(narrowPreviewOnly.editorWidth == 0)
+        #expect(narrowPreviewOnly.sidebarWidth == nil)
+        #expect(narrowPreviewOnly.previewWidth == 600)
+
+        session.toggleZenMode()
+        #expect(session.isZenMode)
+        #expect(session.isPreviewOnly == false)
+        session.toggleZenMode()
+        #expect(session.tabs.selectedID == id)
+        #expect(session.tabs.selectedTab?.document.source == "# タイトル\n本文")
+    }
+
     private func sessionWithVisiblePreview(source: String) -> WorkspaceSession {
         let session = WorkspaceSession(source: source)
         session.workspacePreviewLayoutChanged(width: 900)

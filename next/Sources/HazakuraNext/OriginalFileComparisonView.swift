@@ -218,8 +218,14 @@ struct ComparisonLineDiffPane: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let completed, completed.pair == requestedPair {
-                LineDiffView(result: completed.result, compact: compact, language: language)
-                    .id(requestedPair)
+                SideBySideDiffPane(
+                    result: completed.result,
+                    beforeLabel: language.title("比較元", "Before", "もと"),
+                    afterLabel: language.title("比較先", "After", "さき"),
+                    language: language,
+                    initialLayout: compact ? .unified : .sideBySide
+                )
+                .id(requestedPair)
             } else {
                 ProgressView(language.title("行の差分を計算しています…", "Comparing lines…", "ぎょうのちがいをしらべています…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

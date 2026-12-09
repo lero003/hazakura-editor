@@ -41,7 +41,7 @@ reject 'unexpected or missing app payload' --adhoc-app "$copy" "$version" "$buil
 
 entitlements="$output/extra.entitlements"
 /bin/cp "$project/Resources/DirectRelease.entitlements" "$entitlements"
-/usr/bin/plutil -insert 'com\.apple\.security\.network\.client' -bool true "$entitlements"
+/usr/bin/plutil -insert 'com\.apple\.security\.network\.server' -bool true "$entitlements"
 /usr/bin/codesign --force --sign - --entitlements "$entitlements" "$copy"
 reject 'unexpected signed entitlements' --adhoc-app "$copy" "$version" "$build" "$revision"
 

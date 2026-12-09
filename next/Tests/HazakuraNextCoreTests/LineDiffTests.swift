@@ -1,3 +1,4 @@
+import Foundation
 import HazakuraNextCore
 import Testing
 
@@ -248,5 +249,59 @@ struct LineDiffTests {
         let reconstructedAfter = source(rows.filter { $0.afterLine != nil })
         #expect(reconstructedBefore.utf8.elementsEqual(before.utf8), sourceLocation: sourceLocation)
         #expect(reconstructedAfter.utf8.elementsEqual(after.utf8), sourceLocation: sourceLocation)
+    }
+
+    @Test func splitRowsPairModifiedLinesWithInlineUTF16Highlights() async throws {
+        let before = "共通か\u{3099} 前👩‍💻 終わり"
+        let after = "共通か\u{3099} 後👩‍💻 終わり"
+        let rows = try requireRows(await LineDiff.compare(before: before, after: after))
+        let split = LineDiff.splitRows(from: rows)
+        #expect(split.count == 1)
+        let row = try #require(split.first)
+        #expect(row.kind == .modified)
+        #expect(row.beforeLine == 1 && row.afterLine == 1)
+        let bSpan = try #require(row.beforeHighlight)
+        let aSpan = try #require(row.afterHighlight)
+        #expect((before as NSString).substring(with: NSRange(location: bSpan.location, length: bSpan.length)) == "前")
+        #expect((after as NSString).substring(with: NSRange(location: aSpan.location, length: aSpan.length)) == "後")
+    }
+
+    @Test func displayItemsCollapseContextEmitHeadingBreadcrumbsAndExpandByID() async throws {
+        let beforeLines = [
+            "# 第一章 桜",
+            "行1", "行2", "行3", "行4", "行5", "行6", "行7",
+            "修正前の行",
+            "後1", "後2"
+        ]
+        let afterLines = [
+            "# 第一章 桜",
+            "行1", "行2", "行3", "行4", "行5", "行6", "行7",
+            "修正後の行",
+            "後1", "後2"
+        ]
+        let rows = try requireRows(await LineDiff.compare(before: beforeLines.joined(separator: "\n"),
+                                                          after: afterLines.joined(separator: "\n")))
+        let split = LineDiff.splitRows(from: rows)
+        let projected = LineDiff.displayItems(from: split, contextRadius: 2)
+        #expect(projected.summary == LineDiff.Summary(addedLines: 0, removedLines: 0, modifiedLines: 1, hunkCount: 1))
+        #expect(projected.hunkRowIDs == [8])
+
+        let collapsedID: String? = projected.items.compactMap { item in
+            if case let .collapsed(id, _, count) = item {
+                #expect(count > 0)
+                return id
+            }
+            return nil
+        }.first
+        let idToExpand = try #require(collapsedID)
+
+        let hasSection = projected.items.contains { item in
+            if case let .section(_, heading) = item { return heading == "第一章 桜" }
+            return false
+        }
+        #expect(hasSection)
+
+        let expanded = LineDiff.displayItems(from: split, contextRadius: 2, expandedCollapseIDs: [idToExpand])
+        #expect(expanded.items.contains { if case .collapsed = $0 { return true }; return false } == false)
     }
 }

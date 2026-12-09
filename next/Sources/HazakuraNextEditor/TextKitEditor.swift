@@ -23,8 +23,6 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         case refused(EditorSourceAdmission.Rejection?)
     }
     private var pastePreflight: PastePreflight?
-    private(set) var isChangingHeadingFont = false
-    private var needsLayoutAfterHeadingFont = false
     let headingMarkers = FocusHeadingMarkers()
     var presentationFont: NSFont?
 
@@ -68,44 +66,34 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     }
 
     func updateHeadingMarkers() {
-        headingMarkers.configure(in: self, enabled: isActive && !isDismantled && window != nil
-                                 && (enclosingScrollView as? EditorScrollView)?.isFocusLayout == true)
+        let scroll = enclosingScrollView as? EditorScrollView
+        let prefs = scroll?.preferences
+        let enabled = isActive && !isDismantled && window != nil && (prefs?.syntaxHighlighting ?? true)
+        headingMarkers.configure(
+            in: self,
+            enabled: enabled,
+            accentColor: prefs?.accentInk,
+            mutedColor: prefs?.mutedInk,
+            codeColor: prefs?.codeInk
+        )
     }
     var isProcessingEdit: Bool {
-        textInputDepth > 0 || reviewedEditValidation != nil || isChangingHeadingFont || pastePreflight != nil
+        textInputDepth > 0 || reviewedEditValidation != nil || pastePreflight != nil
     }
 
-    /// Attribute changes can enter AppKit's undo history even on a plain-text view.
-    func updateHeadingFontAttributes(_ update: (NSTextStorage) -> Void) -> Bool {
-        guard !isChangingHeadingFont, !hasMarkedText(),
-              let content = textContentStorage, let storage = content.textStorage else { return false }
+    /// Updates uniform paragraph layout metadata without adding attribute edits to Undo.
+    func updateStorageParagraphStyle(_ style: NSParagraphStyle) {
+        guard !hasMarkedText(),
+              let content = textContentStorage, let storage = content.textStorage else { return }
         let undo = undoManager
-        guard undo?.isUndoing != true, undo?.isRedoing != true else { return false }
-        isChangingHeadingFont = true
+        guard undo?.isUndoing != true, undo?.isRedoing != true else { return }
         undo?.disableUndoRegistration()
-        defer {
-            undo?.enableUndoRegistration()
-            isChangingHeadingFont = false
-            if needsLayoutAfterHeadingFont {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.needsLayoutAfterHeadingFont else { return }
-                    self.needsLayoutAfterHeadingFont = false
-                    (self.enclosingScrollView as? EditorScrollView)?.applyEditorLayout()
-                }
-            }
-        }
+        defer { undo?.enableUndoRegistration() }
         content.performEditingTransaction {
             storage.beginEditing()
-            update(storage)
+            storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
             storage.endEditing()
         }
-        return true
-    }
-
-    fileprivate func deferLayoutDuringHeadingFontUpdate() -> Bool {
-        guard isChangingHeadingFont else { return false }
-        needsLayoutAfterHeadingFont = true
-        return true
     }
 
     static func make(documentID: UUID?) -> MarkdownTextView {
@@ -136,7 +124,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     }
 
     private func canReview(in window: NSWindow, undo: UndoManager) -> Bool {
-        !isDismantled && !isChangingHeadingFont && isActive && !isReadOnly && isEditable && allowsUndo
+        !isDismantled && isActive && !isReadOnly && isEditable && allowsUndo
             && textInputDepth == 0 && !hasMarkedText() && selectedRanges.count == 1
             && self.window === window && window.firstResponder === self && window.attachedSheet == nil
             // AppKit registers Undo inside shouldChangeText, after invoking a custom delegate.
@@ -215,11 +203,11 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
 
     private var policyAllowsEdits: Bool { editorCoordinator?.canEdit() ?? true }
     private var canMutate: Bool {
-        !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && pastePreflight == nil
+        !isDismantled && reviewedEditValidation == nil && pastePreflight == nil
             && isEditable && policyAllowsEdits
     }
     fileprivate var canApplyUndo: Bool {
-        isActive && !isDismantled && !isChangingHeadingFont && reviewedEditValidation == nil && pastePreflight == nil
+        isActive && !isDismantled && reviewedEditValidation == nil && pastePreflight == nil
             && !isReadOnly && !hasMarkedText() && policyAllowsEdits
     }
     fileprivate var canRevealSource: Bool {
@@ -229,7 +217,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
     }
     // AppKit can reinsert the existing characters from inside unmarkText().
     private var canContinueTextInput: Bool {
-        !isDismantled && !isChangingHeadingFont && isEditable && (textInputDepth > 0 || policyAllowsEdits)
+        !isDismantled && isEditable && (textInputDepth > 0 || policyAllowsEdits)
     }
 
     override var undoManager: UndoManager? { isReadOnly ? nil : editorUndoManager }
@@ -321,27 +309,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         updateHeadingMarkers()
     }
 
-    // Removing a font can synchronously notify observers. Do not continue an edit
-    // with offsets from before that notification if the native target has changed.
-    fileprivate func afterClearingHeadingFont(_ clear: () -> Void) -> Bool {
-        guard headingMarkers.hasBodyFont else { clear(); return true }
-        let originalWindow = window
-        let source = string
-        let selections = selectedRanges
-        clear()
-        return !headingMarkers.hasBodyFont && window === originalWindow && selectedRanges == selections
-            && SourceEquality.matches(string, source)
-    }
-
-    private func retireHeadingPresentationForInput() -> Bool {
-        let targetUnchanged = afterClearingHeadingFont { headingMarkers.invalidate(in: self) }
-        // A native preflight need not be followed by a character edit.
-        headingMarkers.schedule(in: self)
-        return targetUnchanged
-    }
-
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
-        guard !isChangingHeadingFont, reviewedEditValidation != nil || canContinueTextInput else { return false }
+        guard reviewedEditValidation != nil || canContinueTextInput else { return false }
         if let pastePreflight {
             guard case .pending = pastePreflight else { return false }
             let outcome: PastePreflight
@@ -364,8 +333,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
             }
         }
         if replacementStrings != nil {
-            // Remove presentation fonts before AppKit captures attributed text for Undo.
-            guard retireHeadingPresentationForInput() else { return false }
+            headingMarkers.invalidate(in: self)
+            headingMarkers.schedule(in: self)
         }
         if let validate = reviewedEditValidation {
             guard validate(affectedRanges, replacementStrings) else { return false }
@@ -478,23 +447,95 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         return admitsEdit(ranges: [range], replacements: [text])
     }
 
+    private var smartEditingEnabled: Bool {
+        (enclosingScrollView as? EditorScrollView)?.preferences?.smartEditing ?? true
+    }
+
+    @discardableResult
+    private func applySmartEdit(_ edit: MarkdownWritingAssist.Edit) -> Bool {
+        guard canMutate, reviewedEditValidation == nil, !hasMarkedText(),
+              selectedRanges.count == 1 else { return false }
+        let utf16Count = string.utf16.count
+        guard edit.range.location >= 0,
+              edit.range.upperBound <= utf16Count else { return false }
+        guard admitsEdit(ranges: [edit.range], replacements: [edit.replacement]) else { return false }
+        let finishUndoGroup = undoManager.flatMap { beginReviewedUndoGroup($0) }
+        textInputDepth += 1
+        defer { finishTextInput() }
+        defer { finishUndoGroup?() }
+        guard performValidatedReplacement(in: edit.range, with: NSAttributedString(string: edit.replacement)) else {
+            return false
+        }
+        let resultingSelection = NSRange(
+            location: edit.range.location + edit.selectionInReplacement.location,
+            length: edit.selectionInReplacement.length
+        )
+        if resultingSelection.upperBound <= string.utf16.count {
+            setSelectedRange(resultingSelection)
+        }
+        return true
+    }
+
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard textInputDepth == 0, canMutate,
               admitsCompositionEdit(string, replacementRange: replacementRange) else { return }
         if !hasMarkedText() {
-            guard retireHeadingPresentationForInput(), canMutate else { return }
+            headingMarkers.invalidate(in: self)
         }
         textInputDepth += 1
         defer { finishTextInput() }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
+    override func insertNewline(_ sender: Any?) {
+        guard canMutate, !hasMarkedText(), smartEditingEnabled, selectedRanges.count == 1,
+              case let selection = selectedRange(), selection.length == 0,
+              let caret = TextKitEditor.characterRange(selection, in: string)?.lowerBound,
+              let edit = MarkdownWritingAssist.planNewline(in: string, at: caret) else {
+            super.insertNewline(sender)
+            return
+        }
+        if !applySmartEdit(edit) {
+            super.insertNewline(sender)
+        }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        guard canMutate, !hasMarkedText(), smartEditingEnabled, selectedRanges.count == 1,
+              case let selection = selectedRange(), selection.length == 0,
+              let caret = TextKitEditor.characterRange(selection, in: string)?.lowerBound,
+              let edit = MarkdownWritingAssist.planTab(in: string, at: caret, shift: false) else {
+            super.insertTab(sender)
+            return
+        }
+        if !applySmartEdit(edit) {
+            super.insertTab(sender)
+        }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard canMutate, !hasMarkedText(), smartEditingEnabled, selectedRanges.count == 1,
+              case let selection = selectedRange(), selection.length == 0,
+              let caret = TextKitEditor.characterRange(selection, in: string)?.lowerBound,
+              let edit = MarkdownWritingAssist.planTab(in: string, at: caret, shift: true) else {
+            super.insertBacktab(sender)
+            return
+        }
+        if !applySmartEdit(edit) {
+            super.insertBacktab(sender)
+        }
+    }
+
     override func insertText(_ string: Any, replacementRange: NSRange) {
         guard reviewedEditValidation == nil, canContinueTextInput else { return }
         if hasMarkedText() {
             guard unmarkingDepth > 0 || admitsCompositionEdit(string, replacementRange: replacementRange) else { return }
-        } else {
-            guard retireHeadingPresentationForInput(), reviewedEditValidation == nil, canContinueTextInput else { return }
+        } else if smartEditingEnabled, textInputDepth == 0,
+                  (replacementRange.location == NSNotFound || replacementRange == selectedRange()),
+                  selectedRanges.count == 1, selectedRange().length > 0,
+                  let typed = (string as? String) ?? (string as? NSAttributedString)?.string,
+                  let edit = MarkdownWritingAssist.planSelectionWrap(in: self.string, range: selectedRange(), typed: typed) {
+            if applySmartEdit(edit) { return }
         }
         textInputDepth += 1
         defer { finishTextInput() }
@@ -592,7 +633,6 @@ private final class EditorScrollView: NSScrollView {
 
     func applyEditorLayout() {
         guard let textView = documentView as? MarkdownTextView,
-              !textView.deferLayoutDuringHeadingFontUpdate(),
               !textView.isProcessingEdit, !textView.hasMarkedText(),
               let container = textView.textContainer else { return }
         if let preferences {
@@ -624,9 +664,7 @@ private final class EditorScrollView: NSScrollView {
                 style.defaultTabInterval = interval
                 textView.defaultParagraphStyle = style
                 textView.typingAttributes[.paragraphStyle] = style
-                _ = textView.updateHeadingFontAttributes { storage in
-                    storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
-                }
+                textView.updateStorageParagraphStyle(style)
             }
         }
         var inset = Self.normalInset
@@ -669,20 +707,12 @@ private final class EditorUndoManager: UndoManager {
 
     override func undo() {
         guard canApply else { return }
-        if super.canUndo, let textView {
-            guard textView.afterClearingHeadingFont({ textView.headingMarkers.invalidate(in: textView) }),
-                  canApply, super.canUndo else { textView.updateHeadingMarkers(); return }
-        }
         super.undo()
         textView?.updateHeadingMarkers()
     }
 
     override func redo() {
         guard canApply else { return }
-        if super.canRedo, let textView {
-            guard textView.afterClearingHeadingFont({ textView.headingMarkers.invalidate(in: textView) }),
-                  canApply, super.canRedo else { textView.updateHeadingMarkers(); return }
-        }
         super.redo()
         textView?.updateHeadingMarkers()
     }
@@ -711,16 +741,39 @@ package struct EditorDisplayPreferences: Equatable {
     package let tabWidth: Int
     package let focusSize: CGFloat
     package let typewriter: Bool
+    package let syntaxHighlighting: Bool
+    package let smartEditing: Bool
     package let ink: NSColor?
+    package let accentInk: NSColor?
+    package let mutedInk: NSColor?
+    package let codeInk: NSColor?
 
-    package init(wraps: Bool, invisibles: Bool, spelling: Bool, tabWidth: Int, focusSize: CGFloat, typewriter: Bool, ink: NSColor? = nil) {
-        self.ink = ink
+    package init(
+        wraps: Bool,
+        invisibles: Bool,
+        spelling: Bool,
+        tabWidth: Int,
+        focusSize: CGFloat,
+        typewriter: Bool,
+        syntaxHighlighting: Bool = true,
+        smartEditing: Bool = true,
+        ink: NSColor? = nil,
+        accentInk: NSColor? = nil,
+        mutedInk: NSColor? = nil,
+        codeInk: NSColor? = nil
+    ) {
         self.wraps = wraps
         self.invisibles = invisibles
         self.spelling = spelling
         self.tabWidth = tabWidth
         self.focusSize = focusSize
         self.typewriter = typewriter
+        self.syntaxHighlighting = syntaxHighlighting
+        self.smartEditing = smartEditing
+        self.ink = ink
+        self.accentInk = accentInk
+        self.mutedInk = mutedInk
+        self.codeInk = codeInk
     }
 }
 
@@ -896,6 +949,17 @@ public struct TextKitEditor: NSViewRepresentable {
             return nil
         }
         return window.contentView.flatMap(capture)
+    }
+
+    /// Scrolls and selects a validated range in the matching active editor without claiming first responder.
+    @MainActor
+    package static func previewSourceSelection(in window: NSWindow, documentID: UUID, range: NSRange) {
+        _ = capturePosition(in: window, documentID: documentID) { editor -> Bool? in
+            guard Self.characterRange(range, in: editor.string) != nil else { return nil }
+            editor.setSelectedRange(range)
+            editor.scrollRangeToVisible(range)
+            return true
+        }
     }
 
     /// Capture only the matching, focused native buffer. Callers gate production window visibility and key status.

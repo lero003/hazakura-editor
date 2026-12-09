@@ -18,11 +18,26 @@ struct WorkspacePaneLayout {
     private let previewMaximum: CGFloat
 
     init(width: CGFloat, isFocused: Bool, showsDocuments: Bool = true, showsPreview: Bool = true,
-         preferredWidths: [WorkspaceSession.SidePane: CGFloat] = [:]) {
+         isPreviewOnly: Bool = false, preferredWidths: [WorkspaceSession.SidePane: CGFloat] = [:]) {
         let width = width.isFinite ? max(0, width) : 0
+        let showsDocuments = !isFocused && showsDocuments && width >= Self.twoPaneMinimumWidth
+        if isPreviewOnly && !isFocused {
+            let documents = showsDocuments
+                ? Self.clamp(preferredWidths[.documents] ?? min(256, width * 0.20), to: Self.documentsBounds) : 0
+            let dividerSpace = showsDocuments ? Self.dividerWidth : 0
+            let extra = max(0, width - dividerSpace - (showsDocuments ? Self.documentsBounds.lowerBound : 0))
+            let documentsCapacity = showsDocuments ? Self.documentsBounds.upperBound - Self.documentsBounds.lowerBound : 0
+            documentsMaximum = (showsDocuments ? Self.documentsBounds.lowerBound : 0) + min(documentsCapacity, extra)
+            previewMaximum = Self.previewBounds.upperBound
+            let actualDocuments = min(documents, documentsMaximum)
+            sidebarWidth = showsDocuments ? actualDocuments : nil
+            canShowPreview = true
+            editorWidth = 0
+            previewWidth = max(0, width - dividerSpace - actualDocuments)
+            return
+        }
         // Give the document list priority when both panes are requested. If it
         // is closed, the preview can use the same space as a single side pane.
-        let showsDocuments = !isFocused && showsDocuments && width >= Self.twoPaneMinimumWidth
         let previewMinimum = showsDocuments ? Self.threePaneMinimumWidth : Self.twoPaneMinimumWidth
         canShowPreview = !isFocused && width >= previewMinimum
         let showsPreview = canShowPreview && showsPreview
@@ -167,13 +182,68 @@ struct WorkspaceOpenDocumentsPane: View {
     let session: WorkspaceSession
     let points: CGFloat
     @Environment(\.hazakuraTheme) private var theme
+    @State private var filterText = ""
 
     var body: some View {
         let language = session.savedMenuLanguage
         let workspaceTitle = language.title("ワークスペース", "Workspace", "わーくすぺーす")
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 9) {
-                HazakuraSectionLabel(title: workspaceTitle, points: points - 1)
+            workspaceHeader(title: workspaceTitle, language: language)
+
+            if let catalog = session.sidebarFolderCatalog?.catalog,
+               catalog.entries.count + catalog.subfolders.count > 512 {
+                // Native list reuse keeps the last row reachable after dragging the scroll thumb
+                // across thousands of files, including rows with inline rename controls.
+                List {
+                    documentRows(language: language)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 1.5, leading: 8, bottom: 1.5, trailing: 8))
+                        .listRowBackground(Color.clear)
+                }
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 64) }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, 0)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        documentRows(language: language)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+                    .padding(.bottom, 76)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .font(.system(size: points))
+        .background(theme.navigation.opacity(0.07))
+        .background(alignment: .bottom) {
+            WorkspaceThemeIllustration(choice: session.paletteChoice, animate: session.writingOptions.themeAnimation)
+                .frame(height: 168)
+        }
+        .clipped()
+        .onChange(of: session.sidebarFolderCatalog?.id) { _, _ in
+            filterText = ""
+        }
+        .workspaceControlDisabled(!session.canOfferTabBarActions)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(workspaceTitle))
+        .task(id: [session.sidebarFolderCatalog?.id, session.workspaceDocumentsPresentationID]) {
+            guard let id = session.sidebarFolderCatalog?.id, let presentation = session.workspaceDocumentsPresentationID,
+                  session.canReuseSidebarFolderAccess else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                await session.refreshVisibleSidebarIfChanged(reportID: id, presentationID: presentation)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func workspaceHeader(title: String, language: WorkspaceMenuLanguage) -> some View {
+        if session.sidebarFolderCatalog == nil {
+            VStack(alignment: .leading, spacing: 8) {
+                HazakuraSectionLabel(title: title, points: points - 1)
                 Button {
                     session.requestFolderCatalog(in: .sidebar)
                 } label: {
@@ -201,56 +271,31 @@ struct WorkspaceOpenDocumentsPane: View {
                 ))
             }
             .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
-
-            if let catalog = session.sidebarFolderCatalog?.catalog,
-               catalog.entries.count + catalog.subfolders.count > 512 {
-                // Native list reuse keeps the last row reachable after dragging the scroll thumb
-                // across thousands of files, including rows with inline rename controls.
-                List {
-                    documentRows(language: language)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-                        .listRowBackground(Color.clear)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+        } else {
+            HStack(spacing: 6) {
+                HazakuraSectionLabel(title: title, points: points - 1)
+                Spacer(minLength: 4)
+                HazakuraIconButton(
+                    systemImage: "magnifyingglass",
+                    label: language.quickOpenTitle,
+                    help: language.title("原稿を名前で素早く開く (⌘P)", "Quick Open manuscript (⌘P)", "げんこうをなまえでひらく (⌘P)"),
+                    isDisabled: !session.canRequestQuickOpen
+                ) {
+                    session.requestQuickOpen()
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .environment(\.defaultMinListRowHeight, 0)
-            } else {
-                GeometryReader { viewport in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            LazyVStack(alignment: .leading, spacing: 4) {
-                                documentRows(language: language)
-                            }
-                            .padding(8)
-                            Spacer(minLength: 0)
-                                .frame(maxWidth: .infinity)
-                                .overlay(alignment: .bottom) {
-                                    WorkspaceThemeIllustration(choice: session.paletteChoice)
-                                        .frame(maxHeight: 168)
-                                }
-                                .clipped()
-                        }
-                        .frame(minHeight: viewport.size.height, alignment: .top)
-                    }
+                HazakuraIconButton(
+                    systemImage: "folder",
+                    label: language.title("フォルダを変更…", "Switch Folder…", "ふぉるだをかえる…"),
+                    help: language.title("別のワークスペースフォルダを選ぶ…", "Choose another workspace folder…", "べつのわーくすぺーすふぉるだをえらぶ…")
+                ) {
+                    session.requestFolderCatalog(in: .sidebar)
                 }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .font(.system(size: points))
-        .background(theme.navigation.opacity(0.07))
-        .workspaceControlDisabled(!session.canOfferTabBarActions)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(workspaceTitle))
-        .task(id: [session.sidebarFolderCatalog?.id, session.workspaceDocumentsPresentationID]) {
-            guard let id = session.sidebarFolderCatalog?.id, let presentation = session.workspaceDocumentsPresentationID,
-                  session.canReuseSidebarFolderAccess else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                await session.refreshVisibleSidebarIfChanged(reportID: id, presentationID: presentation)
-            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
         }
     }
 
@@ -268,15 +313,32 @@ struct WorkspaceOpenDocumentsPane: View {
                 documentButton(for: tab, language: language)
             }
         } label: {
-            HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+            HStack(spacing: 6) {
+                HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
+                Text("\(session.tabs.tabs.count)")
+                    .font(.system(size: max(10, points - 2.5)).monospacedDigit())
+                    .foregroundStyle(theme.faintText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
         }
         .padding(.horizontal, 5)
-        .padding(.top, 8)
+        .padding(.top, 6)
+
         if let report = session.sidebarFolderCatalog {
+            let trimmedQuery = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let filteredSubfolders = trimmedQuery.isEmpty
+                ? report.catalog.subfolders
+                : report.catalog.subfolders.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
+            let filteredEntries = trimmedQuery.isEmpty
+                ? report.catalog.entries
+                : report.catalog.entries.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
+
             folderHeader(report, language: language)
-                .padding(.top, 15)
+                .padding(.top, 12)
+            if report.catalog.entries.count + report.catalog.subfolders.count >= 6 || !filterText.isEmpty {
+                sidebarFilterBar(language: language)
+            }
             if !session.canReuseSidebarFolderAccess {
                 Button(language.title("一覧を更新…", "Refresh List…", "いちらんをこうしん…")) {
                     session.requestSidebarRefresh(reportID: report.id)
@@ -296,7 +358,7 @@ struct WorkspaceOpenDocumentsPane: View {
                 .padding(.vertical, 4)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(report.catalog.subfolders) { child in
+            ForEach(filteredSubfolders) { child in
                 subfolderButton(child, reportID: report.id, language: language)
             }
             if report.catalog.entries.isEmpty && report.catalog.subfolders.isEmpty {
@@ -310,9 +372,15 @@ struct WorkspaceOpenDocumentsPane: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .fixedSize(horizontal: false, vertical: true)
+            } else if !trimmedQuery.isEmpty && filteredEntries.isEmpty && filteredSubfolders.isEmpty {
+                Text(language.title("一致する項目がありません", "No matching items", "みつかりませんでした"))
+                    .font(.system(size: points - 2))
+                    .foregroundStyle(theme.faintText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 6)
             }
             if let presentationID = session.workspaceDocumentsPresentationID {
-                ForEach(report.catalog.entries) { entry in
+                ForEach(filteredEntries) { entry in
                     let row = folderEntryButton(entry, reportID: report.id, presentationID: presentationID, language: language)
                         .contextMenu {
                             CopyFilePathAction(path: session.sidebarPath(named: entry.name, reportID: report.id), language: language)
@@ -336,6 +404,42 @@ struct WorkspaceOpenDocumentsPane: View {
                 }
             }
         }
+    }
+
+    private func sidebarFilterBar(language: WorkspaceMenuLanguage) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: max(10, points - 3)))
+                .foregroundStyle(theme.faintText)
+                .accessibilityHidden(true)
+            TextField(
+                language.title("絞り込み…", "Filter…", "しぼりこみ…"),
+                text: $filterText
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: max(11, points - 1.5)))
+            if !filterText.isEmpty {
+                Button {
+                    filterText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: max(11, points - 2)))
+                        .foregroundStyle(theme.faintText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.title("絞り込みをクリア", "Clear filter", "しぼりこみをけす"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(theme.surface.opacity(0.6), in: .rect(cornerRadius: 7))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(theme.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
     }
 
     private func folderHeader(_ report: WorkspaceSession.FolderCatalogReport, language: WorkspaceMenuLanguage) -> some View {
@@ -377,20 +481,22 @@ struct WorkspaceOpenDocumentsPane: View {
 
     private func subfolderButton(_ child: SelectedFolderCatalog.Subfolder, reportID: UUID,
                                  language: WorkspaceMenuLanguage) -> some View {
-        Button {
-            session.requestSidebarSubfolder(reportID: reportID, childID: child.id)
-        } label: {
-            Label {
-                Text(verbatim: child.name).lineLimit(1).truncationMode(.middle)
-            } icon: {
-                Image(systemName: "folder").foregroundStyle(theme.mutedText).accessibilityHidden(true)
+        SidebarHoverContainer(isSelected: false, hoverColor: theme.hover, selectedColor: .clear) {
+            Button {
+                session.requestSidebarSubfolder(reportID: reportID, childID: child.id)
+            } label: {
+                Label {
+                    Text(verbatim: child.name).lineLimit(1).truncationMode(.middle)
+                } icon: {
+                    Image(systemName: "folder").foregroundStyle(theme.mutedText).accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: max(26, points + 10))
+                .padding(.horizontal, 7)
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 8)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .contextMenu { CopyFilePathAction(path: session.sidebarPath(named: child.name, reportID: reportID), language: language) }
         .help(child.name)
         .accessibilityHint(Text(session.canReuseSidebarFolderAccess
@@ -422,27 +528,37 @@ struct WorkspaceOpenDocumentsPane: View {
     private func folderEntryButton(_ entry: SelectedFolderCatalog.Entry, reportID: UUID, presentationID: UUID,
                                    language: WorkspaceMenuLanguage) -> some View {
         let isImage = LocalImagePreview.supportsDocument(named: entry.name)
-        return Button {
-            session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isImage ? "photo" : "doc.text")
-                    .font(.system(size: points * 0.84, weight: .regular))
-                    .foregroundStyle(theme.faintText)
-                    .accessibilityHidden(true)
-                Text(verbatim: entry.name)
-                    .font(.system(size: points))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
+        let entryPath = session.sidebarPath(named: entry.name, reportID: reportID)
+        let isAlreadyOpen = entryPath != nil && session.tabs.tabs.contains { session.fullPath(for: $0.id) == entryPath }
+        return SidebarHoverContainer(isSelected: false, hoverColor: theme.hover, selectedColor: .clear) {
+            Button {
+                session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isImage ? "photo" : "doc.text")
+                        .font(.system(size: points * 0.84, weight: .regular))
+                        .foregroundStyle(isAlreadyOpen ? theme.accent : theme.faintText)
+                        .accessibilityHidden(true)
+                    Text(verbatim: entry.name)
+                        .font(.system(size: points, weight: isAlreadyOpen ? .medium : .regular))
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if isAlreadyOpen {
+                        Circle()
+                            .fill(theme.accent.opacity(0.75))
+                            .frame(width: 4.5, height: 4.5)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: max(26, points + 10))
+                .padding(.horizontal, 7)
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: max(28, points + 12))
-            .padding(.horizontal, 7)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .help(entry.name)
         .accessibilityHint(Text(folderEntryHint(isImage: isImage, language: language)))
         .workspaceControlDisabled(!session.canOfferSidebarFolderEntry(entry))
@@ -467,39 +583,57 @@ struct WorkspaceOpenDocumentsPane: View {
     private func documentButton(for tab: ScratchTabs.Tab, language: WorkspaceMenuLanguage) -> some View {
         let selected = session.tabs.selectedID == tab.id
         let title = session.tabDisplayTitle(for: tab, in: language)
-        return Button {
-            session.selectTab(tab.id)
-        } label: {
-            HStack(spacing: 6) {
-                if tab.isReadOnly {
-                    Image(systemName: "lock")
-                        .foregroundStyle(theme.mutedText)
-                        .accessibilityHidden(true)
+        return SidebarHoverContainer(isSelected: selected, hoverColor: theme.hover, selectedColor: theme.accentSoft) {
+            Button {
+                session.selectTab(tab.id)
+            } label: {
+                HStack(spacing: 6) {
+                    if tab.isReadOnly {
+                        Image(systemName: "lock")
+                            .foregroundStyle(theme.mutedText)
+                            .accessibilityHidden(true)
+                    }
+                    Text(verbatim: title)
+                        .font(.system(size: points, weight: selected ? .medium : .regular))
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if tab.isDirty {
+                        Circle()
+                            .fill(theme.accent)
+                            .frame(width: 4.5, height: 4.5)
+                            .accessibilityHidden(true)
+                    }
                 }
-                Text(verbatim: title)
-                    .font(.system(size: points, weight: selected ? .medium : .regular))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-                if tab.isDirty {
-                    Circle()
-                        .fill(theme.accent)
-                        .frame(width: 4.5, height: 4.5)
-                        .accessibilityHidden(true)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .frame(minHeight: max(28, points + 11))
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 9)
-            .frame(minHeight: max(30, points + 14))
-            .background(selected ? theme.accentSoft : .clear, in: .rect(cornerRadius: 7))
-            .contentShape(.rect)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .contextMenu { CopyFilePathAction(path: session.fullPath(for: tab.id), language: language) }
         .help(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityLabel(Text(verbatim: WorkspaceSession.tabAccessibilityLabel(for: tab, title: title, in: language)))
+    }
+}
+
+private struct SidebarHoverContainer<Content: View>: View {
+    let isSelected: Bool
+    let hoverColor: Color
+    let selectedColor: Color
+    @ViewBuilder let content: () -> Content
+    @State private var isHovered = false
+
+    var body: some View {
+        content()
+            .background(
+                isSelected ? selectedColor : (isHovered ? hoverColor : .clear),
+                in: .rect(cornerRadius: 7)
+            )
+            .onHover { isHovered = $0 }
     }
 }
 
@@ -742,7 +876,9 @@ struct WorkspaceMarkdownPane: View {
 
             if followsEdits, let revision = session.markdownPreviewRevision {
                 WorkspaceLiveMarkdownPane(revision: revision, session: session, language: language,
-                                          textSize: previewTextSize, readerPosition: $readerPosition)
+                                          textSize: previewTextSize,
+                                          preservesSoftBreaks: session.writingOptions.previewSoftBreaks,
+                                          readerPosition: $readerPosition)
                     .id(WorkspaceLiveMarkdownPreview.presentationID(for: revision))
             } else if followsEdits {
                 previewPlaceholder(language: language, text: language.title(
@@ -750,7 +886,9 @@ struct WorkspaceMarkdownPane: View {
                 ), canRefresh: false)
             } else if let snapshot = current, let revision {
                 WorkspaceMarkdownPaneBody(snapshot: snapshot, revision: revision, session: session, language: language,
-                                          textSize: previewTextSize, readerPosition: $readerPosition)
+                                          textSize: previewTextSize,
+                                          preservesSoftBreaks: session.writingOptions.previewSoftBreaks,
+                                          readerPosition: $readerPosition)
                     .id(snapshot.id)
             } else {
                 let emptyText = state.needsRefresh || state.snapshot != nil
@@ -867,8 +1005,11 @@ private struct WorkspaceOriginalComparisonPane: View {
 }
 
 private extension WorkspaceSession.MarkdownPreviewSnapshot {
-    func renderForPane() async throws -> MarkdownPreview.Result {
-        try await MarkdownPreview.renderForWorkspacePreview(source, isHTMLDocument: isHTMLDocument)
+    func renderForPane(preservesSoftBreaks: Bool) async throws -> MarkdownPreview.Result {
+        try await MarkdownPreview.renderForWorkspacePreview(
+            source, isHTMLDocument: isHTMLDocument,
+            preservesSoftBreaks: preservesSoftBreaks, includesLinkDestinations: true
+        )
     }
 }
 
@@ -880,18 +1021,22 @@ struct WorkspaceLiveMarkdownPreview {
     }
 
     let revision: WorkspaceSession.MarkdownPreviewRevision
+    let preservesSoftBreaks: Bool
     let result: MarkdownPreview.Result
 
     static func presentationID(for revision: WorkspaceSession.MarkdownPreviewRevision) -> PresentationID {
         PresentationID(pane: revision.presentationID, document: revision.documentID)
     }
 
-    static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession) async -> Self? {
-        await load(for: revision, in: session, wait: { try await Task.sleep(for: .milliseconds(300)) })
+    static func load(for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession,
+                     preservesSoftBreaks: Bool = false) async -> Self? {
+        await load(for: revision, in: session, preservesSoftBreaks: preservesSoftBreaks,
+                   wait: { try await Task.sleep(for: .milliseconds(300)) })
     }
 
     static func load(
         for revision: WorkspaceSession.MarkdownPreviewRevision, in session: WorkspaceSession,
+        preservesSoftBreaks: Bool = false,
         wait: @MainActor () async throws -> Void,
         render: (@MainActor (String) async throws -> MarkdownPreview.Result)? = nil
     ) async -> Self? {
@@ -907,14 +1052,14 @@ struct WorkspaceLiveMarkdownPreview {
         let result: MarkdownPreview.Result
         do {
             if let render { result = try await render(snapshot.source) }
-            else { result = try await snapshot.renderForPane() }
+            else { result = try await snapshot.renderForPane(preservesSoftBreaks: preservesSoftBreaks) }
         } catch is CancellationError {
             return nil
         } catch {
             result = .unavailable(.parseFailed)
         }
         guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
-        return Self(revision: revision, result: result)
+        return Self(revision: revision, preservesSoftBreaks: preservesSoftBreaks, result: result)
     }
 }
 
@@ -923,6 +1068,7 @@ private struct WorkspaceLiveMarkdownPane: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: CGFloat
+    let preservesSoftBreaks: Bool
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var output: WorkspaceLiveMarkdownPreview?
@@ -930,6 +1076,7 @@ private struct WorkspaceLiveMarkdownPane: View {
     private struct RenderKey: Equatable {
         let revision: WorkspaceSession.MarkdownPreviewRevision
         let mayRender: Bool
+        let preservesSoftBreaks: Bool
     }
 
     var body: some View {
@@ -956,8 +1103,8 @@ private struct WorkspaceLiveMarkdownPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: RenderKey(revision: revision, mayRender: mayRender), priority: .userInitiated) {
-            guard mayRender, output?.revision != revision else { return }
+        .task(id: RenderKey(revision: revision, mayRender: mayRender, preservesSoftBreaks: preservesSoftBreaks), priority: .userInitiated) {
+            guard mayRender, output?.revision != revision || output?.preservesSoftBreaks != preservesSoftBreaks else { return }
             // A marked-text composition or a temporary AppKit lock can clear between the
             // view update and the load. Retry a few times instead of leaving the pane
             // waiting until some unrelated state changes.
@@ -965,9 +1112,9 @@ private struct WorkspaceLiveMarkdownPane: View {
                 if attempt > 0 {
                     do { try await Task.sleep(for: .milliseconds(200 * attempt)) } catch { return }
                 }
-                guard !Task.isCancelled, output?.revision != revision,
+                guard !Task.isCancelled, output?.revision != revision || output?.preservesSoftBreaks != preservesSoftBreaks,
                       session.canRenderLiveMarkdownPreview(for: revision) else { continue }
-                if let rendered = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session) {
+                if let rendered = await WorkspaceLiveMarkdownPreview.load(for: revision, in: session, preservesSoftBreaks: preservesSoftBreaks) {
                     guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return }
                     output = rendered
                     return
@@ -983,6 +1130,7 @@ private struct WorkspaceMarkdownPaneBody: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: CGFloat
+    let preservesSoftBreaks: Bool
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @State private var result: MarkdownPreview.Result?
 
@@ -995,10 +1143,10 @@ private struct WorkspaceMarkdownPaneBody: View {
                 ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
             }
         }
-        .task(priority: .userInitiated) {
+        .task(id: preservesSoftBreaks, priority: .userInitiated) {
             do {
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
-                let rendered = try await snapshot.renderForPane()
+                let rendered = try await snapshot.renderForPane(preservesSoftBreaks: preservesSoftBreaks)
                 guard !Task.isCancelled, session.markdownPreviewRevision == revision else { return }
                 result = rendered
             } catch is CancellationError {
@@ -1042,8 +1190,9 @@ private struct WorkspaceMarkdownResultView: View {
         case .rendered(let blocks):
             GeometryReader { geometry in
                 let largestTable = blocks.lazy.compactMap(\.nativePaneTable).map(\.rows.count).max() ?? 0
-                let inset: CGFloat = 26
-                let width = max(1, geometry.size.width - 2 * inset)
+                let columnWidth = min(740, max(1, geometry.size.width - 52))
+                let horizontalInset = max(26, (geometry.size.width - columnWidth) / 2)
+                let tableViewport = max(1, geometry.size.width - 2 * horizontalInset)
                 // One scroll view owns both axes. A horizontal scroll view around an
                 // entire tall table would lay out offscreen rows during live edits.
                 ScrollView(largestTable > 0 ? [.horizontal, .vertical] : .vertical) {
@@ -1051,16 +1200,20 @@ private struct WorkspaceMarkdownResultView: View {
                         if largestTable > 32 {
                             // The table itself loads rows lazily. Measure the surrounding
                             // blocks so jumping to the bottom lands on the last paragraph.
-                            VStack(alignment: .leading, spacing: 18) { blockRows(blocks, width: width) }
-                                .scrollTargetLayout()
+                            VStack(alignment: .leading, spacing: 0) {
+                                blockRows(blocks, columnWidth: columnWidth, tableViewport: tableViewport)
+                            }
+                            .scrollTargetLayout()
                         } else {
-                            LazyVStack(alignment: .leading, spacing: 18) { blockRows(blocks, width: width) }
-                                .scrollTargetLayout()
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                blockRows(blocks, columnWidth: columnWidth, tableViewport: tableViewport)
+                            }
+                            .scrollTargetLayout()
                         }
                     }
-                    .padding(.horizontal, inset)
-                    .padding(.top, 22)
-                    .padding(.bottom, 40)
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, 26)
+                    .padding(.bottom, 48)
                     .textSelection(.enabled)
                 }
                 // Reader only needs to know what is visible. A two-way scroll position
@@ -1105,11 +1258,17 @@ private struct WorkspaceMarkdownResultView: View {
         }
     }
 
-    private func blockRows(_ blocks: [MarkdownPreview.Block], width: CGFloat) -> some View {
-        ForEach(blocks.indices.filter { !blocks[$0].isHiddenInWorkspacePane }, id: \.self) { index in
-            WorkspaceMarkdownBlockRow(block: blocks[index], blockIndex: index, revision: revision,
-                                      session: session, language: language, textSize: textSize, width: width)
-                .frame(width: blocks[index].nativePaneTable == nil ? width : nil, alignment: .leading)
+    private func blockRows(_ blocks: [MarkdownPreview.Block], columnWidth: CGFloat, tableViewport: CGFloat) -> some View {
+        let visibleIndices = blocks.indices.filter { !blocks[$0].isHiddenInWorkspacePane }
+        return ForEach(Array(visibleIndices.enumerated()), id: \.element) { offset, index in
+            let previous = offset > 0 ? blocks[visibleIndices[offset - 1]] : nil
+            let block = blocks[index]
+            let isTable = block.nativePaneTable != nil
+            WorkspaceMarkdownBlockRow(block: block, blockIndex: index, revision: revision,
+                                      session: session, language: language, textSize: textSize,
+                                      width: isTable ? tableViewport : columnWidth)
+                .frame(width: isTable ? nil : columnWidth, alignment: .leading)
+                .padding(.top, MarkdownPreviewBlockSpacing.topSpacing(before: block, previous: previous))
         }
     }
 
@@ -1166,7 +1325,9 @@ private struct WorkspaceMarkdownBlockRow: View {
     let width: CGFloat
 
     var body: some View {
-        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, paneWidth: width, language: language)
+        let fallback = MarkdownPreviewBlockView(block: block, panePoints: textSize, paneWidth: width,
+                                              onOpenLink: { url in session.openPreviewLink(url, from: revision.documentID) },
+                                              language: language)
         if let html = block.paneHTML {
             WorkspaceHTMLFragmentView(fragment: html, revision: revision, session: session, points: textSize)
         } else if let run = block.runs.first, let destination = run.imageDestination,

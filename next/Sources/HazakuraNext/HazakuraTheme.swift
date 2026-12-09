@@ -22,8 +22,14 @@ struct HazakuraPalette: Sendable {
     let warning: Color
     var statusBar: Color
     var statusText: Color
-    let codeBackground: Color
-    let codeText: Color
+    var codeBackground: Color
+    var codeText: Color
+    var editorCodeInk: Color
+    var diffAddedBackground: Color
+    var diffAddedHighlight: Color
+    var diffRemovedBackground: Color
+    var diffRemovedHighlight: Color
+    var paperTopHighlight: Color
     var hover: Color
 
     static let light = HazakuraPalette(
@@ -47,6 +53,12 @@ struct HazakuraPalette: Sendable {
         statusText: Color(hex: 0x4E5D52),
         codeBackground: Color(hex: 0x1C2420),
         codeText: Color(hex: 0xF0F7F3),
+        editorCodeInk: Color(hex: 0x28605E),
+        diffAddedBackground: Color(hex: 0x2F7E4C).opacity(0.11),
+        diffAddedHighlight: Color(hex: 0x2F7E4C).opacity(0.24),
+        diffRemovedBackground: Color(hex: 0xA64449).opacity(0.11),
+        diffRemovedHighlight: Color(hex: 0xA64449).opacity(0.24),
+        paperTopHighlight: Color.white.opacity(0.55),
         hover: Color(hex: 0xE9EFE5),
     )
 
@@ -71,6 +83,12 @@ struct HazakuraPalette: Sendable {
         statusText: Color(hex: 0xC8D8C9),
         codeBackground: Color(hex: 0x0F1511),
         codeText: Color(hex: 0xE8EBE5),
+        editorCodeInk: Color(hex: 0x8AD0BE),
+        diffAddedBackground: Color(hex: 0x54B07A).opacity(0.16),
+        diffAddedHighlight: Color(hex: 0x54B07A).opacity(0.32),
+        diffRemovedBackground: Color(hex: 0xC66B6F).opacity(0.16),
+        diffRemovedHighlight: Color(hex: 0xC66B6F).opacity(0.34),
+        paperTopHighlight: Color.white.opacity(0.08),
         hover: Color(hex: 0x343D36),
     )
 }
@@ -80,36 +98,74 @@ struct HazakuraTheme {
     let palette: HazakuraPalette
     let colorScheme: ColorScheme
 
+    private struct NamedThemeSpec {
+        let paper: UInt32
+        let surface: UInt32
+        let chrome: UInt32
+        let ink: UInt32
+        let accent: UInt32
+        let accentStrong: UInt32
+        let muted: UInt32
+        let codeBg: UInt32
+        let codeFg: UInt32
+        let editorCode: UInt32
+        let isDark: Bool
+    }
+
     init(colorScheme: ColorScheme, choice: WorkspaceSession.Appearance = .system) {
         self.colorScheme = colorScheme
         var base: HazakuraPalette = colorScheme == .dark ? .dark : .light
-        let colors: (paper: UInt32, surface: UInt32, ink: UInt32, accent: UInt32, muted: UInt32)?
-        switch choice {
-        case .yakou: colors = (0x1C1D31, 0x15151F, 0xE8E8F4, 0xA090FF, 0xACACCA)
-        case .shokou: colors = (0xF5F8FC, 0xE2ECF5, 0x1C3554, 0x3478AD, 0x526B7F)
-        case .edohigan: colors = (0xFFFCF8, 0xF1E9E4, 0x453735, 0x975B68, 0x746366)
-        case .shinkai: colors = (0x14384A, 0x102D3D, 0xD4ECF2, 0xF2D8A0, 0xACCBD2)
-        case .crt: colors = (0x0D1A11, 0x112316, 0x9BE0A4, 0x5FE06A, 0x8CB793)
-        default: colors = nil
+        let spec: NamedThemeSpec? = switch choice {
+        case .yakou:
+            NamedThemeSpec(paper: 0x1A1C26, surface: 0x141620, chrome: 0x171924,
+                           ink: 0xE6E8F0, accent: 0x9C94EC, accentStrong: 0xB8B1F8,
+                           muted: 0x979BB0, codeBg: 0x10121B, codeFg: 0xD8DCF0,
+                           editorCode: 0x82BFB8, isDark: true)
+        case .shokou:
+            NamedThemeSpec(paper: 0xF9FBFE, surface: 0xEEF3F9, chrome: 0xF3F7FC,
+                           ink: 0x223244, accent: 0x3D6E96, accentStrong: 0x2C5678,
+                           muted: 0x5E7082, codeBg: 0x1D2835, codeFg: 0xE9F0F8,
+                           editorCode: 0x765B78, isDark: false)
+        case .edohigan:
+            NamedThemeSpec(paper: 0xFFFCF9, surface: 0xF6F0EC, chrome: 0xFAF4F0,
+                           ink: 0x3E3333, accent: 0x9A616E, accentStrong: 0x7D4A56,
+                           muted: 0x786A6C, codeBg: 0x2B2324, codeFg: 0xF7ECEE,
+                           editorCode: 0x506D68, isDark: false)
+        case .shinkai:
+            NamedThemeSpec(paper: 0x132E3B, surface: 0x0E2430, chrome: 0x102936,
+                           ink: 0xD7EAEF, accent: 0xDFC793, accentStrong: 0xEEDBA8,
+                           muted: 0x8FAEB7, codeBg: 0x091A23, codeFg: 0xCBE7EA,
+                           editorCode: 0x84C8C0, isDark: true)
+        case .crt:
+            NamedThemeSpec(paper: 0x0D1810, surface: 0x0F1E14, chrome: 0x112216,
+                           ink: 0xA8DFB0, accent: 0x62CF70, accentStrong: 0x8AE695,
+                           muted: 0x78A17F, codeBg: 0x071009, codeFg: 0x96E3A0,
+                           editorCode: 0xAEE07D, isDark: true)
+        default:
+            nil
         }
-        if let colors {
-            base.paper = Color(hex: colors.paper)
-            base.surface = Color(hex: colors.surface)
+        if let spec {
+            base.paper = Color(hex: spec.paper)
+            base.surface = Color(hex: spec.surface)
             base.windowBackground = base.surface
-            base.chrome = base.surface
+            base.chrome = Color(hex: spec.chrome)
             base.navigation = base.surface
-            base.statusBar = base.surface
-            base.text = Color(hex: colors.ink)
-            base.accent = Color(hex: colors.accent)
-            base.accentStrong = base.accent
+            base.statusBar = Color(hex: spec.chrome)
+            base.text = Color(hex: spec.ink)
+            base.accent = Color(hex: spec.accent)
+            base.accentStrong = Color(hex: spec.accentStrong)
             base.accentSoft = base.accent.opacity(0.16)
-            base.selection = base.accent.opacity(0.45)
-            base.mutedText = Color(hex: colors.muted)
+            base.selection = base.accent.opacity(0.42)
+            base.mutedText = Color(hex: spec.muted)
             base.statusText = base.mutedText
-            base.faintText = base.mutedText
-            base.border = base.accent.opacity(0.18)
-            base.borderStrong = base.accent.opacity(0.36)
+            base.faintText = base.mutedText.opacity(0.85)
+            base.border = base.accent.opacity(spec.isDark ? 0.22 : 0.18)
+            base.borderStrong = base.accent.opacity(0.38)
             base.hover = base.accent.opacity(0.12)
+            base.codeBackground = Color(hex: spec.codeBg)
+            base.codeText = Color(hex: spec.codeFg)
+            base.editorCodeInk = Color(hex: spec.editorCode)
+            base.paperTopHighlight = Color.white.opacity(spec.isDark ? 0.08 : 0.6)
         }
         palette = base
     }
@@ -134,6 +190,12 @@ struct HazakuraTheme {
     var statusText: Color { palette.statusText }
     var codeBackground: Color { palette.codeBackground }
     var codeText: Color { palette.codeText }
+    var editorCodeInk: Color { palette.editorCodeInk }
+    var diffAddedBackground: Color { palette.diffAddedBackground }
+    var diffAddedHighlight: Color { palette.diffAddedHighlight }
+    var diffRemovedBackground: Color { palette.diffRemovedBackground }
+    var diffRemovedHighlight: Color { palette.diffRemovedHighlight }
+    var paperTopHighlight: Color { palette.paperTopHighlight }
     var hover: Color { palette.hover }
 }
 

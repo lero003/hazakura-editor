@@ -108,6 +108,7 @@ struct ScratchWorkspaceView: View {
                     if !session.isZenMode {
                         tabBar(showsTabs: true)
                     }
+                    let showsInlineDiff = session.comparisonReport != nil || session.tabComparisonReport != nil
                     HStack(spacing: 0) {
                         if let width = layout.sidebarWidth {
                             WorkspaceOpenDocumentsPane(session: session, points: WorkspaceTextSizeControl.clamped(workspacePoints))
@@ -116,21 +117,92 @@ struct ScratchWorkspaceView: View {
                                                  session: session)
                         }
                         // Keep the editor in this slot at every width and in every display mode.
-                        editors
-                            .frame(width: layout.editorWidth)
-                            .frame(maxHeight: .infinity)
-                            .background(theme.paper)
-                            .clipShape(.rect(cornerRadius: 9))
-                        if let width = layout.previewWidth {
-                            WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
-                                                 session: session)
+                        VStack(spacing: 0) {
+                            if let searchRequest = session.sourceSearchRequest, layout.editorWidth > 0, !showsInlineDiff {
+                                SourceSearchView(session: session, request: searchRequest)
+                                    .id(searchRequest.id)
+                            }
+                            editors
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(width: showsInlineDiff ? 0 : layout.editorWidth)
+                        .frame(maxHeight: .infinity)
+                        .background(theme.paper)
+                        .clipShape(.rect(cornerRadius: 9))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                                .overlay(alignment: .top) {
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .fill(theme.paperTopHighlight)
+                                        .frame(height: 1)
+                                        .padding(.horizontal, 8)
+                                }
+                                .allowsHitTesting(false)
+                        }
+                        .shadow(color: Color.black.opacity(theme.colorScheme == .dark ? 0.22 : 0.06), radius: 5, y: 2)
+                        .opacity(!showsInlineDiff && layout.editorWidth > 0 ? 1 : 0)
+                        .allowsHitTesting(!showsInlineDiff && layout.editorWidth > 0)
+                        .accessibilityHidden(showsInlineDiff || layout.editorWidth == 0)
+
+                        if let report = session.comparisonReport {
+                            InlineDiffWorkspaceView(
+                                session: session,
+                                target: .original(report),
+                                fontSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
+                                onFontSizeChange: { editorTextSize = WorkspaceTextSizeControl.clamped($0) }
+                            )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(theme.paper)
+                                .clipShape(.rect(cornerRadius: 9))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                }
+                                .shadow(color: Color.black.opacity(theme.colorScheme == .dark ? 0.22 : 0.06), radius: 5, y: 2)
+                        } else if let tabReport = session.tabComparisonReport {
+                            InlineDiffWorkspaceView(
+                                session: session,
+                                target: .tabs(tabReport),
+                                fontSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
+                                onFontSizeChange: { editorTextSize = WorkspaceTextSizeControl.clamped($0) }
+                            )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(theme.paper)
+                                .clipShape(.rect(cornerRadius: 9))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                }
+                                .shadow(color: Color.black.opacity(theme.colorScheme == .dark ? 0.22 : 0.06), radius: 5, y: 2)
+                        } else if let width = layout.previewWidth {
+                            if layout.editorWidth > 0 {
+                                WorkspacePaneDivider(pane: .preview, width: width, workspaceWidth: geometry.size.width,
+                                                     session: session)
+                            }
                             WorkspaceMarkdownPane(session: session, previewTextSize: previewTextSize)
                                 .id(session.workspacePreviewPresentationID)
                                 .frame(width: width)
                                 .background(theme.paper)
                                 .clipShape(.rect(cornerRadius: 9))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                        .overlay(alignment: .top) {
+                                            RoundedRectangle(cornerRadius: 9)
+                                                .fill(theme.paperTopHighlight)
+                                                .frame(height: 1)
+                                                .padding(.horizontal, 8)
+                                        }
+                                        .allowsHitTesting(false)
+                                }
+                                .shadow(color: Color.black.opacity(theme.colorScheme == .dark ? 0.22 : 0.06), radius: 5, y: 2)
                         }
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
                 }
                 .onChange(of: geometry.size.width, initial: true) { _, width in
                     workspaceWidth = width
@@ -163,7 +235,8 @@ struct ScratchWorkspaceView: View {
                     .overlay(theme.navigation.opacity(materialTint))
                     .accessibilityHidden(true)
             }
-            WorkspaceThemeWash(choice: session.paletteChoice)
+            WorkspaceThemeWash(choice: session.paletteChoice, animate: session.writingOptions.themeAnimation)
+            editorTextSizeShortcuts
         }
         .disabled(session.markdownPreview != nil)
         .accessibilityHidden(session.markdownPreview != nil)
@@ -352,16 +425,6 @@ struct ScratchWorkspaceView: View {
         }
     }
 
-    private func attachingTabComparisonSheet<Content: View>(to content: Content) -> some View {
-        let id = session.tabComparisonReport?.id
-        return content.sheet(item: Binding(get: { session.tabComparisonReport }, set: { report in
-            if report == nil, let id { session.dismissTabComparison(id) }
-        })) { report in
-            TabComparisonView(report: report)
-                .hazakuraSheet()
-        }
-    }
-
     private func attachingImagePreview<Content: View>(to content: Content) -> some View {
         let requestID = session.imagePreviewRequest?.id
         let reportID = session.imagePreviewReport?.id
@@ -393,8 +456,6 @@ struct ScratchWorkspaceView: View {
 
     // Keep the modal modifier chain out of the editor expression's type-checking scope.
     private func attachingSheets<Content: View>(to content: Content) -> some View {
-        let reportID = session.comparisonReport?.id
-        let sourceSearchID = session.sourceSearchRequest?.id
         let lineJumpID = session.lineJumpRequest?.id
         let headingJumpID = session.headingJumpRequest?.id
         let appearanceSettingsID = session.appearanceSettingsRequest?.id
@@ -405,20 +466,8 @@ struct ScratchWorkspaceView: View {
         let appliedAssistReviewID = session.appliedAssistReview?.id
 
         let withWorkspaceSheets = attachingQuickOpenSheet(to: attachingCoreAIManagementSheet(to: attachingFolderCatalogSheet(to: content)))
-        let withComparisonSheets = attachingSavedHistorySheet(to: attachingTabComparisonSheet(to: withWorkspaceSheets))
+        let withComparisonSheets = attachingSavedHistorySheet(to: withWorkspaceSheets)
         return attachingImagePreview(to: withComparisonSheets)
-            .sheet(item: Binding(get: { session.comparisonReport }, set: { report in
-            if report == nil, let reportID { session.dismissOriginalComparison(reportID) }
-        })) { report in
-            OriginalFileComparisonView(session: session, report: report)
-                .hazakuraSheet()
-        }
-        .sheet(item: Binding(get: { session.sourceSearchRequest }, set: { request in
-            if request == nil, let sourceSearchID { session.dismissSourceSearch(sourceSearchID) }
-        })) { request in
-            SourceSearchView(session: session, request: request)
-                .hazakuraSheet()
-        }
         .sheet(item: Binding(get: { session.lineJumpRequest }, set: { request in
             if request == nil, let lineJumpID { session.dismissLineJump(lineJumpID) }
         })) { request in
@@ -508,13 +557,18 @@ struct ScratchWorkspaceView: View {
         }
         return MarkdownPreviewView(
             title: preview.title, source: preview.source, readingResume: preview.readingResume,
-            initialTextSize: session.readerTextSizeDefault, language: preview.language,
+            initialTextSize: session.readerTextSizeDefault,
+            preservesSoftBreaks: session.writingOptions.previewSoftBreaks,
+            language: preview.language,
             isCurrent: { session.markdownPreview?.id == previewID },
             onClose: { session.dismissMarkdownPreview(previewID) },
             workspaceFigureIndex: preview.includesWorkspaceImage ? { [session] in
                 session.workspaceImageIndexForMarkdownReader(previewID)
             } : nil,
             workspaceImage: workspaceImage,
+            onOpenLink: { [session] url in
+                session.openPreviewLink(url, from: preview.documentID)
+            },
             rememberReadingBlock: { index, anchor in
                 session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
             }
@@ -1483,60 +1537,57 @@ struct ScratchWorkspaceView: View {
     // MARK: - Primary chrome
 
     private var primaryChrome: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 12) {
-                documentIdentity
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    paneToggle(.documents)
+                    workspaceIdentity
+                }
                 Spacer(minLength: 0)
                 viewModeSwitch
                 Spacer(minLength: 0)
-                if let assist = session.localAssistController {
-                    localAssistButton(assist)
+                HStack(spacing: 6) {
+                    if let assist = session.localAssistController {
+                        localAssistButton(assist)
+                    }
+                    primaryActions
                 }
-                primaryActions
             }
         }
-        .padding(.leading, 82)
+        .padding(.leading, 78)
         .padding(.trailing, 12)
-        .frame(height: 46)
+        .frame(height: 42)
         .workspaceControlDisabled(!session.canOfferTabBarActions)
     }
 
-    private var documentIdentity: some View {
-        let title = selectedTab.map { session.tabDisplayTitle(for: $0, in: session.savedMenuLanguage) } ?? session.savedMenuLanguage.interfaceText("新しい原稿")
-        let subtitle = session.sidebarFolderCatalog?.catalog.folderName ?? "Hazakura Editor"
+    private var workspaceIdentity: some View {
+        let language = session.savedMenuLanguage
+        let folderName = session.sidebarFolderCatalog?.catalog.folderName
+        let title = folderName ?? "Hazakura Editor"
         let isDirty = session.tabs.selectedTabIsDirty
-        return HStack(spacing: 9) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    Text(verbatim: title)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if isDirty {
-                        Circle()
-                            .fill(theme.accent)
-                            .frame(width: 5, height: 5)
-                            .accessibilityLabel(session.savedMenuLanguage.interfaceText("未保存の変更があります"))
-                    }
-                    if let tab = selectedTab, tab.isReadOnly {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(theme.faintText)
-                            .accessibilityLabel(session.savedMenuLanguage.interfaceText("読み取り専用"))
-                    }
-                }
-                Text(verbatim: subtitle)
-                    .font(.system(size: 11))
+        return HStack(spacing: 5) {
+            Text(verbatim: title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(folderName != nil ? theme.text : theme.mutedText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if isDirty {
+                Circle()
+                    .fill(theme.accent)
+                    .frame(width: 5, height: 5)
+                    .accessibilityLabel(language.interfaceText("未保存の変更があります"))
+            }
+            if let tab = selectedTab, tab.isReadOnly {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(theme.faintText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .accessibilityLabel(language.interfaceText("読み取り専用"))
             }
         }
-        .frame(maxWidth: 210, alignment: .leading)
+        .frame(maxWidth: 190, alignment: .leading)
         .contextMenu {
             if let tab = selectedTab {
-                CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
+                CopyFilePathAction(path: session.fullPath(for: tab.id), language: language)
             }
         }
         .accessibilityElement(children: .combine)
@@ -1544,42 +1595,79 @@ struct ScratchWorkspaceView: View {
 
     private var viewModeSwitch: some View {
         let layout = workspaceWidth.map { session.workspacePaneLayout(width: $0) }
-        let previewVisible = layout?.previewWidth != nil
+        let isPreviewOnly = session.isPreviewOnly
+        let previewVisible = !isPreviewOnly && layout?.previewWidth != nil
+        let isEditorOnly = !isPreviewOnly && !previewVisible
         let opensReader = layout?.canShowPreview == false
         let language = session.savedMenuLanguage
+        let showsLabels = (workspaceWidth ?? 1200) >= 960
         let readerTitle = language.title("リーダー", "Reader", "りーだー")
         let readerHelp = language.title("リーダーで原稿を読む", "Read the manuscript in Reader", "りーだーでげんこうをよむ")
-        return HStack(spacing: 1) {
-            modeSegment(title: language.title("本文のみ", "Editor Only", "ほんぶんのみ"), systemImage: "pencil", isOn: !previewVisible,
-                        help: session.savedMenuLanguage.interfaceText("プレビューを閉じて編集面を広げる")) {
-                guard previewVisible else { return }
-                session.toggleSidePane(.preview)
+        return HStack(spacing: 2) {
+            modeSegment(
+                title: language.title("本文", "Editor", "ほんぶん"),
+                systemImage: "pencil",
+                showsLabel: showsLabels,
+                isOn: isEditorOnly,
+                help: language.interfaceText("プレビューを閉じて編集面を広げる")
+            ) {
+                session.setWorkspaceDisplayMode(.editorOnly)
             }
-            modeSegment(title: opensReader ? readerTitle : language.title("プレビュー併記", "With Preview", "ぷれびゅーをならべる"), systemImage: opensReader ? "book" : "rectangle.split.2x1", isOn: previewVisible,
-                        help: opensReader ? readerHelp : session.savedMenuLanguage.interfaceText("右ペインにプレビューを表示する")) {
+            modeSegment(
+                title: opensReader ? readerTitle : language.title("併記", "Split", "ならべる"),
+                systemImage: opensReader ? "book" : "rectangle.split.2x1",
+                showsLabel: showsLabels,
+                isOn: previewVisible,
+                help: opensReader ? readerHelp : language.interfaceText("右ペインにプレビューを表示する")
+            ) {
                 if opensReader {
                     session.requestMarkdownPreview()
-                } else if !previewVisible {
-                    session.toggleSidePane(.preview)
+                } else {
+                    session.setWorkspaceDisplayMode(.split)
                 }
             }
             .workspaceControlDisabled(layout == nil || (opensReader && !session.canPreviewMarkdown))
+            modeSegment(
+                title: language.title("プレビュー", "Preview", "ぷれびゅー"),
+                systemImage: "doc.richtext",
+                showsLabel: showsLabels,
+                isOn: isPreviewOnly,
+                help: language.title("本文を隠してプレビューを広く表示する", "Hide the editor and show a full-width preview", "ほんぶんをかくしてぷれびゅーをひろくひょうじする")
+            ) {
+                session.setWorkspaceDisplayMode(.previewOnly)
+            }
+            .workspaceControlDisabled(layout == nil)
         }
         .padding(2)
         .workspaceToolSurface()
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(session.savedMenuLanguage.interfaceText("編集とプレビューの表示"))
+        .accessibilityLabel(language.interfaceText("編集とプレビューの表示"))
     }
 
-    private func modeSegment(title: String, systemImage: String, isOn: Bool, help: String,
-                             action: @escaping () -> Void) -> some View {
+    private func modeSegment(
+        title: String,
+        systemImage: String,
+        showsLabel: Bool,
+        isOn: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.iconOnly)
-                .font(.system(size: 13, weight: isOn ? .medium : .regular))
-                .foregroundStyle(isOn ? theme.text : theme.mutedText)
-                .frame(width: 36, height: 28)
+            Group {
+                if showsLabel {
+                    Label(title, systemImage: systemImage)
+                        .font(.system(size: 12, weight: isOn ? .medium : .regular))
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                } else {
+                    Label(title, systemImage: systemImage)
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 13, weight: isOn ? .medium : .regular))
+                        .frame(width: 34, height: 26)
+                }
+            }
+            .foregroundStyle(isOn ? theme.text : theme.mutedText)
             .background(isOn ? theme.accentSoft : .clear, in: .capsule)
             .contentShape(.rect)
         }
@@ -1634,7 +1722,7 @@ struct ScratchWorkspaceView: View {
     }
 
     private var primaryActions: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 4) {
             openMenu
             HazakuraToolbarButton(
                 title: session.isSavingOriginal ? session.savedMenuLanguage.interfaceText("保存中…") : session.savedMenuLanguage.interfaceText("保存"),
@@ -1647,8 +1735,16 @@ struct ScratchWorkspaceView: View {
             .help(session.savedMenuLanguage.interfaceText("この原稿を保存（⌘S）"))
 
             exportMenu
+
+            Rectangle()
+                .fill(theme.border)
+                .frame(width: 1, height: 14)
+                .padding(.horizontal, 2)
+
+            textSizeMenu
+            overflowMenu
         }
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 4)
         .workspaceToolSurface()
     }
 
@@ -2322,28 +2418,15 @@ struct ScratchWorkspaceView: View {
                 Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 4)
-
-            HStack(spacing: 2) {
-                paneToggle(.documents)
-                paneToggle(.preview)
-                textSizeMenu
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .workspaceToolSurface()
-
             if session.tabs.selectedTab?.isReadOnly == true {
                 HazakuraIconButton(systemImage: "doc.on.doc", label: session.savedMenuLanguage.interfaceText("編集用コピーを開く"),
                                    isDisabled: !session.tabs.canCreateTab) {
                     session.makeEditableCopy()
                 }
             }
-
-            overflowMenu
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .frame(height: 32)
         .workspaceControlDisabled(!session.canOfferTabBarActions)
     }
 
@@ -2392,30 +2475,21 @@ struct ScratchWorkspaceView: View {
     }
 
 
+    private var editorTextSizeShortcuts: some View {
+        Group {
+            Button("") { editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize - 1) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("") { editorTextSize = 14 }
+                .keyboardShortcut("0", modifiers: .command)
+            Button("") { editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize + 1) }
+                .keyboardShortcut("=", modifiers: .command)
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
     private var overflowMenu: some View {
         Menu {
-            if session.canRequestAppearanceSettings {
-                Button(session.savedMenuLanguage.interfaceText("設定…"), systemImage: "gearshape") { session.requestAppearanceSettings() }
-            }
-            if let tab = selectedTab {
-                CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
-            }
-            Button(session.supportsEditableOriginals ? session.savedMenuLanguage.interfaceText("開く…") : session.savedMenuLanguage.interfaceText("読み取り専用で開く…")) {
-                if session.supportsEditableOriginals {
-                    session.requestOpenForEditing()
-                } else {
-                    session.requestOpen()
-                }
-            }
-            if session.tabs.selectedTab?.isReadOnly == true {
-                Button(session.savedMenuLanguage.interfaceText("編集用コピーを開く")) { session.makeEditableCopy() }
-                    .disabled(!session.tabs.canCreateTab)
-            }
-            if session.canSaveCopy {
-                Button(session.savedMenuLanguage.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…")) {
-                    session.requestSaveCopy()
-                }
-            }
             if selectedTab?.copyOrigin != nil || selectedTab?.originalSaveBaseline != nil {
                 Button(session.savedMenuLanguage.compareOriginal) {
                     session.requestOriginalComparison()
@@ -2428,25 +2502,23 @@ struct ScratchWorkspaceView: View {
                 session.requestMarkdownPreview()
             }
             .workspaceControlDisabled(!session.canPreviewMarkdown)
-            Group {
-                Button(session.savedMenuLanguage.title("本文を小さく", "Smaller Editor Text", "ほんぶんをちいさく")) {
-                    editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize - 1)
-                }.keyboardShortcut("-", modifiers: .command)
-                Button(session.savedMenuLanguage.title("本文を標準サイズに戻す", "Reset Editor Text Size", "ほんぶんをひょうじゅんにもどす")) {
-                    editorTextSize = 14
-                }.keyboardShortcut("0", modifiers: .command)
-                Button(session.savedMenuLanguage.title("本文を大きく", "Larger Editor Text", "ほんぶんをおおきく")) {
-                    editorTextSize = WorkspaceTextSizeControl.clamped(editorTextSize + 1)
-                }.keyboardShortcut("=", modifiers: .command)
-            }
-            if session.recovery != nil {
+            if selectedTab != nil || session.canSaveCopy {
                 Divider()
-                Button(session.savedMenuLanguage.restoreDraftsTitle) { session.requestRecovery() }
-                    .disabled(!session.canRequestRecovery)
+                if let tab = selectedTab {
+                    CopyFilePathAction(path: session.fullPath(for: tab.id), language: session.savedMenuLanguage)
+                }
+                if session.canSaveCopy {
+                    Button(session.savedMenuLanguage.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…")) {
+                        session.requestSaveCopy()
+                    }
+                }
             }
-            Divider()
-            Button(session.savedMenuLanguage.interfaceText("このタブを閉じる")) { session.requestTabClose() }
-                .workspaceControlDisabled(!session.canRequestTabClose)
+            if session.canRequestAppearanceSettings {
+                Divider()
+                Button(session.savedMenuLanguage.interfaceText("設定…"), systemImage: "gearshape") {
+                    session.requestAppearanceSettings()
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12.5, weight: .semibold))
@@ -2505,7 +2577,7 @@ struct ScratchWorkspaceView: View {
                     }
                 }
                 .padding(.horizontal, 9)
-                .frame(maxWidth: 220, minHeight: 30)
+                .frame(maxWidth: 220, minHeight: 26)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -2605,7 +2677,7 @@ struct ScratchWorkspaceView: View {
         let restoreID = session.readySavedHistoryRestoreID
         let nativeEdit = replacementID.map(ReadyNativeEdit.sourceReplacement) ?? restoreID.map(ReadyNativeEdit.savedHistoryRestore)
         let revealID = session.readySourceRevealID
-        let isLMode = session.isLMode
+        let isZenMode = session.isZenMode
         return ZStack {
             ForEach(session.editorTabs) { tab in
                 let id = tab.id
@@ -2614,9 +2686,9 @@ struct ScratchWorkspaceView: View {
                 TextKitEditor(
                     initialText: tab.document.source,
                     documentID: id,
-                    isActive: isSelected && session.markdownPreview == nil,
+                    isActive: isSelected && session.markdownPreview == nil && !session.isPreviewOnly && session.comparisonReport == nil && session.tabComparisonReport == nil,
                     isReadOnly: tab.isReadOnly,
-                    isFocusLayout: isLMode,
+                    isFocusLayout: isZenMode,
                     textSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
                     canEdit: { session.canEditSource },
                     onCompositionChange: { session.tabs.setComposing($0, in: id) },
@@ -2634,9 +2706,20 @@ struct ScratchWorkspaceView: View {
                 .restoringInitialPosition { [source = tab.document.source] in
                     session.takeInitialEditorPosition(for: id, source: source)
                 }
-                .displayPreferences(.init(wraps: session.writingOptions.wraps, invisibles: session.writingOptions.invisibleCharacters,
-                                          spelling: session.writingOptions.spelling, tabWidth: session.writingOptions.tabWidth,
-                                          focusSize: session.writingOptions.focusSize, typewriter: session.writingOptions.typewriter, ink: NSColor(theme.text)))
+                .displayPreferences(.init(
+                    wraps: session.writingOptions.wraps,
+                    invisibles: session.writingOptions.invisibleCharacters,
+                    spelling: session.writingOptions.spelling,
+                    tabWidth: session.writingOptions.tabWidth,
+                    focusSize: session.writingOptions.focusSize,
+                    typewriter: session.writingOptions.typewriter,
+                    syntaxHighlighting: session.writingOptions.syntaxHighlighting,
+                    smartEditing: session.writingOptions.smartEditing,
+                    ink: NSColor(theme.text),
+                    accentInk: NSColor(theme.accent),
+                    mutedInk: NSColor(theme.mutedText),
+                    codeInk: NSColor(theme.editorCodeInk)
+                ))
                 .onNativeEditLimitExceeded { session.reportNativeEditLimit($0, for: id) }
                 .overlay {
                     if isSelected, !tab.isReadOnly, tab.document.source.isEmpty,

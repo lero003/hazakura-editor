@@ -92,7 +92,7 @@ struct SavedVersionHistoryView: View {
             footer
         }
         .padding(20)
-        .frame(width: 640, height: 510)
+        .frame(width: comparison == nil ? 640 : 880, height: comparison == nil ? 510 : 600)
         .alert(language.title("以前この場所にあったファイルの記録", "Records of Earlier Files at This Location",
                               "いぜん この ばしょに あった ふぁいるの きろく"), isPresented: $confirmsEarlierFiles) {
             Button(language.title("キャンセル", "Cancel", "とりけす"), role: .cancel) { }
@@ -225,10 +225,16 @@ struct SavedVersionHistoryView: View {
             Text(language.title("比較先：現在の確定本文（未保存の編集を含む）",
                                 "To: current manuscript text, including unsaved edits",
                                 "さき：いまの かくていした ほんぶん（みほぞんの へんしゅうを ふくむ）"))
-            LineDiffView(result: comparison.diff, language: language, showsReadByVersionHint: false,
-                         allowsPagingChangedLines: true)
-                .id(comparison.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            SideBySideDiffPane(
+                result: comparison.diff,
+                beforeLabel: language.title("記録した版", "Recorded", "きろくしたはん"),
+                afterLabel: language.title("現在の確定本文", "Current", "いまのほんぶん"),
+                language: language
+            )
+            .id(comparison.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
         }
         .font(.callout)
     }

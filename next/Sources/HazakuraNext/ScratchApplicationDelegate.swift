@@ -19,6 +19,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     private(set) var window: NSWindow?
     private(set) var session: WorkspaceSession?
     private var helpWindow: NSWindow?
+    private var updateWindow: NSWindow?
     private let showsDevelopmentMenu: Bool
     private let isDirectRelease: Bool
     private var exitGate = WindowExitGate()
@@ -409,6 +410,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         let about = app.addItem(withTitle: EditorHelpTopic.about.title(language), action: #selector(openHelp(_:)), keyEquivalent: "")
         about.representedObject = EditorHelpTopic.about.rawValue
         about.target = self
+        if isDirectRelease || showsDevelopmentMenu {
+            addCommand(language.title("アップデートを確認…", "Check for Updates…", "あっぷでーとをかくにん…"), #selector(checkForUpdates(_:)), "", to: app)
+        }
         app.addItem(.separator())
         if appearanceStore != nil {
             addCommand(language.title("設定…", "Settings…", "せってい…"), #selector(openAppearanceSettings(_:)), ",", to: app)
@@ -427,14 +431,38 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         if supportsEditableOriginals {
             addCommand(language.title("開く…", "Open…", "ひらく…"), #selector(openForEditing(_:)), "o", to: file)
         }
+        addCommand(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…", "わーくすぺーすふぉるだをひらく…"), #selector(openWorkspaceFolder(_:)), "O", to: file)
+        if recentWorkspaceStore != nil {
+            addCommand(language.recentWorkspaceTitle(name: nil), #selector(openRecentWorkspace(_:)), "", to: file)
+        }
+        addCommand(language.quickOpenTitle, #selector(quickOpen(_:)), "p", to: file)
         addCommand(language.openFile, #selector(openFile(_:)), supportsEditableOriginals ? "" : "o", to: file)
         addCommand(language.title("画像を開く…", "Open Image…", "がぞうをひらく…"), #selector(openImagePreview(_:)), "", to: file)
-        let okf = addMenu("OKF v0.2", to: file)
-        for (index, action) in OKFAction.allCases.enumerated() {
-            let item = okf.addItem(withTitle: action.title(language), action: #selector(openOKF(_:)), keyEquivalent: "")
-            item.tag = index
-            item.target = self
+        file.addItem(.separator())
+        if supportsEditableOriginals {
+            addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
+            addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
         }
+        addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "", to: file)
+        let exportMenu = addMenu(language.title("書き出す", "Export", "かきだす"), to: file)
+        addCommand(language.title("HTMLを書き出す…", "Export HTML…", "HTMLにかきだす…"), #selector(exportHTML(_:)), "", to: exportMenu)
+        addCommand(language.title("PDFを書き出す…", "Export PDF…", "PDFにかきだす…"), #selector(exportPDF(_:)), "", to: exportMenu)
+        addCommand(language.title("EPUBを書き出す…", "Export EPUB…", "EPUBにかきだす…"), #selector(exportEPUB(_:)), "", to: exportMenu)
+        file.addItem(.separator())
+        addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
+        let compareTabs = NSMenuItem(title: language.compareWithTab, action: nil, keyEquivalent: "")
+        compareTabs.tag = Self.tabComparisonMenuTag
+        compareTabs.submenu = NSMenu(title: language.compareWithTab)
+        compareTabs.isEnabled = false
+        file.addItem(compareTabs)
+        if savedVersionHistoryStore != nil {
+            addCommand(language.title("保存版履歴…", "Saved Version History…", "ほぞんばんの りれき…"),
+                       #selector(showSavedHistory(_:)), "", to: file)
+        }
+        if recovery != nil {
+            addCommand(language.restoreDraftsTitle, #selector(restoreDrafts(_:)), "", to: file, help: language.restoreDraftsHelp)
+        }
+        file.addItem(.separator())
         let openEncodings = addMenu(language.openWithEncoding, to: file)
         if supportsEditableOriginals {
             addCommand(language.title("Shift-JISで編集用に開く…", "Open as Shift-JIS for Editing…", "Shift-JISでへんしゅうようにひらく…"), #selector(editShiftJIS(_:)), "", to: openEncodings)
@@ -443,36 +471,6 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         }
         addCommand(language.title("Shift-JISで開く（読み取り専用）…", "Open as Shift-JIS (Read-Only)…", "Shift-JISでひらく（よみとりせんよう）…"), #selector(openShiftJIS(_:)), "", to: openEncodings)
         addCommand(language.title("EUC-JPで開く（読み取り専用）…", "Open as EUC-JP (Read-Only)…", "EUC-JPでひらく（よみとりせんよう）…"), #selector(openEUCJP(_:)), "", to: openEncodings)
-        let reopenEncodings = addMenu(language.title("選択中の原稿を文字コード指定で読み直す", "Reopen Current Manuscript with Encoding", "えらんだげんこうをもじこーどをえらんでよみなおす"), to: file)
-        addCommand(language.title("UTF-8／BOM付きUTF-16で読み直す…", "Reopen as UTF-8 or UTF-16 with BOM…", "UTF-8／BOMつきUTF-16でよみなおす…"), #selector(reopenUnicode(_:)), "", to: reopenEncodings)
-        addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
-        addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
-        addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: file)
-        addCommand(language.title("ワークスペースフォルダを開く…", "Open Workspace Folder…", "わーくすぺーすふぉるだをひらく…"), #selector(openWorkspaceFolder(_:)), "O", to: file)
-        addCommand(language.quickOpenTitle, #selector(quickOpen(_:)), "p", to: file)
-        if recentWorkspaceStore != nil {
-            addCommand(language.recentWorkspaceTitle(name: nil), #selector(openRecentWorkspace(_:)), "", to: file)
-        }
-        addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: file)
-        addCommand(language.checkOriginalDisk, #selector(checkOriginalDisk(_:)), "", to: file)
-        addCommand(language.compareOriginal, #selector(compareOriginal(_:)), "", to: file)
-        let compareTabs = NSMenuItem(title: language.compareWithTab, action: nil, keyEquivalent: "")
-        compareTabs.tag = Self.tabComparisonMenuTag
-        compareTabs.submenu = NSMenu(title: language.compareWithTab)
-        compareTabs.isEnabled = false
-        file.addItem(compareTabs)
-        if supportsEditableOriginals {
-            addCommand(language.title("保存", "Save", "ほぞん"), #selector(saveDocument(_:)), "s", to: file)
-            addCommand(language.saveAsTitle, #selector(saveAs(_:)), "s", to: file, modifiers: [.command, .shift])
-        }
-        if recovery != nil {
-            addCommand(language.restoreDraftsTitle, #selector(restoreDrafts(_:)), "", to: file, help: language.restoreDraftsHelp)
-        }
-        if savedVersionHistoryStore != nil {
-            addCommand(language.title("保存版履歴…", "Saved Version History…", "ほぞんばんの りれき…"),
-                       #selector(showSavedHistory(_:)), "", to: file)
-        }
-        addCommand(language.title("コピーを保存…", "Save a Copy…", "こぴーをほぞん…"), #selector(saveCopy(_:)), "", to: file)
         let copyEncodings = addMenu(language.title("文字コードを指定してコピーを保存", "Save a Copy with Encoding", "もじこーどをえらんでこぴーをほぞん"), to: file)
         for (index, encoding) in Self.copyEncodings.enumerated() {
             let name = encoding.displayName(in: language)
@@ -481,9 +479,20 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             item.tag = index
             item.target = self
         }
-        addCommand(language.title("HTMLを書き出す…", "Export HTML…", "HTMLにかきだす…"), #selector(exportHTML(_:)), "", to: file)
-        addCommand(language.title("PDFを書き出す…", "Export PDF…", "PDFにかきだす…"), #selector(exportPDF(_:)), "", to: file)
-        addCommand(language.title("EPUBを書き出す…", "Export EPUB…", "EPUBにかきだす…"), #selector(exportEPUB(_:)), "", to: file)
+        let moreFile = addMenu(language.title("その他", "More", "そのた"), to: file)
+        let reopenEncodings = addMenu(language.title("選択中の原稿を文字コード指定で読み直す", "Reopen Current Manuscript with Encoding", "えらんだげんこうをもじこーどをえらんでよみなおす"), to: moreFile)
+        addCommand(language.title("UTF-8／BOM付きUTF-16で読み直す…", "Reopen as UTF-8 or UTF-16 with BOM…", "UTF-8／BOMつきUTF-16でよみなおす…"), #selector(reopenUnicode(_:)), "", to: reopenEncodings)
+        addCommand(language.title("Shift-JISで読み直す…", "Reopen as Shift-JIS…", "Shift-JISでよみなおす…"), #selector(reopenShiftJIS(_:)), "", to: reopenEncodings)
+        addCommand(language.title("EUC-JPで読み直す…", "Reopen as EUC-JP…", "EUC-JPでよみなおす…"), #selector(reopenEUCJP(_:)), "", to: reopenEncodings)
+        addCommand(language.title("フォルダのファイル一覧…", "List Files in Folder…", "ふぉるだのふぁいるいちらん…"), #selector(showFolderCatalog(_:)), "", to: moreFile)
+        addCommand(language.checkOriginalDisk, #selector(checkOriginalDisk(_:)), "", to: moreFile)
+        addCommand(language.title("編集用コピーを開く", "Open Editable Copy", "へんしゅうようのこぴーをひらく"), #selector(makeEditableCopy(_:)), "", to: moreFile)
+        let okf = addMenu("OKF v0.2", to: moreFile)
+        for (index, action) in OKFAction.allCases.enumerated() {
+            let item = okf.addItem(withTitle: action.title(language), action: #selector(openOKF(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+        }
         file.addItem(.separator())
         addCommand(language.title("選択中のタブを閉じる", "Close Current Tab", "えらんだたぶをとじる"), #selector(closeTab(_:)), "w", to: file)
         let closeWindow = file.addItem(withTitle: language.title("ウィンドウを閉じる", "Close Window", "うぃんどうをとじる"),
@@ -498,6 +507,7 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         edit.addItem(withTitle: language.title("コピー", "Copy", "こぴー"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: language.title("ペースト", "Paste", "はりつける"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: language.title("すべてを選択", "Select All", "すべてえらぶ"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
         addCommand(language.title("選択範囲を太字にする（Markdown）", "Bold Selection (Markdown)", "えらんだぶんをふとじにする（Markdown）"),
                    #selector(boldSelectedMarkdown(_:)), "b", to: edit)
         addCommand(language.title("選択範囲を斜体にする（Markdown）", "Italicize Selection (Markdown)", "えらんだぶんをしゃたいにする（Markdown）"),
@@ -556,17 +566,16 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("コマンドを検索…", "Find a Command…", "こまんどをさがす…"), #selector(openCommandPalette(_:)), "p", to: view, modifiers: [.command, .shift])
         addCommand(language.title("原文の行へ移動…", "Go to Source Line…", "げんぶんのぎょうへいどう…"), #selector(jumpToSourceLine(_:)), "l", to: view)
         addCommand(language.title("原文の見出しへ移動…", "Go to Source Heading…", "げんぶんのみだしへいどう…"), #selector(jumpToSourceHeading(_:)), "", to: view)
+        view.addItem(.separator())
         addCommand(language.title("Markdownプレビュー…", "Markdown Preview…", "Markdownぷれびゅー…"), #selector(previewMarkdown(_:)), "", to: view)
         addCommand(language.title("開いている原稿を続けて読む…", "Read Open Manuscripts Together…", "ひらいているげんこうをつづけてよむ…"), #selector(previewBook(_:)), "", to: view)
         addCommand(language.title("表示中のフォルダの原稿を続けて読む…", "Read Manuscripts in Current Folder…",
                                   "ひょうじちゅうのふぉるだのげんこうをつづけてよむ…"), #selector(previewWorkspaceBook(_:)), "", to: view)
-        addCommand(language.title("えるモード", "L Mode", "えるもーど"), #selector(toggleLMode(_:)), "", to: view)
-        addCommand(language.title("集中表示", "Focus View", "しゅうちゅうひょうじ"), #selector(toggleZenMode(_:)), "j", to: view, modifiers: [.command, .shift])
-        for pane in WorkspaceSession.SidePane.allCases {
-            let item = view.addItem(withTitle: pane.menuTitle(in: language), action: #selector(toggleSidePane(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = pane.rawValue
-        }
+        view.addItem(.separator())
+        let sidebarItem = view.addItem(withTitle: WorkspaceSession.SidePane.documents.menuTitle(in: language),
+                                       action: #selector(toggleSidePane(_:)), keyEquivalent: "")
+        sidebarItem.target = self
+        sidebarItem.tag = WorkspaceSession.SidePane.documents.rawValue
         let appearanceMenu = addMenu(language.title("外観", "Appearance", "がいかん"), to: view)
         for choice in WorkspaceSession.Appearance.allCases {
             let item = appearanceMenu.addItem(withTitle: choice.menuTitle(in: language), action: #selector(chooseAppearance(_:)), keyEquivalent: "")
@@ -696,8 +705,28 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         panel.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func checkForUpdates(_ sender: Any?) {
+        guard isDirectRelease || showsDevelopmentMenu else { return }
+        let language = appearanceStore?.loadMenuLanguage() ?? .japanese
+        let panel = updateWindow ?? NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 340),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = language.title("アップデートを確認", "Check for Updates", "あっぷでーとをかくにん")
+        panel.isReleasedWhenClosed = false
+        panel.contentView = NSHostingView(rootView: UpdateCheckSheet(language: language) { [weak panel] in
+            panel?.close()
+        })
+        if updateWindow == nil { panel.center() }
+        updateWindow = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     @objc private func closeTab(_ sender: Any?) {
         if let helpWindow, helpWindow.isKeyWindow { helpWindow.performClose(sender) }
+        else if let updateWindow, updateWindow.isKeyWindow { updateWindow.performClose(sender) }
         else { menuSession?.requestTabClose() }
     }
     @objc private func selectPreviousTab(_ sender: Any?) { menuSession?.cycleTab(.previous) }
@@ -754,8 +783,6 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
     @objc private func previewBook(_ sender: Any?) { menuSession?.requestBookPreview() }
     @objc private func previewWorkspaceBook(_ sender: Any?) { menuSession?.requestWorkspaceBook() }
-    @objc private func toggleLMode(_ sender: Any?) { menuSession?.toggleLMode() }
-    @objc private func toggleZenMode(_ sender: Any?) { menuSession?.toggleZenMode() }
     @objc private func toggleSidePane(_ sender: NSMenuItem) {
         guard let pane = WorkspaceSession.SidePane(rawValue: sender.tag) else { return }
         menuSession?.toggleSidePane(pane)
@@ -807,14 +834,6 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openOKF(_:)) { return menuSession?.canRequestOKF == true }
-        if item.action == #selector(toggleLMode(_:)) {
-            item.state = session?.isLMode == true ? .on : .off
-            return menuSession?.canToggleLMode == true
-        }
-        if item.action == #selector(toggleZenMode(_:)) {
-            item.state = session?.isZenMode == true ? .on : .off
-            return menuSession?.canToggleZenMode == true
-        }
         if item.action == #selector(toggleSidePane(_:)) {
             guard let pane = WorkspaceSession.SidePane(rawValue: item.tag), let session else {
                 item.state = .off
@@ -853,7 +872,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             menuSession?.canOpenForEditing == true
         case #selector(reopenUnicode(_:)), #selector(reopenShiftJIS(_:)), #selector(reopenEUCJP(_:)):
             menuSession?.canReopenSelectedFile == true
-        case #selector(closeTab(_:)): helpWindow?.isKeyWindow == true || menuSession?.canRequestTabClose == true
+        case #selector(closeTab(_:)):
+            helpWindow?.isKeyWindow == true || updateWindow?.isKeyWindow == true || menuSession?.canRequestTabClose == true
         case #selector(selectPreviousTab(_:)), #selector(selectNextTab(_:)): menuSession?.canCycleTabs == true
         case #selector(moveSelectedTabLeft(_:)): menuSession?.canMoveSelectedTab(.previous) == true
         case #selector(moveSelectedTabRight(_:)): menuSession?.canMoveSelectedTab(.next) == true

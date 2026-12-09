@@ -477,6 +477,39 @@ struct MarkdownPreviewTests {
         }
     }
 
+    @Test func workspaceAndReaderCanPreserveSoftBreaksWithoutChangingCodeBlocks() async throws {
+        let source = "一行目\n二行目\r\n三行目\n\n```\ncode1\ncode2\n```"
+        guard case .rendered(let defaultBlocks) = try await MarkdownPreview.render(source),
+              case .rendered(let preservedBlocks) = try await MarkdownPreview.renderForWorkspacePreview(
+                source, preservesSoftBreaks: true
+              ),
+              case .rendered(let readerBlocks) = try await MarkdownPreview.renderForReader(
+                source, preservesSoftBreaks: true
+              ) else {
+            Issue.record("Expected rendered blocks.")
+            return
+        }
+        #expect(text(defaultBlocks[0]) == "一行目 二行目 三行目")
+        #expect(text(preservedBlocks[0]) == "一行目\n二行目\n三行目")
+        #expect(text(readerBlocks[0]) == "一行目\n二行目\n三行目")
+        #expect(text(preservedBlocks[1]) == "code1\ncode2\n")
+    }
+
+    @Test func optInLinkDestinationsStaySeparateFromDefaultRender() async throws {
+        let source = "[公式](https://hazakura.dev) と [次章](./chapter2.md)"
+        let defaultBlocks = try await render(source)
+        #expect(defaultBlocks[0].runs.allSatisfy { $0.linkDestination == nil })
+
+        guard case .rendered(let previewBlocks) = try await MarkdownPreview.renderForWorkspacePreview(
+            source, includesLinkDestinations: true
+        ) else {
+            Issue.record("Expected rendered blocks.")
+            return
+        }
+        let destinations = previewBlocks[0].runs.compactMap(\.linkDestination)
+        #expect(destinations.map(\.absoluteString) == ["https://hazakura.dev", "./chapter2.md"])
+    }
+
     private func render(
         _ source: String,
         sourceLocation: SourceLocation = #_sourceLocation

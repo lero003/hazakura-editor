@@ -129,11 +129,11 @@ FILES
     /usr/bin/plutil -lint -s "$work/entitlements"
     local key count
     for key in 'com\.apple\.security\.app-sandbox' 'com\.apple\.security\.files\.user-selected\.read-write' \
-               'com\.apple\.security\.files\.bookmarks\.app-scope'; do
+               'com\.apple\.security\.files\.bookmarks\.app-scope' 'com\.apple\.security\.network\.client'; do
         require_value "$key" bool "$work/entitlements" true
     done
     count="$(/usr/bin/plutil -convert xml1 -o - "$work/entitlements" | /usr/bin/awk '/^[[:space:]]*<key>/{n++} END {print n+0}')"
-    [[ "$count" == 3 ]] || fail 'unexpected signed entitlements'
+    [[ "$count" == 4 ]] || fail 'unexpected signed entitlements'
 }
 
 case "$mode" in

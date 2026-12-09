@@ -989,6 +989,7 @@ final class WorkspaceSession {
     private(set) var writingOptions: WritingOptions
     var isLMode: Bool { writingOptions.lMode }
     private(set) var isZenMode = false
+    private(set) var isPreviewOnly = false
     private var hiddenSidePanes: Set<SidePane>
     private var preferredSidePaneWidths: [SidePane: CGFloat] = [:]
     // One identity per right-pane presentation; nil until the layout reports it visible.
@@ -1567,6 +1568,112 @@ final class WorkspaceSession {
         canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
+    func openPreviewLink(_ url: URL, from documentID: UUID) {
+        guard canStartPresentationAction else { return }
+        let language = savedMenuLanguage
+        if let scheme = url.scheme?.lowercased() {
+            if ["http", "https", "mailto", "tel"].contains(scheme) {
+                NSWorkspace.shared.open(url)
+            } else {
+                fileNotice = language.title("このリンク形式は開けません。", "This link scheme cannot be opened.", "このりんくのかたちはひらけません。")
+            }
+            return
+        }
+        let rawPath = url.relativePath
+        if rawPath.isEmpty { return }
+        guard !rawPath.hasPrefix("/") else {
+            fileNotice = language.title("ワークスペース外の絶対パスは開けません。", "Absolute paths outside the workspace cannot be opened.", "わーくすぺーすのそとのぱすはひらけません。")
+            return
+        }
+        guard let rootAccess = sidebarRootAccess, let rootCatalog = sidebarFolderTrail.first?.catalog,
+              let currentURL = mediaBase(for: documentID) else {
+            fileNotice = language.title("相対リンクを開くには、原稿を含むワークスペースフォルダを開いてください。",
+                                        "Open the workspace folder containing this manuscript to follow relative links.",
+                                        "そうたいりんくをひらくには、げんこうのわーくすぺーすふぉるだをひらいてください。")
+            return
+        }
+        let rootComponents = rootAccess.url.pathComponents
+        let docParentComponents = currentURL.deletingLastPathComponent().pathComponents
+        guard docParentComponents.starts(with: rootComponents) else {
+            fileNotice = language.title("選択中のワークスペース外のファイルは開けません。",
+                                        "Files outside the selected workspace cannot be opened.",
+                                        "えらんだわーくすぺーすのそとのふぁいるはひらけません。")
+            return
+        }
+        var resolved = Array(docParentComponents.dropFirst(rootComponents.count))
+        for part in rawPath.split(separator: "/", omittingEmptySubsequences: false) {
+            if part.isEmpty || part == "." { continue }
+            if part == ".." {
+                guard !resolved.isEmpty else {
+                    fileNotice = language.title("選択中のワークスペース外のファイルは開けません。",
+                                                "Files outside the selected workspace cannot be opened.",
+                                                "えらんだわーくすぺーすのそとのふぁいるはひらけません。")
+                    return
+                }
+                resolved.removeLast()
+            } else {
+                resolved.append(String(part))
+            }
+        }
+        guard let targetName = resolved.last else { return }
+        let targetParentPath = resolved.dropLast().joined(separator: "/")
+        let owner = window
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let snapshot = try await WorkspaceQuickOpen.scan(root: rootCatalog, at: rootAccess.url)
+                guard self.window === owner, self.sidebarRootAccess === rootAccess,
+                      self.canStartPresentationAction else { return }
+                guard let hit = snapshot.bookHits.first(where: { $0.parentPath == targetParentPath && $0.name == targetName }) else {
+                    self.fileNotice = language.title("リンク先の対応ファイルがワークスペース内に見つかりません。",
+                                                     "The linked supported file was not found in the workspace.",
+                                                     "りんくさきのふぁいるがわーくすぺーすにみつかりません。")
+                    return
+                }
+                let result = try await snapshot.read(hit.id, from: rootAccess.url)
+                guard self.window === owner, self.sidebarRootAccess === rootAccess,
+                      self.canStartPresentationAction else { return }
+                if let existing = self.openTab(matching: result.file) {
+                    _ = self.tabs.select(existing.id)
+                    self.markdownPreview = nil
+                    if let held = self.selectedOriginalAccess[existing.id], SourceEquality.matches(held.url.path, result.url.path),
+                       let change = self.reopenedDiskChange(for: existing, disk: result.file, language: language) {
+                        self.currentFileNotice = .reopenedDiskChange(change)
+                    }
+                    return
+                }
+                if self.selectedOriginalAccess.values.contains(where: { $0.url.pathComponents == result.url.pathComponents }) {
+                    self.fileNotice = language.title("同じ場所の原稿が開いています。開いているタブで原本の版を確認してください。",
+                                                     "A manuscript at this path is already open. Compare versions from that tab.",
+                                                     "おなじばしょのげんこうがひらいています。ひらいているたぶでもとのはんをかくにんしてください。")
+                    return
+                }
+                guard self.admitSourceToEditor(result.file.source, language: language) else { return }
+                if self.supportsEditableOriginals {
+                    let parent = result.parent == rootAccess.url ? rootAccess
+                        : SelectedOpenAccess(validatedDescendant: result.parent, retaining: rootAccess)
+                    if self.openEditableOriginal(result.file,
+                                                 access: SelectedOpenAccess(validatedDescendant: result.url, retaining: parent),
+                                                 language: language) != nil {
+                        self.markdownPreview = nil
+                    }
+                } else if let opened = self.tabs.openReadOnly(result.file) {
+                    self.openedPaths[opened] = result.url.path(percentEncoded: false)
+                    self.markdownPreview = nil
+                } else {
+                    self.fileNotice = language.title("開けませんでした。別のタブを閉じてからお試しください。",
+                                                     "Close another tab before opening this file.",
+                                                     "ひらけませんでした。べつのたぶをとじてからおためしください。")
+                }
+            } catch {
+                guard self.window === owner else { return }
+                self.fileNotice = language.title("リンク先のファイルを開けませんでした。",
+                                                 "Could not open the linked file.",
+                                                 "りんくさきのふぁいるをひらけませんでした。")
+            }
+        }
+    }
+
     func requestAssistReviewSample() {
         guard canOpenAssistReviewSample else { return }
         assistReviewSample = AssistReviewSample()
@@ -1592,8 +1699,40 @@ final class WorkspaceSession {
         guard canToggleZenMode else { return }
         isZenMode.toggle()
         if isZenMode {
+            isPreviewOnly = false
             retireDocumentsPanePresentation()
             retireMarkdownPanePresentation()
+        }
+    }
+
+    enum WorkspaceDisplayMode: Int, CaseIterable {
+        case editorOnly, split, previewOnly
+
+        func title(in language: WorkspaceMenuLanguage) -> String {
+            switch self {
+            case .editorOnly: language.title("本文のみ", "Editor Only", "ほんぶんのみ")
+            case .split: language.title("プレビュー併記", "With Preview", "ぷれびゅーをならべる")
+            case .previewOnly: language.title("プレビューのみ", "Preview Only", "ぷれびゅーのみ")
+            }
+        }
+    }
+
+    var workspaceDisplayMode: WorkspaceDisplayMode {
+        if isPreviewOnly { return .previewOnly }
+        return showsSidePane(.preview) ? .split : .editorOnly
+    }
+
+    func setWorkspaceDisplayMode(_ mode: WorkspaceDisplayMode) {
+        guard canToggleSidePane else { return }
+        switch mode {
+        case .editorOnly:
+            isPreviewOnly = false
+            if showsSidePane(.preview) { toggleVisiblePane(.preview) }
+        case .split:
+            isPreviewOnly = false
+            if !showsSidePane(.preview) { toggleVisiblePane(.preview) }
+        case .previewOnly:
+            isPreviewOnly = true
         }
     }
 
@@ -1616,6 +1755,11 @@ final class WorkspaceSession {
 
     func toggleSidePane(_ pane: SidePane) {
         guard canToggleSidePane else { return }
+        if pane == .preview, isPreviewOnly {
+            isPreviewOnly = false
+            if !showsSidePane(.preview) { toggleVisiblePane(.preview) }
+            return
+        }
         toggleVisiblePane(pane)
     }
 
@@ -1660,6 +1804,7 @@ final class WorkspaceSession {
     func workspacePaneLayout(width: CGFloat) -> WorkspacePaneLayout {
         WorkspacePaneLayout(width: width, isFocused: isZenMode,
                             showsDocuments: showsSidePane(.documents), showsPreview: showsSidePane(.preview),
+                            isPreviewOnly: isPreviewOnly,
                             preferredWidths: preferredSidePaneWidths)
     }
 
@@ -2434,10 +2579,14 @@ final class WorkspaceSession {
     var canRequestSourceSearch: Bool { canOpenSourceNavigation }
     var sourceSearchHasMarkedText: Bool {
         (window?.attachedSheet?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+            || (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
     }
 
     func requestSourceSearch() {
         guard canRequestSourceSearch, let tab = tabs.selectedTab else { return }
+        if isPreviewOnly {
+            setWorkspaceDisplayMode(.split)
+        }
         // Cancel any pending reveal or lookup, but keep the last selected match
         // when the user opens and dismisses Find without changing the search.
         sourceReveal = nil
@@ -2445,6 +2594,14 @@ final class WorkspaceSession {
         sourceSearchRequest = SourceNavigationRequest(documentID: tab.id, revision: tab.document.revision,
                                                       title: tabDisplayTitle(for: tab, in: language),
                                                       initialQuery: lastSourceQueryByTab[tab.id] ?? "", language: language)
+    }
+
+    /// Scrolls and highlights a match in the active editor without dismissing the docked search bar.
+    func previewSourceSearchMatch(_ id: UUID, range: NSRange) {
+        guard let request = sourceSearchRequest, request.id == id,
+              !sourceSearchHasMarkedText, matchesSourceNavigation(request),
+              let window else { return }
+        TextKitEditor.previewSourceSelection(in: window, documentID: request.documentID, range: range)
     }
 
     private func matchesSourceNavigation(_ request: SourceNavigationRequest) -> Bool {

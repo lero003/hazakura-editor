@@ -41,10 +41,10 @@ enum EditorHelpTopic: String, CaseIterable, Identifiable {
             case .privacy:
                 return english ? [
                     "Hazakura Lab does not collect manuscripts, paths, analytics or crash reports. The app handles your manuscripts, drafts and version history on this Mac.",
-                    "The app does not load HTTPS images. Update and support links open in your browser when you choose them. Downloads from GitHub and files you choose from synced folders are subject to those services’ own policies."
+                    "The app does not load HTTPS images. Only when you explicitly choose Check for Updates does the app send a single HTTPS request to api.github.com to read public release metadata; update and support pages open in your browser. Downloads from GitHub and files you choose from synced folders are subject to those services’ own policies."
                 ] : [
                     "葉桜ラボは原稿、ファイルのパス、利用状況、クラッシュレポートを収集しません。原稿、下書き、保存版履歴はこのMacで扱います。",
-                    "アプリはHTTPS画像を取得しません。更新案内やサポートへのリンクは、選んだときにブラウザで開きます。GitHubからのダウンロードと同期フォルダ内のファイルには、各サービスのポリシーが適用されます。"
+                    "アプリはHTTPS画像を取得しません。利用者が「アップデートを確認」を明示的に選んだときだけ api.github.com に公開リリース情報を1回照会します。ダウンロードやサポートへのリンクはブラウザで開きます。GitHubからのダウンロードと同期フォルダ内のファイルには、各サービスのポリシーが適用されます。"
                 ]
             case .localData:
                 return english ? [
@@ -160,6 +160,7 @@ struct EditorHelpView: View {
     let language: WorkspaceMenuLanguage
     let snapshot: EditorSupportSnapshot
     @State private var copied = false
+    @State private var showsUpdateCheck = false
 
     var body: some View {
         ScrollView {
@@ -188,9 +189,20 @@ struct EditorHelpView: View {
                 }
                 if topic == .about {
                     Text(verbatim: "\(snapshot.version) (\(snapshot.build))").foregroundStyle(.secondary)
-                    if snapshot.isDirectRelease {
-                        Link(language.title("最新版を確認", "Check for the Latest Version", "さいしんばんをかくにん"),
-                             destination: URL(string: "https://github.com/lero003/hazakura-editor/releases")!)
+                    if snapshot.isDirectRelease || snapshot.lane == "development" {
+                        HStack(spacing: 12) {
+                            Button(language.title("アップデートを確認…", "Check for Updates…", "あっぷでーとをかくにん…")) {
+                                showsUpdateCheck = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .sheet(isPresented: $showsUpdateCheck) {
+                                UpdateCheckSheet(language: language) {
+                                    showsUpdateCheck = false
+                                }
+                            }
+                            Link(language.title("GitHub Releases", "GitHub Releases", "GitHub Releases"),
+                                 destination: URL(string: "https://github.com/lero003/hazakura-editor/releases")!)
+                        }
                     }
                 }
                 if topic == .privacy {
