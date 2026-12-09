@@ -1073,7 +1073,7 @@ struct WorkspaceFolderCatalogTests {
     @Test func sidebarKeepsItsCatalogAndDraftWhenAFileExceedsTheLineCount() async throws {
         try await withFixture { folder, _ in
             let url = folder.appending(path: "many-lines")
-            let bytes = Data(repeating: 0x0A, count: 100_000)
+            let bytes = Data(repeating: 0x0A, count: EditorSourceAdmission.maximumLineCount)
             try bytes.write(to: url, options: .withoutOverwriting)
             let session = WorkspaceSession(source: "原稿")
             let window = makeWindow()
@@ -1097,7 +1097,7 @@ struct WorkspaceFolderCatalogTests {
                 Issue.record("The selected root should be reused without another picker.")
                 return nil
             }
-            #expect(session.fileNotice?.contains("10万行") == true)
+            #expect(session.fileNotice?.contains("25万行") == true)
             #expect(session.sidebarFolderCatalog?.id == report.id)
             #expect(session.tabs.selectedID == selectedID)
             #expect(session.tabs.tabs.count == 1)

@@ -18,7 +18,7 @@ struct WorkspaceRecoveryTests {
         let directory = folder.appending(path: "recovery", directoryHint: .isDirectory)
         let store = DraftRecoveryStore(directory: directory)
         let session = WorkspaceSession(source: "編集中ではない原稿", recovery: RecoveryCheckpointQueue(store: store))
-        let source = "\u{FEFF}" + String(repeating: "あ", count: 24_000) + "\r\nか\u{3099}\r末尾\n"
+        let source = "\u{FEFF}" + String(repeating: "あ", count: EditorSourceAdmission.maximumParagraphBytes / 3 + 1) + "\r\nか\u{3099}\r末尾\n"
         let draft = RecoveryDraft(id: UUID(), revision: 2, source: source)
         try await store.checkpoint(draft)
         let manifest = directory.appending(path: "drafts.manifest")
@@ -110,8 +110,8 @@ struct WorkspaceRecoveryTests {
     @Test(arguments: [EditorSourceAdmission.Rejection.paragraphTooLong, .tooManyLines])
     func rejectsRecoveryBeyondEditorLimitsWithoutConsumingIt(_ rejection: EditorSourceAdmission.Rejection) async throws {
         let source = switch rejection {
-        case .paragraphTooLong: String(repeating: "あ", count: 24_000)
-        case .tooManyLines: String(repeating: "\r\n", count: 100_000)
+        case .paragraphTooLong: String(repeating: "あ", count: EditorSourceAdmission.maximumParagraphBytes / 3 + 1)
+        case .tooManyLines: String(repeating: "\r\n", count: EditorSourceAdmission.maximumLineCount)
         }
         let draft = RecoveryDraft(id: UUID(), revision: 2, source: source)
         let backend = RecoveryFixture(drafts: [draft])

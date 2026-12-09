@@ -5,6 +5,7 @@ struct WorkspaceTextSizeControl: View {
     @Binding var preview: Double
     @Binding var workspace: Double
     let language: WorkspaceMenuLanguage
+    @Environment(\.hazakuraTheme) private var theme
 
     @State private var isPresented = false
 
@@ -21,30 +22,42 @@ struct WorkspaceTextSizeControl: View {
         }
         .popover(isPresented: $isPresented) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(.headline)
+                HStack {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.text)
+                    Spacer()
+                    Button(language.title("標準に戻す", "Reset", "もどす")) {
+                        editor = 14
+                        preview = 15
+                        workspace = 13
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.accent)
+                }
+                Rectangle().fill(theme.border).frame(height: 1)
                 sizeRow(language.title("本文", "Editor", "ほんぶん"), points: $editor)
                 sizeRow(language.title("プレビュー", "Preview", "ぷれびゅー"), points: $preview)
                 sizeRow(language.title("ワークスペース", "Workspace", "わーくすぺーす"), points: $workspace)
-                Button(language.title("すべて標準に戻す", "Restore Defaults", "すべてひょうじゅんにもどす")) {
-                    editor = 14
-                    preview = 15
-                    workspace = 13
-                }
-                .controlSize(.small)
             }
             .padding(16)
-            .frame(width: 264)
+            .frame(width: 268)
+            .background(theme.surface)
         }
     }
 
     private func sizeRow(_ label: String, points: Binding<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(label)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.text)
                 Spacer()
                 Text(verbatim: "\(Int(Self.clamped(points.wrappedValue))) pt")
+                    .font(.system(size: 12))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.mutedText)
             }
             Slider(value: points, in: Self.range, step: 1) { Text(label) }
                 .labelsHidden()

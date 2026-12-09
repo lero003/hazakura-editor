@@ -115,12 +115,18 @@ struct WorkspaceBookSelectionTests {
     func appliesParagraphAdmissionOnlyToThePlainChapter(_ scope: ChapterScope) async throws {
         let renderedParagraph = Data(repeating: 0x61, count: 64 * 1_024 + 1)
         let plainParagraph = Data(repeating: 0x61, count: 256 * 1_024 + 1)
-        try await withChapterFiles(scope, [("rendered.md", renderedParagraph), ("overlong.md", plainParagraph)]) { read in
+        let overlongParagraph = Data(repeating: 0x61, count: EditorSourceAdmission.maximumParagraphBytes + 1)
+        try await withChapterFiles(scope, [
+            ("rendered.md", renderedParagraph),
+            ("plain.md", plainParagraph),
+            ("overlong.md", overlongParagraph),
+        ]) { read in
             guard case .rendered(let blocks) = try await read("rendered.md") else {
                 Issue.record("Expected a formatted chapter even when its paragraph cannot use the plain reader")
                 return
             }
             #expect(blocks.first?.runs.first?.text.utf8.count == renderedParagraph.count)
+            #expect(try await read("plain.md") == .plainSource(String(decoding: plainParagraph, as: UTF8.self)))
             #expect(try await read("overlong.md") == .unavailable(.inputTooLarge))
         }
     }

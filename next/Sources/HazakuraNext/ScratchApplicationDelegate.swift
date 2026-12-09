@@ -572,6 +572,9 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         addCommand(language.title("表示中のフォルダの原稿を続けて読む…", "Read Manuscripts in Current Folder…",
                                   "ひょうじちゅうのふぉるだのげんこうをつづけてよむ…"), #selector(previewWorkspaceBook(_:)), "", to: view)
         view.addItem(.separator())
+        addCommand(language.title("えるモード", "L Mode", "えるもーど"), #selector(toggleLMode(_:)), "l", to: view, modifiers: [.command, .shift])
+        addCommand(language.title("集中表示", "Focus View", "しゅうちゅうひょうじ"), #selector(toggleZenMode(_:)), "j", to: view, modifiers: [.command, .shift])
+        view.addItem(.separator())
         let sidebarItem = view.addItem(withTitle: WorkspaceSession.SidePane.documents.menuTitle(in: language),
                                        action: #selector(toggleSidePane(_:)), keyEquivalent: "")
         sidebarItem.target = self
@@ -665,11 +668,14 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         panel.title = language.title("コマンドを検索", "Find a Command", "こまんどをさがす")
         var selected: NSMenuItem?
         weak var responder = window.firstResponder
-        panel.contentView = NSHostingView(rootView: EditorCommandPalette(commands: commands, language: language) { [weak window, weak panel] item in
-            guard let window, let panel, window.attachedSheet === panel else { return }
-            selected = item
-            window.endSheet(panel)
-        })
+        panel.contentView = NSHostingView(
+            rootView: EditorCommandPalette(commands: commands, language: language) { [weak window, weak panel] item in
+                guard let window, let panel, window.attachedSheet === panel else { return }
+                selected = item
+                window.endSheet(panel)
+            }
+            .hazakuraSheet(choice: session.paletteChoice)
+        )
         let documentID = session.tabs.selectedID
         window.beginSheet(panel) { [weak self, weak window] _ in
             guard let self, let window, let selected, let action = selected.action else { return }
@@ -783,6 +789,8 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     @objc private func previewMarkdown(_ sender: Any?) { menuSession?.requestMarkdownPreview() }
     @objc private func previewBook(_ sender: Any?) { menuSession?.requestBookPreview() }
     @objc private func previewWorkspaceBook(_ sender: Any?) { menuSession?.requestWorkspaceBook() }
+    @objc private func toggleLMode(_ sender: Any?) { menuSession?.toggleLMode() }
+    @objc private func toggleZenMode(_ sender: Any?) { menuSession?.toggleZenMode() }
     @objc private func toggleSidePane(_ sender: NSMenuItem) {
         guard let pane = WorkspaceSession.SidePane(rawValue: sender.tag) else { return }
         menuSession?.toggleSidePane(pane)
@@ -834,6 +842,14 @@ final class ScratchApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openOKF(_:)) { return menuSession?.canRequestOKF == true }
+        if item.action == #selector(toggleLMode(_:)) {
+            item.state = session?.isLMode == true ? .on : .off
+            return menuSession?.canToggleLMode == true
+        }
+        if item.action == #selector(toggleZenMode(_:)) {
+            item.state = session?.isZenMode == true ? .on : .off
+            return menuSession?.canToggleZenMode == true
+        }
         if item.action == #selector(toggleSidePane(_:)) {
             guard let pane = WorkspaceSession.SidePane(rawValue: item.tag), let session else {
                 item.state = .off

@@ -67,8 +67,18 @@ package enum MarkdownPreview {
     }
 
     package struct Table: Sendable, Equatable {
+        package enum ColumnAlignment: Sendable, Equatable {
+            case leading, center, trailing
+        }
+
         /// Rectangular rows of cells. Row zero is the header; empty cells have no runs.
         package let rows: [[[Run]]]
+        package let alignments: [ColumnAlignment]
+
+        package init(rows: [[[Run]]], alignments: [ColumnAlignment] = []) {
+            self.rows = rows
+            self.alignments = alignments
+        }
     }
 
     package struct Run: Sendable, Equatable {
@@ -94,6 +104,7 @@ package enum MarkdownPreview {
     }
 
     package static let standardInputByteLimit = 128 * 1_024
+    package static let htmlDocumentInputByteLimit = 2 * 1_024 * 1_024
     private static let readerByteLimit = 256 * 1_024
     package static let exportInputByteLimit = 1_024 * 1_024
     private static let readerProjection = ReaderProjection()
@@ -113,7 +124,7 @@ package enum MarkdownPreview {
     }
     private static let blockLimit = 2_000
     private static let runsPerBlockLimit = 512
-    private static let tableColumnLimit = 8
+    package static let tableColumnLimit = 32
     private static let tableRowLimit = 1_001 // Header + 1,000 body rows.
     private static let intentDepthLimit = 32
     // Charge parsed runs and intent components even for fallbacks, and every cell in displayed tables.
@@ -151,11 +162,17 @@ package enum MarkdownPreview {
     ) async throws -> Result {
         if isHTMLDocument {
             try Task.checkCancellation()
-            guard source.utf8.prefix(standardInputByteLimit + 1).count <= standardInputByteLimit else {
+            guard source.utf8.prefix(htmlDocumentInputByteLimit + 1).count <= htmlDocumentInputByteLimit else {
                 return .unavailable(.inputTooLarge)
             }
             guard !source.isEmpty else { return .rendered([]) }
-            guard let fragment = HTMLPreviewFragment(source) else { return .unavailable(.tooComplex) }
+            guard let fragment = HTMLPreviewFragment(
+                source,
+                byteLimit: HTMLPreviewFragment.htmlDocumentByteLimit,
+                nodeLimit: HTMLPreviewFragment.htmlDocumentNodeLimit,
+                maxDepth: HTMLPreviewFragment.htmlDocumentMaxDepth,
+                imageLimit: HTMLPreviewFragment.htmlDocumentImageLimit
+            ) else { return .unavailable(.tooComplex) }
             guard !fragment.parts.isEmpty else { return .rendered([]) }
             return .rendered([Block(kind: .paragraph, containers: [], runs: [], paneHTML: fragment, table: nil)])
         }
@@ -402,12 +419,13 @@ package enum MarkdownPreview {
         guard budget.charge(cellCount, table: true) else { return false }
         let index = blocks.count - 1
         blocks[index] = Block(kind: .table, containers: blocks[index].containers, runs: [],
-                              table: Table(rows: projection.rows))
+                              table: Table(rows: projection.rows, alignments: projection.alignments))
         return true
     }
 
     private struct TableProjection {
         private(set) var rows: [[[Run]]] = []
+        private(set) var alignments: [Table.ColumnAlignment] = []
         private var tableAndWrappers: [PresentationIntent.IntentType]?
         private var row: (index: Int, identity: Int)?
         private var cell: (index: Int, identity: Int)?
@@ -431,6 +449,16 @@ package enum MarkdownPreview {
             default: return false
             }
             guard rowIndex < tableRowLimit else { return false }
+            if alignments.isEmpty {
+                alignments = columns.map { column in
+                    switch column.alignment {
+                    case .center: .center
+                    case .right: .trailing
+                    case .left: .leading
+                    @unknown default: .leading
+                    }
+                }
+            }
 
             let suffix = components[2...]
             if let tableAndWrappers {

@@ -85,7 +85,9 @@ struct WorkspacePaneDivider: View {
     let workspaceWidth: CGFloat
     let session: WorkspaceSession
     @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
+    @State private var isHovered = false
     @State private var pointerFocused = false
     @GestureState private var isDragging = false
     @State private var dragOrigin: DragOrigin?
@@ -130,6 +132,7 @@ struct WorkspacePaneDivider: View {
                     }
             )
             .onChange(of: isDragging) { if !isDragging { dragOrigin = nil } }
+            .onHover { isHovered = $0 }
             .focusable(interactions: .edit)
             .focused($isFocused)
             .focusEffectDisabled()
@@ -137,6 +140,14 @@ struct WorkspacePaneDivider: View {
                 if !focused { pointerFocused = false }
             }
             .overlay {
+                if isDragging || isHovered {
+                    Capsule()
+                        .fill(isDragging ? theme.accent : theme.borderStrong)
+                        .frame(width: 3, height: 36)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isDragging || isHovered)
+                }
                 if isFocused && !pointerFocused {
                     Circle().fill(theme.accentStrong).frame(width: 6, height: 6)
                         .allowsHitTesting(false)
@@ -183,6 +194,7 @@ struct WorkspaceOpenDocumentsPane: View {
     let points: CGFloat
     @Environment(\.hazakuraTheme) private var theme
     @State private var filterText = ""
+    @FocusState private var filterFocused: Bool
 
     var body: some View {
         let language = session.savedMenuLanguage
@@ -316,8 +328,11 @@ struct WorkspaceOpenDocumentsPane: View {
             HStack(spacing: 6) {
                 HazakuraSectionLabel(title: language.title("開いている原稿", "Open Manuscripts", "ひらいているげんこう"), points: points - 1)
                 Text("\(session.tabs.tabs.count)")
-                    .font(.system(size: max(10, points - 2.5)).monospacedDigit())
-                    .foregroundStyle(theme.faintText)
+                    .font(.system(size: max(10, points - 2.5), weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.mutedText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(theme.accentSoft.opacity(0.6), in: .capsule)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
@@ -410,13 +425,14 @@ struct WorkspaceOpenDocumentsPane: View {
         HStack(spacing: 6) {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: max(10, points - 3)))
-                .foregroundStyle(theme.faintText)
+                .foregroundStyle(filterFocused ? theme.accent : theme.faintText)
                 .accessibilityHidden(true)
             TextField(
                 language.title("絞り込み…", "Filter…", "しぼりこみ…"),
                 text: $filterText
             )
             .textFieldStyle(.plain)
+            .focused($filterFocused)
             .font(.system(size: max(11, points - 1.5)))
             if !filterText.isEmpty {
                 Button {
@@ -432,10 +448,10 @@ struct WorkspaceOpenDocumentsPane: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(theme.surface.opacity(0.6), in: .rect(cornerRadius: 7))
+        .background(theme.surface.opacity(filterFocused ? 0.85 : 0.6), in: .rect(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(theme.border, lineWidth: 1)
+                .strokeBorder(filterFocused ? theme.accent.opacity(0.75) : theme.border, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .padding(.horizontal, 4)
@@ -535,7 +551,7 @@ struct WorkspaceOpenDocumentsPane: View {
                 session.prepareSidebarFolderEntry(reportID: reportID, presentationID: presentationID, entryID: entry.id)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isImage ? "photo" : "doc.text")
+                    Image(systemName: Self.sidebarIconName(for: entry.name, isImage: isImage))
                         .font(.system(size: points * 0.84, weight: .regular))
                         .foregroundStyle(isAlreadyOpen ? theme.accent : theme.faintText)
                         .accessibilityHidden(true)
@@ -562,6 +578,22 @@ struct WorkspaceOpenDocumentsPane: View {
         .help(entry.name)
         .accessibilityHint(Text(folderEntryHint(isImage: isImage, language: language)))
         .workspaceControlDisabled(!session.canOfferSidebarFolderEntry(entry))
+    }
+
+    private static func sidebarIconName(for filename: String, isImage: Bool) -> String {
+        if isImage { return "photo" }
+        let ext = (filename as NSString).pathExtension.lowercased()
+        switch ext {
+        case "md", "markdown", "mdx": return "doc.richtext"
+        case "html", "htm", "css", "scss", "less", "js", "mjs", "cjs", "jsx",
+             "ts", "mts", "cts", "tsx", "swift", "rs", "py", "rb", "go",
+             "sh", "zsh", "bash", "sql", "c", "h", "cpp", "cc", "hpp", "java", "kt", "kts":
+            return "chevron.left.forwardslash.chevron.right"
+        case "json", "jsonc", "yaml", "yml", "toml", "xml":
+            return "curlybraces"
+        default:
+            return "doc.text"
+        }
     }
 
     private func folderEntryHint(isImage: Bool, language: WorkspaceMenuLanguage) -> String {
@@ -612,6 +644,17 @@ struct WorkspaceOpenDocumentsPane: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+        }
+        .overlay(alignment: .leading) {
+            if selected {
+                Capsule()
+                    .fill(theme.accent)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 5)
+                    .padding(.leading, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .contextMenu { CopyFilePathAction(path: session.fullPath(for: tab.id), language: language) }
         .help(title)
@@ -837,6 +880,10 @@ struct WorkspaceMarkdownPane: View {
         let revision = session.markdownPreviewRevision
         let canOfferAction = revision.map { session.canOfferMarkdownPaneAction(for: $0) } ?? false
         let documentTitle = session.tabs.selectedTab.map { WorkspaceSession.title(for: $0, language: language) }
+        let isHTML = session.tabs.selectedTab.flatMap {
+            let name = $0.originalSaveBaseline?.name ?? $0.selectedFile?.name ?? $0.copyOrigin?.name
+            return name.map { ["html", "htm"].contains(($0 as NSString).pathExtension.lowercased()) }
+        } == true
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
                 Text(language.title("プレビュー", "Preview", "ぷれびゅー"))
@@ -846,6 +893,15 @@ struct WorkspaceMarkdownPane: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityValue(Text(verbatim: documentTitle ?? ""))
                     .help(Text(verbatim: documentTitle ?? ""))
+                if isHTML {
+                    Text("HTML")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(theme.accentStrong)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(theme.accentSoft.opacity(0.75), in: .capsule)
+                        .accessibilityHidden(true)
+                }
                 Spacer(minLength: 4)
                 if !followsEdits {
                     HazakuraIconButton(systemImage: "arrow.clockwise", label: language.title("更新", "Refresh", "こうしん"),
@@ -1022,6 +1078,7 @@ struct WorkspaceLiveMarkdownPreview {
 
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let preservesSoftBreaks: Bool
+    var isHTMLDocument: Bool = false
     let result: MarkdownPreview.Result
 
     static func presentationID(for revision: WorkspaceSession.MarkdownPreviewRevision) -> PresentationID {
@@ -1059,7 +1116,7 @@ struct WorkspaceLiveMarkdownPreview {
             result = .unavailable(.parseFailed)
         }
         guard !Task.isCancelled, session.canRenderLiveMarkdownPreview(for: revision) else { return nil }
-        return Self(revision: revision, preservesSoftBreaks: preservesSoftBreaks, result: result)
+        return Self(revision: revision, preservesSoftBreaks: preservesSoftBreaks, isHTMLDocument: snapshot.isHTMLDocument, result: result)
     }
 }
 
@@ -1086,7 +1143,8 @@ private struct WorkspaceLiveMarkdownPane: View {
             if let output {
                 // Keep the last typeset page visible while its replacement is prepared.
                 WorkspaceMarkdownResultView(result: output.result, revision: output.revision, session: session,
-                                            language: language, textSize: textSize, readerPosition: $readerPosition)
+                                            language: language, textSize: textSize, isHTMLDocument: output.isHTMLDocument,
+                                            readerPosition: $readerPosition)
                     .allowsHitTesting(isCurrent)
                     .accessibilityHidden(!isCurrent)
             }
@@ -1138,7 +1196,8 @@ private struct WorkspaceMarkdownPaneBody: View {
         Group {
             if let result {
                 WorkspaceMarkdownResultView(result: result, revision: revision, session: session,
-                                            language: language, textSize: textSize, readerPosition: $readerPosition)
+                                            language: language, textSize: textSize, isHTMLDocument: snapshot.isHTMLDocument,
+                                            readerPosition: $readerPosition)
             } else {
                 ProgressView(language.title("プレビューを作成しています…", "Preparing preview…", "ぷれびゅーをつくっています…"))
             }
@@ -1177,6 +1236,7 @@ private struct WorkspaceMarkdownResultView: View {
     let session: WorkspaceSession
     let language: WorkspaceMenuLanguage
     let textSize: CGFloat
+    var isHTMLDocument: Bool = false
     @Binding var readerPosition: WorkspaceSession.MarkdownPaneReadingPosition?
     @Environment(\.hazakuraTheme) private var theme
     @State private var visibleBlock: Int?
@@ -1187,15 +1247,26 @@ private struct WorkspaceMarkdownResultView: View {
             previewMessage(language.title("表示する本文がありません。", "There is no text to display.",
                                           "ひょうじするほんぶんがありません。"),
                            symbol: "doc.text")
+        case .rendered(let blocks) where isHTMLDocument && blocks.count == 1:
+            if let html = blocks[0].paneHTML {
+                WorkspaceHTMLFragmentView(fragment: html, revision: revision, session: session,
+                                          points: textSize, isFullDocument: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                previewMessage(language.title("表示する本文がありません。", "There is no text to display.",
+                                              "ひょうじするほんぶんがありません。"),
+                               symbol: "doc.text")
+            }
         case .rendered(let blocks):
             GeometryReader { geometry in
                 let largestTable = blocks.lazy.compactMap(\.nativePaneTable).map(\.rows.count).max() ?? 0
+                let hasTallTable = largestTable > 64
                 let columnWidth = min(740, max(1, geometry.size.width - 52))
                 let horizontalInset = max(26, (geometry.size.width - columnWidth) / 2)
                 let tableViewport = max(1, geometry.size.width - 2 * horizontalInset)
-                // One scroll view owns both axes. A horizontal scroll view around an
-                // entire tall table would lay out offscreen rows during live edits.
-                ScrollView(largestTable > 0 ? [.horizontal, .vertical] : .vertical) {
+                // Only very tall tables rely on the outer scroll view for horizontal scrolling
+                // so normal tables stay self-contained without shifting surrounding prose.
+                ScrollView(hasTallTable ? [.horizontal, .vertical] : .vertical) {
                     Group {
                         if largestTable > 32 {
                             // The table itself loads rows lazily. Measure the surrounding
@@ -1264,10 +1335,11 @@ private struct WorkspaceMarkdownResultView: View {
             let previous = offset > 0 ? blocks[visibleIndices[offset - 1]] : nil
             let block = blocks[index]
             let isTable = block.nativePaneTable != nil
+            let isTallTable = (block.nativePaneTable?.rows.count ?? 0) > 64
             WorkspaceMarkdownBlockRow(block: block, blockIndex: index, revision: revision,
                                       session: session, language: language, textSize: textSize,
                                       width: isTable ? tableViewport : columnWidth)
-                .frame(width: isTable ? nil : columnWidth, alignment: .leading)
+                .frame(width: isTallTable ? nil : columnWidth, alignment: .leading)
                 .padding(.top, MarkdownPreviewBlockSpacing.topSpacing(before: block, previous: previous))
         }
     }

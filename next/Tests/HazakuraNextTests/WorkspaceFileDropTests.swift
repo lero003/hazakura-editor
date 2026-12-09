@@ -94,7 +94,7 @@ struct WorkspaceFileDropTests {
     @Test func leavesTheExistingTabAndDiskUnchangedWhenTheDroppedLineExceedsTheEditorLimit() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let bytes = Data(String(repeating: "x", count: 65_537).utf8)
+        let bytes = Data(String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes + 1).utf8)
         try bytes.write(to: fixture.file, options: .withoutOverwriting)
         let session = WorkspaceSession(source: "元のタブ")
         let window = makeWindow()
@@ -104,7 +104,7 @@ struct WorkspaceFileDropTests {
         await session.readDroppedFile(try #require(session.openRequest))
         #expect(session.tabs.selectedID == previous)
         #expect(session.tabs.tabs.count == 1)
-        #expect(session.fileNotice?.contains("64 KiB") == true)
+        #expect(session.fileNotice?.contains("1 MiB") == true)
         #expect(try Data(contentsOf: fixture.file) == bytes)
         #expect(!session.isBusy)
         withExtendedLifetime(window) {}

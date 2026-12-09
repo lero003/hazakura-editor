@@ -12,7 +12,7 @@ struct WorkspaceOriginalComparisonTests {
         try await withOriginal { url, _, session, documentID in
             session.applyCommittedSource("手元の原稿\n", to: documentID)
             let drafts = session.tabs.recoveryDrafts
-            let bytes = Data(repeating: 0x61, count: 65_537)
+            let bytes = Data(repeating: 0x61, count: EditorSourceAdmission.maximumParagraphBytes + 1)
             try bytes.write(to: url)
             session.requestOriginalComparison()
             let id = try #require(session.comparisonRequestID)

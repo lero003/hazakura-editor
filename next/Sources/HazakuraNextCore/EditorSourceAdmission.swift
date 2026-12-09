@@ -6,8 +6,8 @@ package enum EditorSourceAdmission {
         case tooManyLines
     }
 
-    package static let maximumParagraphBytes = 64 * 1024
-    package static let maximumLineCount = 100_000
+    package static let maximumParagraphBytes = 1_024 * 1_024
+    package static let maximumLineCount = 250_000
 
     /// Count Foundation's line boundaries, including a final empty line. Only
     /// paragraph breaks reset the UTF-8 budget: a soft break still leaves one

@@ -40,6 +40,7 @@ struct EditorCommandPalette: View {
     let commands: [EditorCommand]
     let language: WorkspaceMenuLanguage
     let choose: (NSMenuItem?) -> Void
+    @Environment(\.hazakuraTheme) private var theme
     @State private var query = ""
     @State private var selectedID: ObjectIdentifier?
     @FocusState private var focused: Bool
@@ -55,11 +56,17 @@ struct EditorCommandPalette: View {
     var body: some View {
         let rows = matches
         let selection = rows.first(where: { $0.id == selectedID }) ?? rows.first
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "magnifyingglass").accessibilityHidden(true)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(focused ? theme.accent : theme.mutedText)
+                    .accessibilityHidden(true)
                 TextField(language.title("操作名で検索", "Find a Command", "そうさめいでさがす"), text: $query)
-                    .textFieldStyle(.plain).focused($focused)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(theme.text)
+                    .focused($focused)
                     .onChange(of: query) { selectedID = nil }
                     .onSubmit { if let selection, !hasMarkedText { choose(selection.item) } }
                     .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
@@ -68,35 +75,113 @@ struct EditorCommandPalette: View {
                         selectedID = rows[min(rows.count - 1, max(0, current + (press.key == .upArrow ? -1 : 1)))].id
                         return .handled
                     }
-                Button { choose(nil) } label: { Image(systemName: "xmark.circle.fill") }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.mutedText)
+                    }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(language.title("閉じる", "Close", "とじる"))
+                    .accessibilityLabel(language.title("検索語を消す", "Clear Search", "けんさくごをけす"))
+                }
+                Button { choose(nil) } label: {
+                    Text(verbatim: "Esc")
+                        .font(.system(size: 10.5, weight: .medium).monospaced())
+                        .foregroundStyle(theme.mutedText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(theme.navigation, in: .rect(cornerRadius: 4))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.title("閉じる", "Close", "とじる"))
             }
-            Divider()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(theme.surface, in: .rect(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(focused ? theme.borderStrong : theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    if rows.isEmpty { Text(language.title("一致する操作はありません", "No matching commands", "あてはまるそうさがありません")).foregroundStyle(.secondary) }
-                    LazyVStack(spacing: 1) {
+                    if rows.isEmpty {
+                        Text(language.title("一致する操作はありません", "No matching commands", "あてはまるそうさがありません"))
+                            .font(.callout)
+                            .foregroundStyle(theme.mutedText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                    }
+                    LazyVStack(spacing: 2) {
                         ForEach(rows) { command in
+                            let isSelected = selection?.id == command.id
                             Button { choose(command.item) } label: {
-                                HStack {
+                                HStack(spacing: 10) {
                                     Text(command.item.title)
-                                    Spacer()
-                                    Text(command.shortcut.isEmpty ? command.section : command.shortcut).foregroundStyle(.secondary)
+                                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                                        .foregroundStyle(isSelected ? theme.accentStrong : theme.text)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if !command.section.isEmpty {
+                                        Text(command.section)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(theme.mutedText)
+                                            .lineLimit(1)
+                                    }
+                                    if !command.shortcut.isEmpty {
+                                        Text(command.shortcut)
+                                            .font(.system(size: 11, weight: .medium).monospaced())
+                                            .foregroundStyle(isSelected ? theme.accentStrong : theme.mutedText)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(isSelected ? theme.paper : theme.navigation, in: .rect(cornerRadius: 4))
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .strokeBorder(theme.border, lineWidth: 1)
+                                                    .allowsHitTesting(false)
+                                            }
+                                    }
                                 }
-                                .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(selection?.id == command.id ? Color.accentColor.opacity(0.13) : .clear, in: .rect(cornerRadius: 5))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected ? theme.accentSoft : .clear,
+                                    in: .rect(cornerRadius: 6)
+                                )
+                                .overlay(alignment: .leading) {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(theme.accent)
+                                            .frame(width: 2.5, height: 14)
+                                            .padding(.leading, 2)
+                                    }
+                                }
                                 .contentShape(.rect)
                             }
-                            .buttonStyle(.plain).id(command.id)
-                            .accessibilityAddTraits(selection?.id == command.id ? .isSelected : [])
+                            .buttonStyle(.plain)
+                            .id(command.id)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
+                    .padding(4)
+                }
+                .background(theme.surface.opacity(0.6), in: .rect(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(theme.border, lineWidth: 1)
+                        .allowsHitTesting(false)
                 }
                 .onChange(of: selection?.id) { if let selection { proxy.scrollTo(selection.id) } }
             }
         }
-        .padding(14).frame(width: 490, height: 315)
+        .padding(14)
+        .frame(width: 510, height: 340)
         .defaultFocus($focused, true)
         .onExitCommand { if !hasMarkedText { choose(nil) } }
     }

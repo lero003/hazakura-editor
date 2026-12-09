@@ -24,6 +24,36 @@ struct WorkspacePreviewPaneTests {
         #expect(measurement.widths(for: short, points: 14) == original)
     }
 
+    @Test func tableLayoutFitsTypicalProseTablesWithoutClippingAndScrollsWideTables() async throws {
+        let proseSource = """
+        | 年代 | 区分 | 主な変化の説明 |
+        | --- | --- | --- |
+        | 2026年 | 普及期 | 個人向けの小型モデルと日常機器が結び付き、文章作成の支援が広がる。 |
+        | 2046年 | 制度期 | 権限管理と記録の照合が整備され、利用者が安全に知識を扱えるようになる。 |
+        """
+        guard case .rendered(let proseBlocks) = try await MarkdownPreview.renderForWorkspacePreview(proseSource),
+              let proseTable = proseBlocks.first?.table else {
+            Issue.record("Expected prose table")
+            return
+        }
+        let measurement = MarkdownTableColumnMeasurement()
+        let prosePreferred = measurement.widths(for: proseTable, points: 12.5)
+        let proseLayout = MarkdownTableColumnLayout.resolve(preferredWidths: prosePreferred, points: 12.5, viewport: 440)
+        #expect(!proseLayout.overflowsViewport)
+        #expect(abs(proseLayout.totalWidth - 440) < 0.5)
+        #expect(proseLayout.widths[2] > proseLayout.widths[0])
+
+        let narrowLayout = MarkdownTableColumnLayout.resolve(preferredWidths: [48, 52], points: 12.5, viewport: 440)
+        #expect(!narrowLayout.overflowsViewport)
+        #expect(abs(narrowLayout.totalWidth - 440) < 0.5)
+
+        let widePreferred = Array(repeating: CGFloat(130), count: 7)
+        let wideLayout = MarkdownTableColumnLayout.resolve(preferredWidths: widePreferred, points: 12.5, viewport: 440)
+        #expect(wideLayout.overflowsViewport)
+        #expect(wideLayout.totalWidth > 440)
+        #expect(wideLayout.widths.allSatisfy { $0 >= 120 })
+    }
+
     @Test func widePreviewCanUseAvailableScreenSpace() throws {
         let session = WorkspaceSession(source: "")
         #expect(session.resizeSidePane(.preview, to: 850, workspaceWidth: 1600))
@@ -625,6 +655,23 @@ struct WorkspacePreviewPaneTests {
         session.toggleZenMode()
         #expect(session.tabs.selectedID == id)
         #expect(session.tabs.selectedTab?.document.source == "# タイトル\n本文")
+    }
+
+    @Test func switchingDirectlyFromEditorOnlyToPreviewOnlyPublishesMarkdownPreviewRevision() throws {
+        let session = WorkspaceSession(source: "# 見出し\n\n本文")
+        session.setWorkspaceDisplayMode(.editorOnly)
+        session.workspacePreviewLayoutChanged(width: 1000)
+        #expect(session.markdownPreviewRevision == nil)
+
+        session.setWorkspaceDisplayMode(.previewOnly)
+        session.workspacePreviewLayoutChanged(width: 1000)
+        #expect(session.isPreviewOnly)
+        let revision = try #require(session.markdownPreviewRevision)
+        let snapshot = try #require(session.captureLiveMarkdownPreview(for: revision))
+        #expect(snapshot.source == "# 見出し\n\n本文")
+
+        session.setWorkspaceDisplayMode(.editorOnly)
+        #expect(session.markdownPreviewRevision == nil)
     }
 
     private func sessionWithVisiblePreview(source: String) -> WorkspaceSession {

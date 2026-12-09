@@ -358,11 +358,11 @@ struct MarkdownPreviewTests {
         #expect(fragment.parts.contains { if case let .markup(text) = $0 { text.contains("<mark>中<br>後</mark>") } else { false } })
     }
 
-    @Test(arguments: [(8, 32), (9, 32), (8, 33), (8, 1_002)])
+    @Test(arguments: [(32, 32), (33, 32), (8, 33), (8, 1_002)])
     func tableDimensionLimitsAreInclusive(columns: Int, rows: Int) async throws {
         let blocks = try await render("前\n\n" + tableSource(columns: columns, rows: rows) + "\n\n後")
 
-        if columns == 8, rows <= 1_001 {
+        if columns <= MarkdownPreview.tableColumnLimit, rows <= 1_001 {
             #expect(blocks.map(\.kind) == [.paragraph, .table, .paragraph])
             let table = try #require(blocks.first { $0.kind == .table }?.table)
             #expect(cellText(table.rows) == Array(repeating: Array(repeating: "値", count: columns), count: rows))
@@ -371,6 +371,33 @@ struct MarkdownPreviewTests {
             #expect(blocks.allSatisfy { $0.table == nil })
             #expect(blocks.map(text) == ["前", "", "後"])
         }
+    }
+
+    @Test func wideComparisonTableRendersUpTo32ColumnsAndPreservesColumnAlignments() async throws {
+        let headers = (1...12).map { "列\($0)" }
+        let separators = (1...12).map { index in
+            switch index % 3 {
+            case 0: "---:"
+            case 2: ":---:"
+            default: ":---"
+            }
+        }
+        let values = (1...12).map { "値\($0)" }
+        let markdown = """
+        | \(headers.joined(separator: " | ")) |
+        | \(separators.joined(separator: " | ")) |
+        | \(values.joined(separator: " | ")) |
+        """
+        let blocks = try await render(markdown)
+        #expect(blocks.map(\.kind) == [.table])
+        let table = try #require(blocks.first?.table)
+        #expect(cellText(table.rows) == [headers, values])
+        #expect(table.alignments == [
+            .leading, .center, .trailing,
+            .leading, .center, .trailing,
+            .leading, .center, .trailing,
+            .leading, .center, .trailing,
+        ])
     }
 
     @Test func tableCanUseMoreInlineStylesThanASingleParagraph() async throws {
@@ -382,7 +409,7 @@ struct MarkdownPreviewTests {
     }
 
     @Test func tableFallbacksStillCountTowardCumulativeProjectionWork() async throws {
-        let table = tableSource(columns: 9, rows: 250)
+        let table = tableSource(columns: MarkdownPreview.tableColumnLimit + 1, rows: 80)
         let source = Array(repeating: table, count: 8).joined(separator: "\n\n")
         #expect(try await MarkdownPreview.render(source) == .unavailable(.tooComplex))
     }

@@ -24,15 +24,16 @@ struct MarkdownReaderPagePane: View {
     var onEscapeInTextField: (() -> Void)? = nil
 
     @Environment(\.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewport: CGSize?
     @State private var completed: (key: LayoutKey, measurement: Measurement?)?
 
     private var bookSize: CGSize? {
         guard let viewport else { return nil }
-        let horizontalDesk: CGFloat = viewport.width > 640 ? 36 : 8
-        let verticalDesk: CGFloat = viewport.height > 400 ? 12 : 4
+        let horizontalDesk: CGFloat = viewport.width > 640 ? 44 : 12
+        let verticalDesk: CGFloat = viewport.height > 400 ? 18 : 6
         let availableWidth = max(1, viewport.width - horizontalDesk)
-        let maxBookWidth: CGFloat = prefersSpread ? 1_360 : 720
+        let maxBookWidth: CGFloat = prefersSpread ? 1_380 : 760
         return CGSize(
             width: min(availableWidth, maxBookWidth),
             height: max(1, viewport.height - verticalDesk)
@@ -41,7 +42,10 @@ struct MarkdownReaderPagePane: View {
 
     private var bookContentInset: (horizontal: CGFloat, vertical: CGFloat) {
         guard let bookSize else { return (0, 0) }
-        return (bookSize.width > 560 ? 16 : 4, bookSize.height > 400 ? 12 : 4)
+        return (
+            bookSize.width > 640 ? (prefersSpread ? 22 : 34) : 8,
+            bookSize.height > 440 ? 18 : 6
+        )
     }
 
     private var bookContentSize: CGSize? {
@@ -112,28 +116,38 @@ struct MarkdownReaderPagePane: View {
                             .padding(.horizontal, contentInset.horizontal)
                             .padding(.vertical, contentInset.vertical)
                             .frame(width: activeBook.width, height: activeBook.height)
-                            .background(theme.paper, in: .rect(cornerRadius: 10))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(theme.borderStrong.opacity(0.6), lineWidth: 1)
+                            .background(theme.paper, in: .rect(cornerRadius: 12))
+                            .overlay(alignment: .top) {
+                                Rectangle()
+                                    .fill(theme.paperTopHighlight)
+                                    .frame(height: 1)
+                                    .clipShape(.rect(cornerRadius: 12))
                                     .allowsHitTesting(false)
                             }
-                            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .strokeBorder(theme.borderStrong.opacity(0.65), lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                            .shadow(color: .black.opacity(0.11), radius: 16, y: 6)
                     } else if blocks.isEmpty {
                         Text(language.title("表示する本文がありません。", "There is no text to display.", "ひょうじするほんぶんがありません。"))
                             .padding(LayoutKey.padding)
                             .frame(width: activeBook?.width, height: activeBook?.height, alignment: .topLeading)
-                            .background(theme.paper, in: .rect(cornerRadius: 10))
+                            .background(theme.paper, in: .rect(cornerRadius: 12))
                     } else if viewport == geometry.size, key == nil || result != nil {
                         // Even when a block cannot be measured, keep the manuscript readable a block at a time.
                         ScrollView {
                             MarkdownReaderBlockRow(block: blocks[readingBlock], isSearchResult: activeSearchBlock == readingBlock,
-                                                   reveal: reveal, textSize: textSize, onOpenLink: onOpenLink, language: language)
+                                                   reveal: reveal, textSize: textSize,
+                                                   availableWidth: activeContent.map { max(1, $0.width - 2 * LayoutKey.padding) },
+                                                   onOpenLink: onOpenLink, language: language)
                                 .padding(LayoutKey.padding)
                         }
                         .id(readingBlock)
                         .frame(width: activeBook?.width, height: activeBook?.height)
-                        .background(theme.paper, in: .rect(cornerRadius: 10))
+                        .background(theme.paper, in: .rect(cornerRadius: 12))
                     } else {
                         ProgressView(language.title("ページを組版中…", "Laying out pages…", "ぺーじをならべています…"))
                             .padding(LayoutKey.padding)
@@ -282,15 +296,15 @@ struct MarkdownReaderPagePane: View {
             0.0
         }
         return HStack(spacing: 12) {
-            Button(previousLabel, systemImage: "chevron.left") { go(to: previous, columns: columns, at: key) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help(Text(previousLabel + " (←)"))
-                .disabled(previous == nil)
+            HazakuraIconButton(systemImage: "chevron.left", label: previousLabel,
+                               help: previousLabel + " (←)", isDisabled: previous == nil) {
+                go(to: previous, columns: columns, at: key)
+            }
             Spacer(minLength: 0)
             if let visible, let pages {
                 VStack(spacing: 4) {
                     pageCount(visible, total: pages.pages.count)
+                        .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                         .monospacedDigit()
                         .foregroundStyle(theme.mutedText)
@@ -300,18 +314,18 @@ struct MarkdownReaderPagePane: View {
                             Capsule()
                                 .fill(theme.accent)
                                 .frame(width: max(4, bar.size.width * progress))
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: progress)
                         }
                     }
-                    .frame(width: 140, height: 3)
+                    .frame(width: 156, height: 3.5)
                     .accessibilityHidden(true)
                 }
             }
             Spacer(minLength: 0)
-            Button(nextLabel, systemImage: "chevron.right") { go(to: next, columns: columns, at: key) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help(Text(nextLabel + " (→ / Space)"))
-                .disabled(next == nil)
+            HazakuraIconButton(systemImage: "chevron.right", label: nextLabel,
+                               help: nextLabel + " (→ / Space)", isDisabled: next == nil) {
+                go(to: next, columns: columns, at: key)
+            }
             if showsFooterSpreadToggle {
                 Divider().frame(height: 16)
                 Toggle(language.title("見開き", "Two-Page Spread", "みひらき"),
@@ -456,7 +470,8 @@ struct MarkdownReaderPagePane: View {
                                                   isSearchResult: isSearchResult)
                 } else {
                     MarkdownReaderBlockRow(block: block, isSearchResult: isSearchResult, reveal: reveal,
-                                           textSize: textSize, onOpenLink: onOpenLink, language: language)
+                                           textSize: textSize, availableWidth: rowWidth,
+                                           onOpenLink: onOpenLink, language: language)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -634,14 +649,18 @@ private final class MarkdownReaderBlockMeasurer {
             return false
         }
         let leadingIndent = CGFloat(min(block.containers.count, 4)) * 12 + (isQuote ? 10 : 0)
-        let quoteHorizontalPadding: CGFloat = isQuote ? 20 : 0
-        let quoteVerticalPadding: CGFloat = isQuote ? 14 : 0
+        let quoteHorizontalPadding: CGFloat = isQuote ? 24 : 0
+        let quoteVerticalPadding: CGFloat = isQuote ? 16 : 0
         let availableWidth = max(1, key.rowWidth - leadingIndent - quoteHorizontalPadding)
 
+        var quoteCount = 0
         let markers: [String] = block.containers.compactMap { container in
             switch container {
-            case .quote: "│"
-            case .listItem(let item): item.marker
+            case .quote:
+                quoteCount += 1
+                return quoteCount > 1 ? "│" : nil
+            case .listItem(let item):
+                return item.marker
             }
         }
         let contentWidth: CGFloat
@@ -707,50 +726,30 @@ private final class MarkdownReaderBlockMeasurer {
 
     private func measureTable(_ table: MarkdownPreview.Table, width: CGFloat) -> CGFloat {
         let columnCount = max(1, table.rows[0].count)
-        let availableTableWidth = max(1, width - CGFloat(columnCount + 1))
-        let colWidths: [CGFloat]
-        if table.rows.count > 32 {
-            colWidths = Array(repeating: availableTableWidth / CGFloat(columnCount), count: columnCount)
-        } else {
-            var maxWidths = Array(repeating: CGFloat(0), count: columnCount)
-            for (rowIndex, row) in table.rows.enumerated() {
-                let font = rowIndex == 0 ? calloutSemiboldFont : calloutFont
-                for column in 0..<min(columnCount, row.count) {
-                    let cellText = row[column].map(\.text).joined()
-                    let w = ceil((cellText as NSString).size(withAttributes: [.font: font]).width) + 18
-                    maxWidths[column] = max(maxWidths[column], min(availableTableWidth, max(w, 18)))
-                }
-            }
-            let minCol = min(24, availableTableWidth / CGFloat(columnCount))
-            let sumWidths = maxWidths.reduce(0, +)
-            if sumWidths <= 0 {
-                colWidths = Array(repeating: availableTableWidth / CGFloat(columnCount), count: columnCount)
-            } else {
-                let scaled = maxWidths.map { max(minCol, availableTableWidth * ($0 / sumWidths)) }
-                let totalScaled = scaled.reduce(0, +)
-                colWidths = totalScaled > availableTableWidth
-                    ? scaled.map { $0 * (availableTableWidth / totalScaled) }
-                    : scaled
-            }
-        }
+        let preferredWidths = MarkdownTableColumnMeasurement.measureWidths(for: table, points: calloutPoints)
+        let layout = MarkdownTableColumnLayout.resolve(preferredWidths: preferredWidths, points: calloutPoints, viewport: width)
+        let colWidths = layout.widths.count == columnCount
+            ? layout.widths
+            : Array(repeating: max(1, width - CGFloat(columnCount + 1)) / CGFloat(columnCount), count: columnCount)
 
         let isLargeTable = table.rows.count > 32
         let earlyExitLimit = max(key.pageHeight * 2, 1_200)
-        let emptyCellHeight = singleLineHeight(calloutFont) + 14
-        var totalHeight: CGFloat = 0
+        let cellLineSpacing = max(3, calloutPoints * 0.24)
+        let emptyCellHeight = singleLineHeight(calloutFont) + 16
+        var totalHeight: CGFloat = (layout.overflowsViewport && table.rows.count <= 64) ? 24 : 0
 
         for (rowIndex, row) in table.rows.enumerated() {
             if rowIndex > 0 { totalHeight += 1 }
             let isHeader = rowIndex == 0
             let cellFont = isHeader ? calloutSemiboldFont : calloutFont
             let cellWeight: NSFont.Weight = isHeader ? .semibold : .regular
-            var rowHeight = isHeader ? (singleLineHeight(calloutSemiboldFont) + 14) : emptyCellHeight
+            var rowHeight = isHeader ? (singleLineHeight(calloutSemiboldFont) + 16) : emptyCellHeight
             for column in 0..<min(columnCount, row.count) {
                 let cellRuns = row[column]
                 if !cellRuns.isEmpty {
-                    let cellWidth = max(1, colWidths[column] - 18)
+                    let cellWidth = max(1, colWidths[column] - 22)
                     let h = measureRuns(cellRuns, baseFont: cellFont, baseWeight: cellWeight, isSerif: false,
-                                        lineSpacing: 0, width: cellWidth) + 14
+                                        lineSpacing: cellLineSpacing, width: cellWidth) + 16
                     rowHeight = max(rowHeight, h)
                 }
             }

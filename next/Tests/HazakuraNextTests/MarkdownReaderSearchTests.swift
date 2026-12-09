@@ -91,8 +91,9 @@ struct MarkdownReaderSearchTests {
     }
 
     @Test func doesNotSearchFallbacksWithoutTextualRuns() async throws {
-        let wideTable = ["| hidden-cell" + String(repeating: " | 値", count: 8) + " |",
-                         String(repeating: "| --- ", count: 9) + "|"].joined(separator: "\n")
+        let overLimitColumns = MarkdownPreview.tableColumnLimit + 1
+        let wideTable = ["| hidden-cell" + String(repeating: " | 値", count: overLimitColumns - 1) + " |",
+                         String(repeating: "| --- ", count: overLimitColumns) + "|"].joined(separator: "\n")
         let blocks = try await render("<section>hidden-html</section>\n\n\(wideTable)\n\n---")
         try #require(blocks.map(\.kind) == [.unsupported(.html), .unsupported(.table), .thematicBreak])
 

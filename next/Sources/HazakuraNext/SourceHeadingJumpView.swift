@@ -4,6 +4,7 @@ import SwiftUI
 struct SourceHeadingJumpView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.SourceNavigationRequest
+    @Environment(\.hazakuraTheme) private var theme
     @State private var result: WorkspaceSession.SourceHeadings?
     @State private var selectedID: Int?
     @State private var pendingInitialScrollID: Int?
@@ -15,9 +16,22 @@ struct SourceHeadingJumpView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(language.title("原文の見出しへ移動", "Go to Source Heading", "げんぶんのみだしへいどう"))
-                .font(.headline)
-            Text(verbatim: request.title).lineLimit(1).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text(language.title("原文の見出しへ移動", "Go to Source Heading", "げんぶんのみだしへいどう"))
+                    .font(.headline)
+                    .foregroundStyle(theme.text)
+                Spacer(minLength: 8)
+                Text(verbatim: request.title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.mutedText)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(theme.navigation, in: .capsule)
+                    .overlay {
+                        Capsule().strokeBorder(theme.border, lineWidth: 1).allowsHitTesting(false)
+                    }
+            }
             switch result {
             case .available(let headings) where !headings.isEmpty:
                 headingList(headings)
@@ -50,13 +64,14 @@ struct SourceHeadingJumpView: View {
                     Button(language.title("移動", "Go", "いどう")) {
                         if let selectedID { move(to: selectedID) }
                     }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(selectedID == nil)
                 }
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
         .task(id: request.id) {
             let headings = await session.loadSourceHeadings(request.id)
             guard !Task.isCancelled, session.headingJumpRequest?.id == request.id else { return }
@@ -76,19 +91,41 @@ struct SourceHeadingJumpView: View {
                 let rowLabel = language.title("\(heading.line)行目、見出しレベル\(heading.level)：\(heading.title)",
                                               "Line \(heading.line), heading level \(heading.level): \(heading.title)",
                                               "\(heading.line)ぎょうめ、みだしれべる\(heading.level)：\(heading.title)")
+                let isMajor = heading.level <= 2
                 HStack(spacing: 8) {
-                    Text(verbatim: String(heading.line)).monospacedDigit().foregroundStyle(.secondary)
-                    Text(verbatim: heading.title).lineLimit(1).padding(.leading, CGFloat(heading.level - 1) * 8)
+                    Text(verbatim: "H\(heading.level)")
+                        .font(.system(size: 10, weight: .semibold).monospaced())
+                        .foregroundStyle(isMajor ? theme.accentStrong : theme.mutedText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(isMajor ? theme.accentSoft : theme.navigation, in: .rect(cornerRadius: 4))
+                    Text(verbatim: heading.title)
+                        .font(.system(size: 13, weight: heading.level == 1 ? .semibold : .regular))
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                        .padding(.leading, CGFloat(max(0, heading.level - 1)) * 8)
+                    Spacer(minLength: 8)
+                    Text(verbatim: "L\(heading.line)")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(theme.mutedText)
                 }
+                .padding(.vertical, 2)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: rowLabel))
                 .id(heading.id)
                 .tag(heading.id)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(theme.surface.opacity(0.6), in: .rect(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
             .contextMenu(forSelectionType: Int.self) { _ in } primaryAction: { ids in
                 if let id = ids.first { move(to: id) }
             }
-            .listStyle(.plain)
             .focused($isListFocused)
             .onAppear {
                 isListFocused = true
@@ -98,11 +135,11 @@ struct SourceHeadingJumpView: View {
                 }
             }
         }
-        .frame(height: 220)
+        .frame(height: 230)
     }
 
     private func note(_ message: String) -> some View {
-        Text(verbatim: message).font(.callout).foregroundStyle(.secondary)
+        Text(verbatim: message).font(.callout).foregroundStyle(theme.mutedText)
     }
 
     private func move(to id: Int) {

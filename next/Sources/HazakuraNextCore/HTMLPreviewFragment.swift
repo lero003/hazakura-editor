@@ -4,13 +4,24 @@ import libxml2
 /// Parses manuscript markup without a base URL. Only text and presentation elements
 /// are serialized. Image destinations are returned separately for the host's access checks.
 package struct HTMLPreviewFragment: Sendable, Equatable {
+    package static let defaultByteLimit = 512 * 1024
+    package static let htmlDocumentByteLimit = 2 * 1_024 * 1_024
+    package static let defaultNodeLimit = 4_096
+    package static let htmlDocumentNodeLimit = 32_768
+    package static let defaultMaxDepth = 48
+    package static let htmlDocumentMaxDepth = 64
+    package static let defaultImageLimit = 16
+    package static let htmlDocumentImageLimit = 64
+
     package enum Part: Sendable, Equatable {
         case markup(String)
         case imageSource(URL)
     }
     package private(set) var parts: [Part] = []
     private var markup = ""
-    private var remainingNodes = 4096
+    private var remainingNodes: Int
+    private let maxDepth: Int
+    private let imageLimit: Int
     private var imageCount = 0
 
     private static let elements: Set<String> = [
@@ -23,8 +34,16 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
     ]
     private static let voidElements: Set<String> = ["br", "col", "hr", "img", "wbr"]
 
-    package init?(_ source: String) {
-        guard let parser = Parser(), parser.append(source), let fragment = parser.finish() else { return nil }
+    package init?(
+        _ source: String,
+        byteLimit: Int = defaultByteLimit,
+        nodeLimit: Int = defaultNodeLimit,
+        maxDepth: Int = defaultMaxDepth,
+        imageLimit: Int = defaultImageLimit
+    ) {
+        guard let parser = Parser(byteLimit: byteLimit),
+              parser.append(source),
+              let fragment = parser.finish(nodeLimit: nodeLimit, maxDepth: maxDepth, imageLimit: imageLimit) else { return nil }
         self = fragment
     }
 
@@ -32,11 +51,13 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
     /// so a details, list or table can contain multiple Markdown blocks.
     final class Parser {
         private let context: htmlParserCtxtPtr
+        private let byteLimit: Int
         private var byteCount = 0
 
-        init?() {
+        init?(byteLimit: Int = HTMLPreviewFragment.defaultByteLimit) {
             guard let context = htmlCreatePushParserCtxt(nil, nil, nil, 0, nil, XML_CHAR_ENCODING_UTF8) else { return nil }
             self.context = context
+            self.byteLimit = byteLimit
             let flags = HTML_PARSE_NONET.rawValue | HTML_PARSE_NOERROR.rawValue | HTML_PARSE_NOWARNING.rawValue
             htmlCtxtUseOptions(context, Int32(flags))
         }
@@ -48,7 +69,7 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
 
         func append(_ markup: String) -> Bool {
             byteCount += markup.utf8.count
-            guard byteCount <= 512 * 1024, !Task.isCancelled else { return false }
+            guard byteCount <= byteLimit, !Task.isCancelled else { return false }
             htmlParseChunk(context, markup, Int32(markup.utf8.count), 0)
             return true
         }
@@ -58,14 +79,21 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
             return !["html", "head", "body"].contains(String(cString: name))
         }
 
-        func finish() -> HTMLPreviewFragment? {
+        func finish(
+            nodeLimit: Int = HTMLPreviewFragment.defaultNodeLimit,
+            maxDepth: Int = HTMLPreviewFragment.defaultMaxDepth,
+            imageLimit: Int = HTMLPreviewFragment.defaultImageLimit
+        ) -> HTMLPreviewFragment? {
             htmlParseChunk(context, nil, 0, 1)
             guard let doc = context.pointee.myDoc else { return nil }
-            return HTMLPreviewFragment(document: doc)
+            return HTMLPreviewFragment(document: doc, nodeLimit: nodeLimit, maxDepth: maxDepth, imageLimit: imageLimit)
         }
     }
 
-    private init?(document doc: xmlDocPtr) {
+    private init?(document doc: xmlDocPtr, nodeLimit: Int, maxDepth: Int, imageLimit: Int) {
+        self.remainingNodes = nodeLimit
+        self.maxDepth = maxDepth
+        self.imageLimit = imageLimit
         guard let root = xmlDocGetRootElement(doc) else { return }
         var node = root.pointee.children
         while let child = node {
@@ -80,7 +108,7 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
     }
 
     private mutating func append(_ first: xmlNodePtr?, depth: Int) -> Bool {
-        guard depth <= 48 else { return false }
+        guard depth <= maxDepth else { return false }
         var node = first
         while let current = node {
             guard remainingNodes > 0, !Task.isCancelled else { return false }
@@ -110,7 +138,7 @@ package struct HTMLPreviewFragment: Sendable, Equatable {
                 }
             }
             if tag == "details", attribute("open") != nil { markup += " open" }
-            if tag == "img", imageCount < 16, let src = attribute("src"), !src.isEmpty,
+            if tag == "img", imageCount < imageLimit, let src = attribute("src"), !src.isEmpty,
                src.utf8.count <= 4096, let url = URL(string: src) {
                 parts.append(.markup(markup))
                 parts.append(.imageSource(url))

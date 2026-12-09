@@ -1726,8 +1726,13 @@ final class WorkspaceSession {
         guard canToggleSidePane else { return }
         switch mode {
         case .editorOnly:
+            let wasPreviewOnly = isPreviewOnly
             isPreviewOnly = false
-            if showsSidePane(.preview) { toggleVisiblePane(.preview) }
+            if showsSidePane(.preview) {
+                toggleVisiblePane(.preview)
+            } else if wasPreviewOnly {
+                retireMarkdownPanePresentation()
+            }
         case .split:
             isPreviewOnly = false
             if !showsSidePane(.preview) { toggleVisiblePane(.preview) }
@@ -2255,7 +2260,7 @@ final class WorkspaceSession {
     }
 
     var markdownPreviewRevision: MarkdownPreviewRevision? {
-        guard !isZenMode, showsSidePane(.preview), let presentationID = workspacePreviewPresentationID,
+        guard !isZenMode, (showsSidePane(.preview) || isPreviewOnly), let presentationID = workspacePreviewPresentationID,
               let selected = tabs.selectedTab else { return nil }
         return MarkdownPreviewRevision(presentationID: presentationID, documentID: selected.id,
                                        revision: selected.document.revision)
@@ -4773,26 +4778,26 @@ final class WorkspaceSession {
     static func editorAdmissionNotice(_ rejection: EditorSourceAdmission.Rejection, language: WorkspaceMenuLanguage) -> String {
         switch rejection {
         case .paragraphTooLong:
-            language.title("UTF-8換算で64 KiBを超える段落があるため、原稿タブに開けません。元の内容は変更していません。",
-                           "This cannot open in a document tab because a paragraph exceeds 64 KiB in UTF-8. The source is unchanged.",
-                           "UTF-8で64 KiBをこえるだんらくがあるため、げんこうたぶにひらけません。もとのないようはかえていません。")
+            language.title("UTF-8換算で1 MiBを超える段落があるため、原稿タブに開けません。元の内容は変更していません。",
+                           "This cannot open in a document tab because a paragraph exceeds 1 MiB in UTF-8. The source is unchanged.",
+                           "UTF-8で1 MiBをこえるだんらくがあるため、げんこうたぶにひらけません。もとのないようはかえていません。")
         case .tooManyLines:
-            language.title("10万行を超えるため、原稿タブに開けません。元の内容は変更していません。",
-                           "This cannot open in a document tab because it exceeds 100,000 lines. The source is unchanged.",
-                           "10まんぎょうをこえるため、げんこうたぶにひらけません。もとのないようはかえていません。")
+            language.title("25万行を超えるため、原稿タブに開けません。元の内容は変更していません。",
+                           "This cannot open in a document tab because it exceeds 250,000 lines. The source is unchanged.",
+                           "25まんぎょうをこえるため、げんこうたぶにひらけません。もとのないようはかえていません。")
         }
     }
 
     static func editorReplacementLimitNotice(_ rejection: EditorSourceAdmission.Rejection, language: WorkspaceMenuLanguage) -> String {
         switch rejection {
         case .paragraphTooLong:
-            language.title("変更後の段落がUTF-8換算で64 KiBを超えるため、反映していません。変更を小さくするか、段落を分けてください。",
-                           "The edit was not applied because a paragraph would exceed 64 KiB in UTF-8. Try a smaller change or split the paragraph.",
-                           "へんこうごのだんらくがUTF-8で64 KiBをこえるため、はんえいしていません。へんこうをちいさくするか、だんらくをわけてください。")
+            language.title("変更後の段落がUTF-8換算で1 MiBを超えるため、反映していません。変更を小さくするか、段落を分けてください。",
+                           "The edit was not applied because a paragraph would exceed 1 MiB in UTF-8. Try a smaller change or split the paragraph.",
+                           "へんこうごのだんらくがUTF-8で1 MiBをこえるため、はんえいしていません。へんこうをちいさくするか、だんらくをわけてください。")
         case .tooManyLines:
-            language.title("変更後に10万行を超えるため、反映していません。変更を小さくするか、原稿を分けてください。",
-                           "The edit was not applied because it would exceed 100,000 lines. Try a smaller change or split the document.",
-                           "へんこうごに10まんぎょうをこえるため、はんえいしていません。へんこうをちいさくするか、げんこうをわけてください。")
+            language.title("変更後に25万行を超えるため、反映していません。変更を小さくするか、原稿を分けてください。",
+                           "The edit was not applied because it would exceed 250,000 lines. Try a smaller change or split the document.",
+                           "へんこうごに25まんぎょうをこえるため、はんえいしていません。へんこうをちいさくするか、げんこうをわけてください。")
         }
     }
 

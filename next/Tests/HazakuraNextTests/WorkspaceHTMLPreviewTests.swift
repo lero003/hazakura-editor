@@ -159,4 +159,27 @@ struct WorkspaceHTMLPreviewTests {
         }
         #expect(fragment.parts.contains(.imageSource(try #require(URL(string: "art.png")))))
     }
+
+    @Test func largeHTMLDocumentExceeding128KiBRendersSanitizedWithinTwoMiBBudget() async throws {
+        let row = "<p style=\"color:red\" onclick=\"bad()\">本文の段落テスト</p><script>bad()</script>\n"
+        let repeated = String(repeating: row, count: 4_500)
+        let source = "<!doctype html><html><body>" + repeated + "</body></html>"
+        try #require(source.utf8.count > MarkdownPreview.standardInputByteLimit)
+        try #require(source.utf8.count <= MarkdownPreview.htmlDocumentInputByteLimit)
+        guard case .rendered(let blocks) = try await MarkdownPreview.renderForWorkspacePreview(source, isHTMLDocument: true) else {
+            Issue.record("Expected large HTML document to render within 2 MiB budget.")
+            return
+        }
+        #expect(blocks.count == 1)
+        let markup = try #require(blocks.first?.paneHTML?.parts.compactMap {
+            if case .markup(let text) = $0 { text } else { nil }
+        }.joined())
+        #expect(markup.contains("<p>本文の段落テスト</p>"))
+        #expect(!markup.contains("<script>"))
+        #expect(!markup.contains("onclick"))
+        #expect(!markup.contains("style="))
+
+        let oversized = "<html><body>" + String(repeating: "a", count: MarkdownPreview.htmlDocumentInputByteLimit) + "</body></html>"
+        #expect(try await MarkdownPreview.renderForWorkspacePreview(oversized, isHTMLDocument: true) == .unavailable(.inputTooLarge))
+    }
 }

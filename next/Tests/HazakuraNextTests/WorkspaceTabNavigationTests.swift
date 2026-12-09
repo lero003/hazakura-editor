@@ -403,7 +403,7 @@ struct WorkspaceTabNavigationTests {
     @Test func reopeningWithAnOverlongDecodedParagraphLeavesTheOriginalTabAndDraftUntouched() async throws {
         let url = try makeOpenFixtureURL()
         // C2 B6 decodes as ¶ in UTF-8 (2 bytes), or ﾂｶ in Shift-JIS (6 bytes in UTF-8).
-        let originalBytes = Data(String(repeating: "¶", count: 10_923).utf8)
+        let originalBytes = Data(String(repeating: "¶", count: (EditorSourceAdmission.maximumParagraphBytes / 6) + 1).utf8)
         try originalBytes.write(to: url, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: url) }
         let session = WorkspaceSession(source: "原稿")
@@ -422,7 +422,7 @@ struct WorkspaceTabNavigationTests {
             try #require(session.beginOpenRead(reopen))
             return try await SelectedTextFile.read(from: url, legacyEncoding: #require(encoding))
         }
-        #expect(session.fileNotice?.contains("64 KiB") == true)
+        #expect(session.fileNotice?.contains("1 MiB") == true)
         #expect(session.tabs.selectedID == original.id)
         #expect(session.tabs.selectedTab?.document.source == original.document.source)
         #expect(session.tabs.recoveryDrafts == drafts)

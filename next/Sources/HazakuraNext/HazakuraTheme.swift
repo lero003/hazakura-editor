@@ -317,6 +317,7 @@ struct HazakuraIconButton: View {
     var isDisabled = false
     let action: () -> Void
     @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -326,15 +327,16 @@ struct HazakuraIconButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: 12.5, weight: .medium))
                 .frame(width: 26, height: 24)
-                .foregroundStyle(isOn ? theme.accent : theme.mutedText)
-                .background(background, in: .rect(cornerRadius: 5))
+                .foregroundStyle(isOn ? theme.accentStrong : (hovering ? theme.text : theme.mutedText))
+                .background(background, in: .rect(cornerRadius: 6))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .workspaceControlDisabled(isDisabled, opacity: 0.45)
+        .workspaceControlDisabled(isDisabled, opacity: 0.32)
         .accessibilityLabel(Text(label))
         .help(help ?? label)
         .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
     }
 
     private var background: Color {
@@ -352,6 +354,7 @@ struct HazakuraToolbarButton: View {
     var isDisabled = false
     let action: () -> Void
     @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -378,6 +381,7 @@ struct HazakuraToolbarButton: View {
         .accessibilityLabel(title)
         .workspaceControlDisabled(isDisabled, opacity: 0.45)
         .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
         .help(title)
     }
 
@@ -435,6 +439,7 @@ struct HazakuraInlineAction: View {
     var isDisabled = false
     let action: () -> Void
     @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -452,23 +457,30 @@ struct HazakuraInlineAction: View {
         .buttonStyle(.plain)
         .workspaceControlDisabled(isDisabled, opacity: 0.45)
         .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
         .help(title)
     }
 }
 
 extension View {
-    /// Sheet presentation inherits the window's light/dark palette even if the
+    /// Sheet presentation inherits the window's active theme palette even if the
     /// presenting subtree did not set the environment explicitly.
-    func hazakuraSheet() -> some View {
-        modifier(HazakuraSheetModifier())
+    func hazakuraSheet(choice: WorkspaceSession.Appearance = .system) -> some View {
+        modifier(HazakuraSheetModifier(choice: choice))
     }
 }
 
 private struct HazakuraSheetModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    let choice: WorkspaceSession.Appearance
 
     func body(content: Content) -> some View {
-        let theme = HazakuraTheme(colorScheme: colorScheme)
+        let resolvedScheme: ColorScheme = switch choice {
+        case .light, .shokou, .edohigan: .light
+        case .dark, .yakou, .shinkai, .crt: .dark
+        case .system: colorScheme
+        }
+        let theme = HazakuraTheme(colorScheme: resolvedScheme, choice: choice)
         content
             .environment(\.hazakuraTheme, theme)
             .tint(.accentColor)

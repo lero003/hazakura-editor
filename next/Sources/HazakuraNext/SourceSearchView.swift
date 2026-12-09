@@ -18,6 +18,7 @@ struct SourceSearchView: View {
     @State private var replacement = ""
     @State private var replacementFailure: String?
     @FocusState private var isSearchFieldFocused: Bool
+    @FocusState private var isReplacementFieldFocused: Bool
 
     private struct Submission: Identifiable {
         let id = UUID()
@@ -95,54 +96,75 @@ struct SourceSearchView: View {
 
     private var searchRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.callout)
-                .foregroundStyle(theme.mutedText)
-                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSearchFieldFocused ? theme.accent : theme.mutedText)
+                    .accessibilityHidden(true)
 
-            TextField(
-                language.title("原稿内を検索（最大\(SourceSearch.inputByteLimit)バイト）",
-                               "Find in manuscript (max \(SourceSearch.inputByteLimit) bytes)",
-                               "げんこうないをさがす"),
-                text: Binding(get: { input }, set: { updateQuery($0) })
-            )
-            .textFieldStyle(.roundedBorder)
-            .focused($isSearchFieldFocused)
-            .onSubmit {
-                if !matches.isEmpty {
-                    stepMatch(by: 1)
-                } else {
-                    triggerSearch(immediate: true)
+                TextField(
+                    language.title("原稿内を検索（最大\(SourceSearch.inputByteLimit)バイト）",
+                                   "Find in manuscript (max \(SourceSearch.inputByteLimit) bytes)",
+                                   "げんこうないをさがす"),
+                    text: Binding(get: { input }, set: { updateQuery($0) })
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .focused($isSearchFieldFocused)
+                .onSubmit {
+                    if !matches.isEmpty {
+                        stepMatch(by: 1)
+                    } else {
+                        triggerSearch(immediate: true)
+                    }
                 }
+
+                if !input.isEmpty {
+                    Button {
+                        editedInput = ""
+                        resetResults()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.faintText)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(language.title("検索語をクリア", "Clear search", "けんさくごをけす"))
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(theme.paper, in: .rect(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(isSearchFieldFocused ? theme.accent.opacity(0.8) : theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
 
             if !matchCounterText.isEmpty {
                 Text(matchCounterText)
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(report?.results.matches.isEmpty == true || failed ? theme.danger : theme.mutedText)
                     .frame(minWidth: 44, alignment: .trailing)
             }
 
             HStack(spacing: 2) {
-                Button {
+                HazakuraIconButton(
+                    systemImage: "chevron.up",
+                    label: language.title("前の一致", "Previous Match", "まえのいっち"),
+                    isDisabled: matches.isEmpty || session.sourceSearchHasMarkedText
+                ) {
                     stepMatch(by: -1)
-                } label: {
-                    Image(systemName: "chevron.up")
                 }
-                .disabled(matches.isEmpty || session.sourceSearchHasMarkedText)
-                .help(language.title("前の一致", "Previous Match", "まえのいっち"))
-                .accessibilityLabel(language.title("前の一致", "Previous Match", "まえのいっち"))
 
-                Button {
+                HazakuraIconButton(
+                    systemImage: "chevron.down",
+                    label: language.title("次の一致", "Next Match", "つぎのいっち"),
+                    isDisabled: matches.isEmpty || session.sourceSearchHasMarkedText
+                ) {
                     stepMatch(by: 1)
-                } label: {
-                    Image(systemName: "chevron.down")
                 }
-                .disabled(matches.isEmpty || session.sourceSearchHasMarkedText)
-                .help(language.title("次の一致", "Next Match", "つぎのいっち"))
-                .accessibilityLabel(language.title("次の一致", "Next Match", "つぎのいっち"))
             }
-            .buttonStyle(.borderless)
 
             if let report, let match = activeMatch {
                 Button(language.title("移動", "Jump", "いどう")) {
@@ -156,35 +178,48 @@ struct SourceSearchView: View {
             if session.canReplaceSourceSearchMatch {
                 Toggle(isOn: $showsReplacement) {
                     Text(language.title("置換", "Replace", "おきかえ"))
+                        .font(.system(size: 12))
                 }
                 .toggleStyle(.button)
                 .controlSize(.small)
             }
 
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
+            HazakuraIconButton(
+                systemImage: "xmark",
+                label: language.title("検索バーを閉じる", "Close Find Bar", "けんさくばーをとじる"),
+                help: language.title("閉じる (Esc)", "Close (Esc)", "とじる (Esc)")
+            ) {
+                close()
             }
-            .buttonStyle(.borderless)
-            .help(language.title("閉じる (Esc)", "Close (Esc)", "とじる (Esc)"))
-            .accessibilityLabel(language.title("検索バーを閉じる", "Close Find Bar", "けんさくばーをとじる"))
         }
     }
 
     private var replacementRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.callout)
-                .foregroundStyle(theme.mutedText)
-                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(isReplacementFieldFocused ? theme.accent : theme.mutedText)
+                    .accessibilityHidden(true)
 
-            TextField(
-                language.title("置換後の文字列（空欄で削除）",
-                               "Replace with (leave empty to delete)",
-                               "おきかえたあとのもじ（からでさくじょ）"),
-                text: Binding(get: { replacement }, set: { updateReplacement($0) })
-            )
-            .textFieldStyle(.roundedBorder)
+                TextField(
+                    language.title("置換後の文字列（空欄で削除）",
+                                   "Replace with (leave empty to delete)",
+                                   "おきかえたあとのもじ（からでさくじょ）"),
+                    text: Binding(get: { replacement }, set: { updateReplacement($0) })
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .focused($isReplacementFieldFocused)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(theme.paper, in: .rect(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(isReplacementFieldFocused ? theme.accent.opacity(0.8) : theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
 
             if let report, let match = activeMatch {
                 Button(replacement.isEmpty

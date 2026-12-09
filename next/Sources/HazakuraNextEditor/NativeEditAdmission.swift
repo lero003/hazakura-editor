@@ -73,10 +73,49 @@ enum NativeEditAdmission {
         let suffixRange = NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range))
         let limit = EditorSourceAdmission.maximumParagraphBytes
         guard prefixRange.length + suffixRange.length <= limit else { return .overLimit(.paragraphTooLong) }
-        let prefix = source.substring(with: prefixRange)
-        let suffix = source.substring(with: suffixRange)
-        let remaining = limit - prefix.utf8.count - suffix.utf8.count
+        let prefixBytes = utf8ByteCount(of: prefixRange, in: source)
+        let suffixBytes = utf8ByteCount(of: suffixRange, in: source)
+        let remaining = limit - prefixBytes - suffixBytes
         return remaining >= 0 && replacement.utf8.count <= remaining ? .allowed : .overLimit(.paragraphTooLong)
+    }
+
+    private static func utf8ByteCount(of range: NSRange, in source: NSString) -> Int {
+        guard range.length > 0 else { return 0 }
+        let chunkCapacity = 4_096
+        var total = 0
+        var prevWasHigh = false
+        withUnsafeTemporaryAllocation(of: unichar.self, capacity: chunkCapacity) { buffer in
+            var offset = range.location
+            let end = NSMaxRange(range)
+            while offset < end {
+                let count = min(chunkCapacity, end - offset)
+                source.getCharacters(buffer.baseAddress!, range: NSRange(location: offset, length: count))
+                for i in 0..<count {
+                    let u = buffer[i]
+                    if prevWasHigh {
+                        if (0xDC00...0xDFFF).contains(u) {
+                            total += 4
+                            prevWasHigh = false
+                            continue
+                        }
+                        total += 3
+                        prevWasHigh = false
+                    }
+                    if u < 0x80 {
+                        total += 1
+                    } else if u < 0x800 {
+                        total += 2
+                    } else if (0xD800...0xDBFF).contains(u) {
+                        prevWasHigh = true
+                    } else {
+                        total += 3
+                    }
+                }
+                offset += count
+            }
+        }
+        if prevWasHigh { total += 3 }
+        return total
     }
 
     private static func isScalarBoundary(_ index: Int, in source: NSString) -> Bool {

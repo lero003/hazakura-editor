@@ -8,6 +8,7 @@ struct WorkspaceHTMLFragmentView: View {
     let revision: WorkspaceSession.MarkdownPreviewRevision
     let session: WorkspaceSession
     let points: CGFloat
+    var isFullDocument: Bool = false
     @Environment(\.hazakuraTheme) private var theme
     @Environment(\.self) private var environment
     @State private var visible = false
@@ -23,22 +24,28 @@ struct WorkspaceHTMLFragmentView: View {
             } ?? false)
         }
         Group {
-            if visible {
+            if isFullDocument || visible {
                 HTMLPaneContent(fragment: fragment, images: images, session: session, revision: revision,
-                                points: points, ink: cssColor(theme.text), paper: cssColor(theme.paper), height: $height)
+                                points: points, ink: cssColor(theme.text), paper: cssColor(theme.paper),
+                                accent: cssColor(theme.accent), border: cssColor(theme.borderStrong),
+                                surface: cssColor(theme.navigation), isFullDocument: isFullDocument, height: $height)
                     .id(images)
                     // Text-only HTML updates in place. Loaded image data belongs to one revision.
                     .id(images.isEmpty ? nil : revision)
             } else { Color.clear }
         }
-        .frame(height: height)
+        .frame(height: isFullDocument ? nil : height)
+        .frame(maxWidth: isFullDocument ? .infinity : nil, maxHeight: isFullDocument ? .infinity : nil)
         .onAppear { visible = true }
         .onDisappear { visible = false }
     }
 
     private func cssColor(_ color: Color) -> String {
         let resolved = color.resolve(in: environment)
-        return String(format: "#%02x%02x%02x", Int(resolved.red * 255), Int(resolved.green * 255), Int(resolved.blue * 255))
+        let r = min(255, max(0, Int((resolved.red * 255).rounded())))
+        let g = min(255, max(0, Int((resolved.green * 255).rounded())))
+        let b = min(255, max(0, Int((resolved.blue * 255).rounded())))
+        return String(format: "#%02x%02x%02x", r, g, b)
     }
 }
 
@@ -55,11 +62,25 @@ private struct HTMLPaneContent: View {
     let points: CGFloat
     let ink: String
     let paper: String
+    let accent: String
+    let border: String
+    let surface: String
+    let isFullDocument: Bool
     @Binding var height: CGFloat
     @State private var sources: [Int: String] = [:]
 
     var body: some View {
-        HTMLPaneWebView(content: fragment.markup(imageDataSources: sources), points: points, ink: ink, paper: paper, height: $height)
+        HTMLPaneWebView(
+            content: fragment.markup(imageDataSources: sources),
+            points: points,
+            ink: ink,
+            paper: paper,
+            accent: accent,
+            border: border,
+            surface: surface,
+            isFullDocument: isFullDocument,
+            height: $height
+        )
             .task {
                 var loaded: [Int: String] = [:]
                 var total = 0
@@ -115,37 +136,56 @@ struct HTMLPaneWebView: NSViewRepresentable {
     let points: CGFloat
     let ink: String
     let paper: String
+    var accent: String? = nil
+    var border: String? = nil
+    var surface: String? = nil
+    var isFullDocument: Bool = false
     @Binding var height: CGFloat
 
-    func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
+    func makeCoordinator() -> Coordinator { Coordinator(height: $height, isFullDocument: isFullDocument) }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let controller = configuration.userContentController
-        // The isolated observer reports only geometry, including after expanding a details element.
-        controller.add(context.coordinator, contentWorld: .defaultClient, name: "size")
-        controller.addUserScript(WKUserScript(source: """
-            new ResizeObserver(() => webkit.messageHandlers.size.postMessage(
-                document.body.getBoundingClientRect().height
-            )).observe(document.body);
-            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        if !isFullDocument {
+            // The isolated observer reports only geometry, including after expanding a details element.
+            controller.add(context.coordinator, contentWorld: .defaultClient, name: "size")
+            controller.addUserScript(WKUserScript(source: """
+                new ResizeObserver(() => webkit.messageHandlers.size.postMessage(
+                    document.body.getBoundingClientRect().height
+                )).observe(document.body);
+                """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        }
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        context.coordinator.isFullDocument = isFullDocument
+        let borderColor = border ?? "currentColor"
+        let headerBg = surface ?? "transparent"
+        let linkColor = accent ?? "currentColor"
+        let bodyLayout = isFullDocument
+            ? "margin: 0 auto; max-width: 860px; padding: 24px 28px 48px;"
+            : "margin: 0;"
+        let tableLayout = isFullDocument
+            ? "display: block; max-width: 100%; overflow-x: auto; margin: 1em 0;"
+            : "width: 100%;"
         let html = """
             <!doctype html><html><head><meta charset="utf-8">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
             <style>
             html { background: \(paper); color: \(ink) }
-            body { margin: 0; display: flow-root; font: \(points)px/1.55 Georgia, serif; overflow-wrap: anywhere }
+            body { \(bodyLayout) display: flow-root; font: \(points)px/1.6 Georgia, serif; overflow-wrap: anywhere }
             body > :first-child { margin-top: 0 } body > :last-child { margin-bottom: 0 }
-            img { max-width: 100%; max-height: 320px; height: auto; object-fit: contain; vertical-align: middle }
-            table { border-collapse: collapse; width: 100% } td, th { border: 1px solid; padding: .25em .55em; vertical-align: top }
+            a { color: \(linkColor) }
+            img { max-width: 100%; max-height: \(isFullDocument ? "640px" : "320px"); height: auto; object-fit: contain; vertical-align: middle }
+            table { border-collapse: collapse; \(tableLayout) }
+            th { background: \(headerBg); font-weight: 600 }
+            td, th { border: 1px solid \(borderColor); padding: .35em .65em; vertical-align: top }
             pre { white-space: pre-wrap } summary { cursor: pointer }
             </style></head><body>\(content)</body></html>
             """
@@ -162,12 +202,17 @@ struct HTMLPaneWebView: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let height: Binding<CGFloat>
+        var isFullDocument: Bool
         var document: String?
-        init(height: Binding<CGFloat>) { self.height = height }
+        init(height: Binding<CGFloat>, isFullDocument: Bool = false) {
+            self.height = height
+            self.isFullDocument = isFullDocument
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let value = message.body as? Double, value.isFinite else { return }
-            height.wrappedValue = min(2400, max(1, ceil(value)))
+            guard !isFullDocument, message.frameInfo.isMainFrame,
+                  let value = message.body as? Double, value.isFinite else { return }
+            height.wrappedValue = min(4_800, max(1, ceil(value)))
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

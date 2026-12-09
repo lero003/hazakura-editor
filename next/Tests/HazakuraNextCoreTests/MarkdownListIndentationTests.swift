@@ -84,7 +84,7 @@ struct MarkdownListIndentationTests {
     }
 
     @Test func boundsTheWholeCurrentLineByUTF8IncludingBothSidesOfTheCaret() throws {
-        let limit = 64 * 1024
+        let limit = EditorSourceAdmission.maximumParagraphBytes
         let atLimit = "- " + String(repeating: "é", count: (limit - 2) / 2)
         let overLimit = atLimit + "a"
         let middle = atLimit.index(atLimit.startIndex, offsetBy: atLimit.count / 2)

@@ -3,7 +3,8 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     let session: WorkspaceSession
     let request: WorkspaceSession.AppearanceSettingsRequest
-    @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let saveSizes: (Double, Double, Double) -> Void
     private enum Section: String, CaseIterable { case writing = "編集", display = "外観", media = "画像", storage = "保存", assist = "推敲" }
     @State private var section: Section = .writing
@@ -37,6 +38,18 @@ struct AppearanceSettingsView: View {
         _menuLanguage = State(initialValue: request.initialMenuLanguage)
     }
 
+    private var previewScheme: ColorScheme {
+        switch choice {
+        case .light, .shokou, .edohigan: .light
+        case .dark, .yakou, .shinkai, .crt: .dark
+        case .system: systemColorScheme
+        }
+    }
+
+    private var theme: HazakuraTheme {
+        HazakuraTheme(colorScheme: previewScheme, choice: choice)
+    }
+
     private func ui(_ text: String) -> String { menuLanguage.interfaceText(text) }
 
     var body: some View {
@@ -49,7 +62,11 @@ struct AppearanceSettingsView: View {
                         Text(ui($0.rawValue)).tag($0)
                     }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            }.padding(.horizontal, 22).padding(.top, 18)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            Rectangle().fill(theme.border).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch section {
@@ -77,7 +94,11 @@ struct AppearanceSettingsView: View {
             Rectangle().fill(theme.border).frame(height: 1)
             footer
         }
-        .frame(width: 640, height: 510)
+        .frame(width: 660, height: 540)
+        .background(theme.paper)
+        .foregroundStyle(theme.text)
+        .environment(\.hazakuraTheme, theme)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: choice)
         .sheet(isPresented: Binding(get: { management != nil }, set: { open in
             if !open { management?.invalidate(); management = nil }
         })) {
@@ -152,11 +173,25 @@ struct AppearanceSettingsView: View {
 
     private var appearanceSection: some View {
         settingsCard(title: ui("テーマと言語")) {
-            pickerRow(ui("テーマ"), selection: $choice) {
-                ForEach(WorkspaceSession.Appearance.allCases, id: \.self) { option in
-                    Text(verbatim: option.menuTitle(in: menuLanguage)).tag(option)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: ui("テーマ"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.text)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 160), spacing: 10)], spacing: 10) {
+                    ForEach(WorkspaceSession.Appearance.allCases, id: \.self) { option in
+                        ThemeSwatchCard(
+                            option: option,
+                            title: option.menuTitle(in: menuLanguage),
+                            isSelected: choice == option,
+                            systemColorScheme: systemColorScheme,
+                            activeBorder: theme.accent
+                        ) {
+                            choice = option
+                        }
+                    }
                 }
             }
+            Rectangle().fill(theme.border).frame(height: 1)
             pickerRow(ui("背景の透過"), selection: $writing.materialStrength) {
                 Text(verbatim: ui("オフ")).tag(WritingOptions.MaterialStrength.off)
                 Text(verbatim: ui("控えめ")).tag(WritingOptions.MaterialStrength.quiet)
@@ -189,6 +224,19 @@ struct AppearanceSettingsView: View {
                         Text(verbatim: menuLanguage.title("\($0) 文字", "\($0) characters", "\($0) もじ")).tag($0)
                     }
                 }
+            }
+
+            settingsCard(title: menuLanguage.title("えるモード", "L Mode", "えるもーど")) {
+                toggleRow(menuLanguage.title("えるモード", "L Mode", "えるもーど"), isOn: $writing.lMode)
+                sizeRow(menuLanguage.title("文字サイズ", "Text Size", "もじさいず"), points: $writing.focusSize)
+                toggleRow(
+                    menuLanguage.title("えるモードで入力行を中央に保つ", "Keep active line centered in L Mode",
+                                       "えるもーどで にゅうりょくぎょうを ちゅうおうに たもつ"),
+                    isOn: $writing.typewriter
+                )
+                settingsNote(menuLanguage.title("原稿の左右に余白を取り、少し大きめの読み書き書体に切り替えます。Markdownや保存内容は変更しません。",
+                                                "Adds generous horizontal margins and reading typography without changing your Markdown or saved file.",
+                                                "げんこうのさゆうによはくをとり、よみかきしやすいしょたいにきりかえます。Markdownやほぞんないようはかえません。"))
             }
 
             settingsCard(title: ui("プレビュー")) {
@@ -333,5 +381,88 @@ struct AppearanceSettingsView: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 14)
         .background(theme.chrome)
+    }
+}
+
+private struct ThemeSwatchCard: View {
+    let option: WorkspaceSession.Appearance
+    let title: String
+    let isSelected: Bool
+    let systemColorScheme: ColorScheme
+    let activeBorder: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var swatchTheme: HazakuraTheme {
+        let scheme: ColorScheme = switch option {
+        case .light, .shokou, .edohigan: .light
+        case .dark, .yakou, .shinkai, .crt: .dark
+        case .system: systemColorScheme
+        }
+        return HazakuraTheme(colorScheme: scheme, choice: option)
+    }
+
+    var body: some View {
+        let swatch = swatchTheme
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .bottomTrailing) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(swatch.surface)
+                        .frame(height: 44)
+                        .overlay(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(swatch.paper)
+                                .padding(5)
+                                .overlay(alignment: .topLeading) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Capsule()
+                                            .fill(swatch.accent)
+                                            .frame(width: 28, height: 3)
+                                        Capsule()
+                                            .fill(swatch.text.opacity(0.65))
+                                            .frame(width: 46, height: 2.5)
+                                        Capsule()
+                                            .fill(swatch.mutedText.opacity(0.45))
+                                            .frame(width: 34, height: 2.5)
+                                    }
+                                    .padding(10)
+                                }
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(swatch.borderStrong.opacity(0.7), lineWidth: 0.75)
+                        }
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(activeBorder)
+                            .background(Circle().fill(swatch.paper).padding(2))
+                            .padding(5)
+                    }
+                }
+                Text(verbatim: title)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(swatch.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(swatch.chrome.opacity(hovering ? 1.0 : 0.75), in: .rect(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(
+                        isSelected ? activeBorder : (hovering ? swatch.borderStrong : swatch.border),
+                        lineWidth: isSelected ? 1.75 : 1
+                    )
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityLabel(Text(verbatim: title))
     }
 }

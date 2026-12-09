@@ -214,7 +214,8 @@ struct MarkdownReaderPageMeasurementTests {
         for kind in sampleKinds {
             if let index = blocks.firstIndex(where: { $0.kind == kind }) {
                 let hostingHeight = height(
-                    of: MarkdownReaderBlockRow(block: blocks[index], isSearchResult: false, reveal: { _ in }),
+                    of: MarkdownReaderBlockRow(block: blocks[index], isSearchResult: false, reveal: { _ in },
+                                               availableWidth: key.rowWidth),
                     width: key.rowWidth
                 )
                 let measured = measurement.rowHeights[index]
@@ -222,6 +223,44 @@ struct MarkdownReaderPageMeasurementTests {
                 #expect(ratio >= 0.6 && ratio <= 1.6, "Kind \(kind) ratio out of bounds: \(ratio)")
             }
         }
+    }
+
+    @Test func wideComparisonTablePaginatesWithReadableColumnWidthsInsteadOfOneCharColumns() async throws {
+        let headers = (1...10).map { "項目\($0)" }
+        let alignments = Array(repeating: ":---", count: 10)
+        let row = (1...10).map { "比較条件の値\($0)" }
+        let source = """
+        # 比較ページ
+
+        | \(headers.joined(separator: " | ")) |
+        | \(alignments.joined(separator: " | ")) |
+        | \(row.joined(separator: " | ")) |
+        | \(row.joined(separator: " | ")) |
+
+        結びの段落
+        """
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source) else {
+            Issue.record("Expected rendered blocks")
+            return
+        }
+        let tableIndex = try #require(blocks.firstIndex { $0.kind == .table })
+        _ = NSApplication.shared
+        let key = try #require(MarkdownReaderPagePane.LayoutKey(
+            viewport: CGSize(width: 680, height: 640),
+            scrollerGutter: 16,
+            environment: EnvironmentValues()
+        ))
+        let measurement = try await MarkdownReaderPagePane.measure(blocks, at: key)
+        let hostingHeight = height(
+            of: MarkdownReaderBlockRow(block: blocks[tableIndex], isSearchResult: false, reveal: nil,
+                                       availableWidth: key.rowWidth),
+            width: key.rowWidth
+        )
+        // With horizontal table scroll & minimum readable column widths, the 3-row table stays compact (< 260pt).
+        #expect(measurement.rowHeights[tableIndex] < 260)
+        let ratio = measurement.rowHeights[tableIndex] / max(1, hostingHeight)
+        #expect(ratio >= 0.7 && ratio <= 1.4, "Wide table ratio out of bounds: \(ratio)")
+        #expect(measurement.pages.pages.flatMap(\.range) == Array(blocks.indices))
     }
 
     private func heights(of blocks: [MarkdownPreview.Block], width: CGFloat) throws -> [CGFloat] {

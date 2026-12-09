@@ -685,7 +685,9 @@ struct TextKitEditorTests {
 
     @Test(arguments: [false, true])
     func pasteChecksTheResultingParagraphAndLineLimits(tooManyLines: Bool) throws {
-        let source = tooManyLines ? String(repeating: "\n", count: 99_998) + "\r" : String(repeating: "x", count: 65_535)
+        let source = tooManyLines
+            ? String(repeating: "\n", count: EditorSourceAdmission.maximumLineCount - 2) + "\r"
+            : String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 1)
         let rejected = tooManyLines ? "x\n" : "日本"
         // An LF adjoining the existing CR completes a CRLF, not another line.
         let accepted = tooManyLines ? "\n" : "y"
@@ -724,7 +726,7 @@ struct TextKitEditorTests {
 
     @Test
     func pasteDoesNotPartiallyReplaceMultipleSelections() throws {
-        let source = String(repeating: "x", count: 65_534)
+        let source = String(repeating: "x", count: EditorSourceAdmission.maximumParagraphBytes - 2)
         var rejections: [EditorSourceAdmission.Rejection] = []
         var reported: [String] = []
         let coordinator = TextKitEditor(initialText: source) { reported.append($0) }

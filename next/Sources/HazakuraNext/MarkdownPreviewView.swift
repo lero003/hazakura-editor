@@ -282,6 +282,8 @@ private struct MarkdownPreviewReadingPane: View {
     @State private var searchResult: MarkdownReaderSearch.Result?
     @State private var searchSelection = 0
     @FocusState private var searchFieldFocused: Bool
+    @State private var isReturningHover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         title: String,
@@ -375,14 +377,17 @@ private struct MarkdownPreviewReadingPane: View {
                 searchControls
                     .padding(.horizontal, 16)
             }
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
                 if showsOutline {
                     outlineList { entry in jump(to: entry.id) }
-                        .frame(width: 210)
-                        .background(theme.paper, in: .rect(cornerRadius: 10))
+                        .frame(width: 240)
+                        .background(theme.paper, in: .rect(cornerRadius: 11))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border, lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 11)
+                                .strokeBorder(theme.borderStrong.opacity(0.6), lineWidth: 1)
+                                .allowsHitTesting(false)
                         }
+                        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
                 }
                 MarkdownReaderPagePane(
                     blocks: blocks, readingBlock: readingBlock, jumpID: pageJumpID, activeSearchBlock: activeSearchBlock,
@@ -422,67 +427,109 @@ private struct MarkdownPreviewReadingPane: View {
         let searchLabel = showsSearch ? language.title("検索を閉じる", "Close Search", "けんさくをとじる") : searchText
         return HStack(spacing: 12) {
             Button(action: onClose) {
-                Label(language.title("編集に戻る", "Return to Editor", "へんしゅうにもどる"), systemImage: "chevron.backward")
-                    .font(.system(size: 12.5, weight: .medium))
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(language.title("編集に戻る", "Return to Editor", "へんしゅうにもどる"))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(isReturningHover ? theme.accentStrong : theme.text)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isReturningHover ? theme.accentSoft.opacity(0.7) : theme.surface, in: .capsule)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(isReturningHover ? theme.accent.opacity(0.35) : theme.border, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(.capsule)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(.plain)
+            .onHover { isReturningHover = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isReturningHover)
             .keyboardShortcut(.cancelAction)
 
-            Text(verbatim: title)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 7) {
+                Image(systemName: "book.pages")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.accent)
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             Spacer(minLength: 8)
 
-            if !outline.entries.isEmpty {
-                HazakuraIconButton(systemImage: "list.bullet.indent", label: outlineLabel, isOn: showsOutline) {
-                    showsOutline.toggle()
+            HStack(spacing: 4) {
+                if !outline.entries.isEmpty {
+                    HazakuraIconButton(systemImage: "list.bullet.indent", label: outlineLabel, isOn: showsOutline) {
+                        showsOutline.toggle()
+                    }
+                }
+                HazakuraIconButton(systemImage: "magnifyingglass", label: searchLabel,
+                                   help: searchLabel + " (⌘F)", isOn: showsSearch) {
+                    toggleSearch()
+                }
+                HazakuraIconButton(systemImage: "textformat.size",
+                                   label: language.title("表示設定", "Display Settings", "ひょうじせってい"),
+                                   isOn: showsTypographyPopover) {
+                    showsTypographyPopover.toggle()
+                }
+                .popover(isPresented: $showsTypographyPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HazakuraSectionLabel(title: language.title("表示設定", "Display Settings", "ひょうじせってい"))
+                        MarkdownReaderTextSizePicker(language: language, selection: Binding(
+                            get: { textSize }, set: { if readerIsCurrent() { textSize = $0 } }
+                        ))
+                        Rectangle().fill(theme.border).frame(height: 1)
+                        Toggle(language.title("見開き表示", "Two-Page Spread", "みひらきひょうじ"),
+                               isOn: Binding(get: { prefersSpread }, set: { enabled in
+                                   guard readerIsCurrent() else { return }
+                                   prefersSpread = enabled
+                               }))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    .padding(14)
+                    .frame(minWidth: 230)
+                    .background(theme.paper)
+                    .foregroundStyle(theme.text)
+                    .environment(\.hazakuraTheme, theme)
                 }
             }
-            HazakuraIconButton(systemImage: "magnifyingglass", label: searchLabel,
-                               help: searchLabel + " (⌘F)", isOn: showsSearch) {
-                toggleSearch()
-            }
-            HazakuraIconButton(systemImage: "textformat.size",
-                               label: language.title("表示設定", "Display Settings", "ひょうじせってい"),
-                               isOn: showsTypographyPopover) {
-                showsTypographyPopover.toggle()
-            }
-            .popover(isPresented: $showsTypographyPopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 12) {
-                    MarkdownReaderTextSizePicker(language: language, selection: Binding(
-                        get: { textSize }, set: { if readerIsCurrent() { textSize = $0 } }
-                    ))
-                    Toggle(language.title("見開き表示", "Two-Page Spread", "みひらきひょうじ"),
-                           isOn: Binding(get: { prefersSpread }, set: { enabled in
-                               guard readerIsCurrent() else { return }
-                               prefersSpread = enabled
-                           }))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                .padding(14)
-                .frame(minWidth: 220)
-            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .workspaceToolSurface()
         }
         .padding(.leading, 82)
         .padding(.trailing, 16)
         .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.bottom, 9)
+        .background(.thinMaterial)
+        .background(theme.chrome.opacity(0.62))
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
+                .allowsHitTesting(false)
         }
     }
 
     private var searchControls: some View {
         let label = language.title("プレビュー本文の検索", "Search Preview Text", "ぷれびゅーほんぶんのけんさく")
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 6) {
             searchInput
             searchStatus
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(theme.chrome.opacity(0.82), in: .rect(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(theme.borderStrong.opacity(0.65), lineWidth: 1)
+                .allowsHitTesting(false)
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
@@ -497,20 +544,56 @@ private struct MarkdownPreviewReadingPane: View {
             "ひらいたげんこうのひょうじされたもじを、しょうをまたいでけんさくします。"
         )
         return HStack(spacing: 8) {
-            TextField(searchText, text: Binding(get: { searchQuery }, set: { query in
-                guard !searchQuery.utf8.elementsEqual(query.utf8) else { return }
-                searchQuery = query
-                clearSearchResult()
-            }))
-            .focused($searchFieldFocused)
-            .onAppear { searchFieldFocused = true }
-            .onSubmit {
-                if searchResult != nil { moveSearchSelection(by: 1) }
-                else { submitSearch() }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(searchFieldFocused ? theme.accent : theme.mutedText)
+                    .accessibilityHidden(true)
+                TextField(searchText, text: Binding(get: { searchQuery }, set: { query in
+                    guard !searchQuery.utf8.elementsEqual(query.utf8) else { return }
+                    searchQuery = query
+                    clearSearchResult()
+                }))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.text)
+                .focused($searchFieldFocused)
+                .onAppear { searchFieldFocused = true }
+                .onSubmit {
+                    if searchResult != nil { moveSearchSelection(by: 1) }
+                    else { submitSearch() }
+                }
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                        clearSearchResult()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.mutedText)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(language.title("検索語を消す", "Clear Search", "けんさくごをけす"))
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(theme.paper, in: .rect(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(searchFieldFocused ? theme.borderStrong : theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
             Button(label, action: submitSearch)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
                 .disabled(searchRequest != nil && searchResult == nil)
                 .accessibilityHint(hint)
+            HazakuraIconButton(
+                systemImage: "xmark",
+                label: language.title("検索を閉じる", "Close Search", "けんさくをとじる"),
+                action: closeSearch
+            )
         }
     }
 
@@ -519,6 +602,8 @@ private struct MarkdownPreviewReadingPane: View {
         switch searchResult {
         case .emptyQuery:
             Text(language.title("検索する語句を入力してください。", "Enter a search term.", "けんさくすることばをいれてください。"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.mutedText)
         case .queryTooLong:
             let limit = MarkdownReaderSearch.queryByteLimit
             Text(language.title(
@@ -526,13 +611,18 @@ private struct MarkdownPreviewReadingPane: View {
                 "The search term is too long (limit: \(limit) UTF-8 bytes).",
                 "けんさくすることばがながすぎます（UTF-8で\(limit)ばいとまで）。"
             ))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.warning)
         case .matches(let matches) where matches.isEmpty:
             Text(language.title("一致する箇所はありません。", "No matches.", "いっちするところはありません。"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.mutedText)
         case .matches(let matches):
             matchNavigation(total: matches.count)
         case nil:
             if searchRequest != nil {
                 ProgressView(language.title("検索中…", "Searching…", "けんさくちゅう…"))
+                    .controlSize(.small)
             }
         }
     }
@@ -542,14 +632,20 @@ private struct MarkdownPreviewReadingPane: View {
         let previous = language.title("前の一致へ", "Previous Match", "まえのいっちへ")
         let next = language.title("次の一致へ", "Next Match", "つぎのいっちへ")
         let count = language.title("一致した箇所：\(number) / \(total)", "Match \(number) of \(total)", "いっちしたところ：\(number) / \(total)")
-        return HStack(spacing: 8) {
-            Button(previous, systemImage: "chevron.up") { moveSearchSelection(by: -1) }
-                .labelStyle(.iconOnly)
-                .disabled(searchSelection == 0)
-            Button(next, systemImage: "chevron.down") { moveSearchSelection(by: 1) }
-                .labelStyle(.iconOnly)
-                .disabled(number >= total)
-            Text(count).monospacedDigit()
+        return HStack(spacing: 6) {
+            Text(count)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(theme.accentSoft.opacity(0.6), in: .capsule)
+            HazakuraIconButton(systemImage: "chevron.up", label: previous, isDisabled: searchSelection == 0) {
+                moveSearchSelection(by: -1)
+            }
+            HazakuraIconButton(systemImage: "chevron.down", label: next, isDisabled: number >= total) {
+                moveSearchSelection(by: 1)
+            }
         }
     }
 
@@ -557,43 +653,87 @@ private struct MarkdownPreviewReadingPane: View {
         language.title("（見出しの本文なし）", "(No heading text)", "（みだしのほんぶんなし）")
     }
 
+    private var activeOutlineID: Int? {
+        outline.entries.last(where: { $0.id <= readingBlock })?.id
+    }
+
     private func outlineList(_ jump: @escaping (MarkdownPreviewOutline.Entry) -> Void) -> some View {
         let label = language.title("目次", "Table of Contents", "もくじ")
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 5) {
-                ForEach(outline.entries.enumerated(), id: \.element.id) { item in
-                    outlineButton(item.element, number: item.offset + 1, jump: jump)
+        let activeID = activeOutlineID
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                HazakuraSectionLabel(title: label)
+                Text(verbatim: "\(outline.entries.count)")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.mutedText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(theme.navigation, in: .capsule)
+                Spacer(minLength: 4)
+                HazakuraIconButton(
+                    systemImage: "xmark",
+                    label: language.title("目次を隠す", "Hide Contents", "もくじをかくす")
+                ) {
+                    showsOutline = false
                 }
             }
-            .padding(6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            Rectangle().fill(theme.border).frame(height: 1)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(outline.entries.enumerated(), id: \.element.id) { item in
+                        outlineButton(item.element, number: item.offset + 1,
+                                      isCurrentSection: item.element.id == activeID, jump: jump)
+                    }
+                }
+                .padding(8)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 
     private func outlineButton(_ entry: MarkdownPreviewOutline.Entry, number: Int,
+                               isCurrentSection: Bool,
                                jump: @escaping (MarkdownPreviewOutline.Entry) -> Void) -> some View {
-        let detail = if let line = entry.sourceLine {
-            language.title("原文 \(line) 行目", "Source Line \(line)", "げんぶん \(line) ぎょうめ")
-        } else {
-            language.title("見出し \(number)", "Heading \(number)", "みだし \(number)")
-        }
         let hint = language.title(
             "プレビュー本文の見出しに移動します。", "Jumps to this heading in the preview.", "ぷれびゅーほんぶんのみだしにいどうします。"
         )
         return Button {
             jump(entry)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: entry.title.isEmpty ? emptyHeading : entry.title)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: entry.level == 1 ? 12.5 : 12,
+                                  weight: isCurrentSection || entry.level == 1 ? .semibold : .regular))
+                    .foregroundStyle(isCurrentSection ? theme.accentStrong : (entry.level <= 2 ? theme.text : theme.mutedText))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if let line = entry.sourceLine {
+                    Text(verbatim: "L\(line)")
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(theme.faintText)
+                }
             }
-            .lineLimit(2)
-            .padding(.leading, CGFloat(entry.level - 1) * 7)
+            .padding(.leading, CGFloat(max(0, entry.level - 1)) * 10 + 8)
+            .padding(.trailing, 8)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isCurrentSection ? theme.accentSoft : .clear, in: .rect(cornerRadius: 6))
+            .overlay(alignment: .leading) {
+                if isCurrentSection {
+                    Capsule()
+                        .fill(theme.accent)
+                        .frame(width: 2.5)
+                        .padding(.vertical, 4)
+                        .padding(.leading, 2)
+                }
+            }
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(outlineLabel(entry, number: number))
         .accessibilityHint(hint)
     }
@@ -662,16 +802,19 @@ struct MarkdownReaderBlockRow: View {
     let isSearchResult: Bool
     let reveal: ((MarkdownPreview.HeadingLocation) -> Void)?
     var textSize: MarkdownReaderTextSize = .standard
+    var availableWidth: CGFloat? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     var language: WorkspaceMenuLanguage = .japanese
     @Environment(\.hazakuraTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
         let revealTitle = block.headingLocation.map {
             language.title("原文の\($0.line)行目へ", "Go to Source Line \($0.line)", "げんぶんの\($0.line)ぎょうめへ")
         }
-        MarkdownPreviewBlockView(block: block, textSize: textSize, onOpenLink: onOpenLink, language: language)
+        MarkdownPreviewBlockView(block: block, textSize: textSize, paneWidth: availableWidth,
+                                 onOpenLink: onOpenLink, language: language)
             .accessibilityAddTraits(isSearchResult ? [.isSelected] : [])
             .overlay(alignment: .topTrailing) {
                 if let reveal, let location = block.headingLocation, isHovering, let revealTitle {
@@ -691,6 +834,7 @@ struct MarkdownReaderBlockRow: View {
                 }
             }
             .onHover { isHovering = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
             .contextMenu {
                 if let reveal, let location = block.headingLocation, let revealTitle {
                     Button(revealTitle, systemImage: "pencil.line") { reveal(location) }
@@ -823,15 +967,17 @@ struct MarkdownPreviewBlockView: View {
             }
         }
         .padding(.leading, CGFloat(min(block.containers.count, 4)) * 12 + (isQuote ? 10 : 0))
-        .padding(.horizontal, isQuote ? 10 : 0)
-        .padding(.vertical, isQuote ? 7 : 0)
-        .background(isQuote ? theme.accentSoft.opacity(0.58) : .clear, in: .rect(cornerRadius: 5))
+        .padding(.horizontal, isQuote ? 12 : 0)
+        .padding(.vertical, isQuote ? 8 : 0)
+        .background(isQuote ? theme.accentSoft.opacity(0.42) : .clear, in: .rect(cornerRadius: 8))
         .overlay(alignment: .leading) {
             if isQuote {
                 Capsule()
                     .fill(theme.accent)
-                    .frame(width: 2.5)
-                    .padding(.vertical, 5)
+                    .frame(width: 3)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 3)
+                    .accessibilityLabel(Text(verbatim: annotations.quote))
             }
         }
         .accessibilityElement(children: block.kind == .table ? .contain : .combine)
@@ -845,12 +991,15 @@ struct MarkdownPreviewBlockView: View {
 
     private var containerMarkers: [ContainerMarker] {
         // Keep the model's outside-to-inside order and each newly opened list marker.
-        block.containers.compactMap { container in
+        // The outermost quote renders with the left accent capsule bar; keep `│` for nested quotes only.
+        var quoteCount = 0
+        return block.containers.compactMap { container in
             switch container {
             case .quote:
-                ("│", annotations.quote)
+                quoteCount += 1
+                return quoteCount > 1 ? ("│", annotations.quote) : nil
             case .listItem(let item):
-                item.marker.map { marker in (marker, annotations.listItem(marker)) }
+                return item.marker.map { marker in (marker, annotations.listItem(marker)) }
             }
         }
     }
@@ -875,10 +1024,13 @@ struct MarkdownPreviewBlockView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(theme.text)
                 if level == 1 {
-                    Rectangle()
-                        .fill(theme.accent.opacity(0.32))
-                        .frame(height: 1.5)
-                        .accessibilityHidden(true)
+                    LinearGradient(
+                        colors: [theme.accent.opacity(0.45), theme.accent.opacity(0.05)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 1.5)
+                    .accessibilityHidden(true)
                 } else if level == 2 {
                     Rectangle()
                         .fill(theme.border)
@@ -893,38 +1045,40 @@ struct MarkdownPreviewBlockView: View {
                 .foregroundStyle(theme.text)
         case .codeBlock:
             let text = plainText
-            Text(verbatim: text)
-                .font(fonts.codeFont)
-                .foregroundStyle(theme.codeText)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.codeBackground, in: .rect(cornerRadius: 6))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(theme.borderStrong.opacity(0.35), lineWidth: 1)
-                }
-                .accessibilityLabel(Text(verbatim: annotations.codeBlock(text)))
+            MarkdownCodeBlockCard(
+                text: text,
+                font: fonts.codeFont,
+                accessibilityText: annotations.codeBlock(text),
+                copyLabel: language.title("コードをコピー", "Copy Code", "こーどをこぴー"),
+                copiedLabel: language.title("コピーしました", "Copied", "こぴーしました")
+            )
         case .thematicBreak:
-            Rectangle()
-                .fill(theme.borderStrong.opacity(0.7))
-                .frame(height: 1)
-                .padding(.vertical, 10)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(annotations.divider)
+            LinearGradient(
+                colors: [.clear, theme.borderStrong.opacity(0.75), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 1)
+            .padding(.vertical, 12)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(annotations.divider)
         case .table:
             if let table = block.table {
                 if let paneWidth {
+                    let cols = table.rows.first?.count ?? 0
+                    let scrollHint = cols > 0
+                        ? language.title("\(cols)列 · 横スクロール", "\(cols) cols · Horizontal scroll", "\(cols)れつ · よこすくろーる")
+                        : language.title("横スクロール", "Horizontal scroll", "よこすくろーる")
                     MarkdownPaneTable(table: table, points: fonts.calloutPoints,
-                                      viewport: paneWidth - CGFloat(min(block.containers.count, 4)) * 12 - (isQuote ? 30 : 0),
-                                      label: annotations.table) { runs, isHeader in
-                        tableCell(runs, isHeader: isHeader)
+                                      viewport: max(1, paneWidth - CGFloat(min(block.containers.count, 4)) * 12 - (isQuote ? 30 : 0)),
+                                      label: annotations.table,
+                                      allowsIndependentHorizontalScroll: table.rows.count <= 64,
+                                      scrollHint: scrollHint) { runs, isHeader, columnAlignment in
+                        tableCell(runs, isHeader: isHeader, textAlignment: columnAlignment.textAlignment)
                     }
                 } else if table.rows.count > 32 {
-                    MarkdownTableRows(table: table, widths: nil) { runs, isHeader in
-                        tableCell(runs, isHeader: isHeader)
+                    MarkdownTableRows(table: table, widths: nil) { runs, isHeader, columnAlignment in
+                        tableCell(runs, isHeader: isHeader, textAlignment: columnAlignment.textAlignment)
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(annotations.table)
@@ -944,47 +1098,71 @@ struct MarkdownPreviewBlockView: View {
             ForEach(table.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
                     ForEach(table.rows[row].indices, id: \.self) { column in
-                        tableCell(table.rows[row][column], isHeader: row == 0)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        let columnAlignment = table.alignment(at: column)
+                        tableCell(table.rows[row][column], isHeader: row == 0, textAlignment: columnAlignment.textAlignment)
+                            .frame(maxWidth: .infinity, alignment: columnAlignment.frameAlignment)
                     }
                 }
-                .background(row == 0 ? theme.accentSoft : theme.paper)
+                .background(
+                    row == 0
+                        ? theme.accentSoft.opacity(0.75)
+                        : (row.isMultiple(of: 2) ? theme.navigation.opacity(0.45) : theme.paper)
+                )
             }
         }
         .padding(1)
         .background(theme.border)
+        .clipShape(.rect(cornerRadius: 8))
         .overlay {
-            RoundedRectangle(cornerRadius: 4).strokeBorder(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8).strokeBorder(theme.border, lineWidth: 1)
+                .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(annotations.table)
     }
 
-    private func tableCell(_ runs: [MarkdownPreview.Run], isHeader: Bool) -> some View {
+    private func tableCell(_ runs: [MarkdownPreview.Run], isHeader: Bool, textAlignment: TextAlignment = .leading) -> some View {
         Text(styledText(runs, baseFont: isHeader ? fonts.calloutFont.weight(.semibold) : fonts.calloutFont))
+            .multilineTextAlignment(textAlignment)
+            .lineSpacing(max(3, fonts.calloutPoints * 0.24))
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
             .accessibilityLabel(Text(verbatim: runs.isEmpty ? annotations.emptyCell : runs.map(\.text).joined()))
             .accessibilityAddTraits(isHeader ? .isHeader : [])
     }
 
     private func unsupportedContent(_ kind: MarkdownPreview.Unsupported) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(annotations.unsupported(kind))
-                .font(fonts.calloutFont.weight(.medium))
-                .fixedSize(horizontal: false, vertical: true)
+        let symbolName: String = switch kind {
+        case .table: "tablecells.badge.ellipsis"
+        case .html: "chevron.left.forwardslash.chevron.right"
+        case .other: "info.circle"
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: symbolName)
+                    .font(.system(size: max(11, fonts.calloutPoints - 1)))
+                    .foregroundStyle(theme.mutedText)
+                    .accessibilityHidden(true)
+                Text(annotations.unsupported(kind))
+                    .font(fonts.calloutFont.weight(.medium))
+                    .foregroundStyle(theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !block.runs.isEmpty {
                 Text(verbatim: plainText)
                     .font(fonts.calloutFont.monospaced())
+                    .foregroundStyle(theme.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(10)
+        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.navigation, in: .rect(cornerRadius: 6))
+        .background(theme.navigation, in: .rect(cornerRadius: 8))
         .overlay {
-            RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(theme.border, lineWidth: 1)
+                .allowsHitTesting(false)
         }
     }
 
@@ -1013,7 +1191,8 @@ struct MarkdownPreviewBlockView: View {
             var font = baseFont
             if run.code {
                 font = font.monospaced()
-                fragment.swiftUI.backgroundColor = theme.accentSoft.opacity(0.45)
+                fragment.swiftUI.foregroundColor = theme.editorCodeInk
+                fragment.swiftUI.backgroundColor = theme.accentSoft.opacity(0.5)
             }
             if run.strong { font = font.bold() }
             if run.emphasis { font = font.italic() }
@@ -1034,24 +1213,101 @@ struct MarkdownPreviewBlockView: View {
 final class MarkdownTableColumnMeasurement {
     private var cached: (table: MarkdownPreview.Table, points: CGFloat, widths: [CGFloat])?
 
-    // Measure each column independently. Cap long prose so a notes column wraps,
-    // without forcing short dates and numeric columns to take the same width.
-    func widths(for table: MarkdownPreview.Table, points size: CGFloat) -> [CGFloat] {
-        if let cached, cached.points == size, cached.table == table { return cached.widths }
-        let maximumWidth = size * 22 + 18
+    static func measureWidths(for table: MarkdownPreview.Table, points size: CGFloat) -> [CGFloat] {
+        let maximumWidth = size * 22 + 24
         let headerFont = NSFont.systemFont(ofSize: size, weight: .semibold)
         let bodyFont = NSFont.systemFont(ofSize: size)
-        var widths = Array(repeating: size * 3 + 18, count: table.rows.first?.count ?? 0)
+        var widths = Array(repeating: size * 3 + 24, count: table.rows.first?.count ?? 0)
         for (rowIndex, row) in table.rows.enumerated() {
             let font = rowIndex == 0 ? headerFont : bodyFont
             for (column, runs) in row.enumerated() where widths[column] < maximumWidth {
                 let text = String(runs.lazy.flatMap(\.text).prefix(64)) as NSString
                 let measured = ceil(text.size(withAttributes: [.font: font]).width)
-                widths[column] = max(widths[column], min(maximumWidth, measured + 20))
+                widths[column] = max(widths[column], min(maximumWidth, measured + 24))
             }
         }
+        return widths
+    }
+
+    // Measure each column independently. Cap long prose so a notes column wraps,
+    // without forcing short dates and numeric columns to take the same width.
+    func widths(for table: MarkdownPreview.Table, points size: CGFloat) -> [CGFloat] {
+        if let cached, cached.points == size, cached.table == table { return cached.widths }
+        let widths = Self.measureWidths(for: table, points: size)
         cached = (table, size, widths)
         return widths
+    }
+}
+
+/// Resolves column widths so typical 2-4 column prose tables fit cleanly inside the
+/// preview viewport without horizontal clipping, while wider tables switch to scrolling.
+struct MarkdownTableColumnLayout: Equatable {
+    let widths: [CGFloat]
+    let totalWidth: CGFloat
+    let overflowsViewport: Bool
+
+    static func resolve(preferredWidths: [CGFloat], points: CGFloat, viewport: CGFloat) -> Self {
+        guard !preferredWidths.isEmpty else {
+            return Self(widths: [], totalWidth: max(0, viewport), overflowsViewport: false)
+        }
+        let borders = CGFloat(preferredWidths.count + 1)
+        let available = max(1, viewport - borders)
+        let preferredTotal = preferredWidths.reduce(0, +)
+        if preferredTotal <= available {
+            let scale = available / max(1, preferredTotal)
+            let widths = preferredWidths.map { $0 * scale }
+            return Self(widths: widths, totalWidth: max(viewport, widths.reduce(0, +) + borders), overflowsViewport: false)
+        }
+
+        let minProseWidth = max(108, points * 8.0)
+        let minimumWidths = preferredWidths.map { min($0, minProseWidth) }
+        let minTotal = minimumWidths.reduce(0, +)
+        if minTotal <= available {
+            let extra = available - minTotal
+            let flex = zip(preferredWidths, minimumWidths).map { max(0, $0 - $1) }
+            let flexTotal = flex.reduce(0, +)
+            let widths: [CGFloat] = if flexTotal > 0 {
+                zip(minimumWidths, flex).map { $0 + extra * ($1 / flexTotal) }
+            } else {
+                minimumWidths.map { $0 + extra / CGFloat(minimumWidths.count) }
+            }
+            return Self(widths: widths, totalWidth: max(viewport, widths.reduce(0, +) + borders), overflowsViewport: false)
+        }
+
+        let scrollCap = max(144, points * 11.0)
+        let cappedWidths = preferredWidths.map { min($0, scrollCap) }
+        let cappedTotal = cappedWidths.reduce(0, +)
+        if cappedTotal <= available {
+            let extra = available - cappedTotal
+            let widths = cappedWidths.map { $0 + extra / CGFloat(cappedWidths.count) }
+            return Self(widths: widths, totalWidth: max(viewport, widths.reduce(0, +) + borders), overflowsViewport: false)
+        }
+        let totalWidth = cappedTotal + borders
+        return Self(widths: cappedWidths, totalWidth: totalWidth, overflowsViewport: totalWidth > viewport + 0.5)
+    }
+}
+
+private extension MarkdownPreview.Table {
+    func alignment(at column: Int) -> ColumnAlignment {
+        alignments.indices.contains(column) ? alignments[column] : .leading
+    }
+}
+
+private extension MarkdownPreview.Table.ColumnAlignment {
+    var frameAlignment: Alignment {
+        switch self {
+        case .leading: .topLeading
+        case .center: .top
+        case .trailing: .topTrailing
+        }
+    }
+
+    var textAlignment: TextAlignment {
+        switch self {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
     }
 }
 
@@ -1062,18 +1318,66 @@ private struct MarkdownPaneTable<Cell: View>: View {
     @State private var measurement = MarkdownTableColumnMeasurement()
     let viewport: CGFloat
     let label: String
-    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
+    let allowsIndependentHorizontalScroll: Bool
+    let scrollHint: String
+    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool, MarkdownPreview.Table.ColumnAlignment) -> Cell
+    @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
         let preferredWidths = measurement.widths(for: table, points: points)
-        let contentWidth = preferredWidths.reduce(0, +)
-        let borders = CGFloat(preferredWidths.count + 1)
-        let scale = max(1, (viewport - borders) / max(1, contentWidth))
-        let widths = preferredWidths.map { $0 * scale }
-        MarkdownTableRows(table: table, widths: widths, cell: cell)
-            .frame(width: max(viewport, contentWidth + borders))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(verbatim: label))
+        let layout = MarkdownTableColumnLayout.resolve(preferredWidths: preferredWidths, points: points, viewport: viewport)
+        Group {
+            if layout.overflowsViewport && allowsIndependentHorizontalScroll {
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.left.and.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(scrollHint)
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundStyle(theme.mutedText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(theme.navigation, in: .capsule)
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(theme.border, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityHidden(true)
+
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        MarkdownTableRows(table: table, widths: layout.widths, isClippedOuterFrame: true, cell: cell)
+                            .frame(width: layout.totalWidth, alignment: .leading)
+                    }
+                    .frame(width: viewport, alignment: .leading)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(alignment: .trailing) {
+                        LinearGradient(
+                            colors: [.clear, theme.paper.opacity(0.75)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 18)
+                        .padding(.vertical, 1)
+                        .padding(.trailing, 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: viewport, alignment: .leading)
+            } else {
+                MarkdownTableRows(table: table, widths: layout.widths, isClippedOuterFrame: false, cell: cell)
+                    .frame(width: layout.totalWidth, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: label))
     }
 }
 
@@ -1082,27 +1386,106 @@ private struct MarkdownPaneTable<Cell: View>: View {
 private struct MarkdownTableRows<Cell: View>: View {
     let table: MarkdownPreview.Table
     let widths: [CGFloat]?
-    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool) -> Cell
+    var isClippedOuterFrame: Bool = false
+    @ViewBuilder let cell: ([MarkdownPreview.Run], Bool, MarkdownPreview.Table.ColumnAlignment) -> Cell
     @Environment(\.hazakuraTheme) private var theme
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 1) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(table.rows.indices, id: \.self) { index in
+                if index > 0 {
+                    Rectangle()
+                        .fill(index == 1 ? theme.borderStrong.opacity(0.7) : theme.border.opacity(0.85))
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(table.rows[index].indices, id: \.self) { column in
                         if column > 0 {
-                            Rectangle().fill(theme.border).frame(width: 1).accessibilityHidden(true)
+                            Rectangle().fill(theme.border.opacity(0.85)).frame(width: 1).accessibilityHidden(true)
                         }
-                        cell(table.rows[index][column], index == 0)
-                            .frame(width: widths?[column], alignment: .topLeading)
-                            .frame(maxWidth: widths == nil ? .infinity : nil, alignment: .topLeading)
+                        let columnAlignment = table.alignment(at: column)
+                        cell(table.rows[index][column], index == 0, columnAlignment)
+                            .frame(width: widths?[column], alignment: columnAlignment.frameAlignment)
+                            .frame(maxWidth: widths == nil ? .infinity : nil, alignment: columnAlignment.frameAlignment)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .background(index == 0 ? theme.accentSoft : theme.paper)
+                .background(
+                    index == 0
+                        ? theme.accentSoft.opacity(0.75)
+                        : (index.isMultiple(of: 2) ? theme.navigation.opacity(0.45) : theme.paper)
+                )
             }
         }
         .padding(1)
         .background(theme.border)
+        .clipShape(.rect(cornerRadius: isClippedOuterFrame ? 0 : 8))
+        .overlay {
+            if !isClippedOuterFrame {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(theme.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct MarkdownCodeBlockCard: View {
+    let text: String
+    let font: Font
+    let accessibilityText: String
+    let copyLabel: String
+    let copiedLabel: String
+    @Environment(\.hazakuraTheme) private var theme
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(font)
+            .foregroundStyle(theme.codeText)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.codeBackground, in: .rect(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(theme.borderStrong.opacity(0.35), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) {
+                if hovering || copied {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        copied = true
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(copied ? theme.accentStrong : theme.codeText.opacity(0.82))
+                            .frame(width: 24, height: 24)
+                            .background(theme.codeBackground.opacity(0.9), in: .rect(cornerRadius: 5))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 5)
+                                    .strokeBorder(theme.borderStrong.opacity(0.4), lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(7)
+                    .help(copied ? copiedLabel : copyLabel)
+                    .accessibilityLabel(copied ? copiedLabel : copyLabel)
+                    .task(id: copied) {
+                        guard copied else { return }
+                        do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                        copied = false
+                    }
+                }
+            }
+            .onHover { hovering = $0 }
+            .accessibilityLabel(Text(verbatim: accessibilityText))
     }
 }
