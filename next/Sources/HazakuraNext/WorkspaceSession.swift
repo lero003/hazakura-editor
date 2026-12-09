@@ -1281,7 +1281,10 @@ final class WorkspaceSession {
             hasOperationBesidesComparisonReport(ignoringSystemDocumentOpen: true)
     }
     private var hasExclusiveOperation: Bool { comparisonReport != nil || hasOperationBesidesComparisonReport() }
-    private func hasOperationBesidesComparisonReport(ignoringSystemDocumentOpen: Bool = false) -> Bool {
+    private func hasOperationBesidesComparisonReport(
+        ignoringSystemDocumentOpen: Bool = false,
+        ignoringMarkdownPreview: Bool = false
+    ) -> Bool {
         openRequest != nil || activeOpen != nil || (!ignoringSystemDocumentOpen && systemDocumentLanguage != nil) ||
             hasFolderCatalogOperation || hasQuickOpenOperation || isSavingOriginal ||
             imagePreviewRequest != nil || activeImagePreviewID != nil || imagePreviewReport != nil ||
@@ -1289,7 +1292,7 @@ final class WorkspaceSession {
             comparisonRequest != nil || readingComparison != nil || tabComparisonRequest != nil || readingTabComparisonID != nil ||
             tabComparisonReport != nil || savedHistoryPanel != nil || activeSavedHistoryOperationID != nil ||
             pendingSavedHistoryRestore != nil ||
-            markdownPreview != nil || bookPreviewRequest != nil ||
+            (!ignoringMarkdownPreview && markdownPreview != nil) || bookPreviewRequest != nil ||
             workspaceBookRequest != nil || isLoadingWorkspaceBook ||
             assistReviewSample != nil || appliedAssistReview != nil || lineJumpRequest != nil || headingJumpRequest != nil || sourceSearchRequest != nil || okfRequest != nil || appearanceSettingsRequest != nil ||
             coreAIManagementRequest != nil || showsRecovery || isDiscarding || pendingSourceReplacement != nil
@@ -1568,29 +1571,48 @@ final class WorkspaceSession {
         canOutputSelectedSource && !isBusy && !tabs.isComposing && !hasNativeMarkedText && window?.attachedSheet == nil
     }
 
-    func openPreviewLink(_ url: URL, from documentID: UUID) {
-        guard canStartPresentationAction else { return }
+    var openExternalPreviewURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
+    func canOpenPreviewLink(from documentID: UUID, previewID: UUID? = nil) -> Bool {
+        guard window?.attachedSheet == nil, !tabs.isComposing, !hasNativeMarkedText else { return false }
+        if let previewID {
+            guard let current = markdownPreview, current.id == previewID, current.documentID == documentID else {
+                return false
+            }
+            return pendingDiscard == nil && comparisonReport == nil &&
+                !hasOperationBesidesComparisonReport(ignoringMarkdownPreview: true)
+        }
+        return canStartPresentationAction && tabs.selectedID == documentID
+    }
+
+    func openPreviewLink(_ url: URL, from documentID: UUID, previewID: UUID? = nil) {
+        _ = openPreviewLinkTask(url, from: documentID, previewID: previewID)
+    }
+
+    @discardableResult
+    func openPreviewLinkTask(_ url: URL, from documentID: UUID, previewID: UUID? = nil) -> Task<Void, Never>? {
+        guard canOpenPreviewLink(from: documentID, previewID: previewID) else { return nil }
         let language = savedMenuLanguage
         if let scheme = url.scheme?.lowercased() {
             if ["http", "https", "mailto", "tel"].contains(scheme) {
-                NSWorkspace.shared.open(url)
+                _ = openExternalPreviewURL(url)
             } else {
                 fileNotice = language.title("このリンク形式は開けません。", "This link scheme cannot be opened.", "このりんくのかたちはひらけません。")
             }
-            return
+            return nil
         }
         let rawPath = url.relativePath
-        if rawPath.isEmpty { return }
+        if rawPath.isEmpty { return nil }
         guard !rawPath.hasPrefix("/") else {
             fileNotice = language.title("ワークスペース外の絶対パスは開けません。", "Absolute paths outside the workspace cannot be opened.", "わーくすぺーすのそとのぱすはひらけません。")
-            return
+            return nil
         }
         guard let rootAccess = sidebarRootAccess, let rootCatalog = sidebarFolderTrail.first?.catalog,
               let currentURL = mediaBase(for: documentID) else {
             fileNotice = language.title("相対リンクを開くには、原稿を含むワークスペースフォルダを開いてください。",
                                         "Open the workspace folder containing this manuscript to follow relative links.",
                                         "そうたいりんくをひらくには、げんこうのわーくすぺーすふぉるだをひらいてください。")
-            return
+            return nil
         }
         let rootComponents = rootAccess.url.pathComponents
         let docParentComponents = currentURL.deletingLastPathComponent().pathComponents
@@ -1598,7 +1620,7 @@ final class WorkspaceSession {
             fileNotice = language.title("選択中のワークスペース外のファイルは開けません。",
                                         "Files outside the selected workspace cannot be opened.",
                                         "えらんだわーくすぺーすのそとのふぁいるはひらけません。")
-            return
+            return nil
         }
         var resolved = Array(docParentComponents.dropFirst(rootComponents.count))
         for part in rawPath.split(separator: "/", omittingEmptySubsequences: false) {
@@ -1608,22 +1630,22 @@ final class WorkspaceSession {
                     fileNotice = language.title("選択中のワークスペース外のファイルは開けません。",
                                                 "Files outside the selected workspace cannot be opened.",
                                                 "えらんだわーくすぺーすのそとのふぁいるはひらけません。")
-                    return
+                    return nil
                 }
                 resolved.removeLast()
             } else {
                 resolved.append(String(part))
             }
         }
-        guard let targetName = resolved.last else { return }
+        guard let targetName = resolved.last else { return nil }
         let targetParentPath = resolved.dropLast().joined(separator: "/")
         let owner = window
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let snapshot = try await WorkspaceQuickOpen.scan(root: rootCatalog, at: rootAccess.url)
                 guard self.window === owner, self.sidebarRootAccess === rootAccess,
-                      self.canStartPresentationAction else { return }
+                      self.canOpenPreviewLink(from: documentID, previewID: previewID) else { return }
                 guard let hit = snapshot.bookHits.first(where: { $0.parentPath == targetParentPath && $0.name == targetName }) else {
                     self.fileNotice = language.title("リンク先の対応ファイルがワークスペース内に見つかりません。",
                                                      "The linked supported file was not found in the workspace.",
@@ -1632,7 +1654,7 @@ final class WorkspaceSession {
                 }
                 let result = try await snapshot.read(hit.id, from: rootAccess.url)
                 guard self.window === owner, self.sidebarRootAccess === rootAccess,
-                      self.canStartPresentationAction else { return }
+                      self.canOpenPreviewLink(from: documentID, previewID: previewID) else { return }
                 if let existing = self.openTab(matching: result.file) {
                     _ = self.tabs.select(existing.id)
                     self.markdownPreview = nil

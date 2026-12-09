@@ -255,7 +255,7 @@ struct ComparisonLineDiffPane: View {
     }
 }
 
-private struct ComparisonVersionPreview: View {
+struct ComparisonVersionPreview: View {
     let baseline: SelectedTextFile
     let disk: SelectedTextFile
     let draftSource: String

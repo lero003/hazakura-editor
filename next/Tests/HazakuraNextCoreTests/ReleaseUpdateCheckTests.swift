@@ -116,5 +116,79 @@ struct ReleaseUpdateCheckTests {
 
         #expect(ReleaseUpdateCheck.isAllowedReleaseURL(try #require(URL(string: "https://github.com/lero003/hazakura-editor/releases/tag/v5.0.1"))))
         #expect(!ReleaseUpdateCheck.isAllowedReleaseURL(try #require(URL(string: "https://github.com/other/repo/releases/tag/v5.0.1"))))
+        #expect(!ReleaseUpdateCheck.isAllowedReleaseURL(try #require(URL(string: "https://github.com/lero003/hazakura-editor/releases/../../other/repo"))))
+    }
+
+    @Test func resolvesDirectReleaseRCVersionFromBundleMetadataAndDetectsNewerRCAndStable() throws {
+        let rc8 = ReleaseUpdateCheck.resolveCurrentVersion(
+            shortVersion: "5.0.0",
+            build: "8",
+            releaseVersion: "5.0.0-rc.8",
+            channel: "rc"
+        )
+        #expect(rc8 == "5.0.0-rc.8")
+
+        let rc8FromChannel = ReleaseUpdateCheck.resolveCurrentVersion(
+            shortVersion: "5.0.0",
+            build: "8",
+            releaseVersion: nil,
+            channel: "rc"
+        )
+        #expect(rc8FromChannel == "5.0.0-rc.8")
+
+        let stable = ReleaseUpdateCheck.resolveCurrentVersion(
+            shortVersion: "5.0.0",
+            build: "10",
+            releaseVersion: "5.0.0",
+            channel: "stable"
+        )
+        #expect(stable == "5.0.0")
+
+        let rcOnlyJSON = """
+        [
+          {
+            "tag_name": "direct-v5.0.0-rc.9",
+            "name": "5.0.0 RC 9",
+            "body": "RC 9 notes",
+            "html_url": "https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.9",
+            "draft": false,
+            "prerelease": true
+          }
+        ]
+        """
+        let rcUpdate = try ReleaseUpdateCheck.evaluate(jsonData: Data(rcOnlyJSON.utf8), currentVersion: rc8)
+        guard case let .updateAvailable(current, latest) = rcUpdate else {
+            Issue.record("Expected RC 8 to detect RC 9 update")
+            return
+        }
+        #expect(current == "5.0.0-rc.8")
+        #expect(latest.tagName == "direct-v5.0.0-rc.9")
+
+        // Stable 5.0.0 must not offer RC 9 as an update.
+        let stableOutcome = try ReleaseUpdateCheck.evaluate(jsonData: Data(rcOnlyJSON.utf8), currentVersion: stable)
+        guard case .upToDate = stableOutcome else {
+            Issue.record("Expected stable 5.0.0 to ignore RC 9")
+            return
+        }
+
+        // RC 8 must also detect final stable 5.0.0.
+        let stableJSON = """
+        [
+          {
+            "tag_name": "direct-v5.0.0",
+            "name": "Hazakura Editor 5.0.0",
+            "body": "Final release",
+            "html_url": "https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0",
+            "draft": false,
+            "prerelease": false
+          }
+        ]
+        """
+        let toStable = try ReleaseUpdateCheck.evaluate(jsonData: Data(stableJSON.utf8), currentVersion: rc8)
+        guard case let .updateAvailable(_, finalRelease) = toStable else {
+            Issue.record("Expected RC 8 to detect final stable 5.0.0")
+            return
+        }
+        #expect(finalRelease.tagName == "direct-v5.0.0")
     }
 }

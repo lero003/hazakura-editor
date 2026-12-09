@@ -952,6 +952,48 @@ struct WorkspaceOriginalComparisonTests {
         }
     }
 
+    @Test func inlineOriginalComparisonKeepsVersionReadingAvailableWhenLineDiffExceedsBudget() async throws {
+        let sharedTail = String(repeating: "a\n", count: 6_001)
+        let baselineSource = "基準版の先頭行\n" + sharedTail
+        let diskSource = "ディスク版の先頭行\n" + sharedTail
+        let draftSource = "編集版の先頭行\n" + sharedTail
+
+        let resolvedTemp = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let canonical = try #require(resolvedTemp)
+        defer { free(canonical) }
+        let root = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+            .appending(path: "hazakura-compare-budget-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "large.md")
+        try Data(baselineSource.utf8).write(to: url)
+        let baseline = try await SelectedTextFile.read(from: url)
+
+        let session = WorkspaceSession(source: "")
+        session.tabs.openReadOnly(baseline)
+        session.makeEditableCopy()
+        let documentID = try #require(session.tabs.selectedID)
+        session.applyCommittedSource(draftSource, to: documentID)
+
+        try Data(diskSource.utf8).write(to: url, options: [])
+        let report = try await captureComparison(in: session, from: url)
+
+        let diffResult = try await LineDiff.compare(before: report.comparison.baseline.source,
+                                                    after: report.comparison.disk.source)
+        #expect(diffResult == .exceedsBudget)
+        #expect(InlineDiffWorkspaceView.allowsReadingVersions(for: .original(report)))
+
+        // Each version remains inspectable via bounded source preview even when diff exceeds budget.
+        let baselinePreview = BoundedTextPreview(source: report.comparison.baseline.source, byteLimit: 16 * 1024)
+        let diskPreview = BoundedTextPreview(source: report.comparison.disk.source, byteLimit: 16 * 1024)
+        let draftPreview = BoundedTextPreview(source: report.comparison.draftSource, byteLimit: 16 * 1024)
+        #expect(baselinePreview.text.hasPrefix("基準版の先頭行\n"))
+        #expect(diskPreview.text.hasPrefix("ディスク版の先頭行\n"))
+        #expect(draftPreview.text.hasPrefix("編集版の先頭行\n"))
+    }
+
     private func captureComparison(in session: WorkspaceSession, from url: URL) async throws -> WorkspaceSession.ComparisonReport {
         session.requestOriginalComparison()
         let id = try #require(session.comparisonRequestID)

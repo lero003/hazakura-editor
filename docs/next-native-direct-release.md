@@ -32,7 +32,8 @@ export HAZAKURA_DIRECT_NOTARY_PROFILE='<Keychain profile name>'
 version=5.0.0
 build=1
 revision="$(git rev-parse HEAD)"
-signed_dir="$(bash next/scripts/build-direct-release.sh --developer-id "$version" "$build" "$OUTPUT_DIR")"
+# RC候補は --channel rc、正式版は --channel stable を指定する。
+signed_dir="$(bash next/scripts/build-direct-release.sh --channel rc --developer-id "$version" "$build" "$OUTPUT_DIR")"
 
 # このコマンドは署名済みアプリとDMGをAppleへ送信する。
 bash next/scripts/notarize-direct-release.sh rc \

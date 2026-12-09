@@ -28,6 +28,13 @@ reject() {
 }
 
 reject 'app metadata differs' --adhoc-app "$app" "$version" 2 "$revision"
+reject 'app metadata differs' --channel rc --adhoc-app "$app" "$version" "$build" "$revision"
+
+rc_folder="$(/bin/bash "$project/scripts/build-direct-release.sh" --channel rc --adhoc-check "$version" 9 "$output")"
+rc_app="$rc_folder/$app_name"
+require_value HazakuraDirectReleaseChannel string "$rc_app/Contents/Info.plist" rc
+require_value HazakuraReleaseVersion string "$rc_app/Contents/Info.plist" "$version-rc.9"
+reject 'app metadata differs' --channel stable --adhoc-app "$rc_app" "$version" 9 "$revision"
 
 copy="$output/modified/$app_name"
 /bin/mkdir "$output/modified"
@@ -51,7 +58,7 @@ reject 'app metadata differs' --adhoc-app "$copy" "$version" "$build" "$revision
 
 # Supply the correct metadata so rejection must come from the code requirement.
 export HAZAKURA_DIRECT_TEAM_ID=AAAAAAAAAA
-write_direct_info "$copy/Contents/Info.plist" "$version" "$build" "$HAZAKURA_DIRECT_TEAM_ID" "$revision"
+write_direct_info "$copy/Contents/Info.plist" "$version" "$build" "$HAZAKURA_DIRECT_TEAM_ID" "$revision" stable
 /usr/bin/codesign --force --sign - --entitlements "$project/Resources/DirectRelease.entitlements" "$copy"
 reject 'code failed to satisfy specified code requirement' --signed-app "$copy" "$version" "$build" "$revision"
 

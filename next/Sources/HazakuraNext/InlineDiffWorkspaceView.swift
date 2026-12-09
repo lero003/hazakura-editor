@@ -15,9 +15,24 @@ struct InlineDiffWorkspaceView: View {
     var onFontSizeChange: ((CGFloat) -> Void)? = nil
     @Environment(\.hazakuraTheme) private var theme
 
+    enum OriginalViewMode: Hashable {
+        case difference, versions
+    }
+
+    private struct OriginalDiffTaskKey: Hashable {
+        let reportID: UUID
+        let pair: ComparisonLineDiffPair
+    }
+
+    @State private var originalMode: OriginalViewMode = .difference
     @State private var pair: ComparisonLineDiffPair
-    @State private var completedOriginalDiff: (pair: ComparisonLineDiffPair, result: LineDiff.Result)?
+    @State private var completedOriginalDiff: (reportID: UUID, pair: ComparisonLineDiffPair, result: LineDiff.Result)?
     @State private var showsOriginalDetails = false
+
+    static func allowsReadingVersions(for target: Target) -> Bool {
+        if case .original = target { return true }
+        return false
+    }
 
     init(
         session: WorkspaceSession,
@@ -81,14 +96,24 @@ struct InlineDiffWorkspaceView: View {
                     .foregroundStyle(theme.mutedText)
                 }
 
-                Picker("", selection: $pair) {
-                    ForEach(ComparisonLineDiffPair.allCases, id: \.self) { option in
-                        Text(option.title(in: language)).tag(option)
-                    }
+                Picker("", selection: $originalMode) {
+                    Text(language.title("行の差分", "Line Diff", "ぎょうのちがい")).tag(OriginalViewMode.difference)
+                    Text(language.title("版ごとに読む", "Read by Version", "はんごとによむ")).tag(OriginalViewMode.versions)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 210)
+
+                if originalMode == .difference {
+                    Picker("", selection: $pair) {
+                        ForEach(ComparisonLineDiffPair.allCases, id: \.self) { option in
+                            Text(option.title(in: language)).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 360)
+                }
 
                 Button {
                     showsOriginalDetails.toggle()
@@ -146,33 +171,50 @@ struct InlineDiffWorkspaceView: View {
     private var diffContent: some View {
         switch target {
         case .original(let report):
-            let currentPair = pair
-            let labels = sideLabels(for: currentPair)
-            Group {
-                if let completedOriginalDiff, completedOriginalDiff.pair == currentPair {
-                    SideBySideDiffPane(
-                        result: completedOriginalDiff.result,
-                        beforeLabel: labels.before,
-                        afterLabel: labels.after,
-                        language: language,
-                        fontSize: fontSize,
-                        onFontSizeChange: onFontSizeChange
-                    )
-                    .id(currentPair)
-                } else {
-                    ProgressView(language.title("行の差分を計算しています…", "Comparing lines…", "ぎょうのちがいをしらべています…"))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if originalMode == .versions {
+                ComparisonVersionPreview(
+                    baseline: report.comparison.baseline,
+                    disk: report.comparison.disk,
+                    draftSource: report.comparison.draftSource,
+                    language: language
+                )
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .id(report.id)
+            } else {
+                let currentPair = pair
+                let taskKey = OriginalDiffTaskKey(reportID: report.id, pair: currentPair)
+                let labels = sideLabels(for: currentPair)
+                Group {
+                    if let completedOriginalDiff,
+                       completedOriginalDiff.reportID == report.id,
+                       completedOriginalDiff.pair == currentPair {
+                        SideBySideDiffPane(
+                            result: completedOriginalDiff.result,
+                            beforeLabel: labels.before,
+                            afterLabel: labels.after,
+                            language: language,
+                            fontSize: fontSize,
+                            onFontSizeChange: onFontSizeChange,
+                            onReadByVersion: { originalMode = .versions }
+                        )
+                        .id(taskKey)
+                    } else {
+                        ProgressView(language.title("行の差分を計算しています…", "Comparing lines…", "ぎょうのちがいをしらべています…"))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
-            }
-            .task(id: currentPair) {
-                guard !Task.isCancelled, pair == currentPair, completedOriginalDiff?.pair != currentPair else { return }
-                let sources = currentPair.sources(in: report.comparison)
-                do {
-                    let result = try await LineDiff.compare(before: sources.before, after: sources.after)
-                    guard !Task.isCancelled, pair == currentPair else { return }
-                    completedOriginalDiff = (currentPair, result)
-                } catch {
-                    // Cancellation ends the task cleanly without publishing stale results.
+                .task(id: taskKey) {
+                    guard !Task.isCancelled, pair == currentPair,
+                          completedOriginalDiff?.reportID != report.id || completedOriginalDiff?.pair != currentPair else { return }
+                    let sources = currentPair.sources(in: report.comparison)
+                    do {
+                        let result = try await LineDiff.compare(before: sources.before, after: sources.after)
+                        guard !Task.isCancelled, pair == currentPair else { return }
+                        completedOriginalDiff = (report.id, currentPair, result)
+                    } catch {
+                        // Cancellation ends the task cleanly without publishing stale results.
+                    }
                 }
             }
 
@@ -234,6 +276,7 @@ struct SideBySideDiffPane: View {
     var allowsPagingChangedLines = true
     var fontSize: CGFloat? = nil
     var onFontSizeChange: ((CGFloat) -> Void)? = nil
+    var onReadByVersion: (() -> Void)? = nil
 
     @Environment(\.hazakuraTheme) private var theme
     @State private var layoutPreference: LayoutPreference
@@ -242,6 +285,21 @@ struct SideBySideDiffPane: View {
     @State private var activeHunkIndex = 0
     @State private var containerWidth: CGFloat = 900
     @State private var localFontSize: CGFloat = 14
+    @State private var splitCache = DiffSplitCache()
+
+    @MainActor
+    private final class DiffSplitCache {
+        private var cachedRows: [LineDiff.Row]?
+        private var cachedSplit: [LineDiff.SplitRow] = []
+
+        func splitRows(for rows: [LineDiff.Row]) -> [LineDiff.SplitRow] {
+            if cachedRows == rows { return cachedSplit }
+            let computed = LineDiff.splitRows(from: rows)
+            cachedRows = rows
+            cachedSplit = computed
+            return computed
+        }
+    }
 
     init(
         result: LineDiff.Result,
@@ -251,7 +309,8 @@ struct SideBySideDiffPane: View {
         initialLayout: LayoutPreference = .sideBySide,
         allowsPagingChangedLines: Bool = true,
         fontSize: CGFloat? = nil,
-        onFontSizeChange: ((CGFloat) -> Void)? = nil
+        onFontSizeChange: ((CGFloat) -> Void)? = nil,
+        onReadByVersion: (() -> Void)? = nil
     ) {
         self.result = result
         self.beforeLabel = beforeLabel
@@ -261,6 +320,7 @@ struct SideBySideDiffPane: View {
         self.allowsPagingChangedLines = allowsPagingChangedLines
         self.fontSize = fontSize
         self.onFontSizeChange = onFontSizeChange
+        self.onReadByVersion = onReadByVersion
         _layoutPreference = State(initialValue: initialLayout)
         _localFontSize = State(initialValue: fontSize ?? 14)
     }
@@ -299,10 +359,16 @@ struct SideBySideDiffPane: View {
                     "比較の上限を超えたため、行の差分を表示できません。",
                     "The comparison exceeds the limit for displaying line differences.",
                     "ひかくのじょうげんをこえたため、ぎょうのちがいをひょうじできません。"
-                )
+                ),
+                actionTitle: onReadByVersion != nil ? language.title(
+                    "版ごとに原文を読む",
+                    "Read Each Version",
+                    "はんごとにげんぶんをよむ"
+                ) : nil,
+                action: onReadByVersion
             )
         case .rows(let rows):
-            let split = LineDiff.splitRows(from: rows)
+            let split = splitCache.splitRows(for: rows)
             let contextRadius = showsAllContext ? split.count : 3
             let projected = LineDiff.displayItems(
                 from: split,
@@ -333,7 +399,12 @@ struct SideBySideDiffPane: View {
         }
     }
 
-    private func statusNotice(symbol: String, title: String) -> some View {
+    private func statusNotice(
+        symbol: String,
+        title: String,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.title2)
@@ -341,6 +412,12 @@ struct SideBySideDiffPane: View {
             Text(title)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(theme.text)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)

@@ -155,6 +155,7 @@ struct ScratchWorkspaceView: View {
                                 fontSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
                                 onFontSizeChange: { editorTextSize = WorkspaceTextSizeControl.clamped($0) }
                             )
+                                .id(report.id)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(theme.paper)
                                 .clipShape(.rect(cornerRadius: 11))
@@ -172,6 +173,7 @@ struct ScratchWorkspaceView: View {
                                 fontSize: CGFloat(WorkspaceTextSizeControl.clamped(editorTextSize)),
                                 onFontSizeChange: { editorTextSize = WorkspaceTextSizeControl.clamped($0) }
                             )
+                                .id(tabReport.id)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(theme.paper)
                                 .clipShape(.rect(cornerRadius: 11))
@@ -574,7 +576,7 @@ struct ScratchWorkspaceView: View {
             } : nil,
             workspaceImage: workspaceImage,
             onOpenLink: { [session] url in
-                session.openPreviewLink(url, from: preview.documentID)
+                session.openPreviewLink(url, from: preview.documentID, previewID: previewID)
             },
             rememberReadingBlock: { index, anchor in
                 session.rememberMarkdownReadingPosition(index, previewID: preview.id, anchor: anchor)
@@ -2233,7 +2235,11 @@ struct ScratchWorkspaceView: View {
     }
 
     private func isMarkdownSyntaxTarget(for tab: ScratchTabs.Tab) -> Bool {
-        guard let name = tabFilename(for: tab) else { return true }
+        Self.isMarkdownSyntaxFilename(tabFilename(for: tab))
+    }
+
+    static func isMarkdownSyntaxFilename(_ filename: String?) -> Bool {
+        guard let name = filename else { return true }
         let ext = (name as NSString).pathExtension.lowercased()
         return ext.isEmpty || ["md", "markdown", "mdx"].contains(ext)
     }
@@ -2747,6 +2753,7 @@ struct ScratchWorkspaceView: View {
             ForEach(session.editorTabs) { tab in
                 let id = tab.id
                 let isSelected = session.tabs.selectedID == id
+                let isMarkdown = isMarkdownSyntaxTarget(for: tab)
                 let onEditorReady = isSelected ? nativeEditHandler(nativeEdit, documentID: id) : nil
                 TextKitEditor(
                     initialText: tab.document.source,
@@ -2778,8 +2785,8 @@ struct ScratchWorkspaceView: View {
                     tabWidth: session.writingOptions.tabWidth,
                     focusSize: session.writingOptions.focusSize,
                     typewriter: session.writingOptions.typewriter,
-                    syntaxHighlighting: session.writingOptions.syntaxHighlighting && isMarkdownSyntaxTarget(for: tab),
-                    smartEditing: session.writingOptions.smartEditing,
+                    syntaxHighlighting: session.writingOptions.syntaxHighlighting && isMarkdown,
+                    smartEditing: session.writingOptions.smartEditing && isMarkdown,
                     ink: NSColor(theme.text),
                     accentInk: NSColor(theme.accent),
                     mutedInk: NSColor(theme.mutedText),

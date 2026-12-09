@@ -73,4 +73,40 @@ struct MarkdownWritingAssistTests {
         #expect(MarkdownWritingAssist.planSelectionWrap(in: source, range: NSRange(location: 0, length: 2), typed: "a") == nil)
         #expect(MarkdownWritingAssist.planSelectionWrap(in: source, range: NSRange(location: 0, length: 0), typed: "*") == nil)
     }
+
+    @Test func skipsNewlineTabAndWrapInsideFencedCodeBlocksButResumesAfterClosingFence() throws {
+        let shellQuote = "```sh\n> output.txt\n```"
+        let quoteEnd = try #require(shellQuote.range(of: "> output.txt")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: shellQuote, at: quoteEnd) == nil)
+
+        let emptyDashInFence = "```sh\n- \n```"
+        let dashEnd = try #require(emptyDashInFence.range(of: "- ")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: emptyDashInFence, at: dashEnd) == nil)
+
+        let listInTildeFence = "~~~\n- item\n~~~"
+        let itemEnd = try #require(listInTildeFence.range(of: "- item")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: listInTildeFence, at: itemEnd) == nil)
+        #expect(MarkdownWritingAssist.planTab(in: listInTildeFence, at: itemEnd, shift: false) == nil)
+        #expect(MarkdownWritingAssist.planTab(in: listInTildeFence, at: itemEnd, shift: true) == nil)
+        let itemNS = (listInTildeFence as NSString).range(of: "item")
+        #expect(MarkdownWritingAssist.planSelectionWrap(in: listInTildeFence, range: itemNS, typed: "`") == nil)
+
+        // Four-backtick fence is not closed by three backticks.
+        let nestedFence = "````md\n```\n> still inside\n````"
+        let nestedEnd = try #require(nestedFence.range(of: "> still inside")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: nestedFence, at: nestedEnd) == nil)
+
+        // After closing fence, Markdown list/quote assistance resumes normally.
+        let afterFence = "```sh\n> output.txt\n```\n- 外側"
+        let outerEnd = afterFence.endIndex
+        let outerEdit = try #require(MarkdownWritingAssist.planNewline(in: afterFence, at: outerEnd))
+        #expect(outerEdit.replacement == "\n- ")
+        let outerTab = try #require(MarkdownWritingAssist.planTab(in: afterFence, at: outerEnd, shift: false))
+        #expect(outerTab.replacement == "  - 外側")
+
+        // Inline triple backticks do not open a fenced block.
+        let inlineTicks = "```code```\n- 通常のリスト"
+        let inlineListEdit = try #require(MarkdownWritingAssist.planNewline(in: inlineTicks, at: inlineTicks.endIndex))
+        #expect(inlineListEdit.replacement == "\n- ")
+    }
 }

@@ -138,8 +138,10 @@ struct MarkdownReaderPagePane: View {
                             .background(theme.paper, in: .rect(cornerRadius: 12))
                     } else if viewport == geometry.size, key == nil || result != nil {
                         // Even when a block cannot be measured, keep the manuscript readable a block at a time.
-                        ScrollView {
-                            MarkdownReaderBlockRow(block: blocks[readingBlock], isSearchResult: activeSearchBlock == readingBlock,
+                        let fallbackBlock = blocks[readingBlock]
+                        let fallbackAxes: Axis.Set = Self.requiresHorizontalPageScroll(fallbackBlock) ? [.horizontal, .vertical] : .vertical
+                        ScrollView(fallbackAxes) {
+                            MarkdownReaderBlockRow(block: fallbackBlock, isSearchResult: activeSearchBlock == readingBlock,
                                                    reveal: reveal, textSize: textSize,
                                                    availableWidth: activeContent.map { max(1, $0.width - 2 * LayoutKey.padding) },
                                                    onOpenLink: onOpenLink, language: language)
@@ -240,6 +242,7 @@ struct MarkdownReaderPagePane: View {
 
     private func pageContent(_ measurement: Measurement, index: Int, at key: LayoutKey) -> some View {
         let page = measurement.pages.pages[index]
+        let axes = Self.scrollAxes(for: blocks, in: page.range)
         let revealHeading = reveal.map { reveal in
             { (heading: MarkdownPreview.HeadingLocation) in
                 guard key == layoutKey, completed?.key == key, isCurrent() else { return }
@@ -248,7 +251,8 @@ struct MarkdownReaderPagePane: View {
         }
         return ScrollViewReader { scroll in
             // Keep a scroll container even on fitting pages: layout variance must not clip a row.
-            ScrollView(.vertical) {
+            // Tall tables (> 64 rows) disable nested horizontal scroll and rely on the page scroll container.
+            ScrollView(axes) {
                 VStack(alignment: .leading, spacing: LayoutKey.spacing) {
                     ForEach(page.range, id: \.self) { index in
                         key.row(blocks[index], isSearchResult: index == activeSearchBlock, reveal: revealHeading,
@@ -258,7 +262,9 @@ struct MarkdownReaderPagePane: View {
                     }
                 }
                 .padding(LayoutKey.padding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: axes.contains(.horizontal) ? key.rowWidth + 2 * LayoutKey.padding : nil,
+                       maxWidth: axes.contains(.horizontal) ? nil : .infinity,
+                       alignment: .leading)
             }
             .onChange(of: jumpID, initial: true) {
                 // A repeated outline/search jump can target the same block of a scrolled page.
@@ -270,6 +276,17 @@ struct MarkdownReaderPagePane: View {
         .accessibilityLabel(Text(language.title(
             "ページ \(index + 1) の本文", "Content on page \(index + 1)", "ぺーじ \(index + 1) のほんぶん"
         )))
+    }
+
+    static func requiresHorizontalPageScroll(_ block: MarkdownPreview.Block) -> Bool {
+        block.kind == .table && (block.table?.rows.count ?? 0) > 64
+    }
+
+    static func scrollAxes(for blocks: [MarkdownPreview.Block], in range: Range<Int>) -> Axis.Set {
+        let hasTallTable = range.contains { index in
+            blocks.indices.contains(index) && requiresHorizontalPageScroll(blocks[index])
+        }
+        return hasTallTable ? [.horizontal, .vertical] : .vertical
     }
 
     private func visibleFigure(at index: Int, key: LayoutKey) -> (image: CGImage, fallback: String)? {
@@ -464,7 +481,8 @@ struct MarkdownReaderPagePane: View {
                             reveal: ((MarkdownPreview.HeadingLocation) -> Void)?,
                             figure: (image: CGImage, fallback: String)? = nil,
                             onOpenLink: ((URL) -> Void)? = nil) -> some View {
-            Group {
+            let allowsOverflow = MarkdownReaderPagePane.requiresHorizontalPageScroll(block)
+            return Group {
                 if let figure {
                     MarkdownReaderWorkspaceFigure(image: figure.image, fallback: figure.fallback,
                                                   isSearchResult: isSearchResult)
@@ -475,7 +493,9 @@ struct MarkdownReaderPagePane: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: rowWidth, alignment: .leading)
+            .frame(minWidth: rowWidth,
+                   maxWidth: allowsOverflow ? nil : rowWidth,
+                   alignment: .leading)
             .environment(\.displayScale, rowStyle.displayScale)
             .environment(\.dynamicTypeSize, rowStyle.dynamicTypeSize)
             .environment(\.controlSize, rowStyle.controlSize)
@@ -852,21 +872,30 @@ private struct ReaderKeyMonitor: NSViewRepresentable {
                     return event
                 }
                 let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
-                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
-                   let onToggleSearch = self.onToggleSearch {
-                    onToggleSearch()
-                    return nil
-                }
                 if let textView = window.firstResponder as? NSTextView {
-                    if event.keyCode == 53, !textView.hasMarkedText(), let onEscape = self.onEscapeInTextField {
+                    if textView.hasMarkedText() {
+                        return event
+                    }
+                    if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
+                       let onToggleSearch = self.onToggleSearch {
+                        onToggleSearch()
+                        return nil
+                    }
+                    if event.keyCode == 53, let onEscape = self.onEscapeInTextField {
                         onEscape()
                         return nil
                     }
                     return event
                 }
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
+                   let onToggleSearch = self.onToggleSearch {
+                    onToggleSearch()
+                    return nil
+                }
                 switch event.keyCode {
                 case 53: // Esc
-                    if let onClose = self.onClose {
+                    let hasVisiblePopover = window.childWindows?.contains(where: \.isVisible) == true
+                    if !hasVisiblePopover, let onClose = self.onClose {
                         onClose()
                         return nil
                     }

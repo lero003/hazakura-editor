@@ -17,7 +17,7 @@ profile="${HAZAKURA_DIRECT_NOTARY_PROFILE:-}"
 validate_identity "$identity" "${HAZAKURA_DIRECT_TEAM_ID:-}"
 [[ -n "$profile" ]] || fail 'set HAZAKURA_DIRECT_NOTARY_PROFILE to a configured Keychain profile'
 verify="$project/scripts/verify-direct-release.sh"
-/bin/bash "$verify" --signed-app "$app" "$version" "$build" "$revision"
+/bin/bash "$verify" --channel "$channel" --signed-app "$app" "$version" "$build" "$revision"
 output="$(cd -- "$6" && pwd -P)" || fail 'OUTPUT_DIR must already exist'
 [[ "$output" != / ]] || fail 'choose a dedicated output directory'
 work="$(/usr/bin/mktemp -d "$output/.hazakura-direct-notary.XXXXXXXX")"
@@ -48,7 +48,7 @@ notarize() {
 
 stapled="$work/$app_name"
 /usr/bin/ditto "$app" "$stapled"
-/bin/bash "$verify" --signed-app "$stapled" "$version" "$build" "$revision"
+/bin/bash "$verify" --channel "$channel" --signed-app "$stapled" "$version" "$build" "$revision"
 /usr/bin/ditto -c -k --keepParent "$stapled" "$work/application.zip"
 notarize "$work/application.zip" app
 /usr/bin/xcrun stapler staple "$stapled"
@@ -59,7 +59,7 @@ create_direct_dmg "$stapled" "$work/image" "$dmg" 'Hazakura Editor (GitHub)'
 /usr/bin/codesign --sign "$identity" --timestamp --identifier "$bundle_id.dmg" "$dmg"
 notarize "$dmg" dmg
 /usr/bin/xcrun stapler staple "$dmg"
-/bin/bash "$verify" --notarized-dmg "$dmg" "$version" "$build" "$revision"
+/bin/bash "$verify" --channel "$channel" --notarized-dmg "$dmg" "$version" "$build" "$revision"
 (
     cd -- "$work"
     /usr/bin/shasum -a 256 "$asset" > SHA256SUMS.txt

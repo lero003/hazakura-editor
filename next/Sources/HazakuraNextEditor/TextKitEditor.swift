@@ -334,7 +334,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
         }
         if replacementStrings != nil {
             headingMarkers.invalidate(in: self)
-            headingMarkers.schedule(in: self)
+            headingMarkers.schedule(in: self, debounce: true)
         }
         if let validate = reviewedEditValidation {
             guard validate(affectedRanges, replacementStrings) else { return false }
@@ -892,7 +892,8 @@ public struct TextKitEditor: NSViewRepresentable {
     public func makeNSView(context: Context) -> NSScrollView {
         Self.makeScrollView(initialText: initialText, documentID: documentID, isActive: isActive,
                             isReadOnly: isReadOnly, isFocusLayout: isFocusLayout, textSize: textSize,
-                            takeInitialPosition: takeInitialPosition, coordinator: context.coordinator)
+                            preferences: preferences, takeInitialPosition: takeInitialPosition,
+                            coordinator: context.coordinator)
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
@@ -1176,6 +1177,7 @@ public struct TextKitEditor: NSViewRepresentable {
     package static func makeScrollView(
         initialText: String, documentID: UUID? = nil, isActive: Bool = true, isReadOnly: Bool = false,
         isFocusLayout: Bool = false, textSize: CGFloat = 14,
+        preferences: EditorDisplayPreferences? = nil,
         takeInitialPosition: (@MainActor () -> EditorResumePosition?)? = nil, coordinator: Coordinator?
     ) -> NSScrollView {
         let scrollView = EditorScrollView()
@@ -1184,6 +1186,7 @@ public struct TextKitEditor: NSViewRepresentable {
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.editorFontSize = min(36, max(10, textSize))
+        scrollView.preferences = preferences
 
         let textView = MarkdownTextView.make(documentID: documentID)
         textView.isEditable = true
@@ -1242,6 +1245,7 @@ public struct TextKitEditor: NSViewRepresentable {
         }
         textView.headingMarkers.installValidator(in: manager)
         storage.delegate = textView
+        scrollView.applyEditorLayout()
         coordinator?.observeEdits(in: textView, storage: storage)
         if let takeInitialPosition {
             scrollView.initialSelection = textView.selectedRanges

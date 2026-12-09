@@ -3,9 +3,15 @@ set -euo pipefail
 umask 077
 source "$(dirname -- "${BASH_SOURCE[0]}")/direct-release-common.sh"
 
-[[ $# == 5 ]] || fail 'usage: verify-direct-release.sh MODE APP_OR_DMG VERSION BUILD SOURCE_SHA'
+channel="${HAZAKURA_DIRECT_CHANNEL:-stable}"
+if [[ $# -ge 2 && "$1" == --channel ]]; then
+    channel="$2"
+    shift 2
+fi
+[[ $# == 5 ]] || fail 'usage: verify-direct-release.sh [--channel rc|stable] MODE APP_OR_DMG VERSION BUILD SOURCE_SHA'
 mode="$1" artifact="$2" version="$3" build="$4" revision="$5"
 validate_version "$version" "$build"
+validate_channel "$channel"
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail 'expected the full source commit SHA'
 team=''
 case "$mode" in
@@ -99,7 +105,7 @@ FILES
         /usr/bin/cmp -s "$project/Resources/$resource" "$contents/Resources/$resource" || fail "resource differs from source: $resource"
     done
     /usr/bin/plutil -lint -s "$contents/Resources/PrivacyInfo.xcprivacy"
-    write_direct_info "$work/expected-info.plist" "$version" "$build" "$team" "$revision"
+    write_direct_info "$work/expected-info.plist" "$version" "$build" "$team" "$revision" "$channel"
     /usr/bin/cmp -s "$contents/Info.plist" "$work/expected-info.plist" || fail 'app metadata differs from direct release configuration'
     [[ "$(/usr/bin/xcrun lipo -archs "$binary")" == arm64 ]] || fail 'main executable must be arm64 only'
     /usr/bin/xcrun vtool -show-build "$binary" | /usr/bin/awk '

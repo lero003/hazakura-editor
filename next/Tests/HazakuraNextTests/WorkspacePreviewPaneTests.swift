@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 @testable import HazakuraNext
 import HazakuraNextCore
 import Testing
@@ -672,6 +673,83 @@ struct WorkspacePreviewPaneTests {
 
         session.setWorkspaceDisplayMode(.editorOnly)
         #expect(session.markdownPreviewRevision == nil)
+    }
+
+    @Test func readerAllowsVerifiedExternalAndWorkspaceRelativeLinksWhileRejectingStaleOrUnsafeLinks() async throws {
+        let resolvedTemp = FileManager.default.temporaryDirectory.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { Darwin.realpath($0, nil) }
+        }
+        let canonical = try #require(resolvedTemp)
+        defer { free(canonical) }
+        let root = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+            .appending(path: "hazakura-reader-link-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# 一章\n\n[次章](chapter2.md)\n".utf8).write(to: root.appending(path: "chapter1.md"))
+        try Data("# 二章\n\n本文です。\n".utf8).write(to: root.appending(path: "chapter2.md"))
+
+        let session = WorkspaceSession(source: "")
+        let (window, _) = try attachNativeEditor(to: session)
+        defer { window.close() }
+        session.workspaceDocumentsLayoutChanged(width: 900)
+        let presentationID = try #require(session.workspaceDocumentsPresentationID)
+        session.requestFolderCatalog(in: .sidebar)
+        let catalogID = try #require(session.folderCatalogRequest)
+        await session.readFolderCatalog(catalogID, chooseSidebarRoot: {
+            SelectedOpenAccess(droppedURL: root)
+        }) { nil }
+        let report = try #require(session.sidebarFolderCatalog)
+        let entry1 = try #require(report.catalog.entries.first(where: { $0.name == "chapter1.md" }))
+        try #require(session.prepareSidebarFolderEntry(reportID: report.id, presentationID: presentationID, entryID: entry1.id))
+        let opening = try #require(session.folderEntryOpening)
+        await session.readPreparedFolderEntry(opening.id) { _ in nil }
+        let doc1ID = try #require(session.tabs.selectedID)
+        try #require(session.tabs.selectedTab?.document.source.contains("chapter2.md") == true)
+
+        var openedExternal: [URL] = []
+        session.openExternalPreviewURL = { url in
+            openedExternal.append(url)
+            return true
+        }
+
+        session.requestMarkdownPreview()
+        let reader = try #require(session.markdownPreview)
+        try #require(reader.documentID == doc1ID)
+
+        // External https link opens while Reader is active, only with the current previewID.
+        let external = try #require(URL(string: "https://hazakura.dev"))
+        session.openPreviewLink(external, from: doc1ID, previewID: UUID())
+        #expect(openedExternal.isEmpty)
+        session.openPreviewLink(external, from: doc1ID) // Missing previewID must be blocked while Reader is open.
+        #expect(openedExternal.isEmpty)
+        session.openPreviewLink(external, from: doc1ID, previewID: reader.id)
+        #expect(openedExternal == [external])
+        #expect(session.markdownPreview?.id == reader.id)
+
+        // Unsafe scheme is rejected.
+        let unsafe = try #require(URL(string: "javascript:alert(1)"))
+        session.openPreviewLink(unsafe, from: doc1ID, previewID: reader.id)
+        #expect(openedExternal == [external])
+        #expect(session.fileNotice != nil)
+
+        // Relative workspace Markdown link opens the target tab and dismisses the Reader.
+        let relative = try #require(URL(string: "chapter2.md"))
+        let task = try #require(session.openPreviewLinkTask(relative, from: doc1ID, previewID: reader.id))
+        await task.value
+        #expect(session.markdownPreview == nil)
+        #expect(session.tabs.selectedTab?.document.source.contains("# 二章") == true)
+    }
+
+    @Test func markdownSyntaxAndSmartEditingTargetOnlyMarkdownAndUntitledTabs() {
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename(nil))
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("notes"))
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("chapter.md"))
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("README.MARKDOWN"))
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("guide.mdx"))
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("deploy.sh") == false)
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("main.swift") == false)
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("config.json") == false)
+        #expect(ScratchWorkspaceView.isMarkdownSyntaxFilename("plain.txt") == false)
     }
 
     private func sessionWithVisiblePreview(source: String) -> WorkspaceSession {

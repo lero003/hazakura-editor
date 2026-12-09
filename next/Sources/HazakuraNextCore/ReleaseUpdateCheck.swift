@@ -139,12 +139,37 @@ package enum ReleaseUpdateCheck {
         }
     }
 
+    package static func resolveCurrentVersion(
+        shortVersion: String,
+        build: String? = nil,
+        releaseVersion: String? = nil,
+        channel: String? = nil
+    ) -> String {
+        if let explicit = releaseVersion?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explicit.isEmpty, Version.parse(explicit) != nil {
+            return explicit
+        }
+        let trimmedShort = shortVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if channel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "rc",
+           let parsedShort = Version.parse(trimmedShort), !parsedShort.isPrerelease,
+           let rawBuild = build?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let buildNumber = Int(rawBuild), buildNumber > 0 {
+            return "\(trimmedShort)-rc.\(buildNumber)"
+        }
+        return trimmedShort
+    }
+
     package static func isAllowedRedirectURL(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.host?.lowercased() == allowedAPIHost
     }
 
     package static func isAllowedReleaseURL(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && url.absoluteString.hasPrefix(allowedReleasePrefix)
+        guard !url.pathComponents.contains("..") else { return false }
+        let standardized = url.standardized
+        return standardized.scheme?.lowercased() == "https"
+            && standardized.host?.lowercased() == "github.com"
+            && standardized.port == nil
+            && standardized.absoluteString.hasPrefix(allowedReleasePrefix)
     }
 
     package static func evaluate(

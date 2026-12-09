@@ -231,7 +231,8 @@ struct WorkspaceOpenDocumentsPane: View {
         .font(.system(size: points))
         .background(theme.navigation.opacity(0.07))
         .background(alignment: .bottom) {
-            WorkspaceThemeIllustration(choice: session.paletteChoice, animate: session.writingOptions.themeAnimation)
+            WorkspaceThemeIllustration(choice: session.paletteChoice,
+                                       animate: session.writingOptions.themeAnimation && session.markdownPreview == nil)
                 .frame(height: 168)
         }
         .clipped()

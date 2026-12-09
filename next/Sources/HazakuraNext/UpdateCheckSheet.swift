@@ -34,7 +34,16 @@ struct UpdateCheckSheet: View {
     @Environment(\.hazakuraTheme) private var theme
 
     private var currentVersionString: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.0.0"
+        let shortVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.0.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let releaseVersion = Bundle.main.object(forInfoDictionaryKey: "HazakuraReleaseVersion") as? String
+        let channel = Bundle.main.object(forInfoDictionaryKey: "HazakuraDirectReleaseChannel") as? String
+        return ReleaseUpdateCheck.resolveCurrentVersion(
+            shortVersion: shortVersion,
+            build: build,
+            releaseVersion: releaseVersion,
+            channel: channel
+        )
     }
 
     private var currentBuildString: String {

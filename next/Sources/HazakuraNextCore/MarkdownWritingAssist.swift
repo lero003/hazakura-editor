@@ -33,6 +33,7 @@ package enum MarkdownWritingAssist {
               caret == source.endIndex || source.indices.contains(caret) else { return nil }
         let bytes = source.utf8
         guard caret == bytes.endIndex || bytes[caret] == 0x0A || bytes[caret] == 0x0D else { return nil }
+        guard !isInsideFencedCodeBlock(in: source, at: caret) else { return nil }
 
         if let insertion = MarkdownListContinuation.insertion(in: source, at: caret) {
             let location = source.utf16.distance(from: source.startIndex, to: caret)
@@ -77,6 +78,7 @@ package enum MarkdownWritingAssist {
 
     /// Indents or outdents a valid Markdown list line by two spaces.
     package static func planTab(in source: String, at caret: String.Index, shift: Bool) -> Edit? {
+        guard !isInsideFencedCodeBlock(in: source, at: caret) else { return nil }
         let direction: MarkdownListIndentation = shift ? .decrease : .increase
         guard let edit = direction.plan(in: source, at: caret) else { return nil }
         return Edit(range: edit.range, replacement: edit.replacement, selectionInReplacement: edit.selectionInReplacement)
@@ -88,6 +90,7 @@ package enum MarkdownWritingAssist {
               typed.count == 1, let key = typed.first,
               let pair = wrapPairs[key],
               let swiftRange = strictCharacterRange(range, in: source) else { return nil }
+        guard !isInsideFencedCodeBlock(in: source, at: swiftRange.lowerBound) else { return nil }
         let selected = source[swiftRange]
         guard !selected.unicodeScalars.contains(where: { isLineBreak($0) }) else { return nil }
         let replacement = pair.open + selected + pair.close
@@ -194,6 +197,82 @@ package enum MarkdownWritingAssist {
             }
         }
         return "\n"
+    }
+
+    private static func isInsideFencedCodeBlock(in source: String, at index: String.Index) -> Bool {
+        let bytes = source.utf8
+        let limit = min(index, bytes.endIndex)
+        var cursor = bytes.startIndex
+        var openChar: UInt8 = 0
+        var openCount = 0
+
+        while cursor < limit {
+            let lineStart = cursor
+            var lineEnd = cursor
+            while lineEnd < limit, bytes[lineEnd] != 0x0A, bytes[lineEnd] != 0x0D {
+                lineEnd = bytes.index(after: lineEnd)
+            }
+            // The line containing `index` itself: if we are already inside an open fence, stop.
+            if lineEnd == limit {
+                return openChar != 0
+            }
+            updateFenceState(in: bytes[lineStart..<lineEnd], openChar: &openChar, openCount: &openCount)
+            if bytes[lineEnd] == 0x0D {
+                let next = bytes.index(after: lineEnd)
+                if next < bytes.endIndex, bytes[next] == 0x0A {
+                    cursor = bytes.index(after: next)
+                } else {
+                    cursor = next
+                }
+            } else {
+                cursor = bytes.index(after: lineEnd)
+            }
+        }
+        return openChar != 0
+    }
+
+    private static func updateFenceState(
+        in line: Substring.UTF8View,
+        openChar: inout UInt8,
+        openCount: inout Int
+    ) {
+        var idx = line.startIndex
+        var leadingSpaces = 0
+        while idx < line.endIndex, line[idx] == 0x20, leadingSpaces < 4 {
+            leadingSpaces += 1
+            idx = line.index(after: idx)
+        }
+        guard leadingSpaces <= 3, idx < line.endIndex else { return }
+        let ch = line[idx]
+        guard ch == 0x60 || ch == 0x7E else { return } // '`' or '~'
+        var count = 0
+        while idx < line.endIndex, line[idx] == ch {
+            count += 1
+            idx = line.index(after: idx)
+        }
+        guard count >= 3 else { return }
+
+        if openChar != 0 {
+            guard ch == openChar, count >= openCount else { return }
+            while idx < line.endIndex {
+                let c = line[idx]
+                if c != 0x20 && c != 0x09 { return }
+                idx = line.index(after: idx)
+            }
+            openChar = 0
+            openCount = 0
+            return
+        }
+
+        if ch == 0x60 {
+            var scan = idx
+            while scan < line.endIndex {
+                if line[scan] == 0x60 { return }
+                scan = line.index(after: scan)
+            }
+        }
+        openChar = ch
+        openCount = count
     }
 
     private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {

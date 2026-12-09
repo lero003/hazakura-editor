@@ -4,9 +4,15 @@ set +x
 umask 022
 source "$(dirname -- "${BASH_SOURCE[0]}")/direct-release-common.sh"
 
-[[ $# == 4 ]] || fail 'usage: build-direct-release.sh --adhoc-check|--developer-id VERSION BUILD OUTPUT_DIR'
+channel="${HAZAKURA_DIRECT_CHANNEL:-stable}"
+if [[ $# -ge 2 && "$1" == --channel ]]; then
+    channel="$2"
+    shift 2
+fi
+[[ $# == 4 ]] || fail 'usage: build-direct-release.sh [--channel rc|stable] --adhoc-check|--developer-id VERSION BUILD OUTPUT_DIR'
 mode="$1" version="$2" build="$3"
 validate_version "$version" "$build"
+validate_channel "$channel"
 [[ "$(/usr/bin/uname -s)" == Darwin && "$(/usr/bin/uname -m)" == arm64 ]] || fail 'Apple Silicon macOS is required'
 revision="$(git -C "$project" rev-parse --verify HEAD)"
 sign_options=()
@@ -46,7 +52,7 @@ bin_dir="$("${swift_build[@]}" --show-bin-path)"
 app="$work/$app_name"
 contents="$app/Contents"
 /bin/mkdir -p "$contents/MacOS" "$contents/Resources"
-write_direct_info "$contents/Info.plist" "$version" "$build" "$team" "$revision"
+write_direct_info "$contents/Info.plist" "$version" "$build" "$team" "$revision" "$channel"
 /usr/bin/install -m 755 "$bin_dir/$product" "$contents/MacOS/$product"
 # SwiftPM release builds still contain a linker debug map with local object paths.
 /usr/bin/xcrun strip -S "$contents/MacOS/$product"
@@ -60,15 +66,15 @@ write_direct_info "$contents/Info.plist" "$version" "$build" "$team" "$revision"
 verify="$project/scripts/verify-direct-release.sh"
 case "$mode" in
     --adhoc-check)
-        /bin/bash "$verify" --adhoc-app "$app" "$version" "$build" "$revision" >&2
+        /bin/bash "$verify" --channel "$channel" --adhoc-app "$app" "$version" "$build" "$revision" >&2
         dmg="$work/HazakuraEditor-Direct-Static-Check.dmg"
         create_direct_dmg "$app" "$work/image" "$dmg" 'Hazakura Editor Static Check'
-        /bin/bash "$verify" --adhoc-dmg "$dmg" "$version" "$build" "$revision" >&2
+        /bin/bash "$verify" --channel "$channel" --adhoc-dmg "$dmg" "$version" "$build" "$revision" >&2
         result="$(/usr/bin/mktemp -d "$output/Hazakura-Direct-Static-Check.XXXXXXXX")"
         /bin/mv "$dmg" "$result/"
         ;;
     --developer-id)
-        /bin/bash "$verify" --signed-app "$app" "$version" "$build" "$revision" >&2
+        /bin/bash "$verify" --channel "$channel" --signed-app "$app" "$version" "$build" "$revision" >&2
         [[ "$(git -C "$project" rev-parse --verify HEAD)" == "$revision" &&
            -z "$(git -C "$project" status --porcelain)" ]] || fail 'source changed during assembly'
         result="$(/usr/bin/mktemp -d "$output/Hazakura-Direct-Signed-App.XXXXXXXX")"

@@ -575,6 +575,127 @@ struct TextKitEditorTests {
     }
 
     @Test
+    func smartEditingDoesNotRewriteInsideFencedCodeOrWhenDisabledForNonMarkdown() throws {
+        let fenced = "```sh\n> output.txt\n- \n```"
+        let fencedScroll = TextKitEditor.makeScrollView(initialText: fenced, coordinator: nil)
+        let fencedWindow = makeWindow(containing: fencedScroll)
+        defer { fencedWindow.contentView = nil }
+        let fencedView = try #require(fencedScroll.documentView as? NSTextView)
+        try #require(fencedWindow.makeFirstResponder(fencedView))
+
+        let quoteRange = (fenced as NSString).range(of: "> output.txt")
+        fencedView.setSelectedRange(NSRange(location: NSMaxRange(quoteRange), length: 0))
+        fencedView.insertNewline(nil)
+        #expect(fencedView.string == "```sh\n> output.txt\n\n- \n```")
+
+        let dashRange = (fencedView.string as NSString).range(of: "- ")
+        fencedView.setSelectedRange(NSRange(location: NSMaxRange(dashRange), length: 0))
+        fencedView.insertNewline(nil)
+        #expect(fencedView.string == "```sh\n> output.txt\n\n- \n\n```")
+
+        // Non-Markdown files pass smartEditing: false.
+        let script = "> output.txt\n- item"
+        let scriptScroll = TextKitEditor.makeScrollView(
+            initialText: script,
+            preferences: .init(wraps: true, invisibles: false, spelling: false, tabWidth: 2,
+                               focusSize: 18, typewriter: false, syntaxHighlighting: false, smartEditing: false),
+            coordinator: nil
+        )
+        let scriptWindow = makeWindow(containing: scriptScroll)
+        defer { scriptWindow.contentView = nil }
+        let scriptView = try #require(scriptScroll.documentView as? NSTextView)
+        try #require(scriptWindow.makeFirstResponder(scriptView))
+
+        scriptView.setSelectedRange(NSRange(location: "> output.txt".utf16.count, length: 0))
+        scriptView.insertNewline(nil)
+        #expect(scriptView.string == "> output.txt\n\n- item")
+
+        let listLineEnd = scriptView.string.utf16.count
+        scriptView.setSelectedRange(NSRange(location: listLineEnd, length: 0))
+        scriptView.insertTab(nil)
+        #expect(scriptView.string == "> output.txt\n\n- item\t")
+    }
+
+    @Test
+    func syntaxHighlightingHandlesManyUnclosedDelimitersInLinearTimeAndHighlightsImages() async throws {
+        let unclosedBrackets = String(repeating: "[", count: 30_000)
+        let unclosedParens = String(repeating: "[a](", count: 10_000) + ")"
+        // Ascending backtick runs of distinct lengths (1, 2, 3, ...) never close each other.
+        let unclosedBackticks = "x " + (1...240).map { String(repeating: "`", count: $0) }.joined(separator: " ")
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let bracketSpecs = try FocusHeadingMarkers.collectHighlightSpecs(source: unclosedBrackets, blocks: [])
+        let parenSpecs = try FocusHeadingMarkers.collectHighlightSpecs(source: unclosedParens, blocks: [])
+        let backtickSpecs = try FocusHeadingMarkers.collectHighlightSpecs(source: unclosedBackticks, blocks: [])
+        let elapsed = start.duration(to: clock.now)
+        #expect(bracketSpecs.isEmpty)
+        #expect(parenSpecs.isEmpty)
+        #expect(backtickSpecs.isEmpty)
+        #expect(elapsed < .seconds(2))
+
+        // Image link mutes both `![` and `](url)` instead of leaving `!` unstyled.
+        let imageSource = "![図版](fig.png) と [参考](https://example.com)"
+        let imageSpecs = try await FocusHeadingMarkers.computeHighlightSpecs(source: imageSource, blocks: [])
+        let ns = imageSource as NSString
+        #expect(imageSpecs.map { ns.substring(with: $0.offsets) } == ["![", "](fig.png)", "[", "](https://example.com)"])
+    }
+
+    @Test
+    func syntaxHighlightingMarksTextKit2FragmentLayersDirtyImmediatelyWithoutCaretFocus() async throws {
+        let source = "# 見出し\n\n- 箇条書き `code` [link](https://example.com)"
+        let accent = NSColor.systemPink
+        let muted = NSColor.systemGray
+        let code = NSColor.systemTeal
+        let prefs = EditorDisplayPreferences(
+            wraps: true, invisibles: false, spelling: false, tabWidth: 4, focusSize: 18,
+            typewriter: false, syntaxHighlighting: true, smartEditing: true,
+            accentInk: accent, mutedInk: muted, codeInk: code
+        )
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, preferences: prefs, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        window.display()
+
+        let view = try #require(scrollView.documentView as? MarkdownTextView)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(view.headingMarkers.hasStyledMarkers)
+
+        // Ensure fragment sublayers are marked dirty when requestRedraw runs.
+        window.display()
+        FocusHeadingMarkers.requestRedraw(in: view)
+        func allLayerSubtreesDirty(_ layer: CALayer) -> Bool {
+            layer.needsDisplay() && (layer.sublayers ?? []).allSatisfy(allLayerSubtreesDirty)
+        }
+        func allSubviewsDirty(_ v: NSView) -> Bool {
+            let layerOK = v.layer.map(allLayerSubtreesDirty) ?? true
+            return layerOK && v.subviews.allSatisfy(allSubviewsDirty)
+        }
+        #expect(allSubviewsDirty(view))
+    }
+
+    @Test
+    func syntaxHighlightingFallsBackBeyondStandardPreviewByteLimit() async throws {
+        let prefix = "- リスト項目 `code`\n"
+        let filler = String(repeating: "あいうえお\n", count: 9_000) // > 128 KiB UTF-8
+        let source = prefix + filler
+        try #require(source.utf8.count > MarkdownPreview.standardInputByteLimit)
+        let prefs = EditorDisplayPreferences(
+            wraps: true, invisibles: false, spelling: false, tabWidth: 4, focusSize: 18,
+            typewriter: false, syntaxHighlighting: true, smartEditing: true,
+            accentInk: .systemPink, mutedInk: .systemGray, codeInk: .systemTeal
+        )
+        let coordinator = TextKitEditor.Coordinator { _ in }
+        let scrollView = TextKitEditor.makeScrollView(initialText: source, preferences: prefs, coordinator: coordinator)
+        let window = makeWindow(containing: scrollView)
+        defer { TextKitEditor.dismantleNSView(scrollView, coordinator: coordinator); window.contentView = nil }
+        let view = try #require(scrollView.documentView as? MarkdownTextView)
+        await TextKitEditor.waitForFocusMarkerUpdate(in: scrollView)
+        #expect(view.headingMarkers.hasStyledMarkers)
+    }
+
+    @Test
     func focusLayoutUsesTheCurrentFontForRestoredAndNewTextInTheMiddle() throws {
         let source = "最初の行\r\nもと👩‍💻\n次の行"
         let scrollView = TextKitEditor.makeScrollView(initialText: source, coordinator: nil)

@@ -59,7 +59,7 @@ struct MarkdownPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if case .rendered = phase {
+            if usesUnifiedReadingBar {
                 // Rendered reading pane supplies its own unified slim top bar.
             } else {
                 HStack {
@@ -82,8 +82,18 @@ struct MarkdownPreviewView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.windowBackground)
+        .onExitCommand(perform: close)
         // Each reader presentation owns one immutable snapshot and its render task.
         .task(priority: .userInitiated) { await render() }
+    }
+
+    private var usesUnifiedReadingBar: Bool {
+        guard case .rendered(let blocks, _, _) = phase else { return false }
+        return Self.showsUnifiedReadingBar(forRenderedBlocks: blocks)
+    }
+
+    static func showsUnifiedReadingBar(forRenderedBlocks blocks: [MarkdownPreview.Block]) -> Bool {
+        !blocks.isEmpty
     }
 
     private var header: some View {

@@ -263,6 +263,47 @@ struct MarkdownReaderPageMeasurementTests {
         #expect(measurement.pages.pages.flatMap(\.range) == Array(blocks.indices))
     }
 
+    @Test func emptyManuscriptKeepsSharedHeaderCloseControlInsteadOfUnifiedReadingBar() async throws {
+        for source in ["", "   \n\n\t  "] {
+            guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source) else {
+                Issue.record("Expected empty rendered blocks")
+                return
+            }
+            #expect(blocks.isEmpty)
+            #expect(MarkdownPreviewView.showsUnifiedReadingBar(forRenderedBlocks: blocks) == false)
+        }
+        guard case let .rendered(nonEmpty) = try await MarkdownPreview.renderForReader("# 見出し\n\n本文") else {
+            Issue.record("Expected rendered blocks")
+            return
+        }
+        #expect(MarkdownPreviewView.showsUnifiedReadingBar(forRenderedBlocks: nonEmpty))
+    }
+
+    @Test func wideTallTableInReaderEnablesHorizontalPageScrolling() async throws {
+        let cols = 32
+        let header = "| " + (1...cols).map { "列\($0)" }.joined(separator: " | ") + " |"
+        let separator = "| " + Array(repeating: "---", count: cols).joined(separator: " | ") + " |"
+        let dataRow = "| " + (1...cols).map { "値\($0)" }.joined(separator: " | ") + " |"
+        let source = "冒頭段落\n\n" + header + "\n" + separator + "\n"
+            + String(repeating: dataRow + "\n", count: 65) + "\n末尾段落"
+        guard case let .rendered(blocks) = try await MarkdownPreview.renderForReader(source) else {
+            Issue.record("Expected rendered blocks")
+            return
+        }
+        try #require(blocks.map(\.kind) == [.paragraph, .table, .paragraph])
+        let table = try #require(blocks[1].table)
+        #expect(table.rows.count == 66)
+        #expect(MarkdownReaderPagePane.requiresHorizontalPageScroll(blocks[0]) == false)
+        #expect(MarkdownReaderPagePane.requiresHorizontalPageScroll(blocks[1]) == true)
+        #expect(MarkdownReaderPagePane.scrollAxes(for: blocks, in: 0..<1) == .vertical)
+        #expect(MarkdownReaderPagePane.scrollAxes(for: blocks, in: 1..<2) == [.horizontal, .vertical])
+
+        let preferred = MarkdownTableColumnMeasurement.measureWidths(for: table, points: 13)
+        let layout = MarkdownTableColumnLayout.resolve(preferredWidths: preferred, points: 13, viewport: 620)
+        #expect(layout.overflowsViewport)
+        #expect(layout.totalWidth > 620)
+    }
+
     private func heights(of blocks: [MarkdownPreview.Block], width: CGFloat) throws -> [CGFloat] {
         try blocks.map { block in
             let measured = height(of: MarkdownReaderBlockRow(block: block, isSearchResult: false, reveal: { _ in }), width: width)
