@@ -109,4 +109,116 @@ struct MarkdownWritingAssistTests {
         let inlineListEdit = try #require(MarkdownWritingAssist.planNewline(in: inlineTicks, at: inlineTicks.endIndex))
         #expect(inlineListEdit.replacement == "\n- ")
     }
+
+    @Test func handlesFencedCodeBlocksInsideBulletOrderedNestedListsAndBlockquotes() throws {
+        // Bullet list item opening a fence on the same line, then closing it before the next item.
+        let bulletFence = """
+        - ```sh
+          echo test
+          > out.txt
+          ```
+        - outside
+        """
+        let bulletFenceOpeningEnd = try #require(bulletFence.range(of: "- ```sh")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: bulletFence, at: bulletFenceOpeningEnd) == nil)
+        let bulletInnerQuoteEnd = try #require(bulletFence.range(of: "  > out.txt")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: bulletFence, at: bulletInnerQuoteEnd) == nil)
+        let bulletOutsideEnd = bulletFence.endIndex
+        let bulletNewline = try #require(MarkdownWritingAssist.planNewline(in: bulletFence, at: bulletOutsideEnd))
+        #expect(bulletNewline.replacement == "\n- ")
+        let bulletTab = try #require(MarkdownWritingAssist.planTab(in: bulletFence, at: bulletOutsideEnd, shift: false))
+        #expect(bulletTab.replacement == "  - outside")
+        let bulletWrapRange = (bulletFence as NSString).range(of: "outside")
+        let bulletWrap = try #require(MarkdownWritingAssist.planSelectionWrap(in: bulletFence, range: bulletWrapRange, typed: "*"))
+        #expect(bulletWrap.replacement == "*outside*")
+
+        // Ordered list item opening a fence on the same line.
+        let orderedFence = """
+        1. ```sh
+           echo test
+           ```
+        2. outside
+        """
+        let orderedInnerEnd = try #require(orderedFence.range(of: "   echo test")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: orderedFence, at: orderedInnerEnd) == nil)
+        let orderedNewline = try #require(MarkdownWritingAssist.planNewline(in: orderedFence, at: orderedFence.endIndex))
+        #expect(orderedNewline.replacement == "\n3. ")
+        let orderedTab = try #require(MarkdownWritingAssist.planTab(in: orderedFence, at: orderedFence.endIndex, shift: false))
+        #expect(orderedTab.replacement == "  2. outside")
+        let orderedWrapRange = (orderedFence as NSString).range(of: "outside")
+        let orderedWrap = try #require(MarkdownWritingAssist.planSelectionWrap(in: orderedFence, range: orderedWrapRange, typed: "*"))
+        #expect(orderedWrap.replacement == "*outside*")
+
+        // Unclosed fence inside a list implicitly closes when exiting the list item.
+        let unclosedListFence = """
+        - ```sh
+          echo test
+        - outside
+        """
+        let unclosedInnerEnd = try #require(unclosedListFence.range(of: "  echo test")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: unclosedListFence, at: unclosedInnerEnd) == nil)
+        let unclosedNewline = try #require(MarkdownWritingAssist.planNewline(in: unclosedListFence, at: unclosedListFence.endIndex))
+        #expect(unclosedNewline.replacement == "\n- ")
+        let unclosedTab = try #require(MarkdownWritingAssist.planTab(in: unclosedListFence, at: unclosedListFence.endIndex, shift: false))
+        #expect(unclosedTab.replacement == "  - outside")
+        let unclosedWrapRange = (unclosedListFence as NSString).range(of: "outside")
+        let unclosedWrap = try #require(MarkdownWritingAssist.planSelectionWrap(in: unclosedListFence, range: unclosedWrapRange, typed: "*"))
+        #expect(unclosedWrap.replacement == "*outside*")
+
+        // Nested list item with an unclosed fence implicitly closes when returning to parent list level.
+        let nestedListFence = """
+        - parent
+          - ```sh
+            - inside
+          - sibling
+        """
+        let nestedInnerEnd = try #require(nestedListFence.range(of: "    - inside")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: nestedListFence, at: nestedInnerEnd) == nil)
+        #expect(MarkdownWritingAssist.planTab(in: nestedListFence, at: nestedInnerEnd, shift: false) == nil)
+        let siblingNewline = try #require(MarkdownWritingAssist.planNewline(in: nestedListFence, at: nestedListFence.endIndex))
+        #expect(siblingNewline.replacement == "\n  - ")
+        let siblingTab = try #require(MarkdownWritingAssist.planTab(in: nestedListFence, at: nestedListFence.endIndex, shift: false))
+        #expect(siblingTab.replacement == "    - sibling")
+
+        // Indented fenced code block as a second block inside a list item.
+        let indentedChildFence = """
+        - intro
+
+          ```sh
+          > out.txt
+          ```
+
+        - outside
+        """
+        let childQuoteEnd = try #require(indentedChildFence.range(of: "  > out.txt")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: indentedChildFence, at: childQuoteEnd) == nil)
+        let afterChildNewline = try #require(MarkdownWritingAssist.planNewline(in: indentedChildFence, at: indentedChildFence.endIndex))
+        #expect(afterChildNewline.replacement == "\n- ")
+
+        // Blockquote fence closed explicitly or implicitly when exiting the quote.
+        let quoteFence = """
+        > ```sh
+        > - inside
+        > ```
+        - outside
+        """
+        let quoteInnerEnd = try #require(quoteFence.range(of: "> - inside")).upperBound
+        #expect(MarkdownWritingAssist.planNewline(in: quoteFence, at: quoteInnerEnd) == nil)
+        let afterQuoteNewline = try #require(MarkdownWritingAssist.planNewline(in: quoteFence, at: quoteFence.endIndex))
+        #expect(afterQuoteNewline.replacement == "\n- ")
+
+        let unclosedQuoteFence = """
+        > ```sh
+        > - inside
+
+        - outside
+        """
+        let afterUnclosedQuote = try #require(MarkdownWritingAssist.planNewline(in: unclosedQuoteFence, at: unclosedQuoteFence.endIndex))
+        #expect(afterUnclosedQuote.replacement == "\n- ")
+
+        // Top-level 4-space indented backticks are indented code, not a fence opening.
+        let indentedTopLevel = "    ```sh\n- outside"
+        let afterIndented = try #require(MarkdownWritingAssist.planNewline(in: indentedTopLevel, at: indentedTopLevel.endIndex))
+        #expect(afterIndented.replacement == "\n- ")
+    }
 }

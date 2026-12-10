@@ -199,24 +199,226 @@ package enum MarkdownWritingAssist {
         return "\n"
     }
 
+    private enum BlockContainer {
+        case quote
+        case list(minIndent: Int)
+    }
+
+    private struct OpenFence {
+        let char: UInt8
+        let count: Int
+    }
+
+    private struct LineScanner {
+        let line: Substring.UTF8View
+        var index: Substring.UTF8View.Index
+        var physicalColumn: Int = 0
+        var pendingSpaces: Int = 0
+
+        init(_ line: Substring.UTF8View) {
+            self.line = line
+            self.index = line.startIndex
+        }
+
+        var isAtEnd: Bool {
+            pendingSpaces == 0 && index == line.endIndex
+        }
+
+        var isBlankRemainder: Bool {
+            var scan = index
+            while scan < line.endIndex {
+                let b = line[scan]
+                if b != 0x20 && b != 0x09 { return false }
+                scan = line.index(after: scan)
+            }
+            return true
+        }
+
+        mutating func consumeIndent(upTo maxColumns: Int) -> Int {
+            var consumed = 0
+            while consumed < maxColumns {
+                if pendingSpaces > 0 {
+                    let take = min(pendingSpaces, maxColumns - consumed)
+                    pendingSpaces -= take
+                    physicalColumn += take
+                    consumed += take
+                    continue
+                }
+                guard index < line.endIndex else { break }
+                let b = line[index]
+                if b == 0x20 {
+                    index = line.index(after: index)
+                    physicalColumn += 1
+                    consumed += 1
+                } else if b == 0x09 {
+                    let tabWidth = 4 - (physicalColumn % 4)
+                    index = line.index(after: index)
+                    let take = min(tabWidth, maxColumns - consumed)
+                    physicalColumn += take
+                    consumed += take
+                    pendingSpaces = tabWidth - take
+                } else {
+                    break
+                }
+            }
+            return consumed
+        }
+
+        mutating func consumeQuoteMarkerIfPresent() -> Bool {
+            let saved = self
+            let spaces = consumeIndent(upTo: 4)
+            guard spaces <= 3, pendingSpaces == 0, index < line.endIndex, line[index] == 0x3E else {
+                self = saved
+                return false
+            }
+            index = line.index(after: index)
+            physicalColumn += 1
+            // CommonMark: optional single space (or 1 column of a tab) after '>'.
+            _ = consumeIndent(upTo: 1)
+            return true
+        }
+
+        /// Consumes a CommonMark list item marker and returns the relative minimum
+        /// content indent required for continuation lines of that item.
+        mutating func consumeListMarkerIfPresent() -> Int? {
+            let saved = self
+            let leadingSpaces = consumeIndent(upTo: 4)
+            guard leadingSpaces <= 3, pendingSpaces == 0, index < line.endIndex else {
+                self = saved
+                return nil
+            }
+            let first = line[index]
+            if (first == 0x2D || first == 0x2A), isThematicBreak(startingAt: index, marker: first) {
+                self = saved
+                return nil
+            }
+            var markerWidth = 0
+            if first == 0x2D || first == 0x2A || first == 0x2B { // '-', '*', '+'
+                index = line.index(after: index)
+                physicalColumn += 1
+                markerWidth = 1
+            } else if (0x30...0x39).contains(first) {
+                var digits = 0
+                while index < line.endIndex, (0x30...0x39).contains(line[index]), digits < 9 {
+                    index = line.index(after: index)
+                    physicalColumn += 1
+                    digits += 1
+                }
+                guard digits > 0, index < line.endIndex else {
+                    self = saved
+                    return nil
+                }
+                let delim = line[index]
+                guard delim == 0x2E || delim == 0x29 else { // '.' or ')'
+                    self = saved
+                    return nil
+                }
+                index = line.index(after: index)
+                physicalColumn += 1
+                markerWidth = digits + 1
+            } else {
+                self = saved
+                return nil
+            }
+
+            // A list marker must be followed by whitespace/tab or end of line.
+            if index == line.endIndex {
+                return leadingSpaces + markerWidth + 1
+            }
+            let afterMarker = line[index]
+            guard afterMarker == 0x20 || afterMarker == 0x09 else {
+                self = saved
+                return nil
+            }
+
+            let afterMarkerState = self
+            if isBlankRemainder {
+                // Empty list item: CommonMark sets content indent to marker + 1 space.
+                _ = consumeIndent(upTo: 1)
+                return leadingSpaces + markerWidth + 1
+            }
+            let spacesAfterMarker = consumeIndent(upTo: 5)
+            if spacesAfterMarker >= 5 {
+                // Indented code starts inside the list item: only 1 column belongs to the marker.
+                self = afterMarkerState
+                _ = consumeIndent(upTo: 1)
+                return leadingSpaces + markerWidth + 1
+            }
+            return leadingSpaces + markerWidth + spacesAfterMarker
+        }
+
+        mutating func parseFenceDelimiter() -> (char: UInt8, count: Int, isClosingCandidate: Bool)? {
+            let saved = self
+            let leadingSpaces = consumeIndent(upTo: 4)
+            guard leadingSpaces <= 3, pendingSpaces == 0, index < line.endIndex else {
+                self = saved
+                return nil
+            }
+            let ch = line[index]
+            guard ch == 0x60 || ch == 0x7E else { // '`' or '~'
+                self = saved
+                return nil
+            }
+            var count = 0
+            while index < line.endIndex, line[index] == ch {
+                count += 1
+                index = line.index(after: index)
+            }
+            guard count >= 3 else {
+                self = saved
+                return nil
+            }
+            var hasNonSpace = false
+            var hasBacktick = false
+            var scan = index
+            while scan < line.endIndex {
+                let c = line[scan]
+                if c == 0x60 { hasBacktick = true }
+                if c != 0x20 && c != 0x09 { hasNonSpace = true }
+                scan = line.index(after: scan)
+            }
+            if ch == 0x60 && hasBacktick {
+                self = saved
+                return nil
+            }
+            return (ch, count, !hasNonSpace)
+        }
+
+        private func isThematicBreak(startingAt start: Substring.UTF8View.Index, marker: UInt8) -> Bool {
+            var count = 0
+            var scan = start
+            while scan < line.endIndex {
+                let c = line[scan]
+                if c == marker {
+                    count += 1
+                } else if c != 0x20 && c != 0x09 {
+                    return false
+                }
+                scan = line.index(after: scan)
+            }
+            return count >= 3
+        }
+    }
+
     private static func isInsideFencedCodeBlock(in source: String, at index: String.Index) -> Bool {
         let bytes = source.utf8
         let limit = min(index, bytes.endIndex)
         var cursor = bytes.startIndex
-        var openChar: UInt8 = 0
-        var openCount = 0
+        var containers: [BlockContainer] = []
+        var openFence: OpenFence?
 
-        while cursor < limit {
+        while cursor <= limit {
             let lineStart = cursor
             var lineEnd = cursor
-            while lineEnd < limit, bytes[lineEnd] != 0x0A, bytes[lineEnd] != 0x0D {
+            while lineEnd < bytes.endIndex, bytes[lineEnd] != 0x0A, bytes[lineEnd] != 0x0D {
                 lineEnd = bytes.index(after: lineEnd)
             }
-            // The line containing `index` itself: if we are already inside an open fence, stop.
-            if lineEnd == limit {
-                return openChar != 0
+            let isTargetLine = limit <= lineEnd
+            let line = bytes[lineStart..<lineEnd]
+            let inFence = advanceBlockState(for: line, containers: &containers, openFence: &openFence, isTargetLine: isTargetLine)
+            if isTargetLine {
+                return inFence
             }
-            updateFenceState(in: bytes[lineStart..<lineEnd], openChar: &openChar, openCount: &openCount)
             if bytes[lineEnd] == 0x0D {
                 let next = bytes.index(after: lineEnd)
                 if next < bytes.endIndex, bytes[next] == 0x0A {
@@ -228,51 +430,72 @@ package enum MarkdownWritingAssist {
                 cursor = bytes.index(after: lineEnd)
             }
         }
-        return openChar != 0
+        return openFence != nil
     }
 
-    private static func updateFenceState(
-        in line: Substring.UTF8View,
-        openChar: inout UInt8,
-        openCount: inout Int
-    ) {
-        var idx = line.startIndex
-        var leadingSpaces = 0
-        while idx < line.endIndex, line[idx] == 0x20, leadingSpaces < 4 {
-            leadingSpaces += 1
-            idx = line.index(after: idx)
-        }
-        guard leadingSpaces <= 3, idx < line.endIndex else { return }
-        let ch = line[idx]
-        guard ch == 0x60 || ch == 0x7E else { return } // '`' or '~'
-        var count = 0
-        while idx < line.endIndex, line[idx] == ch {
-            count += 1
-            idx = line.index(after: idx)
-        }
-        guard count >= 3 else { return }
+    private static func advanceBlockState(
+        for line: Substring.UTF8View,
+        containers: inout [BlockContainer],
+        openFence: inout OpenFence?,
+        isTargetLine: Bool
+    ) -> Bool {
+        var scanner = LineScanner(line)
+        var matchedCount = 0
 
-        if openChar != 0 {
-            guard ch == openChar, count >= openCount else { return }
-            while idx < line.endIndex {
-                let c = line[idx]
-                if c != 0x20 && c != 0x09 { return }
-                idx = line.index(after: idx)
-            }
-            openChar = 0
-            openCount = 0
-            return
-        }
-
-        if ch == 0x60 {
-            var scan = idx
-            while scan < line.endIndex {
-                if line[scan] == 0x60 { return }
-                scan = line.index(after: scan)
+        containerLoop: for container in containers {
+            switch container {
+            case .quote:
+                guard scanner.consumeQuoteMarkerIfPresent() else { break containerLoop }
+                matchedCount += 1
+            case .list(let minIndent):
+                if scanner.isBlankRemainder {
+                    matchedCount += 1
+                } else {
+                    let saved = scanner
+                    guard scanner.consumeIndent(upTo: minIndent) == minIndent else {
+                        scanner = saved
+                        break containerLoop
+                    }
+                    matchedCount += 1
+                }
             }
         }
-        openChar = ch
-        openCount = count
+
+        if matchedCount < containers.count {
+            containers.removeLast(containers.count - matchedCount)
+            openFence = nil
+        }
+
+        if let fence = openFence {
+            if isTargetLine {
+                return true
+            }
+            if let delimiter = scanner.parseFenceDelimiter(),
+               delimiter.char == fence.char,
+               delimiter.count >= fence.count,
+               delimiter.isClosingCandidate {
+                openFence = nil
+            }
+            return true
+        }
+
+        // Open any new nested containers (blockquotes / list items) and/or a fenced code block.
+        while containers.count < 32 {
+            if scanner.consumeQuoteMarkerIfPresent() {
+                containers.append(.quote)
+                continue
+            }
+            if let listIndent = scanner.consumeListMarkerIfPresent() {
+                containers.append(.list(minIndent: listIndent))
+                continue
+            }
+            if let delimiter = scanner.parseFenceDelimiter() {
+                openFence = OpenFence(char: delimiter.char, count: delimiter.count)
+                return true
+            }
+            break
+        }
+        return false
     }
 
     private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {
