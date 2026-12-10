@@ -112,4 +112,22 @@ struct NativeEditAdmissionTests {
             return
         }
     }
+
+    @Test(arguments: [unichar(0xD800), unichar(0xDC00)])
+    func countsUnpairedSurrogatesAsThreeUTF8BytesInLocalFallback(_ unpaired: unichar) {
+        let prefix = String(repeating: "a", count: EditorSourceAdmission.maximumParagraphBytes - 4)
+        let mutable = NSMutableString(string: prefix)
+        var codeUnit = unpaired
+        mutable.append(NSString(characters: &codeUnit, length: 1) as String)
+        // prefix (limit - 4) + unpaired surrogate (3 bytes U+FFFD) = limit - 1 bytes.
+        let end = NSRange(location: mutable.length, length: 0)
+        guard case .allowed = NativeEditAdmission.check(mutable, ranges: [end], replacements: ["b"], sourceIsAdmitted: true) else {
+            Issue.record("Expected 1-byte ASCII insertion to fit at limit.")
+            return
+        }
+        guard case .overLimit(.paragraphTooLong) = NativeEditAdmission.check(mutable, ranges: [end], replacements: ["bc"], sourceIsAdmitted: true) else {
+            Issue.record("Expected 2-byte insertion to exceed limit by 1 byte.")
+            return
+        }
+    }
 }

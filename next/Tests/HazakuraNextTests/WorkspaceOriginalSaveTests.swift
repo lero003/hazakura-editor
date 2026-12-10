@@ -108,7 +108,7 @@ struct WorkspaceOriginalSaveTests {
             let queue = RecoveryCheckpointQueue(store: store)
             let session = WorkspaceSession(source: "合成原稿", recovery: queue)
             let id = try await openForEditing(fixture.file, in: session)
-            try #require(session.tabs.selectedTab?.document.source.utf8.elementsEqual(source.utf8) == true)
+            try #require(SourceEquality.matches(session.tabs.selectedTab?.document.source ?? "", source))
 
             session.requestLineJump()
             let jump = try #require(session.lineJumpRequest)
@@ -143,7 +143,7 @@ struct WorkspaceOriginalSaveTests {
             let session = WorkspaceSession(source: "合成原稿", recovery: queue)
             let id = try await openForEditing(fixture.file, in: session)
             let reopened = try #require(session.tabs.selectedTab)
-            let savedBytesMatch = reopened.document.source.utf8.elementsEqual(savedSource.utf8)
+            let savedBytesMatch = SourceEquality.matches(reopened.document.source, savedSource)
             #expect(savedBytesMatch, "Reopening must preserve every saved UTF-8 byte.")
             #expect(reopened.document.source.hasSuffix(savedMarker))
             #expect(reopened.isDirty == false)
@@ -174,7 +174,7 @@ struct WorkspaceOriginalSaveTests {
 
         let restored = try #require(session.tabs.selectedTab)
         let restoredDraft = try #require(session.tabs.recoveryDraft(for: restored.id))
-        let restoredBytesMatch = restored.document.source.utf8.elementsEqual(unsavedSource.utf8)
+        let restoredBytesMatch = SourceEquality.matches(restored.document.source, unsavedSource)
         #expect(restoredBytesMatch, "Restoration must preserve every unsaved UTF-8 byte.")
         #expect(restored.document.source.hasSuffix(unsavedMarker))
         #expect(session.tabs.tabs.map(\.id) == [scratchID, restored.id])

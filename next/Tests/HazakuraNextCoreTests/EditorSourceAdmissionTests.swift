@@ -51,4 +51,20 @@ struct EditorSourceAdmissionTests {
         #expect(source.utf8.count == SelectedTextFile.byteLimit)
         #expect(EditorSourceAdmission.rejection(for: source) == nil)
     }
+
+    @Test func utf8FastPathMatchesScalarPriorityAcrossPartBoundaries() {
+        let beforeCR = String(repeating: "\n", count: EditorSourceAdmission.maximumLineCount - 2) + "\r"
+        let lf = "\n"
+        #expect(EditorSourceAdmission.rejection(inParts: [beforeCR.unicodeScalars[...], lf.unicodeScalars[...]]) == nil)
+        #expect(EditorSourceAdmission.rejection(inParts: [beforeCR.unicodeScalars[...], "x".unicodeScalars[...], lf.unicodeScalars[...]]) == .tooManyLines)
+
+        // When a non-resetting soft break (NEL / LS) simultaneously hits both limits, line count wins.
+        let nearLines = String(repeating: "\u{85}", count: EditorSourceAdmission.maximumLineCount - 1)
+        let padBytes = EditorSourceAdmission.maximumParagraphBytes - nearLines.utf8.count
+        let bothAtBoundary = nearLines + String(repeating: "a", count: padBytes)
+        #expect(EditorSourceAdmission.rejection(for: bothAtBoundary) == nil)
+        #expect(EditorSourceAdmission.rejection(for: bothAtBoundary + "\u{85}") == .tooManyLines)
+        #expect(EditorSourceAdmission.rejection(for: bothAtBoundary + "\u{2028}") == .tooManyLines)
+        #expect(EditorSourceAdmission.rejection(for: bothAtBoundary + "a") == .paragraphTooLong)
+    }
 }

@@ -143,7 +143,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
             // it after both callbacks, including in AppKit's final edit preflight.
             stillCurrent() && self.policyAllowsEdits && self.canReview(in: window, undo: undo)
                 && (expectedSelection == nil || self.selectedRanges.first?.rangeValue == expectedSelection)
-                && self.string.utf8.elementsEqual(source.utf8)
+                && SourceEquality.matches(self.string, source)
         }
         var awaitingNativeValidation = false
         var finishUndoGroup: (() -> Void)?
@@ -152,7 +152,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate 
             awaitingNativeValidation = false
             guard ranges.count == 1, ranges[0].rangeValue == affectedRange,
                   let replacements, replacements.count == 1,
-                  replacements[0].utf8.elementsEqual(replacement.utf8), validate() else { return false }
+                  SourceEquality.matches(replacements[0], replacement), validate() else { return false }
             // Only open the group on the accepted native edit. Even an empty explicit group
             // can affect undo history, so all refusal checks must precede this operation.
             finishUndoGroup = self.beginReviewedUndoGroup(undo)
@@ -1119,11 +1119,11 @@ public struct TextKitEditor: NSViewRepresentable {
         guard let view = window.firstResponder as? MarkdownTextView,
               let undo = view.reviewedEditUndoManager(in: window, for: documentID) else { return false }
         let source = view.string
-        guard source.utf8.elementsEqual(expectedSource.utf8),
-              !source.utf8.elementsEqual(resultingSource.utf8),
+        guard SourceEquality.matches(source, expectedSource),
+              !SourceEquality.matches(source, resultingSource),
               let range = reviewedCharacterRange(selection, in: source) else { return false }
         let candidate = source[..<range.lowerBound] + replacement + source[range.upperBound...]
-        guard candidate.utf8.elementsEqual(resultingSource.utf8) else { return false }
+        guard SourceEquality.matches(String(candidate), resultingSource) else { return false }
         if let rejection = EditorSourceAdmission.rejection(for: resultingSource) {
             onLimitExceeded(rejection)
             return false

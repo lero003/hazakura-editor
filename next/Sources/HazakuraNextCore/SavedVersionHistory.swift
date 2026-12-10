@@ -64,7 +64,7 @@ package struct SavedVersionHistory: Sendable {
         package let recordedAt: Date
 
         package static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.id == rhs.id && lhs.recordedAt == rhs.recordedAt && lhs.source.utf8.elementsEqual(rhs.source.utf8)
+            lhs.id == rhs.id && lhs.recordedAt == rhs.recordedAt && SourceEquality.matches(lhs.source, rhs.source)
         }
     }
 
@@ -112,7 +112,7 @@ package struct SavedVersionHistory: Sendable {
         guard date.timeIntervalSinceReferenceDate.isFinite else { throw Failure.invalidDate }
         let count = source.utf8.prefix(Self.maximumSourceBytes + 1).count
         guard count <= Self.maximumSourceBytes else { throw Failure.capacityExceeded }
-        if let latest = records.last(where: { $0.key == key }), latest.entry.source.utf8.elementsEqual(source.utf8) {
+        if let latest = records.last(where: { $0.key == key }), SourceEquality.matches(latest.entry.source, source) {
             return latest.entry
         }
         let entry = Entry(id: UUID(), source: source, recordedAt: date)
@@ -131,7 +131,7 @@ package struct SavedVersionHistory: Sendable {
     mutating func makeRoomForAutomaticRecord(_ source: String, for key: DocumentKey) throws {
         let size = source.utf8.prefix(Self.maximumSourceBytes + 1).count
         guard size <= Self.maximumSourceBytes else { throw Failure.capacityExceeded }
-        if let last = versions(for: key).first, last.source.utf8.elementsEqual(source.utf8) { return }
+        if let last = versions(for: key).first, SourceEquality.matches(last.source, source) { return }
         if versions(for: key).count >= entriesPerDocument, let oldest = versions(for: key).last {
             remove(oldest.id, for: key)
         }

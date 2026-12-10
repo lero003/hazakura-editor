@@ -18,7 +18,7 @@ public struct RecoveryDraft: Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.source.utf8.elementsEqual(rhs.source.utf8)
+        lhs.id == rhs.id && lhs.revision == rhs.revision && SourceEquality.matches(lhs.source, rhs.source)
     }
 }
 

@@ -81,6 +81,21 @@ enum NativeEditAdmission {
 
     private static func utf8ByteCount(of range: NSRange, in source: NSString) -> Int {
         guard range.length > 0 else { return 0 }
+        var usedByteCount: CFIndex = 0
+        let converted = CFStringGetBytes(
+            source as CFString,
+            CFRange(location: range.location, length: range.length),
+            CFStringBuiltInEncodings.UTF8.rawValue,
+            0,
+            false,
+            nil,
+            0,
+            &usedByteCount
+        )
+        if converted == range.length {
+            return usedByteCount
+        }
+        // Fallback for unpaired UTF-16 surrogates, which UTF-8 replaces with 3-byte U+FFFD.
         let chunkCapacity = 4_096
         var total = 0
         var prevWasHigh = false

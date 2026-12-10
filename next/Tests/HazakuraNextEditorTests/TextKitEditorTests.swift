@@ -829,7 +829,7 @@ struct TextKitEditorTests {
         try #require(pasteboard.setString(rejected, forType: .string))
 
         #expect(view.readSelection(from: pasteboard) == false)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(view.selectedRange() == selection)
         #expect(reported.isEmpty)
         #expect(!undo.canUndo)
@@ -838,11 +838,11 @@ struct TextKitEditorTests {
         pasteboard.clearContents()
         try #require(pasteboard.setString(accepted, forType: .string))
         #expect(view.readSelection(from: pasteboard))
-        #expect(view.string.utf8.elementsEqual((source + accepted).utf8))
+        #expect(SourceEquality.matches(view.string, source + accepted))
         #expect(reported.count == 1)
         #expect(undo.canUndo)
         undo.undo()
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
     }
 
     @Test
@@ -865,7 +865,7 @@ struct TextKitEditorTests {
         defer { pasteboard.releaseGlobally() }
         try #require(pasteboard.setString("yyy", forType: .string))
         #expect(view.readSelection(from: pasteboard) == false)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(view.selectedRanges == ranges)
         #expect(reported.isEmpty)
         #expect(view.undoManager?.canUndo == false)
@@ -910,7 +910,7 @@ struct TextKitEditorTests {
         view.setSelectedRange(selection)
 
         view.insertText("日", replacementRange: implicitRange)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(view.selectedRange() == selection)
         #expect(reported.isEmpty)
         #expect(!undo.canUndo)
@@ -921,10 +921,10 @@ struct TextKitEditorTests {
 
         view.insertText("a", replacementRange: implicitRange)
         #expect(reported.count == 1)
-        #expect(view.string.utf8.elementsEqual((source + "a").utf8))
+        #expect(SourceEquality.matches(view.string, source + "a"))
         try #require(undo.canUndo)
         undo.undo()
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
     }
 
     @Test(arguments: [false, true])
@@ -947,7 +947,7 @@ struct TextKitEditorTests {
 
         view.setMarkedText(oversized, selectedRange: NSRange(location: 2, length: 0), replacementRange: startRange)
         try #require(!view.hasMarkedText())
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(view.selectedRange() == end)
         #expect(events.isEmpty)
         #expect(!undo.canUndo)
@@ -966,7 +966,7 @@ struct TextKitEditorTests {
         try #require(view.hasMarkedText())
         #expect(view.markedRange() == marked)
         #expect(view.selectedRange() == selection)
-        #expect(view.string.utf8.elementsEqual(markedSource.utf8))
+        #expect(SourceEquality.matches(view.string, markedSource))
         #expect(events == [.composing(true)])
         await nextMainQueueTurn()
         #expect(rejections == [.paragraphTooLong, .paragraphTooLong])
@@ -975,7 +975,7 @@ struct TextKitEditorTests {
         try #require(view.hasMarkedText())
         #expect(view.markedRange() == marked)
         #expect(view.selectedRange() == selection)
-        #expect(view.string.utf8.elementsEqual(markedSource.utf8))
+        #expect(SourceEquality.matches(view.string, markedSource))
         #expect(events == [.composing(true)])
         await nextMainQueueTurn()
         #expect(rejections == [.paragraphTooLong, .paragraphTooLong, .paragraphTooLong])
@@ -983,13 +983,13 @@ struct TextKitEditorTests {
         view.insertText("本", replacementRange: implicitRange)
         let committed = source + "本"
         #expect(!view.hasMarkedText())
-        #expect(view.string.utf8.elementsEqual(committed.utf8))
+        #expect(SourceEquality.matches(view.string, committed))
         #expect(events == [.composing(true), .source(committed), .composing(false)])
         try #require(undo.canUndo)
         undo.undo()
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         undo.redo()
-        #expect(view.string.utf8.elementsEqual(committed.utf8))
+        #expect(SourceEquality.matches(view.string, committed))
     }
 
     @Test(arguments: [false, true])
@@ -1023,13 +1023,13 @@ struct TextKitEditorTests {
         #expect(!proposed)
         replace("日")
         #expect(view.markedRange() == marked)
-        #expect(view.string.utf8.elementsEqual((source + "仮").utf8))
+        #expect(SourceEquality.matches(view.string, source + "仮"))
         #expect(events == [.composing(true)])
 
         replace("ab")
         #expect(view.hasMarkedText() != commits)
         let accepted = "ab" + String(source.dropFirst()) + "仮"
-        #expect(view.string.utf8.elementsEqual(accepted.utf8))
+        #expect(SourceEquality.matches(view.string, accepted))
         if !commits { view.unmarkText() }
         #expect(events == [.composing(true), .source(accepted), .composing(false)])
     }
@@ -1051,11 +1051,11 @@ struct TextKitEditorTests {
 
         view.insertText("本\r\n", replacementRange: implicitRange)
         try #require(view.hasMarkedText())
-        #expect(view.string.utf8.elementsEqual(("日" + source).utf8))
+        #expect(SourceEquality.matches(view.string, "日" + source))
         #expect(events == [.composing(true)])
         setMarkedText("", in: view)
         #expect(!view.hasMarkedText())
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(events == [.composing(true), .composing(false)])
     }
 
@@ -1080,7 +1080,7 @@ struct TextKitEditorTests {
         view.unmarkText()
         #expect(!view.hasMarkedText())
         let committed = half + "\r\n" + half
-        #expect(view.string.utf8.elementsEqual(committed.utf8))
+        #expect(SourceEquality.matches(view.string, committed))
         #expect(reported == [committed])
     }
 
@@ -1104,7 +1104,7 @@ struct TextKitEditorTests {
         view.setSelectedRange(selection)
 
         view.deleteBackward(nil)
-        #expect(view.string.utf8.elementsEqual(source.utf8))
+        #expect(SourceEquality.matches(view.string, source))
         #expect(view.selectedRange() == selection)
         #expect(reported.isEmpty)
         #expect(view.undoManager?.canUndo == false)

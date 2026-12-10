@@ -14,6 +14,9 @@ package enum EditorSourceAdmission {
     /// large paragraph for TextKit to lay out. Do not split or copy the text.
     package static func rejection(for source: String) -> Rejection? {
         var scan = Scan()
+        if let result = source.utf8.withContiguousStorageIfAvailable({ scan.rejection(inUTF8: $0) }) {
+            return result
+        }
         return scan.rejection(in: source.unicodeScalars)
     }
 
@@ -22,7 +25,13 @@ package enum EditorSourceAdmission {
     package static func rejection(inParts parts: [String.UnicodeScalarView.SubSequence]) -> Rejection? {
         var scan = Scan()
         for part in parts {
-            if let limit = scan.rejection(in: part) { return limit }
+            let limit: Rejection?
+            if let fast = Substring(part).utf8.withContiguousStorageIfAvailable({ scan.rejection(inUTF8: $0) }) {
+                limit = fast
+            } else {
+                limit = scan.rejection(in: part)
+            }
+            if let limit { return limit }
         }
         return nil
     }
@@ -31,6 +40,55 @@ package enum EditorSourceAdmission {
         var lineCount = 1
         var paragraphBytes = 0
         var previousWasCR = false
+
+        mutating func rejection(inUTF8 bytes: UnsafeBufferPointer<UInt8>) -> Rejection? {
+            guard let base = bytes.baseAddress else { return nil }
+            let count = bytes.count
+            var i = 0
+            while i < count {
+                let b = base[i]
+                if b == 0x0A {
+                    if !previousWasCR {
+                        lineCount += 1
+                        if lineCount > maximumLineCount { return .tooManyLines }
+                    }
+                    previousWasCR = false
+                    paragraphBytes = 0
+                    i += 1
+                } else if b == 0x0D {
+                    lineCount += 1
+                    if lineCount > maximumLineCount { return .tooManyLines }
+                    previousWasCR = true
+                    paragraphBytes = 0
+                    i += 1
+                } else if b == 0xC2, i + 1 < count, base[i + 1] == 0x85 {
+                    lineCount += 1
+                    if lineCount > maximumLineCount { return .tooManyLines }
+                    previousWasCR = false
+                    paragraphBytes += 2
+                    if paragraphBytes > maximumParagraphBytes { return .paragraphTooLong }
+                    i += 2
+                } else if b == 0xE2, i + 2 < count, base[i + 1] == 0x80,
+                          base[i + 2] == 0xA8 || base[i + 2] == 0xA9 {
+                    lineCount += 1
+                    if lineCount > maximumLineCount { return .tooManyLines }
+                    previousWasCR = false
+                    if base[i + 2] == 0xA9 {
+                        paragraphBytes = 0
+                    } else {
+                        paragraphBytes += 3
+                        if paragraphBytes > maximumParagraphBytes { return .paragraphTooLong }
+                    }
+                    i += 3
+                } else {
+                    previousWasCR = false
+                    paragraphBytes += 1
+                    if paragraphBytes > maximumParagraphBytes { return .paragraphTooLong }
+                    i += 1
+                }
+            }
+            return nil
+        }
 
         mutating func rejection(in scalars: some Sequence<Unicode.Scalar>) -> Rejection? {
             for scalar in scalars {
