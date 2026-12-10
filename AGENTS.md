@@ -77,6 +77,8 @@ Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/ass
 
 ## Verification
 
+検証はローカルで行う。GitHub Actions の Quality は、リモート検証が必要なときに手動で実行する。
+
 変更の種類に応じて、**下から必要な段まで**を走らせてから完了報告する。
 ホスト都合でできない段は「未実施」と明示し、通ったと書かない。
 
