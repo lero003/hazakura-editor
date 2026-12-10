@@ -5,8 +5,6 @@ Scope: Warning-expected DMG preview distribution
 Authority: Medium
 Last reviewed: 2026-06-18
 
-Hazakura Editor 5の配布版はSwift製です。[GitHub直接配布の手順と機能範囲](next-native-direct-release.md)を参照してください。以下のチェックリストは第一世代の配布用です。
-
 This checklist is for a warning-expected binary DMG preview lane only. It was used for the `v0.2.0-pre.0`, `v0.2.0-pre.1`, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.18.0`, and `v0.20.0` warning-expected DMG previews and remains the current boundary for similar preview releases. Current GitHub Release DMG builds require Developer ID Application signing, but remain warning-expected until notarization and stapling are added as a separate lane.
 
 Do not attach the DMG to the source-only GitHub Release. Do not create tags, push commits, publish a GitHub Release, or attach assets without explicit approval.

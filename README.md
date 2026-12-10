@@ -1,54 +1,26 @@
 <p align="center">
-  <img src="next/Resources/HazakuraEditor.icon/Assets/hazakura-mark-color.svg" width="104" alt="葉桜の紋">
+  <img src="src/assets/hazakura-mark.png" width="104" alt="葉桜の紋">
 </p>
 
 # Hazakura Editor
 
-**Markdownで書き、本として読み、手元に保存する。**
+**Markdownで書き、本として読み、ローカルAIで整える。**
 
-Hazakura Editor は、Macで日本語の原稿を書くためのテキストエディタです。Markdownやプレーンテキストをそのまま開き、書いている途中でも、ページをめくって読者の目で読み返せます。
+Hazakura Editor は Mac 向けの Markdown・テキストエディタです。原稿を開いて書き、プレビューや読書表示で読み返し、差分を確認して保存できます。このリポジトリで Tauri・React・Rust 版を保守します。[日本の Mac App Store](https://apps.apple.com/jp/app/hazakura-editor/id6778637880?mt=12) · [GitHub Releases](https://github.com/lero003/hazakura-editor/releases)
 
-このリポジトリでは **Hazakura Editor 5** を開発しています。現行のアプリは SwiftUI・AppKit・TextKit 2 で実装しており、配布版の対象はAppleシリコン搭載のMac、macOS 26以降です。
+## Swift 版を使っていた方へ
 
-## v5.0.0 RC 6を試す
+以前ここで配布した Swift 製「Hazakura Editor (GitHub).app」の開発は、独立製品 [Hazakura Editor X](https://github.com/lero003/hazakura-editor-x) に移りました。今後の DMG は [X の Releases](https://github.com/lero003/hazakura-editor-x/releases) で配布します。旧 RC の更新確認は引き続きこのリポジトリを開くため、X の公開後は新しい配布ページから手動でインストールしてください。
 
-[GitHubでv5.0.0 RC 6を開く](https://github.com/lero003/hazakura-editor/releases/tag/direct-v5.0.0-rc.6)。Appleシリコン搭載Mac（macOS 26以降）で、Assets の `HazakuraEditor-5.0.0-rc-build6-macos-arm64.dmg` を開き、`Hazakura Editor (GitHub).app` を「アプリケーション」にコピーしてください。Developer ID署名・Apple公証済みです。同じページに検証用の `SHA256SUMS.txt` があります。
+保存済みの Markdown とテキストは、どちらの製品でもそのまま開けます。未保存の下書きや復旧したい原稿は作成したアプリでファイルに保存してから、X で選んで開いてください。設定と復旧データは各アプリが個別に管理します。
 
-RC 6は正式公開前の評価版です。まずコピーした原稿でお試しください。GitHub版の初回リリースにはAI推敲とHTTPS画像の取得を含みません。旧版の設定・履歴・復旧用の下書きは別に保管されます。必要な下書きは旧版でファイルに保存してから開いてください。
-
-[開発版の使い方](next/README.md) · [検証・配布状況](docs/current-status.md) · [旧App Store版の案内](https://apps.apple.com/jp/app/hazakura-editor/id6778637880?mt=12)
-
-## 原稿でできること
-
-- **書く** — ファイルやフォルダを開き、複数の原稿をタブで編集できます。右にプレビューを並べたまま書くことも、ペインを閉じて本文に集中することもできます。
-- **読む** — 「読書」で原稿をページ表示に切り替えられます。複数のMarkdown原稿は、章の順番を選んで一冊にまとめられます。
-- **保存する** — 編集中に原本が変わっていたら、上書きする前に内容を確認できます。中断した下書きの復元や、設定から有効にできる自動バックアップもあります。
-- **書き出す** — 原稿をHTML・PDF・EPUBに書き出せます。挿絵を含める方法や複数章の扱いは[開発版の使い方](next/README.md)を参照してください。
-
-## 開発版を起動する
-
-macOS 26以降のSDKとSwift 6.2以上を使います。リポジトリのルートで次を実行すると、開発用のアプリが起動します。
+## 開発
 
 ```sh
-bash next/scripts/run-dev.sh
+npm ci
+npm run dev
 ```
 
-Swiftのテストは同じディレクトリから実行できます。
+Developer ビルドは `npm run build:developer-preview`、ストア向けの手順は [App Store 配布ガイド](docs/app-store-build.md) を参照してください。App Store と TestFlight は既存のアプリ枠を使います。
 
-```sh
-swift test --package-path next --no-parallel
-```
-
-## リポジトリの案内
-
-| 探しているもの | 場所 |
-| --- | --- |
-| 現行アプリのソース | [画面と操作](next/Sources/HazakuraNext/) · [原稿・保存・復旧](next/Sources/HazakuraNextCore/) · [本文エディタ](next/Sources/HazakuraNextEditor/) |
-| アイコン・配布リソース | [next/Resources](next/Resources/) |
-| テスト・ビルド手順 | [Swiftテスト](next/Tests/) · [開発ガイド](next/README.md) · [GitHub直接配布](docs/next-native-direct-release.md) · [TestFlight用ビルド](docs/next-native-testflight.md) |
-| 開発状況・設計 | [作業キュー](docs/current-work.md) · [信頼境界](docs/security-boundary.md) · [文書索引](docs/README.md) |
-| 旧版の保守 | [Reactの画面](src/) · [Tauriの実装](src-tauri/) · [当時の開発・ビルド手順](https://github.com/lero003/hazakura-editor/blob/7ca0d45726159a28f166a39df7ea63208d3d1e75/README.md) |
-
-## ライセンスと謝辞
-
-[ライセンス](LICENSE) · [現行アプリのサードパーティ通知](next/Resources/THIRD_PARTY_NOTICES.md)
+[現状](docs/current-status.md) · [変更履歴](CHANGELOG.md) · [ロードマップ](docs/roadmap.md) · [開発資料](docs/README.md) · [セキュリティ](SECURITY.md) · [ライセンス](LICENSE) · [第三者表示](THIRD_PARTY_NOTICES.md)

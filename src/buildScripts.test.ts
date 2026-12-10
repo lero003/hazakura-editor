@@ -858,14 +858,13 @@ describe("macOS build scripts", () => {
   it("keeps living docs aligned on the published version and development lane", () => {
     const expectedSnippets = {
       "README.md": [
-        "(next/README.md)",
-        "(next/Sources/HazakuraNext/)",
-        "bash next/scripts/run-dev.sh",
-        "swift test --package-path next",
+        "npm run build:developer-preview",
+        "https://github.com/lero003/hazakura-editor-x",
+        "https://apps.apple.com/jp/app/hazakura-editor/id6778637880",
         "(docs/current-status.md)",
       ],
       "docs/app-store-build.md": [
-        "Published App Store version: `3.2.1`",
+        "Published App Store version: `3.4.0`",
         `Current source / Developer version: \`${packageJson.version}\``,
         "GitHub source tag: `v3.0.0`",
       ],
@@ -891,7 +890,7 @@ describe("macOS build scripts", () => {
       ],
       "docs/roadmap.md": [
         `| ソース版 | ${packageJson.version}`,
-        "| 公開版 | v3.2.1（2026-10-14オーナー報告。公開build/source対応はこの作業で未再確認） |",
+        "| 公開版 | 3.4.0（2026-12-11、日本の Mac App Store で確認） |",
         "## Phase Decision — 2026-09-09",
         "**v3.0**",
         "**v3.1**",

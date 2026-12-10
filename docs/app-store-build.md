@@ -54,12 +54,7 @@ Agent Workbench behind its existing boundary.
 
 - App name: `Hazakura Editor`
 - Bundle ID: `dev.hazakura.editor`
-- Published App Store version: `3.2.1` (2026-10-14 owner report: testing passed
-  and the version is public). Exact released-build provenance, build number,
-  and rollout coverage remain unverified here.
-- App Review submission: v3.3 is submitted by owner report (2026-10-19).
-  Its submitted build/source identity and Apple's current review status have
-  not been independently checked here.
+- Published App Store version: `3.4.0` (Japanese listing, 2026-12-11). The corresponding source checkpoint is `release/v3.4.0` at `e4d3d0d2`. The exact binary-to-commit mapping is unverified.
 - Current source / Developer version: `3.4.1`. This is the Edohigan scene
   candidate (two-layer three.js theme); its device and signed TestFlight
   acceptance are pending, and the tag/package are not cut.

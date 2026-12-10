@@ -22,3 +22,7 @@ habitat-report/
 
 # Import Assist Swift package build output
 src-helpers/import-assist/.build/
+
+# Local build caches from before the native editor moved to its own repository.
+/next/.build/
+/next/.swiftpm/

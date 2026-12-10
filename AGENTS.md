@@ -3,7 +3,7 @@
 Status: Canonical
 Scope: Agent entry rules for this repository
 Authority: High
-Last reviewed: 2026-12-04（main での開発と作業ツリー）
+Last reviewed: 2026-07-16
 
 このファイルは AI / 外部エージェント向けの作業入口である。製品の現状詳細やリリース番号はここに書かず、下の正本ドキュメントを読む。
 
@@ -11,14 +11,12 @@ Last reviewed: 2026-12-04（main での開発と作業ツリー）
 
 `Hazakura Editor` は macOS 向けの **Markdown-first Safe Editor** である。
 
-- Swift版v5の主コピー: **Markdownで書き、本として読み、手元に保存する。** GitHub版の配布仕様は [直接配布ガイド](docs/next-native-direct-release.md) を参照。
+- 主コピー: **Markdownで書き、本として読み、ローカルAIで整える。**
 - 副コピー: メモ帳より賢く、IDEより静か。
 - Markdown / テキスト source が正本。勝手に書き換えない。
 - **Safe Editor が主面**。IDE・Git クライアント・汎用ターミナル・拡張基盤・プロジェクト解析器にはしない。
 
 ### Surfaces（触る前に分類する）
-
-以下は製品の境界であり、第二世代の実装済み機能を示す表ではない。
 
 | Surface | 扱い |
 |---|---|
@@ -26,11 +24,9 @@ Last reviewed: 2026-12-04（main での開発と作業ツリー）
 | L Mode / えるモード | 読み書きの presentation。source 意味と保存内容を壊さない。 |
 | Review Desk | 候補の手動確認。明示操作・低目立ちを維持。 |
 | Hazakura Local Assist | オンデバイス提案。network fallback / auto-save / tool calling なし。 |
-| Agent Workbench | 第一世代の **Developer レーン専用**の別 trust boundary。allowlist された local CLI 1 セッション。汎用シェルではない。第二世代では再評価まで保留。 |
+| Agent Workbench | **Developer レーン専用**の別 trust boundary。allowlist された local CLI 1 セッション。汎用シェルではない。 |
 | Workspace file ops | 選択 workspace 内に閉じる。フルファイルマネージャにしない。 |
 | OKF review / scaffold | 明示操作のみ。起動時スキャン・自動修正・Book Scope は入れない。 |
-
-第二世代の主な配布先は GitHub Releases。[直接配布ガイド](docs/next-native-direct-release.md)を正本とする。
 
 App Store レーンは Safe Editor 中心（Agent Workbench / 外部 CLI agent を載せない）。
 Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/assist-surface-strategy.md` を正本とする。
@@ -40,11 +36,11 @@ Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/ass
 作業前に必ず:
 
 1. `git status --short --branch` — 既存の未コミット変更はユーザー / 前エージェントの作業。勝手に戻さない。
-2. 次の正本を読む（対象別の参照先と更新先は [文書索引](docs/README.md)）:
-   - **次の一手**: [作業キュー](docs/current-work.md#active-queue)
-   - **現状**: [実装・検証・配布状態](docs/current-status.md)
-   - **方向**: [ロードマップ](docs/roadmap.md) / [製品概要](docs/product-brief.md)
-   - **境界**: [信頼境界](docs/security-boundary.md)（必須級）
+2. 次の正本を読む（詳細は `docs/README.md`）:
+   - **次の一手**: `docs/current-work.md`
+   - **現状**: `docs/current-status.md` / `docs/handoff.md`
+   - **方向**: `docs/roadmap.md` / `docs/product-brief.md`
+   - **境界**: `docs/security-boundary.md`（必須級）
 3. 触る面に応じて追加で読む:
    - Agent Workbench → `docs/agent-workbench-boundary.md`
    - Assist / Local Assist → `docs/assist-surface-strategy.md`
@@ -55,17 +51,11 @@ Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/ass
 
 `docs/archive/` と発想原本（旧 `markdown-safe-editor-plan` など）は履歴。現行ルールの正本にしない。
 
-### 開発レーンを分ける
+### 製品と Git の運用
 
-- **第一世代**: ルートのTauri / React / CodeMirror / Rust。既存の製品ソース、ビルド、リリース計画を維持する。
-- **第二世代**: 独立した [`next/`](next/README.md) のmacOSネイティブ再構築。Swift / SwiftUI + AppKit / TextKit 2を使う。既存コードの逐語移植・段階的置換ではなく、安全契約・失敗例・受け入れ基準を参照して設計し直す。開発用Bundle IDとデータ領域を分離し、第一世代と同じ設定・原稿・復旧データを使わない。
-- フェーズと対象は[ロードマップ](docs/roadmap.md#第二世代設計)と[作業キュー](docs/current-work.md#active-queue)を参照。旧リファクタのブランチ・ドラフトPR、各worktreeの未コミット作業は破棄・取り込みをしない。
+このリポジトリの main は Tauri 製 Hazakura Editor の保守用。Swift 製の [Hazakura Editor X](https://github.com/lero003/hazakura-editor-x) は別リポジトリで開発する。App Store・TestFlight と GitHub の第一世代向け配布は本リポジトリに属する。原稿は両製品で明示的に開いて編集できる。
 
-### Git と作業ディレクトリ
-
-- 通常の修正はリポジトリ直下の `main` で行う。作業前に状態を確認し、`git pull --ff-only origin main` で同期する。第二世代の実装は `next/`、第一世代はルートの `src/`・`src-tauri/`、運用文書は `docs/` に置く。
-- 一つの目的に絞って差分を確認し、対象の検証を通してコミットし、`git push origin main` する。他の更新で push が拒否されたら、未公開の自分のコミットを最新の `origin/main` に載せ直して再検証する。共有 `main` への force push は行わない。
-- レビューを依頼された場合や並行作業の分離が必要な場合は短命のブランチ・PRを使える。追加の worktree はリポジトリの外に作り、統合後に未コミット変更・配布物・利用中のアプリを確認して片付ける。署名・Appleへの送信や公開は個別の配布手順に従う。
+通常の修正は main で作業前に状態を確認し、git pull --ff-only origin main で同期する。対象の検証と差分確認後に通常のコミットで push する。公開タグは固定し、共有 main を force push しない。既存ブランチ・worktree・stash を勝手に変更しない。Playwright の導入・復元は明示許可が必要。
 
 ## Working Rules
 
@@ -89,7 +79,6 @@ Developer / GitHub レーンとの差は `docs/app-store-build.md` と `docs/ass
 
 変更の種類に応じて、**下から必要な段まで**を走らせてから完了報告する。
 ホスト都合でできない段は「未実施」と明示し、通ったと書かない。
-1〜3のnpm/Cargo手順は第一世代専用。第二世代は [`next/` の起動・検証手順](next/README.md)に従い、実施した自動テスト・ビルド・起動と、手動操作・性能測定を分けて報告する。
 
 ### 0. 常時（docs のみでも）
 
@@ -151,9 +140,9 @@ npm run smoke:app-store-surface
 
 ### 5. 手動 smoke
 
-- 第一世代: [実機スモーク](docs/smoke-checklist.md)。代表 fixture: `npm run smoke:fixtures:v1.10-structure` / `v1.11-okf` など（対象面に合わせる）。
-- 第二世代: [`next/` の手順](next/README.md)に従い、合成原稿を使う。第一世代の配布候補の検証とは分ける。
-- UI / IME / 保存衝突 / 実機 Assist の手動確認を自動テストで代替しない。
+- 正本: `docs/smoke-checklist.md`
+- UI / IME / 保存衝突 / 実機 assist は自動化の代替にしない
+- 代表 fixture: `npm run smoke:fixtures:v1.10-structure` / `v1.11-okf` など（触ったレーンに合わせる）
 
 ### 6. リリース直前
 
