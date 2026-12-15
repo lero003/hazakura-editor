@@ -1,0 +1,1432 @@
+/* === dialogs.css === */
+/* モーダルダイアログのアニメーション化 / Modals */
+.modal-backdrop {
+  align-items: center;
+  background: color-mix(in srgb, var(--status-bg) 50%, transparent);
+  backdrop-filter: blur(12px);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  position: fixed;
+  z-index: var(--z-dropdown);
+  animation: backdropFade 0.2s ease-out forwards;
+}
+
+.close-dialog {
+  background: rgba(var(--surface-strong-rgb), 0.85);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  max-width: 420px;
+  padding: 24px;
+  width: min(420px, calc(100vw - 48px));
+  will-change: transform, opacity;
+  animation: modalShow 0.18s var(--ease-spring) forwards;
+}
+
+/* 判断する紙面は背景の影響を受けない。警告と選択の色は内側で保つ。 */
+.close-dialog.restore-backup-dialog,
+.close-dialog.save-conflict-dialog {
+  background: var(--surface-paper);
+  backdrop-filter: none;
+}
+
+.preferences-dialog {
+  background: var(--surface-paper);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  max-height: min(760px, calc(100dvh - 48px));
+  max-width: 640px;
+  padding: 0;
+  width: min(640px, calc(100vw - 48px));
+  animation: modalShow 0.22s var(--ease-emphasized) forwards;
+  overflow: hidden;
+}
+
+/* 設定の外枠はモックの基準寸法 1100×752 を参考にする（C02）。
+   低いウィンドウ・200%文字では縮む／伸びることを許す固定切りではない。 */
+.preferences-dialog.settings-dialog {
+  max-width: 1100px;
+  max-height: min(752px, calc(100dvh - 48px));
+  width: min(1100px, calc(100vw - 48px));
+  /* hidden はフォーカス移動でスクロールできる。タイトルを含む外枠は動かさない。 */
+  overflow: clip;
+}
+
+.preferences-dialog.agent-workbench-dialog {
+  max-width: 760px;
+  width: min(760px, calc(100vw - 48px));
+}
+
+.preferences-dialog.privacy-dialog {
+  max-width: 760px;
+  width: min(760px, calc(100vw - 48px));
+}
+
+.preferences-header {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: space-between;
+  padding: 18px 20px;
+}
+
+.preferences-header h2,
+.preference-section h3 {
+  margin: 0;
+}
+
+.preferences-header h2 {
+  font-size: 17px;
+}
+
+:root[data-theme="yakou"] .preferences-header h2,
+:root[data-theme="shokou"] .preferences-header h2,
+:root[data-theme="edohigan"] .preferences-header h2,
+:root[data-theme="shinkai"] .preferences-header h2 {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 800;
+}
+
+.icon-button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+  color: var(--text-muted);
+  display: flex;
+  height: 28px;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+  width: 28px;
+}
+
+.icon-button:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.preferences-sections {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-preferences {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 1ページ1セクションの設定面（オンデバイスモデル）。設定本体は2カラムだが、
+   この面は1セクションしか持たないため、左半分へ縮めず全幅で使う。 */
+.settings-preferences.models-preferences {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 独立ページの見出しは、設定カテゴリの小さなラベルではなく面の題名として出す。 */
+.settings-preferences.models-preferences .preference-section > h3 {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.agent-workbench-settings {
+  display: grid;
+  gap: 0;
+  grid-template-columns: 0.82fr 1fr;
+}
+
+.apple-assist-manage-models-button {
+  align-self: flex-start;
+}
+
+.agent-workbench-settings .preference-section:nth-child(3) {
+  border-top: 1px solid var(--border);
+  grid-column: 1 / -1;
+}
+
+.preference-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+}
+
+.preference-section + .preference-section {
+  border-left: 1px solid var(--border);
+}
+
+.preference-section:nth-child(2n + 1) {
+  border-left: 0;
+}
+
+.settings-preferences .preference-section {
+  border-left: 1px solid var(--border);
+}
+
+.settings-preferences .preference-section:nth-child(2n + 1) {
+  border-left: 0;
+}
+
+.settings-preferences .preference-section:nth-child(n + 3) {
+  border-top: 1px solid var(--border);
+}
+
+.agent-workbench-settings .preference-section:nth-child(2n + 1) {
+  border-left: 0;
+}
+
+.preference-section h3 {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.field-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-control span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.field-control .field-hint {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.field-control input,
+.field-control select {
+  min-height: 32px;
+}
+
+/* L Mode — main feature. Wrap its two toggles in a quiet, paper-like
+   card so it reads as "this is the headline setting" rather than
+   another checkbox. Pairs with the L Mode design intent (lMode
+   should feel like writing in a library, not a tech tool). */
+.preference-feature {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 12px 14px;
+}
+
+.preference-feature-lede {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.preference-feature-label {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.preference-feature-description {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.preference-section-title-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-workbench-settings .preference-section-title-row {
+  order: -2;
+}
+
+.preference-preview-badge {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-pill);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  padding: 4px 8px;
+  text-transform: uppercase;
+}
+
+.preference-availability-card {
+  --availability-accent: var(--accent);
+  background: color-mix(
+    in srgb,
+    var(--availability-accent) 10%,
+    var(--surface-muted)
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--availability-accent) 42%, var(--border));
+  border-radius: var(--radius-md);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 700;
+  line-height: 1.4;
+  order: -1;
+  padding: 10px 12px;
+}
+
+.preference-availability-card-available {
+  --availability-accent: #2f7d57;
+}
+
+.preference-availability-card-unavailable {
+  --availability-accent: var(--danger);
+}
+
+.preference-availability-card-disabled,
+.preference-availability-card-unsupported {
+  --availability-accent: var(--danger);
+}
+
+.preference-availability-label {
+  color: var(--availability-accent);
+  font-size: 12px;
+}
+
+.preference-availability-detail {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.preference-note,
+.preference-warning {
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  padding: 8px 10px;
+}
+
+.core-ai-model-manager {
+  display: grid;
+  gap: 14px;
+}
+
+.core-ai-current-model {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.core-ai-current-model strong { font-size: 13px; }
+.core-ai-current-model span { color: var(--text-muted); font-size: 12px; }
+.core-ai-current-model span:last-child { margin-inline-start: auto; }
+.core-ai-generation-profile > summary { cursor: pointer; font-weight: 700; }
+.core-ai-generation-profile > summary::marker { color: var(--text-muted); }
+.core-ai-generation-profile-summary {
+  display: inline-flex;
+  margin-inline-start: 4px;
+  width: calc(100% - 20px);
+}
+.core-ai-model-list { display: grid; gap: 10px; }
+.core-ai-local-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.core-ai-local-actions .field-hint { margin: 0; }
+.core-ai-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.core-ai-model-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.core-ai-model-row-main { display: grid; gap: 7px; min-width: 0; }
+.core-ai-model-row-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.core-ai-model-row-heading strong { font-size: 14px; }
+.core-ai-model-source,
+.core-ai-model-selected {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+}
+.core-ai-model-source { background: var(--surface-muted); color: var(--text-muted); }
+.core-ai-model-selected { background: var(--accent-soft); color: var(--accent); }
+.core-ai-model-status { color: var(--text-muted); font-size: 12px; font-weight: 650; }
+.core-ai-model-status.is-error { color: var(--accent); }
+.core-ai-model-fact { color: var(--text-muted); font-size: 12px; }
+.core-ai-model-facts { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.core-ai-model-facts span { color: var(--text-muted); font-size: 12px; }
+.core-ai-model-row progress { width: min(300px, 100%); accent-color: var(--accent); }
+.core-ai-model-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.core-ai-model-actions button { padding: 6px 10px; white-space: nowrap; }
+.core-ai-model-actions .core-ai-model-remove { color: var(--text-muted); }
+.core-ai-model-check-hint,
+.core-ai-model-update-hint,
+.core-ai-model-check-result { grid-column: 1 / -1; }
+.core-ai-model-check-result { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.core-ai-model-check-result blockquote {
+  margin: 0;
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--accent);
+  background: var(--surface-muted);
+  white-space: pre-wrap;
+}
+.core-ai-model-details,
+.core-ai-manager-details { color: var(--text-muted); font-size: 12px; }
+.core-ai-model-details { grid-column: 1 / -1; }
+.core-ai-model-details summary,
+.core-ai-manager-details summary { cursor: pointer; width: fit-content; }
+.core-ai-model-details > span,
+.core-ai-model-details > code { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.core-ai-manager-details > p { margin-top: 7px; }
+
+@media (max-width: 680px) {
+  .core-ai-model-row { grid-template-columns: minmax(0, 1fr); }
+  .core-ai-model-actions { justify-content: flex-start; }
+  .core-ai-current-model span:last-child { margin-inline-start: 0; }
+}
+
+.preference-note {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.preference-warning {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.restart-warning {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.restart-warning span {
+  min-width: 0;
+}
+
+.restart-warning button {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+}
+
+.agent-consent-list {
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  padding: 10px 12px 10px 24px;
+}
+
+.agent-consent-list li + li {
+  margin-top: 5px;
+}
+
+.preference-status-grid {
+  display: grid;
+  gap: 8px 12px;
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.preference-status-grid span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.preference-status-grid strong {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close-dialog h2 {
+  font-size: 18px;
+  margin: 0 0 10px;
+  font-weight: 700;
+}
+
+.close-dialog p {
+  color: var(--text-muted);
+  font-size: 14px;
+  margin: 0 0 20px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.epub-export-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.close-dialog .epub-export-settings-note {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 16px;
+  opacity: 0.85;
+}
+
+.epub-export-settings-form .dialog-actions {
+  margin-top: 4px;
+}
+
+.epub-cover-field {
+  display: grid;
+  gap: 6px;
+}
+
+.epub-cover-field > span:first-child {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.epub-cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.epub-cover-selection {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pdf-export-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.close-dialog .pdf-export-settings-note {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 16px;
+  opacity: 0.85;
+}
+
+.export-scope-selector {
+  border: 0;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+.export-scope-selector legend {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  grid-column: 1 / -1;
+  margin-bottom: 2px;
+}
+
+.export-scope-selector label {
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+}
+
+.export-scope-selector label:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.export-preflight-summary {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+}
+
+.export-preflight-summary div {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+}
+
+.export-preflight-summary dt,
+.export-preflight-summary dd {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.export-preflight-issues {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.export-preflight-issues li[data-severity="error"] {
+  color: var(--danger, #b42318);
+}
+
+.export-preflight-summary dt {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.export-preflight-summary dd {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.pdf-margin-presets {
+  border: 0;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.pdf-margin-presets legend {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+
+.pdf-margin-preset {
+  align-items: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: grid;
+  gap: 9px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 10px;
+}
+
+.pdf-margin-preset:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.pdf-margin-preset span {
+  display: grid;
+  gap: 2px;
+}
+
+.pdf-margin-preset strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.pdf-margin-preset small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* 本全体を選べない理由など、スコープの補足。 */
+.export-scope-note { color: var(--text-muted); font-size: 12px; }
+
+/* 生成元と利用可否、そして「しないこと」の境界（モック17）。 */
+.assist-capability {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-paper);
+}
+.assist-capability-icon { display: inline-flex; flex: 0 0 auto; color: var(--accent); }
+.assist-capability-body { min-width: 0; }
+.assist-capability-title { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.assist-capability-body p { margin: 0 0 2px; }
+.assist-boundary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.assist-boundary {
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.assist-boundary-title { margin: 0 0 3px; font-size: 12.5px; font-weight: 600; }
+.assist-boundary p { margin: 0; }
+@media (max-width: 560px) { .assist-boundary-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* 文字サイズ設定の結果を1箇所で確かめる面（モック16のLIVE PREVIEW）。 */
+.settings-type-preview {
+  display: grid;
+  grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  gap: 12px 16px;
+  margin: 12px 0 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-paper);
+}
+.settings-type-preview-caption {
+  grid-column: 1 / -1;
+  display: block;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.settings-type-preview-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+.settings-type-preview-row-label {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.settings-type-preview-row-sample {
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .settings-type-preview-row { display: block; }
+  .settings-type-preview-row-label { display: block; }
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.dialog-actions button:first-child {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.dialog-actions button:first-child:hover {
+  background: var(--accent);
+  opacity: 0.9;
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+/* PDF export is a short confirmation step. Keep pointer hover feedback flat so
+   the action row does not look as if it shifts or rerasterizes under the mouse. */
+.pdf-export-settings-dialog .dialog-actions button:hover:not(:disabled) {
+  opacity: 1;
+  transform: none;
+}
+
+.pdf-export-settings-dialog .dialog-actions button:hover:not(:disabled):not(:focus-visible) {
+  box-shadow: var(--shadow-sm);
+}
+
+:root[data-theme="yakou"] .dialog-actions button:first-child,
+:root[data-theme="edohigan"] .dialog-actions button:first-child,
+:root[data-theme="shinkai"] .dialog-actions button:first-child {
+  background: var(--accent-gradient);
+  border: 0;
+  color: var(--accent-contrast, #ffffff);
+  padding: 7px 13px;
+}
+
+:root[data-theme="shokou"] .dialog-actions button:first-child {
+  background: var(--accent-gradient);
+  border: 0;
+  padding: 7px 13px;
+  color: var(--accent-contrast, #ffffff);
+}
+
+:root[data-theme="crt"] .dialog-actions button:first-child {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+@media (max-width: 1040px) {
+  .app-shell {
+    grid-template-rows: 74px min-content minmax(0, 1fr) 28px;
+  }
+
+  .workspace {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .editor-preview-grid {
+    grid-template-columns: minmax(300px, 1fr) minmax(280px, 0.82fr);
+  }
+
+  .start-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .preferences-sections,
+  .agent-workbench-settings {
+    grid-template-columns: 1fr;
+  }
+
+  .agent-workbench-settings .preference-section:nth-child(3) {
+    grid-column: auto;
+  }
+
+  .preference-section + .preference-section,
+  .settings-preferences .preference-section {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .settings-preferences .preference-section:first-child {
+    border-top: 0;
+  }
+}
+
+/* === restore-backup-dialog === */
+.restore-backup-dialog {
+  max-width: 520px;
+  width: min(520px, calc(100vw - 48px));
+}
+
+.restore-backup-file {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: -4px 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.restore-backup-message {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+
+.restore-backup-list {
+  list-style: none;
+  margin: 0 0 16px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.restore-backup-row {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  padding: 8px 12px;
+  text-align: left;
+  width: 100%;
+}
+
+.restore-backup-row:hover,
+.restore-backup-row:focus-visible {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.restore-backup-row-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.restore-backup-row-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* Local Data Disclosure / Help-document viewer (v0.16
+   app-store-quality: privacy-local-data slice). The pane
+   reads a bundled English `.md` file through
+   `renderMarkdown()` and renders it as a small Help
+   document inside the existing Preferences dialog shell.
+   The document and its optional publication notes share one scroll region. It is designed to be
+   reused by future Help-document slices (Privacy Policy,
+   Open Source Licenses, About, Support Diagnostics)
+   without re-inventing the chrome. */
+.privacy-preferences {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.privacy-preferences-meta {
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: 10px;
+  padding: 16px 20px 14px;
+}
+
+.privacy-preferences-kicker {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.privacy-boundary-note {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.privacy-boundary-note-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+
+.privacy-boundary-note-body {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.privacy-tab-panel-scroll {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.help-doc {
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.7;
+  max-width: 100%;
+  padding: 22px 26px 28px;
+}
+
+.help-doc > :first-child {
+  margin-top: 0;
+}
+
+.help-doc > :last-child {
+  margin-bottom: 0;
+}
+
+.help-doc h1,
+.help-doc h2,
+.help-doc h3 {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.help-doc h1 {
+  border-bottom: 1px solid var(--border);
+  font-size: 20px;
+  margin: 0 0 18px;
+  padding-bottom: 10px;
+}
+
+.help-doc h2 {
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  margin: 26px 0 12px;
+  padding-bottom: 6px;
+}
+
+.help-doc h3 {
+  font-size: 13.5px;
+  margin: 20px 0 8px;
+}
+
+.help-doc p {
+  margin: 0 0 12px;
+}
+
+.help-doc blockquote {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  color: var(--text-muted);
+  margin: 14px 0;
+  padding: 10px 14px;
+}
+
+.help-doc blockquote p {
+  margin: 0;
+}
+
+.help-doc ul,
+.help-doc ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.help-doc li + li {
+  margin-top: 4px;
+}
+
+.help-doc code {
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+}
+
+.help-doc pre {
+  background: var(--status-bg);
+  border-radius: var(--radius-md);
+  color: var(--status-text);
+  overflow-x: auto;
+  padding: 12px 14px;
+}
+
+.help-doc pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.diagnostics-help-intro {
+  padding-bottom: 12px;
+}
+
+.diagnostics-pane-actions {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin: 0 26px;
+  padding: 14px 0 10px;
+}
+
+.diagnostics-pane-actions button {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 30px;
+  padding: 6px 11px;
+}
+
+.diagnostics-pane-actions button:hover:not(:disabled),
+.diagnostics-pane-actions button:focus-visible {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+}
+
+.diagnostics-pane-actions button.diagnostics-pane-copy {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 86%, var(--border));
+  color: var(--surface-strong);
+}
+
+:root[data-theme="dark"] .diagnostics-pane-actions button.diagnostics-pane-copy,
+:root[data-theme="yakou"] .diagnostics-pane-actions button.diagnostics-pane-copy,
+:root[data-theme="edohigan"] .diagnostics-pane-actions button.diagnostics-pane-copy,
+:root[data-theme="crt"] .diagnostics-pane-actions button.diagnostics-pane-copy,
+:root[data-theme="shinkai"] .diagnostics-pane-actions button.diagnostics-pane-copy {
+  color: var(--status-bg);
+}
+
+.diagnostics-pane-actions button.diagnostics-pane-copy:hover:not(:disabled),
+.diagnostics-pane-actions button.diagnostics-pane-copy:focus-visible {
+  background: color-mix(in srgb, var(--accent) 88%, var(--surface-strong));
+}
+
+.diagnostics-pane-json {
+  background: var(--status-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--status-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0 26px 26px;
+  max-height: min(240px, 34dvh);
+  min-height: 132px;
+  overflow: auto;
+  padding: 12px 14px;
+  white-space: pre;
+}
+
+.help-doc a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  text-underline-offset: 2px;
+}
+
+.help-doc a:hover,
+.help-doc a:focus-visible {
+  text-decoration-color: var(--accent);
+}
+
+.help-doc hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 20px 0;
+}
+
+.privacy-preferences-footer {
+  background: var(--surface-muted);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+  padding: 10px 20px 12px;
+}
+
+.privacy-preferences-footer-text {
+  margin: 0;
+}
+
+/* Visually hidden, still in the accessibility tree. Used by
+   the dialog header on Help-document panes, where the
+   pane's own H1 is the visible document title and the
+   dialog h2 only needs to exist for `aria-labelledby`. */
+.sr-only {
+  border: 0;
+  clip: rect(0, 0, 0, 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* UI-E4a: shared export shell; only settings scroll on short windows. */
+/* 実機フィードバック: 形式ナビの切替は「いまのダイアログを閉じて次を開く」ので、
+   登場フェード（modalShow 0.18s）が毎回再生されて切り替え感が強く出ていた。
+   この面は連続した1つの枠として見せたいので、フェードを持たない。
+   （外枠の高さを揃え、本文だけをスクロールさせる） */
+.close-dialog.export-settings-dialog {
+  --export-content-inset: 24px;
+  background: var(--surface-paper);
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden;
+  animation: none;
+}
+.export-settings-dialog .export-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  /* 最も高い面（EPUB: 実測 779px = ヘッダー93 + タブ44 + 本文542 + フッター98 + 罫線2）に
+     合わせて**外枠**の高さを固定する。揃えるべきは本文の最小高さではなく外枠である
+     ——本文側に min-height を置くと、長い文書名でヘッダーが伸びたときに
+     フッターが枠外へ押し出される（外部レビュー R2: 960×640・240字名で 69.19px はみ出し）。
+     低い窓では viewport に合わせて縮み、本文だけがスクロールする。 */
+  height: min(779px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  min-height: 0;
+}
+.export-settings-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px var(--export-content-inset);
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.export-settings-header > div { min-width: 0; }
+.export-settings-header p { overflow-wrap: anywhere; margin-bottom: 0; }
+/* 形式ナビ（画面11）: 3つのコマンドは残したまま、同じ画面で形式を選ぶ。
+   実機フィードバック: ボタンの左端だけ枠に接していて余白が無く、切り替え時に
+   枠が入れ替わる印象が強かった。ヘッダー・本文と同じ 24px の内側に揃えた**タブ帯**にし、
+   下線と本体を繋げてタブとして読ませる。 */
+.export-format-nav {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  /* タブ自身の左右パディング(12px)ぶんを引いて、**ラベルの左端**を本文・見出しの
+     24px に揃える（枠の左端ではなく文字の左端を揃える）。 */
+  padding: 10px calc(var(--export-content-inset) - 12px) 0;
+  background: var(--surface-muted);
+}
+.export-format-nav-button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  margin-bottom: -1px;
+  min-height: 34px;
+  padding: 6px 12px;
+}
+/* 選択中のタブは、枠と同じ面（ダイアログの下地）を持たせて本体と繋げて見せる。 */
+.export-format-nav-button:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.export-format-nav-button[aria-pressed="true"] {
+  background: var(--surface-paper);
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.export-format-nav-button:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
+
+.export-format-label {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-weight: 600;
+}
+/* 3形式で本文の高さが違う（実測: EPUB 542px / PDF 434px / HTML 273px）。外枠を固定したので
+   本文は残り空間をそのまま取り、はみ出す分だけスクロールする。`align-content: start` で
+   短い面（HTMLの説明など）が余白へ引き伸ばされないようにする。 */
+.export-settings-body {
+  align-content: start;
+  display: grid;
+  flex: 1 1 auto;
+  gap: 16px;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px var(--export-content-inset);
+}
+/* 本文は grid の gap で間隔を管理する。旧単体ダイアログの下余白を重ねない。 */
+.export-settings-body > :is(p, fieldset, .export-preflight-summary) {
+  margin: 0;
+}
+.export-settings-footer {
+  flex: 0 0 auto;
+  padding: 14px var(--export-content-inset);
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.export-settings-footer p { margin: 0; font-size: .8rem; color: var(--text-muted); }
+.export-settings-footer .dialog-actions { margin-top: 12px; flex-wrap: wrap; }
+@media (max-height: 700px) {
+  .close-dialog.export-settings-dialog { --export-content-inset: 20px; }
+  .export-settings-header { padding-block: 12px; }
+  .export-settings-body { padding-block: 12px; gap: 12px; }
+  .export-settings-footer { padding-block: 10px; }
+}
+
+/* Static theme samples: no ambient engines or document renderers per card. */
+.theme-preference-cards { display: grid; gap: 16px; }
+.theme-preference-cards h4 { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); font-weight: 500; }
+.theme-preference-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.theme-preference-card {
+  --sample-bg: #f6f8f2; --sample-text: #283a30;
+  display: flex; flex-direction: column; gap: 0; min-width: 0;
+  padding: 3px; text-align: start; border: 1px solid var(--border);
+  border-radius: 8px; color: var(--text); background: var(--surface);
+}
+.theme-preference-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-preference-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.theme-preference-paper {
+  display: flex; flex-direction: column; justify-content: center; gap: 5px;
+  min-height: 76px; padding: 12px; border-radius: 5px;
+  color: var(--sample-text); background: var(--sample-bg); font-size: 11px;
+}
+.theme-preference-paper i { display: block; width: 80%; height: 2px; background: currentColor; opacity: .35; }
+.theme-preference-paper i:last-child { width: 55%; }
+.theme-preference-name { display: flex; justify-content: space-between; gap: 8px; padding: 7px 5px; overflow-wrap: anywhere; }
+.theme-preference-card[data-theme-preview="dark"] { --sample-bg: #0e1311; --sample-text: #e8ede5; }
+.theme-preference-card[data-theme-preview="yakou"] { --sample-bg: #14122c; --sample-text: #e8e8f4; }
+.theme-preference-card[data-theme-preview="shokou"] { --sample-bg: #e4f1ff; --sample-text: #1c3554; }
+.theme-preference-card[data-theme-preview="edohigan"] { --sample-bg: #fffcf8; --sample-text: #453735; }
+.theme-preference-card[data-theme-preview="edohigan"] .theme-preference-paper {
+  background: url("../assets/themes/edohigan-branch.webp") right -12px bottom -32px / 90px auto no-repeat, var(--sample-bg);
+}
+.theme-preference-card[data-theme-preview="edohigan"] .theme-preference-paper i { width: 50%; }
+.theme-preference-card[data-theme-preview="shinkai"] { --sample-bg: #071b2b; --sample-text: #cde7f0; }
+.theme-preference-card[data-theme-preview="crt"] { --sample-bg: #081308; --sample-text: #8fef92; }
+
+.settings-layout { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.settings-category-nav { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; padding: 10px 20px; background: var(--nav-surface); border-bottom: 1px solid var(--border); }
+.settings-category-nav button { padding: 6px 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+.settings-category-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-category-nav button[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.settings-layout .preference-section h3 { scroll-margin-top: 16px; }
+
+/* Keep every settings section mounted. The rail only moves the existing body. */
+@media (min-width: 800px) and (min-height: 481px) {
+  .settings-layout { flex-direction: row; }
+  .settings-category-nav {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    width: 200px;
+    padding: 23px 14px;
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+    background: var(--nav-surface);
+    overflow-y: auto;
+  }
+  .settings-category-nav button {
+    flex: 0 0 auto;
+    min-height: 40px;
+    text-align: start;
+    padding: 10px 12px;
+    border-color: transparent;
+    background: transparent;
+    overflow-wrap: anywhere;
+    box-shadow: none;
+  }
+  .settings-category-nav button:hover { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+  .settings-category-nav button[aria-current="true"] {
+    border-color: transparent;
+    background: var(--accent-soft);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .settings-layout .settings-preferences {
+    flex: 1 1 0;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--surface);
+  }
+  .settings-layout .settings-preferences .preference-section {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 24px 28px;
+  }
+  .settings-layout .settings-preferences .preference-section:first-child { border-top: 0; }
+  .settings-layout .theme-preference-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .settings-layout .theme-preference-paper { min-height: 88px; }
+}
+/* 実機指摘⑪: 1行にラベル・数値・slider を並べる（モック16「項目行はラベルと説明を左、
+   操作と値を右へ」）。行ごとの見本（.settings-font-sample）は「この設定での見え方」
+   （.settings-type-preview）と重複していたため外した。 */
+.settings-text-sizes { display: grid; gap: 14px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.settings-text-sizes legend { padding: 0 0 10px; font-size: 12px; color: var(--text-muted); }
+.settings-font-size {
+  align-items: center;
+  display: grid;
+  gap: 6px 12px;
+  grid-template-columns: minmax(0, 1fr) 68px minmax(120px, 1.5fr);
+}
+.settings-font-size > span { grid-column: 1; }
+.settings-font-size > input[type="number"] { grid-column: 2; }
+.settings-font-size > .settings-font-range { accent-color: var(--accent); grid-column: 3; min-width: 0; }
+@media (max-width: 900px) {
+  .settings-font-size { grid-template-columns: minmax(0, 1fr) 68px; }
+  .settings-font-size > .settings-font-range { grid-column: 1 / -1; }
+}
+
+.preferences-help-navigation { min-width: 0; max-width: calc(100% - 48px); }
+.preferences-help-navigation select {
+  width: min(320px, 100%);
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  color: var(--text);
+  background: var(--surface-paper);
+  font: 500 14px/1.5 var(--font-ui);
+}
+.help-document-notes { margin: 0 26px 24px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
+.help-document-notes summary { cursor: pointer; padding: 14px 0; }
+.help-document-notes summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.help-document-notes .privacy-preferences-meta { padding: 0; border: 0; }
+.help-document-notes .privacy-preferences-footer { padding: 12px 0 0; background: transparent; border: 0; }
+
+/* Reflow at short effective viewports; keep all controls and Help text reachable. */
+@media (max-height: 480px) {
+  .preferences-dialog { max-height: calc(100dvh - 16px); width: min(640px, calc(100vw - 16px)); }
+  .preferences-dialog.settings-dialog { width: min(920px, calc(100vw - 16px)); }
+  .preferences-header { padding: 8px 12px; }
+
+  .settings-category-nav { padding: 6px 12px; flex-wrap: nowrap; overflow-x: auto; }
+  .settings-category-nav button { flex: 0 0 auto; }
+  .settings-layout .preference-section { padding: 12px; }
+  .privacy-preferences { display: block; overflow-y: auto; }
+  .privacy-tab-panel-scroll { overflow: visible; }
+}

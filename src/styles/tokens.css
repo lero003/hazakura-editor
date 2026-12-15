@@ -1,0 +1,251 @@
+/* === tokens.css === */
+/* ライト / Light 既定値: 中性グレイベースに緑の差し色を一点だけ載せる。
+   dark / edohigan / yakou / shokou / crt / shinkai は themes.css 側（または
+   各ジョークテーマ専用 CSS）で各変数を上書き済み。
+   ここは light 既定の単一ソース。差し色以外を極力ニュートラルに保つ。 */
+:root {
+  --bg: #f7f8f5;
+  /* ツールバー・タブ・ステータスなどの chrome の下地。モックは --bg を使うが、
+     「chrome」という役割として独立させ、サイドバー(--nav-surface)や
+     紙面(--surface-paper)と混ざらないようにする。 */
+  --chrome-surface: #f7f8f5;
+  /* chrome バー（ツールバー・タブ・ステータス）に**塗る**面。
+     既定は --chrome-surface と同じ。演出を持つテーマだけが半透明にして、
+     背景のアンビエントを chrome でも透かす（--chrome-surface 自体は
+     ネイティブ窓の色契約なので変えない）。 */
+  --chrome-bar-surface: var(--chrome-surface);
+  --surface: #ffffff;
+  /* 本文の紙面: 読む・書く面の下地。汎用 surface(白)とは別の意味を持つ。 */
+  --surface-paper: #fffefb;
+  /* 読む面（プレビュー・電子書籍・読書）の不透明な紙。本文のコントラストを
+     演出より優先する面で使う。--surface-paper は書き面（編集）用に少し透かせる。 */
+  --surface-paper-solid: #fffefb;
+  /* ナビ面: サイドバーや操作部の下地。全 surface を一括着色しないための意味トークン。 */
+  --nav-surface: #eef2ec;
+  --surface-rgb: 255, 255, 255;
+  --surface-strong: #ffffff;
+  --surface-strong-rgb: 255, 255, 255;
+  --surface-muted: #f2f4ef;
+  --border: #c7d2c5;
+  --border-strong: #a1b3a1;
+  --text: #24362d;
+  --text-muted: #606f64;
+  --accent: #356b50;
+  --accent-soft: #e1ecdf;
+  --accent-glass: rgba(53, 107, 80, 0.08);
+  /* キーボードフォーカスのリング色。accent と同じ色を使い、**薄めない**
+     （color-mix で透明側へ寄せると chrome 面で 3:1 を割る）。
+     全テーマ共通の意味トークン。個別の focus 宣言はこの変数を参照する。 */
+  --focus-ring: var(--accent);
+  --danger: #9e3f43;
+  --conflict: #997838;
+  --status-bg: #1c2420;
+  --status-text: #f0f7f3;
+  /* ネイティブのフォーム部品（select のポップアップ等）の面。
+     light 既定。暗色テーマだけ dark へ上書きする。 */
+  --form-control-scheme: light;
+  --selection-bg: rgba(53, 107, 80, 0.15);
+  --scrollbar-thumb: rgba(107, 118, 112, 0.25);
+  --scrollbar-thumb-hover: rgba(107, 118, 112, 0.4);
+
+  /* Diff カラー / Diff colors
+     追加 / 削除の二色をテーマ横断で揃える土台。--*-bg と --*-fg は
+     **独立したトークン**(背景を color-mix で fg から派生はしない):
+     背景は固定 rgba 13% の薄彩、fg だけ themes.css 側でテーマごとに
+     上書きする(default / light は既定値のまま、dark / yakou は
+     明色化してコントラスト確保)。将来テーマを足す人は、
+     「背景を変えずに fg だけ明色化する」運用が基本線。レビュー・バー・
+     差分・比較ビュー全てが同じトークンを参照する。 */
+  --diff-added-bg: rgba(46, 125, 85, 0.13);
+  --diff-added-fg: #2d6c4a;
+  --diff-added-row-bg: rgba(46, 125, 85, 0.08);
+  --diff-removed-bg: rgba(158, 63, 67, 0.13);
+  --diff-removed-fg: var(--danger);
+  --diff-removed-row-bg: rgba(158, 63, 67, 0.08);
+  --diff-blank-row-bg: rgba(127, 127, 127, 0.04);
+
+  /* CodeMirror エディタ配色 / CodeMirror Editor Colors */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #24362d;
+  --cm-caret: #356b50;
+  --cm-gutter-bg: #f7f8f5;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #6b7670;
+  --cm-active-line-bg: rgba(53, 107, 80, 0.05);
+  --cm-active-gutter-bg: rgba(53, 107, 80, 0.05);
+  --cm-selection-bg: #a8cdb8;
+  --cm-search-match-bg: rgba(153, 120, 56, 0.2);
+  --cm-search-match-active-bg: rgba(153, 120, 56, 0.5);
+  --cm-search-match-active-shadow: 0 0 0 1px #997838;
+  --cm-invisible-space: radial-gradient(circle, #7a8a81 1px, transparent 1px);
+  --cm-invisible-tab: rgba(53, 107, 80, 0.12);
+  --cm-trailing-space: rgba(158, 63, 67, 0.2);
+  --cm-mark-heading: #1a4536;
+  --cm-mark-strong: #24362d;
+  --cm-mark-link: #245d8a;
+  --cm-mark-monospace: #245c40;
+  --cm-mark-quote: #4f6659;
+
+  /* L Mode prose font. A serif-first stack so the body reads
+     like editorial prose — magazines and long-form writing
+     apps default to a serif face for the running text.
+     Latin: New York (macOS system serif) → Georgia → Times.
+     Japanese: Hiragino Mincho → Yu Mincho → MS Mincho.
+     The `system-ui` fallback is intentionally not used in
+     this stack; if no serif is available, the cascade falls
+     through to the UA serif default so the document never
+     silently renders in sans. */
+  --lmode-prose-font-family:
+    "New York",
+    "Hiragino Mincho ProN",
+    "Yu Mincho",
+    "YuMincho",
+    "Hiragino Serif",
+    Georgia,
+    "Times New Roman",
+    "Songti SC",
+    serif;
+
+  /* L Mode UI sans-serif. Used for the floating chrome (tab
+     bar, status pill, command palette headers) where the
+     prose face would feel too formal. */
+  --lmode-ui-font-family:
+    -apple-system,
+    "Inter",
+    "Hiragino Sans",
+    "Yu Gothic UI",
+    system-ui,
+    sans-serif;
+
+  /* L Mode monospace stack. Inline code and fenced code
+     blocks render in this face. JetBrains Mono and SF Mono
+     are the primary candidates on macOS. */
+  --lmode-code-font-family:
+    ui-monospace,
+    "JetBrains Mono",
+    SFMono-Regular,
+    "SF Mono",
+    Menlo,
+    Monaco,
+    Consolas,
+    "Liberation Mono",
+    monospace;
+
+  /* 共通フォントスタック / Shared font stacks
+     L モード用(--lmode-*)とは別。chrome / status bar / ツールバー /
+     diff テーブルなど UI 全体で使う。--font-sans は system-ui を
+     中間に挟む macOS 最適化スタック、--font-mono は ui-monospace
+     基点に SF Mono / JetBrains Mono / Menlo と続く。 */
+  --font-sans:
+    -apple-system,
+    "Inter",
+    "Hiragino Sans",
+    "Yu Gothic UI",
+    system-ui,
+    sans-serif;
+  --font-mono:
+    ui-monospace,
+    "JetBrains Mono",
+    "SF Mono",
+    Menlo,
+    Monaco,
+    Consolas,
+    "Liberation Mono",
+    monospace;
+
+  /* シャドウ / Shadows */
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（既定（ライト））。 */
+  --edge-hi: rgba(255, 255, 255, 0.9);
+  --edge-lo: rgba(36, 54, 45, 0.05);
+  /* 紙の目 / Paper grain。紙面（エディタ・プレビュー・読書面）の背景へ
+     乗算で重ねる 128×128 のタイル。素材は同梱アセットで、外部取得はしない。
+     `prefers-contrast: more` では a11y.css が none に落とす。 */
+  --paper-texture: url("../assets/themes/paper-grain.png");
+  --paper-texture-size: 128px 128px;
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 12px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.03);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 32px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --shadow-accent: 0 4px 16px rgba(53, 107, 80, 0.12);
+  /* v0.34: bare --shadow は color-mix の基点として各所から参照される。
+     --shadow-lg と同程度の無彩シャドウを既定値にする。themes.css 側で
+     テームごとに上書き可能。 */
+  --shadow: rgba(0, 0, 0, 0.2);
+
+  /* トランジション / Transition */
+  /* easing tokens: standard / emphasized / spring */
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --theme-transition: 0.35s var(--ease-standard);
+
+  /* v0.34: duration scale。hover/微細 = 120-160ms、overlay/toast = 200ms、
+     保存演出 = 320ms。全 transition はこの scale と --ease-* を組み合わせる。 */
+  --dur-1: 120ms;
+  --dur-2: 160ms;
+  --dur-3: 200ms;
+  --dur-4: 320ms;
+
+  /* v0.34: z-index scale。層ごとに明確な段を設け、マジックナンバーを排除。
+     base=通常 DOM、sticky=固定ヘッダ/タブ、dropdown=メニュー/ポップオーバー、
+     toast=通知、modal=ダイアログ、palette=コマンドパレット（最上位）。 */
+  --z-base: 1;
+  --z-sticky: 10;
+  --z-dropdown: 100;
+  --z-toast: 200;
+  --z-modal: 1000;
+  --z-palette: 1100;
+  /* CRT ジョークテーマ専用: 前景スキャンラインを全要素の上に置く。
+     コマンドパレット等を含む全 UI の上に被るが、pointer-events: none
+     なので操作は妨げない。/ CRT-only top layer for scanline overlay. */
+  --z-crt-top: 1200;
+
+  /* v0.34: 派生アクセント / フォント / 情報色トークン。
+     これまで apple-assist-window / slash-menu / preview / agent-window が
+     インラインフォールバックで場当たり的に参照していた未定義トークンを
+     正式に定義。themes.css / lMode.css で上書き可能。 */
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, #000 18%);
+  --accent-contrast: #ffffff;
+  --info: #3b7ea1;
+  --error: var(--danger);
+  --bg-elev: var(--surface-muted);
+  --bg-elev-hover: color-mix(in srgb, var(--surface-muted) 70%, var(--border) 30%);
+  --font-editor: var(--font-mono);
+  --font-ui: var(--font-sans);
+  --app-font-family: var(--font-sans);
+
+  /* スペーシング / Spacing scale
+     4 / 8 / 12 / 16 / 20 / 24 / 32 / 48 の 8 段。カード内 padding /
+     gap / アイコン余白の基準。6 / 10 / 14 / 18 など中間の値は
+     リテラル px のままで、必要になったらこの scale を拡張する。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  /* 角丸 / Radius scale
+     sm=4(chips / badges), md=8(cards / preference-feature),
+     lg=12(modals / large surfaces), pill=999。preferences-dialog の
+     10px は Phase 3 で 12px に揃える予定。 */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  color: var(--text);
+  background: var(--bg);
+  font-family:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  font-synthesis: none;
+  /* かつて全テーマに `text-rendering: optimizeLegibility` と
+     `-webkit-font-smoothing: antialiased` を置いていた。和文の紙面では
+     optimizeLegibility の利得がなく（palt と役割が重なる）、antialiased は
+     明色テーマで文字を細らせる。既定は UA に任せ、暗色テーマだけ
+     themes.css / 各テーマで antialiased を指定する。 */
+}

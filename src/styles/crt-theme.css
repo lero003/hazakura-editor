@@ -1,0 +1,484 @@
+/* === crt-theme.css ===
+   CRT ジョークテーマの CSS を1ファイルに集約したもの。
+   themes.css / app-shell.css / animations.css から分離した。
+
+   次のジョークテーマを追加する時は、このファイルをコピーして
+   `<new>-theme.css` を作り、index.css に @import を追加すればよい。
+
+   構成:
+     1. パレット定義 (themes.css から)
+     2. .app-shell 背景 (app-shell.css から)
+     3. 背景シェーダー canvas / 前景スキャンライン
+     4. 文字色収差・明滅・マウス連動 (演出)
+     5. 起動シーケンス (.crt-boot*)
+     6. reduced-motion ガード
+     7. @keyframes (animations.css から含む全 crt* keyframes)
+
+   すべて :root[data-theme="crt"] にスコープし、他テーマへ影響しない。
+   base.css の prefers-reduced-motion ガードが * 向けに keyframes を止める。 */
+
+/* 1. パレット定義 / CRT palette */
+:root[data-theme="crt"] {
+  --bg: #040a06;
+  /* chrome（ツールバー・タブ・ステータス）は --bg と同値。 */
+  --chrome-surface: #040a06;
+  /* 燐光を chrome でも透かす。 */
+  --chrome-bar-surface: rgba(4, 10, 6, 0.9);
+  --surface: #08120c;
+  /* 実機要望（第10報）: お遊びテーマの演出が紙を通して見えるように、読み書きの面を
+     少しだけ透かす（alpha 0.92 = 背景の動きが8%だけ乗る）。文字は面の上に載るので
+     コントラストはほぼ変わらない（themeContrast テストで担保）。 */
+  --surface-paper: rgba(13, 26, 17, 0.95);
+  --surface-paper-solid: #0d1a11;
+  --nav-surface: #101d13;
+  --surface-rgb: 8, 18, 12;
+  --surface-strong: #0d1a11;
+  --surface-strong-rgb: 13, 26, 17;
+  --surface-muted: #050d08;
+  --border: #19402b;
+  --border-strong: #255a3d;
+  --text: #9be0a4;
+  --text-muted: #61916b;
+  --accent: #5fe06a;
+  /* 燐光の明るい緑に載る文字は濃いインク。白だと 1.7:1 まで落ちる。 */
+  --accent-contrast: #04120a;
+  --accent-soft: #0e2417;
+  --accent-glass: rgba(95, 224, 106, 0.1);
+  --danger: #c66b6f;
+  --conflict: #b59045;
+  --status-bg: #03070a;
+  --status-text: #9be0a4;
+  --form-control-scheme: dark;
+  --selection-bg: rgba(95, 224, 106, 0.2);
+  --scrollbar-thumb: rgba(120, 170, 130, 0.15);
+  --scrollbar-thumb-hover: rgba(120, 170, 130, 0.3);
+
+  /* Diff カラー: dark と同等のコントラストを保持 */
+  --diff-added-fg: #91d7ad;
+  --diff-added-row-bg: color-mix(in srgb, var(--diff-added-fg) 18%, transparent);
+  --diff-removed-row-bg: color-mix(in srgb, var(--diff-removed-fg) 20%, transparent);
+  --diff-blank-row-bg: color-mix(in srgb, var(--text-muted) 10%, transparent);
+
+  /* CodeMirror CRT 用配色 / CodeMirror CRT Colors */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #9be0a4;
+  --cm-caret: #5fe06a;
+  --cm-gutter-bg: #050d08;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #5a8a64;
+  --cm-active-line-bg: rgba(95, 224, 106, 0.06);
+  --cm-active-gutter-bg: rgba(95, 224, 106, 0.08);
+  --cm-selection-bg: #2a5a38;
+  --cm-search-match-bg: rgba(181, 144, 69, 0.3);
+  --cm-search-match-active-bg: rgba(181, 144, 69, 0.7);
+  --cm-search-match-active-shadow: 0 0 0 1px #b59045;
+  --cm-invisible-space: radial-gradient(circle, #4a6a52 1px, transparent 1px);
+  --cm-invisible-tab: rgba(95, 224, 106, 0.1);
+  --cm-trailing-space: rgba(198, 107, 111, 0.3);
+  --cm-mark-heading: #6fce80;
+  --cm-mark-strong: #b8e8c0;
+  --cm-mark-link: #8de8a0;
+  --cm-mark-monospace: #7de090;
+  --cm-mark-quote: #6a9a74;
+
+  /* xterm 用配色 / xterm CRT Colors */
+  --xterm-bg: #03070a;
+  --xterm-fg: #9be0a4;
+  --xterm-cursor: #5fe06a;
+  --xterm-selection-bg: #1f3a28;
+  --xterm-black: #08120c;
+  --xterm-red: #e89691;
+  --xterm-green: #8bc89a;
+  --xterm-yellow: #ddd27f;
+  --xterm-blue: #8db3ff;
+  --xterm-magenta: #cfa4df;
+  --xterm-cyan: #80c4c8;
+  --xterm-white: #9be0a4;
+  --xterm-bright-black: #5a8a64;
+  --xterm-bright-red: #ffb5ac;
+  --xterm-bright-green: #a8ddb4;
+  --xterm-bright-yellow: #eee6a4;
+  --xterm-bright-blue: #b5ccff;
+  --xterm-bright-magenta: #d9b7ee;
+  --xterm-bright-cyan: #9ad8dc;
+  --xterm-bright-white: #c8f0d0;
+
+  /* CRT 用シャドウ / CRT Shadows */
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（CRT）。 */
+  --edge-hi: rgba(155, 224, 164, 0.07);
+  --edge-lo: rgba(0, 0, 0, 0.32);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 12px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.24);
+  --shadow-accent: 0 4px 20px rgba(95, 224, 106, 0.2);
+  --accent-glow: 0 0 28px rgba(95, 224, 106, 0.1);
+
+  /* マウス連動の既定値 (中央)。JS 未起動時でも色収差が乗る。 */
+  --crt-mx: 0.5;
+  --crt-my: 0.5;
+  /* 暗色の面ではグレースケールのアンチエイリアスが背景になじむ。
+     明色テーマでは文字が必要以上に細るため指定しない（トークン既定のまま）。 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 2. .app-shell 背景 / CRT: near-black base with faint phosphor bloom */
+:root[data-theme="crt"] .app-shell {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 40%, rgba(30, 90, 48, 0.18), transparent 70%),
+    #040a06;
+}
+
+/* 3. 背景シェーダー canvas / 前景スキャンライン */
+.crt-canvas {
+  animation: crtBgGlitch 7s steps(3, end) infinite;
+  display: block;
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  width: 100%;
+  z-index: var(--z-base);
+}
+
+/* CRT 前景: 管の質感（走査線・ハムバー・焼き付き・ビネット・明滅）は
+   `CrtMaskOverlay` がデバイス px ピッチで 1 枚の canvas に描く。
+   以前は CSS の repeating-linear-gradient（4px 周期）と背景シェーダーの
+   UV 本数（520 本）が別々の周期で走っており、実機でモアレが出ていた。 */
+.crt-mask {
+  display: block;
+  height: 100%;
+  inset: 0;
+  mix-blend-mode: normal;
+  pointer-events: none;
+  position: fixed;
+  width: 100%;
+  z-index: var(--z-crt-top);
+}
+
+/* ガラス面。管の反射と四隅の落ち込みだけを乗せ、走査線の上に薄く重ねる。
+   文字の上に膜をかけるのではなく、画面の端へ光と陰を足すための層。 */
+.crt-glass {
+  background:
+    /* アパーチャーグリル。3px 周期の RGB を 2% 程度だけ乗せ、
+       走査線だけでは出ない管の色味を作る。 */
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 80, 80, 0.022) 0 1px,
+      rgba(90, 255, 120, 0.018) 1px 2px,
+      rgba(90, 120, 255, 0.022) 2px 3px
+    ),
+    linear-gradient(
+      116deg,
+      rgba(196, 255, 208, 0.035) 0%,
+      rgba(196, 255, 208, 0.008) 16%,
+      transparent 26%
+    ),
+    radial-gradient(
+      ellipse 92% 78% at 50% 46%,
+      transparent 64%,
+      rgba(0, 0, 0, 0.12) 100%
+    );
+  box-shadow:
+    inset 0 0 0 1px rgba(155, 224, 164, 0.09),
+    inset 0 0 3px rgba(155, 224, 164, 0.14),
+    inset 0 0 100px rgba(0, 0, 0, 0.28);
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-crt-top) + 1);
+}
+
+/* 4. 文字色収差 (演出)
+   useCrtScanDrift が --crt-mx を緩やかに動かす。
+   演出off / reduced-motionでは中央へ戻し、本文のopacityは動かさない。 */
+
+/* CodeMirror 本文: .cm-content 単位の色収差でスクロール位置を保つ。 */
+:root[data-theme="crt"] .cm-content {
+  /* 緩やかな収束ずれを赤/青のオフセットへ反映する。
+     後段の 2 層は蛍光体のブルーム。色収差より下に敷き、字面の色は変えない。 */
+  text-shadow:
+    calc((var(--crt-mx) - 0.5) * 1.6px) 0 rgba(255, 40, 40, 0.55),
+    calc((0.5 - var(--crt-mx)) * 1.6px) 0 rgba(40, 140, 255, 0.5),
+    0 0 1px rgba(155, 224, 164, 0.6),
+    0 0 14px rgba(95, 224, 106, 0.28);
+}
+
+/* 本文の明滅（opacity アニメ）は削除した。0.70 まで落ちる明滅は
+   実効コントラストを動かし、長い原稿では本文全体の再描画になっていた。
+   管の明滅は前景マスク（CrtMaskOverlay）の輝度変調 ±3% が担う。 */
+
+/* プレビュー本文も同じ収束ずれを使う。 */
+:root[data-theme="crt"] .markdown-preview :is(p, h1, h2, h3, h4, h5, h6, li, a) {
+  text-shadow:
+    calc((var(--crt-mx) - 0.5) * 1.6px) 0 rgba(255, 40, 40, 0.5),
+    calc((0.5 - var(--crt-mx)) * 1.6px) 0 rgba(40, 140, 255, 0.45);
+}
+
+:root[data-theme="crt"] .markdown-preview :is(code, pre) {
+  text-shadow:
+    calc((var(--crt-mx) - 0.5) * 1.2px) 0 rgba(255, 40, 40, 0.45),
+    calc((0.5 - var(--crt-mx)) * 1.2px) 0 rgba(40, 140, 255, 0.4);
+}
+
+/* ツールバーにも管の上端の光を落とし、画面の一番上から CRT が始まるようにする。 */
+:root[data-theme="crt"] .app-primary-toolbar {
+  background-image: linear-gradient(
+    180deg,
+    rgba(95, 224, 106, 0.07) 0%,
+    transparent 72%
+  );
+  box-shadow:
+    inset 0 -1px 0 rgba(95, 224, 106, 0.09),
+    0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+/* 紙面: 管の上端から光が落ちる程度の深度と、縁の陰。
+   不透明な紙の上に薄いグラデーションを重ねるだけで、面の「厚み」を作る。 */
+:root[data-theme="crt"] .cm-editor {
+  background-image:
+    radial-gradient(
+      ellipse 74% 46% at 50% 26%,
+      rgba(95, 224, 106, 0.14),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(30, 58, 38, 0.6) 0%,
+      rgba(13, 26, 17, 0) 38%,
+      rgba(0, 0, 0, 0.35) 100%
+    ),
+    var(--paper-texture);
+  background-blend-mode: screen, normal, multiply;
+  background-size: 100% 100%, 100% 100%, var(--paper-texture-size);
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(155, 224, 164, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    inset 0 0 44px rgba(0, 0, 0, 0.3);
+}
+
+/* 右ペインのプレビューも、管の上端から光が落ちる紙へ。 */
+:root[data-theme="crt"] .preview-pane-preview .markdown-preview {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(30, 58, 38, 0.3) 0%,
+      rgba(13, 26, 17, 0.08) 52%,
+      rgba(0, 0, 0, 0.12) 100%
+    ),
+    var(--paper-texture);
+  background-blend-mode: normal, multiply;
+  background-size: 100% 100%, var(--paper-texture-size);
+  background-repeat: no-repeat, repeat;
+}
+
+/* 読む面も無地のベタから、管の中心がわずかに明るい面へ。 */
+:root[data-theme="crt"] .ebook-page-sheet,
+:root[data-theme="crt"] .ebook-reading-focus-surface {
+  background-image:
+    radial-gradient(
+      ellipse 85% 55% at 50% 32%,
+      rgba(95, 224, 106, 0.09),
+      transparent 70%
+    ),
+    linear-gradient(180deg, #0b1810 0%, #0a1510 55%, #071009 100%);
+}
+
+/* 実機指摘（第2弾）: 開いているファイルのタブは演出が過剰に見えた（タブは小さく、常に目に入る面）。
+   タブからは色収差を引き、**サイドバーの文字だけ**に薄く載せる（本文より弱い語彙はそのまま）。
+   操作ラベルの可読を落とさないため、ずれは 1.6px → 0.9px、不透明度は約半分。
+   ステータスと主要操作ボタンは引き続き除外。 */
+:root[data-theme="crt"]
+  :is(.tree-name, .workspace-kicker, .workspace-title, .workspace-labels, .workspace-empty) {
+  text-shadow:
+    calc((var(--crt-mx) - 0.5) * 0.9px) 0 rgba(255, 40, 40, 0.3),
+    calc((0.5 - var(--crt-mx)) * 0.9px) 0 rgba(40, 140, 255, 0.28);
+}
+
+/* ステータス（状態表示）と主要操作ボタンは色収差なし。
+   ここは値を読み違えると操作を誤る面なので、可読を最優先にする。 */
+:root[data-theme="crt"]
+  :is(.status-bar, .workspace-sidebar-rail, .app-primary-toolbar, .pane-toggle, .primary-save,
+      .workspace-new-button, .workspace-open-button, .workspace-trash-button,
+      .workspace-collapse-button, .workspace-restore-button)
+  :is(span, button, a, label, input, .tab-button, .tree-name, .status-bar-segment) {
+  text-shadow: none;
+}
+
+/* 収束ずれ（文字の色収差）は `useCrtScanDrift` が 500ms 間隔で書く
+   `--crt-mx` だけで駆動する。マウス位置には依存しない。 */
+
+/* 5. 起動シーケンス (.crt-boot*)
+   テーマ切替 (false → true) で 2.5 秒流れる全画面オーバーレイ。
+   ブラウン管 TV の電源 ON → 起動メッセージ → 収縮。サイバーパンク調。
+   base.css の prefers-reduced-motion ガードが keyframes を止めるほか、
+   JS 側でも reduce 時は発火そのものをスキップする。 */
+
+.crt-boot {
+  align-items: center;
+  background:
+    /* TV 砂嵐風の粗いノイズ: 細かい repeating-gradient を重ねて疑似ノイズ */
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(155, 224, 164, 0.03) 0deg,
+      transparent 1deg 3deg
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(155, 224, 164, 0.02) 0,
+      transparent 1px 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(155, 224, 164, 0.015) 0,
+      transparent 1px 4px
+    ),
+    #000;
+  color: #9be0a4;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-mono);
+  inset: 0;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  /* テキストの色収差 (RGB 分割) + グロー。綺麗すぎないよう CRT 台形補正の味。 */
+  text-shadow:
+    1.5px 0 rgba(255, 40, 40, 0.45),
+    -1.5px 0 rgba(40, 140, 255, 0.4),
+    0 0 8px rgba(95, 224, 106, 0.5);
+  /* 前景マスク (.crt-mask = --z-crt-top) よりも上に確実に
+     置くため、一段高い z-index にする (DOM 順序との二重の安全策)。 */
+  z-index: calc(var(--z-crt-top) + 100);
+}
+
+/* 起動シーケンス中は全面に走査線を濃く上乗せ。背景の砂嵐と重ねて
+   ノイズ多めに。 .crt-boot の ::before で全面覆う。 */
+.crt-boot::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 1px,
+    rgba(0, 0, 0, 0.35) 2px,
+    transparent 3px
+  );
+  content: "";
+  inset: 0;
+  position: absolute;
+  z-index: 1;
+}
+
+/* 電源 ON の中央フラッシュ。power-on phase で円形に広がる。 */
+.crt-boot-flash {
+  background: radial-gradient(
+    circle,
+    rgba(155, 224, 164, 0.9) 0%,
+    rgba(95, 224, 106, 0.4) 30%,
+    transparent 70%
+  );
+  height: 4px;
+  left: 50%;
+  opacity: 0;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 0;
+}
+
+.crt-boot-power-on .crt-boot-flash {
+  animation: crtBootFlash 0.2s ease-out forwards;
+}
+
+/* 起動メッセージ。signal / ready phase で順にタイプライター表示。
+   ::before の走査線 (z-index:1) より上に置く。 */
+.crt-boot-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.crt-boot-signal .crt-boot-lines,
+.crt-boot-ready .crt-boot-lines {
+  animation: crtBootFadeIn 0.25s ease-out forwards;
+}
+
+.crt-boot-line {
+  letter-spacing: 0.06em;
+  opacity: 0;
+  white-space: nowrap;
+}
+
+.crt-boot-signal .crt-boot-line-1 {
+  animation: crtBootType 0.45s steps(24, end) forwards;
+}
+
+.crt-boot-ready .crt-boot-line-1 {
+  opacity: 1;
+}
+
+.crt-boot-ready .crt-boot-line-2 {
+  animation: crtBootType 0.4s steps(22, end) forwards;
+  animation-delay: 0.05s;
+}
+
+/* collapse phase: 全体を縦線に縮めてブラウン管 OFF 風に消える。 */
+.crt-boot-collapse {
+  animation: crtBootCollapse 0.3s steps(4, end) forwards;
+}
+
+/* 6. reduced-motion ガード
+   base.css のグローバルガードが keyframes を止めるが、canvas 描画自体は
+   JS の rAF ループで動くため、CSS で display: none にして完全停止させる。 */
+@media (prefers-reduced-motion: reduce) {
+  /* CRT の動きを全部止める。前景マスクは JS 側も起動しない（表示もしない）。 */
+  .crt-canvas,
+  .crt-mask {
+    display: none;
+  }
+}
+
+/* 7. @keyframes (animations.css から移行 + 起動シーケンス用) */
+
+/* 本文レイヤの明滅 keyframes は削除した（前景マスクの輝度変調へ移設）。
+   走査線ドリフト用の crtScanDrift も、マスク層が自前で描くため不要になった。 */
+
+/* 背景シェーダー (.crt-canvas) の「壊れた感じ」演出。文字は動かさず、
+   背景ノイズが不定期に明滅・色ズレする。steps でカクつかせ、管が劣化
+   している印象を出す。 */
+/* Q-THM-1: opacity-only glitch (no CSS filter / hue-rotate loops). */
+@keyframes crtBgGlitch {
+  0%, 92%, 100% { opacity: 1; }
+  93% { opacity: 0.72; }
+  94% { opacity: 0.94; }
+  96% { opacity: 0.8; }
+  97% { opacity: 1; }
+}
+
+/* 起動シーケンス用 keyframes */
+@keyframes crtBootFlash {
+  0% { width: 0; height: 4px; opacity: 0; }
+  35% { width: 70vw; height: 4px; opacity: 1; }
+  100% { width: 180vh; height: 180vh; opacity: 0; }
+}
+
+@keyframes crtBootFadeIn {
+  to { opacity: 1; }
+}
+
+@keyframes crtBootType {
+  from { opacity: 1; clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+
+@keyframes crtBootCollapse {
+  0% { transform: scaleY(1); opacity: 1; }
+  60% { transform: scaleY(0.004); opacity: 1; }
+  100% { transform: scaleY(0); opacity: 0; }
+}

@@ -1,0 +1,1846 @@
+/* === lMode.css === */
+/* えるモード / L Mode — the WYSIWYG-tier writing surface of
+   `hazakura editor`. All rules are gated on
+   :root[data-l-mode="on"] so toggling the setting off fully
+   restores the normal workspace chrome.
+
+   v0.11+ direction: editorial typography, strong heading
+   hierarchy, magazine-feel block elements, and a layout that
+   stays stable as the cursor moves. The source model is
+   Markdown and the editing surface is CodeMirror — only the
+   rendering aspires to a custom writing-app feel. */
+
+/* --- 0. Neutral paper palette override ---
+   When L Mode is on, the writing surface keeps a fixed light
+   paper palette even under a dark menu theme ("a sheet of
+   paper", not a UI panel), but it is **neutral** now: the
+   cream/sepia set was dropped (実機フィードバック: 黄色くする
+   必要はもうない). Values match the mock's L Mode screen, which
+   uses the light theme's plain paper, ink and green accent. */
+:root[data-l-mode="on"] {
+  /* Surfaces — plain paper */
+  --bg: #fffefb;
+  --surface: #fffefb;
+  --surface-rgb: 255, 254, 251;
+  --surface-strong: #fffefb;
+  --surface-strong-rgb: 255, 254, 251;
+  --surface-muted: #f2f4ef;
+
+  /* Borders — neutral */
+  --border: #c7d2c5;
+  --border-strong: #a1b3a1;
+
+  /* Text — dark green ink */
+  --text: #24362d;
+  --text-muted: #606f64;
+
+  /* Accent — the usual green */
+  --accent: #356b50;
+  --accent-soft: #e1ecdf;
+  --accent-glass: rgba(53, 107, 80, 0.08);
+  --selection-bg: rgba(53, 107, 80, 0.15);
+
+  /* Scrollbar — neutral tint */
+  --scrollbar-thumb: rgba(36, 54, 45, 0.22);
+  --scrollbar-thumb-hover: rgba(36, 54, 45, 0.36);
+
+  /* CodeMirror editor chrome — paper-warm values that match
+     the L Mode palette above. The editor's EditorView.theme
+     spec in EditorPane.tsx reads these tokens (--cm-bg,
+     --cm-fg, --cm-caret, --cm-selection-bg, ...). Without
+     these overrides, the menu theme's values (light / dark /
+     edohigan / yakou / shokou / crt / shinkai) bleed into the writing surface
+     and break the cross-theme consistency the user expects.
+     L Mode is a self-contained writing surface — the chrome
+     here is a closed palette, not a theme overlay. The gutter
+     is hidden in L Mode but the gutter tokens are overridden
+     anyway for completeness. */
+  --cm-bg: var(--bg);
+  --cm-fg: var(--text);
+  --cm-caret: var(--accent);
+  --cm-gutter-bg: var(--bg);
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: var(--text-muted);
+  --cm-active-line-bg: transparent;
+  --cm-active-gutter-bg: transparent;
+  --cm-selection-bg: color-mix(in srgb, var(--accent) 26%, transparent);
+  --cm-search-match-bg: color-mix(in srgb, var(--accent) 18%, transparent);
+  --cm-search-match-active-bg: color-mix(in srgb, var(--accent) 36%, transparent);
+  --cm-search-match-active-shadow: 0 0 0 1px var(--accent);
+  --cm-invisible-space: radial-gradient(circle, color-mix(in srgb, var(--text-muted) 60%, transparent) 1px, transparent 1px);
+  --cm-invisible-tab: color-mix(in srgb, var(--accent) 12%, transparent);
+  --cm-trailing-space: color-mix(in srgb, #b85056 30%, transparent);
+
+  /* CodeMirror syntax highlight marks — warm versions of
+     the default greens and blues, so the few places where
+     the markdown source's token colors show through (e.g.
+     inline link color, the active-line / chip tint) stay
+     in the paper family. */
+  --cm-mark-heading: #3e2a1f;
+  --cm-mark-strong: #2a2218;
+  --cm-mark-link: #7d4a3a;
+  --cm-mark-monospace: #5a4a30;
+  --cm-mark-quote: #6b5e4a;
+}
+
+/* --- 0b. Night variant — for dark-base menu themes ---
+   When the menu theme is a dark base (dark, yakou, edohigan,
+   crt, shinkai), L Mode shifts from paper-warm cream to a
+   warm dark surface. The trigger is the existing `data-theme`
+   attribute, not a new L Mode setting — flipping the menu
+   theme flips the writing surface with it. Joke-theme chrome
+   (shaders, scanlines, boot) can stay around the page; the
+   prose itself stays a closed writing palette.
+
+   Design principles for the night palette:
+   - Deep warm dark, never pure black. Pure black on LCD
+     causes halation against bright text and reads as harsh.
+     #1a1612 sits where aged leather sits.
+   - Warm low-saturation text, never pure white. The cream
+     candle-light tone (#ddd2bd) is gentle on the eyes after
+     dark and matches the warm paper feel of the day variant.
+   - Warm amber accent, never bright. #d4a574 is the kind of
+     muted gold you can stare at for an evening without
+     your eyes complaining.
+   - Lower contrast overall. Night writing should feel like
+     reading by lamplight, not under a desk lamp.
+   - Shadows get darker (since the surface is already dark,
+     a slightly darker shadow still gives a faint "lift" to
+     the floating chrome — tabs-row, status bar). They stay
+     subtle because the goal is quiet, not lifted. */
+:root[data-l-mode="on"][data-theme="dark"],
+:root[data-l-mode="on"][data-theme="yakou"],
+:root[data-l-mode="on"][data-theme="crt"],
+:root[data-l-mode="on"][data-theme="shinkai"] {
+  /* Surfaces — deep warm dark */
+  --bg: #1a1612;
+  --surface: #221d18;
+  --surface-rgb: 34, 29, 24;
+  --surface-strong: #28221c;
+  --surface-strong-rgb: 40, 34, 28;
+  --surface-muted: #15110d;
+
+  /* Borders — subtle warm dark */
+  --border: #2e2820;
+  --border-strong: #44392c;
+
+  /* Text — warm candle light */
+  --text: #ddd2bd;
+  --text-muted: #9a8d77;
+
+  /* Accent — warm amber, low saturation */
+  --accent: #d4a574;
+  --accent-soft: #2a2018;
+  --accent-glass: rgba(212, 165, 116, 0.08);
+  --accent-contrast: #1a1612;
+  --selection-bg: rgba(212, 165, 116, 0.18);
+
+  /* Scrollbar — warm muted tint */
+  --scrollbar-thumb: rgba(154, 141, 119, 0.2);
+  --scrollbar-thumb-hover: rgba(154, 141, 119, 0.35);
+
+  /* Shadows — darker so the floating chrome still lifts
+     faintly off the dark surface. The values mirror the
+     dark theme's shadow scale; on a dark surface these
+     register as a quiet "depression" rather than a glow. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.3);
+
+  /* CodeMirror editor chrome — same warm dark palette. The
+     comment block on the day variant explains why these are
+     overridden at the token level; the same reasoning applies
+     here (the menu theme's --cm-* values would otherwise
+     leak into the writing surface). */
+  --cm-bg: var(--bg);
+  --cm-fg: var(--text);
+  --cm-caret: var(--accent);
+  --cm-gutter-bg: var(--bg);
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: var(--text-muted);
+  --cm-active-line-bg: transparent;
+  --cm-active-gutter-bg: transparent;
+  --cm-selection-bg: color-mix(in srgb, var(--accent) 28%, transparent);
+  --cm-search-match-bg: color-mix(in srgb, var(--accent) 20%, transparent);
+  --cm-search-match-active-bg: color-mix(in srgb, var(--accent) 40%, transparent);
+  --cm-search-match-active-shadow: 0 0 0 1px var(--accent);
+  --cm-invisible-space: radial-gradient(circle, color-mix(in srgb, var(--text-muted) 60%, transparent) 1px, transparent 1px);
+  --cm-invisible-tab: color-mix(in srgb, var(--accent) 12%, transparent);
+  --cm-trailing-space: color-mix(in srgb, #c66b6e 25%, transparent);
+
+  /* CodeMirror syntax highlight marks — warm versions that
+     read on a dark surface without being shouty. Heading is
+     the warmest light, link and code are muted amber, quote
+     is the muted text color. */
+  --cm-mark-heading: #e8d4b0;
+  --cm-mark-strong: var(--text);
+  --cm-mark-link: var(--accent);
+  --cm-mark-monospace: #c0a886;
+  --cm-mark-quote: var(--text-muted);
+}
+
+/* --- 0b-2. 江戸彼岸のえるモード ---
+   モックの江戸彼岸（20-edohigan.png）は**明るい桜色の紙面**（紙 #fffcf8 /
+   インク #453735 / アクセント #975b68）。えるモードでもこの明色を保つので、
+   暗色系グループには入れない。紙面はテーマと同じ不透明な紙、まわりは --bg。 */
+:root[data-l-mode="on"][data-theme="edohigan"] {
+  --bg: #fbf4f2;
+  --surface: #fffcf8;
+  --surface-rgb: 255, 252, 248;
+  --surface-strong: #fffdfa;
+  --surface-strong-rgb: 255, 253, 250;
+  --surface-muted: #f4e9e6;
+
+  --border: #dccac0;
+  --border-strong: #bfa8a0;
+
+  --text: #453735;
+  --text-muted: #79655e;
+
+  --accent: #975b68;
+  --accent-soft: #f3e0e1;
+  --accent-glass: rgba(151, 91, 104, 0.1);
+  --accent-contrast: #ffffff;
+  --selection-bg: rgba(151, 91, 104, 0.16);
+
+  --scrollbar-thumb: rgba(151, 91, 104, 0.2);
+  --scrollbar-thumb-hover: rgba(151, 91, 104, 0.36);
+
+  --shadow-sm: 0 1px 2px rgba(74, 54, 60, 0.1);
+  --shadow-md: 0 4px 12px rgba(74, 54, 60, 0.14), 0 1px 3px rgba(74, 54, 60, 0.08);
+  --shadow-lg: 0 12px 32px rgba(74, 54, 60, 0.16), 0 2px 8px rgba(74, 54, 60, 0.1);
+
+  --cm-bg: #fffcf8;
+  --cm-fg: var(--text);
+  --cm-caret: var(--accent);
+  --cm-gutter-bg: #f4e9e6;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: var(--text-muted);
+  --cm-active-line-bg: rgba(151, 91, 104, 0.06);
+  --cm-active-gutter-bg: rgba(151, 91, 104, 0.09);
+  --cm-selection-bg: #efd2d6;
+  --cm-search-match-bg: rgba(193, 154, 107, 0.3);
+  --cm-search-match-active-bg: rgba(193, 154, 107, 0.58);
+  --cm-search-match-active-shadow: 0 0 0 1px #c19a6b;
+  --cm-invisible-space: radial-gradient(circle, #b9a49c 1px, transparent 1px);
+  --cm-invisible-tab: rgba(151, 91, 104, 0.12);
+  --cm-trailing-space: rgba(147, 72, 81, 0.3);
+
+  --cm-mark-heading: #8a4553;
+  --cm-mark-strong: var(--text);
+  --cm-mark-link: var(--accent);
+  --cm-mark-monospace: #7a5a86;
+  --cm-mark-quote: var(--text-muted);
+}
+
+/* 机と紙 — L モードの書き面は既定で机の色（--bg）をそのまま使う。
+   モックの江戸彼岸は「机 #fbf4f2 の上に紙 #fffcf8」なので、中央の本文
+   カラム（.cm-content のボックス）へ紙を敷いて階層を作る。 */
+:root[data-l-mode="on"][data-theme="edohigan"] .cm-content {
+  background: var(--cm-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* --- 0c. Shared floating-chrome surface ---
+   えるモードの floating chrome (タブ / ステータスバー /
+   アクションレール / エグジットピル) は同じ frosted glass の
+   質感 — surface を % で薄めた半透明背景 + 薄い border +
+   backdrop-filter の blur + box-shadow + 999px pill radius。
+   この式を 1 箇所にまとめ、各要素の差分は --_lmode-surface-*
+   カスタムプロパティで上書きする。
+
+   使い方:
+   - React 側: 対象要素の className に "lmode-surface" を追加
+     (TabBar / StatusBar / LModeActionRail / LModeExitPill)。
+   - CSS 側: 各要素の :root[data-l-mode="on"] ルールで
+     --_lmode-surface-bg-opacity 等をセットして差分だけ書く。
+   - L モードが OFF の時は :root[data-l-mode="on"] ゲートで
+     このルール自体が効かないので、クラスが要素に付いていても
+     副作用は出ない。
+
+   注意: 命名は lmode-surface(lmode と surface の間にハイフンなし)。
+   これは「chrome 個別」ではなく「chrome 共通の surface utility」
+   目的なので、`l-mode-*`(helpers catalog が chrome 個別クラスを
+   追跡する命名)とは別系統として扱う。*/
+:root[data-l-mode="on"] .lmode-surface {
+  --_lmode-surface-bg-opacity: 68%;
+  --_lmode-surface-border-opacity: 52%;
+  --_lmode-surface-blur: 18px;
+  --_lmode-surface-shadow: var(--shadow-md);
+  background: color-mix(
+    in srgb,
+    var(--surface) var(--_lmode-surface-bg-opacity),
+    transparent
+  );
+  border: 1px solid color-mix(
+    in srgb,
+    var(--border) var(--_lmode-surface-border-opacity),
+    transparent
+  );
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(var(--_lmode-surface-blur)) saturate(1.05);
+  box-shadow: var(--_lmode-surface-shadow);
+}
+
+/* --- 1. Hide workspace chrome --- */
+:root[data-l-mode="on"] .app-shell {
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+:root[data-l-mode="on"] .file-tree-pane {
+  display: none;
+}
+
+:root[data-l-mode="on"] .workspace {
+  grid-template-columns: minmax(0, 1fr);
+  grid-row: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Side pane (outline / diff) is hidden in L Mode. The
+   useAppShellController force-closes it on toggle-on, and the
+   editor-preview-grid collapses to a single column. CSS is the
+   authoritative visual control here. */
+:root[data-l-mode="on"] .preview-pane,
+:root[data-l-mode="on"] .pane-toggles,
+:root[data-l-mode="on"] .diff-pane {
+  display: none;
+}
+
+/* 分割バーも一緒に消す。列が1本になると分割バーは2行目へ落ち、
+   行いっぱいに伸びて `--border` の帯になる（実測: 1440×850 で 323px、
+   窓の約38%）。L モードに分割する相手はいないので、ここで落とす。 */
+:root[data-l-mode="on"] .editor-preview-grid > .pane-resizer {
+  display: none;
+}
+
+:root[data-l-mode="on"] .editor-preview-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  height: 100%;
+  min-height: 0;
+}
+
+:root[data-l-mode="on"] .editor-pane {
+  height: 100%;
+  min-height: 0;
+}
+
+:root[data-l-mode="on"] .image-preview-header {
+  border-bottom: 0;
+}
+
+/* The "page" is a quiet cream surface, not a framed panel.
+   The .cm-content max-width + margin auto centers the prose
+   inside it; the surrounding `--bg` warm cream is the desk.
+   No border, no shadow, no edge-to-edge paper rectangle —
+   those were reading as a "screen panel" and breaking the
+   "writing on a quiet sheet of paper" feel. */
+
+:root[data-l-mode="on"] .editor-mount {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- 2. Float chrome out of attention ---
+   Tabs and status stay reachable, but they no longer read as
+   normal bars. They are quiet floating hints that appear only
+   when the user intentionally looks near them. The shared
+   surface (background / border / blur / shadow / pill radius)
+   lives in `.lmode-surface`; the per-element rules below only
+   set the opacity / geometry / animation. */
+:root[data-l-mode="on"] .tabs-row {
+  --_lmode-surface-bg-opacity: 74%;
+  --_lmode-surface-border-opacity: 62%;
+  -webkit-app-region: drag;
+  /* blur: see `.lmode-surface` default (18px) */
+  display: flex;
+  gap: 4px;
+  grid-template-columns: none;
+  grid-template-rows: none;
+  height: 36px;
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  width: min(640px, calc(100vw - 220px));
+  min-height: 36px;
+  opacity: 0.08;
+  font-size: 11px;
+  padding: 0 12px;
+  transform: translateX(-50%);
+  transition: opacity 160ms var(--ease-standard), transform 160ms var(--ease-standard);
+  z-index: 90;
+}
+
+:root[data-l-mode="on"] .window-drag-strip {
+  display: none;
+}
+
+:root[data-l-mode="on"] .lmode-window-drag-band {
+  -webkit-app-region: drag;
+  position: fixed;
+  top: 0;
+  right: 156px;
+  left: 96px;
+  z-index: 88;
+  height: 52px;
+  cursor: default;
+}
+
+:root[data-l-mode="on"] .l-mode-exit-pill,
+:root[data-l-mode="on"] .l-mode-action-rail,
+:root[data-l-mode="on"] .l-mode-action-button {
+  -webkit-app-region: no-drag;
+}
+
+:root[data-l-mode="on"] .tabs-row:hover,
+:root[data-l-mode="on"] .tabs-row:focus-within {
+  opacity: 0.92;
+  transform: translateX(-50%) translateY(2px);
+}
+
+:root[data-l-mode="on"] .tab-item {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root[data-l-mode="on"] .status-bar {
+  display: none;
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: auto;
+  max-width: min(360px, calc(100vw - 36px));
+  min-height: 32px;
+  /* surface: see `.lmode-surface` — defaults already match (68/52/18px/md) */
+  color: color-mix(in srgb, var(--text-muted) 82%, transparent);
+  opacity: 0.06;
+  font-size: 11px;
+  padding: 0 10px;
+  text-shadow: none;
+  transition: opacity 160ms var(--ease-standard), transform 160ms var(--ease-standard);
+  transform: translateY(4px);
+  z-index: 90;
+}
+
+:root[data-l-mode="on"] .status-bar:hover,
+:root[data-l-mode="on"] .status-bar:focus-within {
+  color: var(--text);
+  opacity: 0.88;
+  transform: translateY(0);
+}
+
+:root[data-l-mode="on"] .status-bar-status,
+:root[data-l-mode="on"] .status-bar-detail,
+:root[data-l-mode="on"] .status-agent-indicator {
+  color: inherit;
+}
+
+:root[data-l-mode="on"] .status-bar-detail {
+  display: none;
+}
+
+:root[data-l-mode="on"] .status-bar:hover .status-bar-detail,
+:root[data-l-mode="on"] .status-bar:focus-within .status-bar-detail {
+  display: inline-flex;
+  max-width: min(46vw, 32ch);
+}
+
+:root[data-l-mode="on"] .status-bar-format-group {
+  display: none;
+}
+
+:root[data-l-mode="on"] .status-bar-unsaved-pill {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 72%, transparent);
+  letter-spacing: 0;
+}
+
+/* --- 2b. L Mode action rail ---
+   Review / workspace escape hatches are commands, not status
+   text. Keep them visually separate from the quiet status pill
+   while preserving the same low-opacity, hover-revealed chrome
+   language as the exit affordance. */
+:root[data-l-mode="on"] .l-mode-action-rail {
+  --_lmode-surface-bg-opacity: 64%;
+  --_lmode-surface-border-opacity: 42%;
+  --_lmode-surface-blur: 14px;
+  --_lmode-surface-shadow: var(--shadow-sm);
+  position: fixed;
+  top: 58px;
+  right: 18px;
+  z-index: 99;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 94px;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  opacity: 0.16;
+  transition:
+    opacity 180ms var(--ease-standard),
+    transform 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard);
+  transform: translateY(-2px);
+}
+
+:root[data-l-mode="on"] .l-mode-action-rail:hover,
+:root[data-l-mode="on"] .l-mode-action-rail:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+:root[data-l-mode="on"] .l-mode-action-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 78%, transparent);
+  font-family: var(--lmode-ui-font-family);
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition:
+    background 140ms var(--ease-standard),
+    border-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    transform 140ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .l-mode-action-button:hover,
+:root[data-l-mode="on"] .l-mode-action-button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--accent);
+  outline: none;
+}
+
+:root[data-l-mode="on"] .l-mode-action-button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  color: var(--accent);
+}
+
+:root[data-l-mode="on"] .l-mode-action-button:active {
+  transform: translateY(1px);
+}
+
+:root[data-l-mode="on"] .l-mode-action-button-label {
+  display: inline-block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* --- 2c. L Mode workspace drawer ---
+   The file tree stays hidden by default, but the writer can
+   call it back without leaving L Mode. The visible affordance
+   is a translucent icon in the top-left; the drawer reuses
+   the normal bounded WorkspaceSidebar so file operations keep
+   the same safety behavior as normal mode. */
+:root[data-l-mode="on"] .l-mode-workspace-toggle {
+  --_lmode-surface-bg-opacity: 54%;
+  --_lmode-surface-border-opacity: 34%;
+  --_lmode-surface-blur: 14px;
+  --_lmode-surface-shadow: var(--shadow-sm);
+  position: fixed;
+  top: 58px;
+  left: 18px;
+  z-index: 101;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: color-mix(in srgb, var(--text-muted) 82%, transparent);
+  opacity: 0.18;
+  cursor: pointer;
+  transition:
+    opacity 180ms var(--ease-standard),
+    transform 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
+    color 180ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-toggle:hover,
+:root[data-l-mode="on"] .l-mode-workspace-toggle:focus-visible,
+:root[data-l-mode="on"] .l-mode-workspace-toggle[data-open="true"] {
+  opacity: 0.96;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  transform: translateY(-1px);
+  outline: none;
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-toggle:active {
+  transform: translateY(1px);
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-unsaved-dot {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  pointer-events: none;
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: auto;
+  cursor: default;
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-drawer {
+  position: absolute;
+  top: 100px;
+  left: 18px;
+  bottom: 18px;
+  width: min(320px, calc(100vw - 36px));
+  pointer-events: auto;
+  animation: l-mode-workspace-drawer-in 180ms ease-out;
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-drawer .file-tree-pane {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(18px) saturate(1.05);
+}
+
+:root[data-l-mode="on"] .l-mode-workspace-drawer .workspace-header {
+  background: color-mix(in srgb, var(--surface-strong) 58%, transparent);
+}
+
+@keyframes l-mode-workspace-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* --- 2d. L Mode local change review sheet ---
+   "Review changes" in L Mode opens a temporary floating
+   window instead of switching into the normal edit surface's
+   right pane.
+   The diff renderer is shared with the normal compare view;
+   this CSS only controls the window chrome and bounded size. */
+:root[data-l-mode="on"] .l-mode-change-review-sheet {
+  position: fixed;
+  top: 92px;
+  right: 18px;
+  z-index: 102;
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 36px));
+  max-height: min(68vh, 620px);
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(20px) saturate(1.05);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-family: var(--lmode-ui-font-family);
+  animation: l-mode-change-review-sheet-in 160ms ease-out;
+  overflow: hidden;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 0 8px;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-title-group {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-meta {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-counts {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-counts span {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-strong) 74%, transparent);
+  text-align: center;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-close-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-strong) 70%, transparent);
+  color: color-mix(in srgb, var(--text) 76%, var(--text-muted));
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 140ms var(--ease-standard),
+    border-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    transform 140ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-close-button:hover,
+:root[data-l-mode="on"] .l-mode-change-review-close-button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--accent);
+  outline: none;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-close-button:active {
+  transform: translateY(1px);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  padding-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.25px;
+  line-height: 1.42;
+}
+
+/* Override the screen-side `min-width: 720px` on
+   `.diff-split-row` for the L Mode floating review sheet.
+   The shared workspace diff intentionally keeps that
+   floor so the side-by-side comparison has a comfortable
+   minimum width on a normal-mode compare surface. The
+   L Mode sheet is a narrower floating window (760px on
+   most screens, 36px padding) and Hazakura Local Assist
+   candidates are often single long lines, so a 720px
+   floor forces a horizontal scrollbar as soon as the
+   sheet's content area drops below 720px. The cells
+   already carry `white-space: pre-wrap; overflow-wrap:
+   anywhere;` from the screen-side diff rules, so
+   individual long lines wrap inside the cell — they
+   just need the grid container to be allowed to shrink. */
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-split-row {
+  min-width: 0;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-row-header {
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell {
+  padding: 1px 8px;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-line-number {
+  color: color-mix(in srgb, var(--text-muted) 72%, transparent);
+  font-size: 9px;
+  padding: 1px 8px 1px 6px;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-line-number.added {
+  background: color-mix(in srgb, var(--diff-added-fg) 18%, transparent);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-line-number.removed {
+  background: color-mix(in srgb, var(--diff-removed-fg) 18%, transparent);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-line-number.blank {
+  background: color-mix(in srgb, var(--text-muted) 8%, transparent);
+}
+
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-line-number.added,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-line-number.added,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-line-number.added,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-line-number.added,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-cell.added,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-line-number.added {
+  background: color-mix(in srgb, var(--diff-added-fg) 24%, transparent);
+}
+
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-line-number.removed,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-line-number.removed,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-line-number.removed,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-line-number.removed,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-cell.removed,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-line-number.removed {
+  background: color-mix(in srgb, var(--diff-removed-fg) 26%, transparent);
+}
+
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"][data-theme="dark"] .l-mode-change-review-diff .diff-line-number.blank,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"][data-theme="yakou"] .l-mode-change-review-diff .diff-line-number.blank,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"][data-theme="edohigan"] .l-mode-change-review-diff .diff-line-number.blank,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"][data-theme="crt"] .l-mode-change-review-diff .diff-line-number.blank,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-cell.blank,
+:root[data-l-mode="on"][data-theme="shinkai"] .l-mode-change-review-diff .diff-line-number.blank {
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell-marker {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 1;
+  padding-right: 6px;
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell.added .diff-cell-marker {
+  color: var(--diff-added-fg);
+}
+
+:root[data-l-mode="on"] .l-mode-change-review-diff .diff-cell.removed .diff-cell-marker {
+  color: var(--diff-removed-fg);
+}
+
+@keyframes l-mode-change-review-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+:root[data-l-mode="on"] .scroll-position-hud {
+  top: 50%;
+  right: auto;
+  left: min(calc(50% + 390px), calc(100vw - 252px));
+  width: min(224px, calc(100vw - 56px));
+  opacity: 0.82;
+  transform: translateY(-50%);
+}
+
+/* --- 3. Page-like typography (magazine feel) ---
+   The CodeMirror .cm-content is the editor body. Constrain its
+   width, give the lines more room to breathe, and let headings
+   and blockquotes find their own rhythm. The look aspires to
+   an editorial writing surface, not a code editor. */
+:root[data-l-mode="on"] .cm-editor,
+:root[data-l-mode="on"] .cm-editor.cm-focused {
+  /* Flat warm cream — no radial / linear gradients. The
+     previous "paper" gradients read as a screen panel and
+     fought the quiet paper feel. The `--bg` warm cream is
+     the desk; the prose is the sheet on top of it. */
+  background: var(--bg);
+  outline: none;
+  border: none;
+  box-shadow: none;
+}
+
+:root[data-l-mode="on"] .cm-scroller {
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: auto;
+}
+
+:root[data-l-mode="on"] .cm-gutters {
+  display: none;
+}
+
+/* Active line — a single 1px sepia rule on the left edge.
+   No background fill, no shadow band, no "screen highlight."
+   The line below and the line above are visually identical;
+   only the cursor's column gets a quiet vertical mark, like
+   a marginal pen-line in a manuscript. The `inset` box-shadow
+   is used (not `border-left`) so the rule doesn't shift the
+   prose on cursor moves. */
+:root[data-l-mode="on"] .cm-activeLine,
+:root[data-l-mode="on"] .cm-activeLineGutter {
+  background: transparent;
+  box-shadow: inset 1px 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: box-shadow 200ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .cm-content ::selection,
+:root[data-l-mode="on"] .cm-selectionLayer .cm-selectionBackground {
+  background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+/* Firefox — opt into the same auto-hide via scrollbar-width
+   and a transparent thumb color that becomes visible on
+   hover via scrollbar-color. */
+:root[data-l-mode="on"] .cm-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+:root[data-l-mode="on"] .cm-scroller:hover {
+  scrollbar-color: rgba(127, 127, 127, 0.4) transparent;
+}
+
+:root[data-l-mode="on"] .cm-content {
+  max-width: min(720px, calc(100% - 64px));
+  margin: 0 auto;
+  font-family: var(--lmode-prose-font-family);
+  font-size: var(--lmode-font-size, 15px);
+  line-height: 2.05;
+  letter-spacing: 0.005em;
+  /* Left/right padding is widened vs. v0.10 so the active-line
+     structural tag chips ("H1", "H2", ">", " ``` ", etc.) have
+     room to sit in the left margin without crowding the prose. */
+  padding: clamp(64px, 9vh, 88px) clamp(40px, 5vw, 60px) 96px;
+  text-align: start;
+  hyphens: auto;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Joke-theme text effects stay on Normal-mode editor chrome.
+     L Mode is a quiet sheet of paper; chromatic aberration and
+     underwater glow would fight the serif measure. */
+  animation: none;
+  text-shadow: none;
+}
+
+:root[data-l-mode="on"] .cm-editor:focus-within .cm-content,
+:root[data-l-mode="on"] .cm-editor:hover .cm-content {
+  animation: none;
+  text-shadow: none;
+}
+
+:root[data-l-mode="on"] .cm-line {
+  padding: 0 0.1em;
+  font-family: inherit;
+}
+
+/* Code, blockquote, and list lines opt out of
+   justification so the prose body justifies but structural
+   lines don't get pushed around. Headings keep their
+   expressive centered treatment in their own rules below. */
+:root[data-l-mode="on"] .cm-lmode-blockquote,
+:root[data-l-mode="on"] .cm-lmode-list,
+:root[data-l-mode="on"] .cm-lmode-fenced-code,
+:root[data-l-mode="on"] .cm-lmode-fenced-code-start,
+:root[data-l-mode="on"] .cm-lmode-fenced-code-end {
+  text-align: start;
+}
+
+/* Code (inline + fenced) stays monospace. */
+:root[data-l-mode="on"] .tok-monospace,
+:root[data-l-mode="on"] pre.cm-line {
+  font-family: var(--lmode-code-font-family);
+  text-align: start;
+}
+
+/* Inline code — a typographic cue, not a code chip. The
+   monospace face and a thin accent underline say "this is
+   code" without painting a heavy background rectangle that
+   would read as "code in a code editor." The user is
+   supposed to see prose with a few code-shaped words in it. */
+:root[data-l-mode="on"] .tok-monospace {
+  font-size: 0.88em;
+  font-style: normal;
+  font-weight: 500;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 88%, var(--accent));
+  padding: 0 0.1em;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  letter-spacing: 0;
+}
+
+/* Fenced code blocks — a quiet inset, not a heavy card.
+   Left rule only, generous breathing, slightly muted
+   background. The block reads as "a sample of code in the
+   prose," not "a code panel." */
+:root[data-l-mode="on"] .cm-lmode-fenced-code {
+  background: color-mix(in srgb, var(--surface-muted) 32%, var(--bg));
+  border-left: 2px solid color-mix(in srgb, var(--accent) 44%, transparent);
+  border-right: none;
+  color: var(--text);
+  font-family: var(--lmode-code-font-family);
+  font-size: 0.92em;
+  line-height: 1.62;
+  padding: 0.18em 0.4em 0.18em 2.6em;
+  position: relative;
+  counter-increment: lmode-codeline;
+}
+
+:root[data-l-mode="on"] .cm-lmode-fenced-code span:not(.cm-lmode-hidden) {
+  background: transparent;
+  color: inherit;
+}
+
+:root[data-l-mode="on"] .cm-lmode-fenced-code-start,
+:root[data-l-mode="on"] .cm-lmode-fenced-code-end {
+  background: transparent;
+  border-left-color: transparent;
+  counter-increment: none;
+  font-size: 0;
+  line-height: 0;
+  min-height: 0;
+  padding-bottom: 0;
+  padding-top: 0;
+}
+
+:root[data-l-mode="on"] .cm-lmode-fenced-code-start {
+  /* Reset the per-block line counter at the opening fence.
+     The fence itself is marker chrome, not a visible code
+     row, so it does not increment or render a line number. */
+  counter-reset: lmode-codeline 0;
+}
+
+:root[data-l-mode="on"] .cm-lmode-fenced-code-start::before,
+:root[data-l-mode="on"] .cm-lmode-fenced-code-end::before {
+  content: none;
+}
+
+/* Subtle line numbers on the left edge of each code line.
+   The number is rendered via a CSS `::before` on every line
+   carrying the fenced-code class; the counter-increment on
+   the class makes the numbers sequential within a block.
+   The `position: relative` on the line lets the absolute
+   number sit at the start without participating in flow. */
+:root[data-l-mode="on"] .cm-lmode-fenced-code::before {
+  content: counter(lmode-codeline);
+  position: absolute;
+  left: 0.4em;
+  top: 0.18em;
+  width: 1.6em;
+  text-align: right;
+  font-family: var(--lmode-code-font-family);
+  font-size: 0.78em;
+  font-weight: 400;
+  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Heading rhythm: the first H1 is a restrained, start-aligned title.
+   H2 follows the prose alignment; neither adds an underline.
+   Later H1s and H3–H6 retain their existing display treatments. */
+:root[data-l-mode="on"] .cm-lmode-heading-1 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 1.7em;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.014em;
+  text-align: center;
+  color: var(--text);
+  padding-top: 1.25em;
+  padding-bottom: 0.34em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  text-wrap: balance;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-1-first {
+  font-size: 1.95em;
+  font-weight: 650;
+  letter-spacing: -0.024em;
+  line-height: 1.5;
+  text-align: start;
+  padding-top: 0;
+  padding-bottom: 0.4em;
+  border-bottom: 0;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-2 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 1.35em;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  text-align: start;
+  color: var(--text);
+  padding-top: 1.2em;
+  padding-bottom: 0.32em;
+  border-bottom: 0;
+  text-wrap: balance;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-3 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  text-align: center;
+  color: color-mix(in srgb, var(--text) 94%, var(--accent));
+  padding-top: 1em;
+  padding-bottom: 0.18em;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-4 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 1.1em;
+  font-weight: 600;
+  font-style: italic;
+  line-height: 1.35;
+  text-align: center;
+  color: color-mix(in srgb, var(--text) 82%, var(--text-muted));
+  padding-top: 0.85em;
+  padding-bottom: 0.12em;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-5 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 0.92em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text-muted);
+  padding-top: 0.75em;
+}
+
+:root[data-l-mode="on"] .cm-lmode-heading-6 {
+  font-family: var(--lmode-prose-font-family);
+  font-size: 0.82em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text-muted);
+  opacity: 0.85;
+  padding-top: 0.65em;
+}
+
+/* Blockquote — a quiet citation inset. The source `>` marker
+   stays hidden with the rest of L Mode's Markdown chrome, so
+   the left rule carries the quote affordance without making
+   the line feel like raw source. */
+:root[data-l-mode="on"] .cm-lmode-blockquote {
+  background: transparent;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  color: color-mix(in srgb, var(--text) 86%, var(--text-muted));
+  font-style: normal;
+  font-size: 1.05em;
+  line-height: 1.72;
+  opacity: 1;
+  padding: 0.4em 1.4em 0.4em 1.25em;
+  padding-left: 1.25em;
+  text-wrap: balance;
+  letter-spacing: 0.01em;
+}
+
+/* --- 4. List lines + hidden marker rendering --- */
+
+/* Shared list-line shape. The padding-left reserves space
+   for the marker column; the column width covers both a
+   bullet glyph and a 2-digit ordered number. */
+:root[data-l-mode="on"] .cm-lmode-list {
+  padding-left: 2em;
+  position: relative;
+}
+
+/* Bullet list — a single quiet dot. */
+:root[data-l-mode="on"] .cm-lmode-list-bullet::before {
+  color: var(--text-muted);
+  content: "•";
+  left: 0.55em;
+  position: absolute;
+  font-size: 1.1em;
+  line-height: inherit;
+  font-family: var(--lmode-prose-font-family);
+  opacity: 0.72;
+}
+
+:root[data-l-mode="on"] .cm-lmode-list-task::before {
+  content: none;
+}
+
+/* Ordered list — counter-based numbering. Each list resets
+   the counter on its first line (via the `-start` class),
+   so multiple ordered lists in a document each get their
+   own 1, 2, 3 sequence. The marker is right-aligned in a
+   fixed-width column and uses `tabular-nums` so multi-digit
+   numbers don't shift the line. */
+:root[data-l-mode="on"] .cm-lmode-list-ordered {
+  counter-increment: lmode-ordered;
+}
+
+:root[data-l-mode="on"] .cm-lmode-list-ordered-start {
+  counter-reset: lmode-ordered 0;
+}
+
+:root[data-l-mode="on"] .cm-lmode-list-ordered::before {
+  content: counter(lmode-ordered) ".";
+  left: 0.25em;
+  width: 1.6em;
+  text-align: right;
+  color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
+  position: absolute;
+  font-size: 0.88em;
+  line-height: inherit;
+  font-family: var(--lmode-prose-font-family);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+/* Hide the L Mode marker. The class is added by the
+   CodeMirror extension. Markers are visually absent on
+   inactive lines so the document reads as prose. Toggling L
+   Mode off restores the source text. */
+:root[data-l-mode="on"] .cm-lmode-hidden {
+  background: transparent;
+  color: transparent;
+  display: inline-block;
+  font-size: 0;
+  inline-size: 0;
+  max-inline-size: 0;
+  overflow: hidden;
+  text-decoration: none;
+  user-select: none;
+  vertical-align: baseline;
+  white-space: pre;
+}
+
+/* Safety net for source markers on the focused editing line.
+   The primary Live Source rule is implemented in the
+   decoration builder: focused active / selected lines avoid
+   hidden marker spans where possible. This CSS remains as a
+   guard for any marker range that still reaches the source
+   line, because macOS IME candidate windows depend on a
+   valid caret rectangle near tag boundaries. */
+:root[data-l-mode="on"] .cm-line.cm-lmode-source-line .cm-lmode-hidden {
+  color: color-mix(in srgb, var(--text-muted) 62%, transparent);
+  display: inline;
+  font-size: inherit;
+  inline-size: auto;
+  max-inline-size: none;
+  overflow: visible;
+  user-select: text;
+}
+
+/* --- 4b. Image rendering — magazine style ---
+   The L Mode image widget replaces `![alt](url)` source with
+   a centered figure. When the alt text is non-empty, the
+   alt doubles as a small italic caption below the image —
+   the same source the user wrote in Markdown, never
+   invented. A resolved image renders as a soft-shadowed
+   `<img>`; an unresolved workspace image (or an out-of-
+   workspace path) renders a quiet placeholder instead. */
+:root[data-l-mode="on"] .cm-lmode-image {
+  display: block;
+  margin: 1.4em auto;
+  padding: 0;
+  text-align: center;
+  line-height: 0;
+  max-width: 100%;
+}
+
+:root[data-l-mode="on"] .cm-lmode-image img {
+  display: inline-block;
+  max-width: min(100%, 720px);
+  height: auto;
+  border-radius: var(--radius-sm);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--text) 6%, transparent),
+    0 8px 24px color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+:root[data-l-mode="on"] .cm-lmode-image-caption {
+  display: block;
+  margin: 0.6em auto 0;
+  padding: 0 1em;
+  max-width: min(100%, 640px);
+  font-family: var(--lmode-prose-font-family);
+  font-size: 0.86em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--text-muted) 78%, var(--text));
+  text-align: center;
+}
+
+:root[data-l-mode="on"] .cm-lmode-image-placeholder {
+  display: inline-block;
+  padding: 0.6em 1em;
+  background: color-mix(in srgb, var(--surface-muted) 50%, var(--bg));
+  border: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-sm);
+  color: color-mix(in srgb, var(--text-muted) 80%, var(--text));
+  font-family: var(--lmode-prose-font-family);
+  font-size: 0.9em;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+/* --- 4c. WYSIWYG-tier inline + block rendering ---
+   The v0.11+ work moves L Mode from "marker-hidden source"
+   toward a custom writing-app feel. Inline emphasis / strong
+   / strikethrough / link are applied to the underlying
+   prose text via class marks; tables get line-level
+   borders; `---` becomes a divider; task lists become
+   checkboxes that toggle on click. The text the user is
+   reading is still the same Markdown source — these are
+   display-only classes and widgets, never edits to the
+   document or the Preview DOM. */
+
+/* Inline emphasis. The parent `.cm-lmode-emphasis` span
+   covers the `*...*` range, so the visible text is the
+   italic body and the `*` markers (also styled by
+   `.cm-lmode-hidden`) stay out of the way. */
+:root[data-l-mode="on"] .cm-lmode-emphasis {
+  font-style: italic;
+}
+
+/* Strong emphasis. `**...**` becomes bold prose. */
+:root[data-l-mode="on"] .cm-lmode-strong {
+  font-weight: 700;
+}
+
+/* Strikethrough. `~~...~~` becomes a struck-through span. */
+:root[data-l-mode="on"] .cm-lmode-strike {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 80%, transparent);
+  text-decoration-thickness: 1px;
+}
+
+/* Link. The whole `[text](url)` range gets the class; the
+   URL part is already hidden by the marker path, so what
+   the user sees is the link text. Hover lifts an underline
+   so the link affordance stays discoverable without
+   dominating the prose. */
+:root[data-l-mode="on"] .cm-lmode-link {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  transition: border-color 140ms var(--ease-standard), color 140ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .cm-lmode-link:hover {
+  border-bottom-color: var(--accent);
+}
+
+/* Tables — header + body rows + muted pipes. The `---`
+   delimiter row is collapsed by the TableDelimiter widget
+   so it does not contribute visual weight. */
+:root[data-l-mode="on"] .cm-lmode-table-header {
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 32%, var(--border));
+  font-weight: 600;
+  padding-top: 0.6em;
+  padding-bottom: 0.32em;
+}
+
+:root[data-l-mode="on"] .cm-lmode-table-row {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  padding-top: 0.32em;
+  padding-bottom: 0.32em;
+}
+
+:root[data-l-mode="on"] .cm-lmode-table-header,
+:root[data-l-mode="on"] .cm-lmode-table-row {
+  font-family: var(--lmode-ui-font-family);
+  white-space: pre-wrap;
+}
+
+:root[data-l-mode="on"] .cm-lmode-table-cell {
+  display: inline-block;
+  min-inline-size: var(--lmode-table-cell-width, 8ch);
+  max-inline-size: min(var(--lmode-table-cell-width, 8ch), 42ch);
+  box-sizing: border-box;
+  padding: 0 0.75em 0 0.55em;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:root[data-l-mode="on"] .cm-lmode-pipe {
+  color: color-mix(in srgb, var(--text-muted) 56%, transparent);
+  padding: 0 0.18em;
+  user-select: none;
+}
+
+/* The collapsed TableDelimiter widget — sits at line-height
+   so the next row picks up the right top spacing. */
+:root[data-l-mode="on"] .cm-lmode-table-delimiter {
+  display: inline-block;
+  font-size: 0;
+  line-height: 0.4;
+  width: 0;
+}
+
+/* Horizontal rule — a thin divider line, full width of the
+   editor content area. Rendered as an inline-block span (not a
+   block div) so CodeMirror's height map treats the replace
+   widget as ordinary inline content. `width: 100%` still
+   stretches the rule across the content column. */
+:root[data-l-mode="on"] .cm-lmode-hr {
+  display: inline-block;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 38%, var(--border));
+  margin: 1.1em 0;
+  height: 0;
+  width: 100%;
+  vertical-align: middle;
+}
+
+/* Task list checkboxes. The widget is a single inline `<span>`
+   that contains a glyph (☑ / ☐) and the click handler
+   dispatches the buffer toggle. */
+:root[data-l-mode="on"] .cm-lmode-task {
+  display: inline-block;
+  margin-right: 0.45em;
+  cursor: pointer;
+  font-size: 1.08em;
+  line-height: 1;
+  vertical-align: baseline;
+  user-select: none;
+  transition: transform 120ms var(--ease-standard), color 120ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .cm-lmode-task-unchecked {
+  color: color-mix(in srgb, var(--text-muted) 78%, var(--text));
+}
+
+:root[data-l-mode="on"] .cm-lmode-task-checked {
+  color: var(--accent);
+}
+
+:root[data-l-mode="on"] .cm-lmode-task:hover {
+  transform: scale(1.12);
+}
+
+/* Keyboard focus treatment. The task widget carries
+   `tabindex="0"` so a keyboard-only user can reach it,
+   and `role="checkbox"` with `aria-checked` for screen
+   readers. `:focus-visible` keeps the focus ring off
+   mouse clicks (where the widget's own hover transform
+   already signals interactivity) while showing it on
+   keyboard tab. The ring is a single accent line at the
+   widget's own baseline — the same quiet shape as the
+   active-line marker so the two affordances feel
+   related. */
+:root[data-l-mode="on"] .cm-lmode-task:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+/* Soft focus — non-active lines recede. The dim is a
+   composition of three subtle shifts: a small opacity drop,
+   a slight desaturation of the text color, and a quiet
+   letter-spacing tighten. Together they feel like the line
+   is "there but quieter," not "half-faded" — closer to how
+   a reader's eye would de-emphasize a paragraph they're
+   not currently reading. The active line keeps its full
+   treatment by not carrying the dim class. The transition
+   makes the fade smooth as the cursor moves. */
+:root[data-l-mode="on"] .cm-line {
+  transition:
+    opacity 220ms var(--ease-standard),
+    color 220ms var(--ease-standard),
+    filter 220ms var(--ease-standard);
+}
+
+:root[data-l-mode="on"] .cm-lmode-dimmed {
+  color: color-mix(in srgb, var(--text) 86%, var(--text-muted));
+  filter: saturate(0.78);
+  opacity: 0.78;
+}
+
+/* --- 4c-bis. Active-line tag reveal (no layout shift) ---
+   When the cursor lands on a heading, blockquote, or fenced
+   code line, a small UI chip appears in the LEFT MARGIN of
+   the line showing what kind of structural block the user
+   is on ("H2", "H3", ">", " ``` ", etc). The chip is added
+   via a `::before` pseudo-element, absolutely positioned
+   against the line, so it does not participate in the
+   line's content flow — moving the cursor onto or off a
+   heading does not reflow any text. The chip is invisible
+   on non-active lines (the `.cm-lmode-source-line` class is
+   only on the cursor's line and the lines spanned by a
+   multi-line selection). The Markdown markers themselves
+   stay hidden everywhere — the chip is a separate affordance,
+   not a re-show of the source text.
+
+   The chip label itself is a `data-l-chip` attribute set by
+   the L Mode extension (see `lMode/classes.ts`'s
+   `LModeChipLabels`), so the strings live in the TS catalog
+   and are drift-checked — no `content: "H1"` / `content: "H2"`
+   string literals in CSS. The `content: attr(data-l-chip)`
+   below is the only place the label crosses from data into
+   rendered output. */
+:root[data-l-mode="on"] .cm-line.cm-lmode-source-line {
+  position: relative;
+}
+
+/* Chip — a quiet margin annotation, not a code badge.
+   The v0.10 shape (tinted monospace pill, accent border,
+   rounded background) read as "developer annotation." The
+   v0.11+ shape reads as a manuscript marginal note: serif
+   italic, no fill, no border, no radius, right-aligned in a
+   narrow column. The labels (`H1`, `>`, ` ``` `) are
+   provided by the `data-l-chip` attribute set in TS. */
+:root[data-l-mode="on"] .cm-line.cm-lmode-source-line[data-l-chip]::before {
+  content: attr(data-l-chip);
+  position: absolute;
+  top: 0.05em;
+  left: -2.4em;
+  display: block;
+  width: 2em;
+  min-width: 0;
+  padding: 0;
+  font-family: var(--lmode-prose-font-family);
+  font-size: 0.82em;
+  font-weight: 400;
+  font-style: italic;
+  line-height: 1.7;
+  text-align: right;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--text-muted) 72%, transparent);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  font-feature-settings: normal;
+  opacity: 0.85;
+}
+
+/* --- 4d. Empty document placeholder ---
+   When the document is effectively empty (no non-whitespace
+   characters), a soft "Start writing..." invitation sits in
+   the center of the editor body. The mark is the same "L"
+   monogram used in the exit pill, scaled up and dimmed; the
+   hint text uses the UI font so the placeholder feels
+   distinctly chrome, not part of the prose. */
+:root[data-l-mode="on"] .l-mode-empty-placeholder {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  pointer-events: none;
+  user-select: none;
+  text-align: center;
+  z-index: 0;
+}
+
+:root[data-l-mode="on"] .l-mode-empty-placeholder-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-family: var(--lmode-prose-font-family);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root[data-l-mode="on"] .l-mode-empty-placeholder-text {
+  font-family: var(--lmode-prose-font-family);
+  font-size: var(--lmode-font-size, 15px);
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text) 80%, var(--text-muted));
+  letter-spacing: 0.01em;
+}
+
+:root[data-l-mode="on"] .l-mode-empty-placeholder-hint {
+  font-family: var(--lmode-ui-font-family);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-muted) 75%, transparent);
+}
+
+/* --- 5. Exit pill + L Mode badge ---
+   The exit affordance is rendered as a small monogram pill
+   in the top-right. "L" inside a ring, with the mode label
+   next to it. The whole thing fades to a low opacity by
+   default and lifts on hover, so the chrome stays
+   discoverable without dominating the writing surface. */
+.l-mode-exit-pill {
+  --_lmode-surface-bg-opacity: 72%;
+  --_lmode-surface-border-opacity: 48%;
+  --_lmode-surface-blur: 14px;
+  --_lmode-surface-shadow: var(--shadow-sm);
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 6px;
+  color: var(--text);
+  font-family: var(--lmode-ui-font-family);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.32;
+  transition:
+    opacity 200ms var(--ease-standard),
+    transform 200ms var(--ease-standard),
+    border-color 200ms var(--ease-standard);
+  cursor: pointer;
+}
+
+.l-mode-exit-pill:hover,
+.l-mode-exit-pill:focus-visible {
+  opacity: 1;
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+}
+
+.l-mode-exit-pill-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-contrast, var(--bg));
+  font-family: var(--lmode-prose-font-family);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1;
+}
+
+.l-mode-exit-pill-label {
+  display: inline-block;
+  line-height: 1;
+  padding-right: 4px;
+}
+
+/* The pill is rendered unconditionally in the AppShell so
+   React doesn't have to coordinate visibility with the
+   data-l-mode attribute. CSS hides it whenever L Mode is
+   off. */
+:root:not([data-l-mode="on"]) .l-mode-exit-pill {
+  display: none;
+}
+
+:root:not([data-l-mode="on"]) .l-mode-action-rail {
+  display: none;
+}
+
+:root:not([data-l-mode="on"]) .lmode-window-drag-band {
+  display: none;
+}
+
+/* --- 6. Print and export boundary (screen print only) ---
+
+   IMPORTANT SCOPE: this `@media print` block fires only
+   when the live CodeMirror editor is sent to the browser
+   print dialog. It does NOT affect the user-facing
+   PDF export or Export HTML flows: those go through
+   `useDocumentExport`, which renders a standalone HTML
+   document from the saved Markdown source via
+   `renderMarkdown()` + `getMarkdownPreviewCss()` and
+   does not carry L Mode's `.cm-*` classes. So the
+   standalone preview / export pipeline is the canonical
+   export path; this block is the screen-side fallback
+   for "the user hit Cmd+P while the editor is open."
+
+   Within that scoped role, the screen-print result of
+   L Mode is still screen-shaped: the editor's display
+   rules hide Markdown markers, dim non-active lines,
+   show the active-line margin chip, render inline
+   widgets for images / HRs / task checkboxes / table
+   delimiters, and float the action rail / exit pill /
+   workspace drawer / change review sheet over the
+   content. None of those are a print shape, and the
+   widget replacements cannot be CSS-reverted back to
+   their source text (`Decoration.replace` changes the
+   rendered DOM, not the underlying doc). What this
+   block DOES undo is the screen-side chrome and the
+   L Mode-specific readability layers:
+
+   - The floating chrome (action rail, exit pill,
+     workspace toggle / overlay / drawer, change review
+     sheet, tabs-row, status bar, scroll HUD, empty
+     placeholder) is hidden so it does not appear on
+     paper.
+   - The `cm-lmode-hidden` source-marker spans are
+     revealed (color / display) so the printed page
+     shows the same `#`, `>`, `*`, backtick, etc. that
+     the user typed, even though the widgets they
+     anchor to may render as a placeholder.
+   - The dim on non-active lines is removed, the margin
+     chip is dropped, the 720px column geometry is
+     unwound, and the warm cream paper-feel background
+     is swapped for plain white.
+
+   Selectors carry the L Mode data attribute so
+   non-L-Mode print behavior is untouched. */
+@media print {
+  :root[data-l-mode="on"] .l-mode-exit-pill,
+  :root[data-l-mode="on"] .l-mode-action-rail,
+  :root[data-l-mode="on"] .l-mode-workspace-toggle,
+  :root[data-l-mode="on"] .l-mode-workspace-overlay,
+  :root[data-l-mode="on"] .l-mode-workspace-drawer,
+  :root[data-l-mode="on"] .l-mode-change-review-sheet,
+  :root[data-l-mode="on"] .tabs-row,
+  :root[data-l-mode="on"] .status-bar,
+  :root[data-l-mode="on"] .scroll-position-hud,
+  :root[data-l-mode="on"] .l-mode-empty-placeholder {
+    display: none !important;
+  }
+
+  :root[data-l-mode="on"] .cm-lmode-hidden {
+    /* Reveal the source markers so the printed page
+       shows ordinary Markdown source. */
+    color: inherit !important;
+    background: transparent !important;
+    font-size: inherit !important;
+    text-decoration: none !important;
+    display: inline !important;
+    inline-size: auto !important;
+    max-inline-size: none !important;
+  }
+
+  :root[data-l-mode="on"]
+    .cm-line.cm-lmode-source-line[data-l-chip]::before {
+    /* Drop the chip on paper; it has no meaning
+       on a printed page. */
+    content: none !important;
+  }
+
+  :root[data-l-mode="on"] .cm-lmode-dimmed {
+    color: inherit !important;
+    filter: none !important;
+    opacity: 1 !important;
+  }
+
+  :root[data-l-mode="on"] .cm-content {
+    /* Revert the centered "page" treatment. On paper the
+       sheet is the page, not the in-app 720px column. */
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  :root[data-l-mode="on"] .cm-editor {
+    background: white !important;
+  }
+}

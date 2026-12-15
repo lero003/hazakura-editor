@@ -1,0 +1,353 @@
+/* === apple-assist-review.css === */
+/* v0.12+ Hazakura Local Assist Writing Companion (slice 5).
+   Diff / change review escape hatch. The bar is rendered
+   unconditionally in the AppShell and only surfaces when
+   the `useAiEditTransaction` hook reports a pending
+   review for the active tab — so the styles are written
+   to work in both L Mode and the normal workspace. The
+   chrome borrows the L Mode floating-rail language
+   (translucent surface, accent on hover, blur backdrop)
+   so the bar reads as a context-sensitive escape hatch
+   whether the user applied the AI edit from L Mode or
+   from the View menu / command palette. */
+
+/* The bar sits above the status bar at the bottom of the
+   shell. Width is bounded so the inline diff (when
+   expanded) doesn't push the editor into a cramped
+   layout on wide monitors. */
+.apple-assist-review-bar {
+  position: fixed;
+  right: 18px;
+  bottom: 64px;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(720px, calc(100vw - 36px));
+  max-height: min(60vh, 540px);
+  padding: 8px 10px 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 56%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(1.05);
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
+  color: var(--text);
+  font-family: var(--lmode-ui-font-family, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.apple-assist-review-bar-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.apple-assist-review-bar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.apple-assist-review-bar-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--text) 90%, var(--text-muted));
+}
+
+.apple-assist-review-bar-request {
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
+.apple-assist-review-bar-unsaved {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.apple-assist-review-bar-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.apple-assist-review-bar-count {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-weight: 600;
+}
+
+.apple-assist-review-bar-count.added {
+  background: var(--diff-added-bg);
+  color: var(--diff-added-fg);
+}
+
+.apple-assist-review-bar-count.removed {
+  background: var(--diff-removed-bg);
+  color: var(--diff-removed-fg);
+}
+
+.apple-assist-review-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.apple-assist-review-bar-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-strong, var(--surface)) 76%, transparent);
+  color: color-mix(in srgb, var(--text) 88%, var(--text-muted));
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition:
+    background 140ms var(--ease-standard),
+    border-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    transform 140ms var(--ease-standard);
+}
+
+.apple-assist-review-bar-button:hover,
+.apple-assist-review-bar-button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--accent);
+  outline: none;
+}
+
+.apple-assist-review-bar-button:active {
+  transform: translateY(1px);
+}
+
+.apple-assist-review-bar-button.danger:hover,
+.apple-assist-review-bar-button.danger:focus-visible {
+  background: color-mix(in srgb, #b85056 14%, transparent);
+  border-color: color-mix(in srgb, #b85056 38%, var(--border));
+  color: color-mix(in srgb, #b85056 80%, var(--text));
+}
+
+.apple-assist-review-bar-button.close {
+  min-width: 26px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 400;
+}
+
+.apple-assist-review-bar-diff {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-top: 1px solid color-mix(in srgb, var(--border) 48%, transparent);
+  padding-top: 6px;
+}
+
+.apple-assist-review-bar-diff .diff-split-row {
+  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  min-width: 0;
+}
+
+.apple-assist-review-bar-diff .diff-section-row {
+  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  min-width: 0;
+}
+
+.apple-assist-review-bar-diff .diff-line-number {
+  padding-inline: 4px 6px;
+}
+
+.apple-assist-review-bar-diff .diff-cell {
+  padding-inline: 6px;
+}
+
+.apple-assist-review-bar-diff .diff-section-row span {
+  white-space: normal;
+}
+
+.apple-assist-review-bar-empty {
+  border-top: 1px solid color-mix(in srgb, var(--border) 48%, transparent);
+  padding: 8px 4px 2px;
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 11px;
+}
+
+/* In L Mode, lift the bar a bit higher so it doesn't
+   collide with the floating status pill at the bottom-
+   right. The L Mode status pill is positioned at
+   `bottom: 18px`, so the bar shifts up by ~46px. */
+:root[data-l-mode="on"] .apple-assist-review-bar {
+  bottom: 64px;
+}
+
+/* === 07: unapplied proposal review (main editing region) === */
+/* 生成された案は**主編集領域**で読む。右下のフローティングではなく、本文の幅と
+   高さを使い、長い差分はこの面の内側でスクロールする。適用と破棄は下端に固定し、
+   反映後はこの面が消えて編集面へ戻る（生成・適用の経路は増やさない）。 */
+.local-assist-proposal-review {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: auto;
+  max-height: none;
+  padding: 16px 18px 14px;
+  border: 0;
+  border-radius: 0;
+  /* 読む面として紙を使う（操作面・chromeと混ぜない）。 */
+  background: var(--surface-paper);
+  backdrop-filter: none;
+  box-shadow: none;
+  color: var(--text);
+  font-family: var(--app-font-family);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+/* 本文（差分／前後の全文）が伸びる唯一の領域。 */
+.local-assist-proposal-review-diff,
+.local-assist-proposal-review-text {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 操作は下端に固定する（読みながらでも手が届く）。 */
+.local-assist-proposal-review-footer {
+  flex: 0 0 auto;
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.local-assist-proposal-review-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.local-assist-proposal-review-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.local-assist-proposal-review-title {
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
+.local-assist-proposal-review-subtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.local-assist-proposal-review-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.local-assist-proposal-review-button {
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 5px 12px;
+}
+
+.local-assist-proposal-review-button.apply {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+  font-weight: 650;
+}
+
+:root[data-theme="yakou"] .local-assist-proposal-review-button.apply,
+:root[data-theme="shokou"] .local-assist-proposal-review-button.apply,
+:root[data-theme="edohigan"] .local-assist-proposal-review-button.apply,
+:root[data-theme="shinkai"] .local-assist-proposal-review-button.apply {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
+
+.local-assist-proposal-review-button:hover:not(:disabled) {
+  background: var(--bg-elev-hover);
+}
+
+.local-assist-proposal-review-button.apply:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+:root[data-theme="yakou"] .local-assist-proposal-review-button.apply:hover:not(:disabled),
+:root[data-theme="shokou"] .local-assist-proposal-review-button.apply:hover:not(:disabled),
+:root[data-theme="edohigan"] .local-assist-proposal-review-button.apply:hover:not(:disabled),
+:root[data-theme="shinkai"] .local-assist-proposal-review-button.apply:hover:not(:disabled) {
+  background: var(--accent-gradient);
+  filter: brightness(1.06);
+}
+
+.local-assist-proposal-review-diff {
+  border-top: 1px solid color-mix(in srgb, var(--border) 48%, transparent);
+  padding-top: 6px;
+  overflow: auto;
+  min-height: 0;
+}
+
+/* 07: L Mode でも同じく本文領域の中で読む（面の位置はホストに従う）。 */
+
+.local-assist-proposal-review-error {
+  border-top: 1px solid color-mix(in srgb, var(--danger, #c0392b) 40%, transparent);
+  color: var(--danger, #c0392b);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  padding-top: 6px;
+}

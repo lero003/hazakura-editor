@@ -1,0 +1,406 @@
+/* === themes.css === */
+
+/* スムーズなテーマ切り替え */
+html {
+  transition:
+    background var(--theme-transition),
+    color var(--theme-transition);
+}
+
+html, body, #root, .app-shell,
+.file-tree-pane, .editor-pane, .preview-pane,
+.status-bar, .modal-backdrop, .close-dialog, .preferences-dialog {
+  transition:
+    background var(--theme-transition),
+    border-color var(--theme-transition),
+    box-shadow var(--theme-transition);
+}
+
+/* .tabs-row は macOS トラフィックライトの直下に位置する。背景・ボーダー・
+   シャドウを transition させると、テーマ読込直後にその変化が 350ms かけて
+   アニメーションし、トラフィックライトの「位置がズレた」ように見える
+   錯視を生む。タブバーは即時切り替えで問題ないため transition 対象から外す。 */
+.tabs-row {
+  transition: none;
+}
+
+/* テーマ切替のクロスフェード / Theme switch crossfade.
+   `useThemeTransition` が切替直後だけ `data-theme-switching` を立てる。
+   面・文字・罫線・影を同じ長さで動かし、部分ごとに色が飛ぶのを防ぐ。
+   背景グラデーション（yakou / shokou）と WebGL canvas は補間できないため
+   対象外（別スライスで View Transitions の実機対応を見て判断する）。
+   reduced-motion では base.css のグローバルガードが全て 0ms にする。 */
+:root[data-theme-switching="true"]
+  :is(
+    .app-shell,
+    .primary-toolbar-slot,
+    .app-primary-toolbar,
+    .tabs-row,
+    .tab-item,
+    .file-tree-pane,
+    .editor-pane,
+    .preview-pane,
+    .markdown-preview,
+    .status-bar,
+    .workspace-sidebar,
+    .workspace-sidebar-rail,
+    .cm-editor,
+    .cm-gutters,
+    .command-palette,
+    .close-dialog,
+    .preferences-dialog,
+    button,
+    input,
+    select,
+    textarea
+  ) {
+  transition:
+    background-color 200ms var(--ease-standard),
+    color 200ms var(--ease-standard),
+    border-color 200ms var(--ease-standard),
+    box-shadow 200ms var(--ease-standard);
+}
+
+/* 森の夜 / Dark – deep moss-black with luminous sage accent */
+:root[data-theme="dark"] {
+  --bg: #18241e;
+  --chrome-surface: #18241e;
+  --surface: #25332a;
+  --surface-paper: #1d2a23;
+  --surface-paper-solid: #1d2a23;
+  --nav-surface: #142019;
+  --surface-rgb: 37, 51, 42;
+  --surface-strong: #1a211d;
+  --surface-strong-rgb: 26, 33, 29;
+  --surface-muted: #213128;
+  --border: #38493c;
+  --border-strong: #4b614e;
+  --text: #e5eddf;
+  --text-muted: #a6b5a5;
+  --accent: #aad0ac;
+  --accent-soft: #2e4935;
+  --accent-glass: rgba(170, 208, 172, 0.1);
+  /* 明るいセージの面に載る文字は濃いインク。白だと 2.05:1 まで落ちる。 */
+  --accent-contrast: #15251a;
+  --danger: #c66b6f;
+  --conflict: #b59045;
+  --status-bg: #0a0e0c;
+  --status-text: #e5eddf;
+  --form-control-scheme: dark;
+  --selection-bg: rgba(170, 208, 172, 0.2);
+  --scrollbar-thumb: rgba(140, 160, 148, 0.15);
+  --scrollbar-thumb-hover: rgba(140, 160, 148, 0.3);
+
+  /* Diff カラー: 森の夜の上書き / Diff colors (dark override)
+     default 値の #2d6c4a は暗背景で沈むので、fg だけ明色化して
+     行の判別が効くようにする。--diff-removed-fg は --danger が
+     既に上書き済みなので引き継ぐ。 */
+  --diff-added-fg: #91d7ad;
+  --diff-added-row-bg: color-mix(in srgb, var(--diff-added-fg) 18%, transparent);
+  --diff-removed-row-bg: color-mix(in srgb, var(--diff-removed-fg) 20%, transparent);
+  --diff-blank-row-bg: color-mix(in srgb, var(--text-muted) 10%, transparent);
+
+  /* CodeMirror ダーク用配色 / CodeMirror Dark Colors */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #e5eddf;
+  --cm-caret: #aad0ac;
+  --cm-gutter-bg: #213128;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #a6b5a5;
+  --cm-active-line-bg: rgba(170, 208, 172, 0.08);
+  --cm-active-gutter-bg: rgba(170, 208, 172, 0.08);
+  --cm-selection-bg: #5f8a6f;
+  --cm-search-match-bg: rgba(181, 144, 69, 0.3);
+  --cm-search-match-active-bg: rgba(181, 144, 69, 0.7);
+  --cm-search-match-active-shadow: 0 0 0 1px #b59045;
+  --cm-invisible-space: radial-gradient(circle, #75847b 1px, transparent 1px);
+  --cm-invisible-tab: rgba(170, 208, 172, 0.12);
+  --cm-trailing-space: rgba(198, 107, 111, 0.3);
+  --cm-mark-heading: #d8f7e8;
+  --cm-mark-strong: #f2f7f4;
+  --cm-mark-link: #b8e8ff;
+  --cm-mark-monospace: #afe9c8;
+  --cm-mark-quote: #c9d9d0;
+
+  /* xterm 用配色 / xterm Dark Colors */
+  --xterm-bg: #0a0e0c;
+  --xterm-fg: #dce6dd;
+  --xterm-cursor: #87cba8;
+  --xterm-selection-bg: #345345;
+  --xterm-black: #101512;
+  --xterm-red: #e89691;
+  --xterm-green: #8bc89a;
+  --xterm-yellow: #ddd27f;
+  --xterm-blue: #8db3ff;
+  --xterm-magenta: #cfa4df;
+  --xterm-cyan: #80c4c8;
+  --xterm-white: #dce6dd;
+  --xterm-bright-black: #758176;
+  --xterm-bright-red: #ffb5ac;
+  --xterm-bright-green: #a8ddb4;
+  --xterm-bright-yellow: #eee6a4;
+  --xterm-bright-blue: #b5ccff;
+  --xterm-bright-magenta: #d9b7ee;
+  --xterm-bright-cyan: #9ad8dc;
+  --xterm-bright-white: #f2f5ef;
+
+  /* ダーク用シャドウ / Dark Shadows */
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（森の夜）。 */
+  --edge-hi: rgba(229, 237, 223, 0.07);
+  --edge-lo: rgba(0, 0, 0, 0.28);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 12px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.18);
+  --shadow-accent: 0 4px 20px rgba(170, 208, 172, 0.15);
+  /* 暗色の面ではグレースケールのアンチエイリアスが背景になじむ。
+     明色テーマでは文字が必要以上に細るため指定しない（トークン既定のまま）。 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 江戸彼岸 (Edohigan) のパレット定義は edohigan-theme.css へ移管。
+   v1.6 でジョークテーマ（shinkai/crt と同列の WebGL 演出）へ
+   スクラップ&ビルドしたため、半透明 surface 設計を必要とし、
+   themes.css の不透明ベース定義ではなく専用ファイルで一元管理する。 */
+
+/* 夜光 / Yakou – deep cosmic indigo with luminous purple-teal accent */
+:root[data-theme="yakou"] {
+  /* 背景の色づき（bgDrift でゆっくり動く）。app-shell の下地と、面の上に重ねる
+     オーロラ（.ambient-yakou）で同じ定義を使う。 */
+  /* 面の上に重ねる用（不透明色）。重ねる側は opacity で薄くするので、色そのものは濃く持つ。 */
+  --ambient-aurora-overlay:
+    radial-gradient(circle at 18% 16%, #7a5ff0, transparent 58%),
+    radial-gradient(circle at 82% 26%, #2f9fd8, transparent 55%),
+    radial-gradient(circle at 58% 86%, #6455c0, transparent 62%),
+    radial-gradient(circle at 88% 68%, #35b8a0, transparent 52%);
+  --ambient-aurora:
+    radial-gradient(circle at 8% 6%, rgba(120, 96, 220, 0.34), transparent 36%),
+    radial-gradient(circle at 22% 18%, rgba(52, 90, 180, 0.26), transparent 40%),
+    radial-gradient(circle at 88% 12%, rgba(72, 190, 170, 0.12), transparent 32%),
+    radial-gradient(circle at 70% 78%, rgba(88, 70, 160, 0.1), transparent 42%),
+    linear-gradient(145deg, #0a0a16 0%, #12102a 38%, #0e1424 66%, #08080e 100%);
+  --bg: linear-gradient(135deg, #0a0a14 0%, #14122c 48%, #0c0e18 100%);
+  --bg-gradient: true;
+  /* chrome は --bg がグラデーションのため、同系の不透明色を別に持つ。 */
+  --chrome-surface: #12102a;
+  /* 実機要望（第10報の続き）: 夜行も「背景が微かに色づく」演出（.app-shell の bgDrift）が
+     あった。ペインが不透明で覆っていたため隙間からしか見えなかったので、面を少しだけ
+     透かして戻す（紙 0.94）。動きはゆっくり（22s）なので気配として残る。 */
+  --surface: rgba(21, 21, 31, 0.94);
+  --surface-paper: rgba(28, 29, 49, 0.94);
+  --surface-paper-solid: #1c1d31;
+  --nav-surface: rgba(20, 20, 38, 0.94);
+  --surface-rgb: 21, 21, 31;
+  --surface-strong: #1c1c2c;
+  --surface-strong-rgb: 28, 28, 44;
+  --surface-muted: #11111a;
+  --border: #393870;
+  --border-strong: #4e4d8d;
+  --text: #e8e8f4;
+  --text-muted: #9292b4;
+  --accent: #a090ff;
+  --accent-secondary: #5ad4bc;
+  --accent-gradient: linear-gradient(135deg, var(--accent) 0%, var(--accent-secondary) 100%);
+  --accent-soft: #1e1a3a;
+  --accent-glass: rgba(160, 144, 255, 0.11);
+  /* 明るい紫〜青緑のグラデ CTA に載る文字は濃いインク。
+     白系だと 2.4:1 まで落ちる。 */
+  --accent-contrast: #0a0a14;
+  --danger: #e26070;
+  --conflict: #d4a842;
+  --status-bg: #08080e;
+  --status-text: #e8e8f4;
+  --form-control-scheme: dark;
+  --selection-bg: rgba(160, 144, 255, 0.18);
+
+  /* Diff カラー: 夜光の上書き / Diff colors (yakou override)
+     default 値の #2d6c4a は --surface: #14141e 上でコントラストが
+     2.92:1 まで落ちる。既存の --xterm-green と揃えて #7fc8a0 に。 */
+  --diff-added-fg: #7fc8a0;
+  --diff-added-row-bg: color-mix(in srgb, var(--diff-added-fg) 18%, transparent);
+  --diff-removed-row-bg: color-mix(in srgb, var(--diff-removed-fg) 20%, transparent);
+  --diff-blank-row-bg: color-mix(in srgb, var(--text-muted) 10%, transparent);
+
+  /* CodeMirror 夜光用配色 / CodeMirror Yakou Colors */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #e8e8f4;
+  --cm-caret: #a090ff;
+  --cm-gutter-bg: #11111a;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #9292b4;
+  --cm-active-line-bg: rgba(160, 144, 255, 0.08);
+  --cm-active-gutter-bg: rgba(160, 144, 255, 0.08);
+  --cm-selection-bg: #5d4fc4;
+  --cm-search-match-bg: rgba(212, 168, 66, 0.32);
+  --cm-search-match-active-bg: rgba(212, 168, 66, 0.7);
+  --cm-search-match-active-shadow: 0 0 0 1px #d4a842;
+  --cm-invisible-space: radial-gradient(circle, #6e6e8a 1px, transparent 1px);
+  --cm-invisible-tab: rgba(160, 144, 255, 0.12);
+  --cm-trailing-space: rgba(226, 96, 112, 0.3);
+  --cm-mark-heading: #c8b8ff;
+  --cm-mark-strong: #f2f2fa;
+  --cm-mark-link: #8ed8ee;
+  --cm-mark-monospace: #b8a8ff;
+  --cm-mark-quote: #a8b0fc;
+
+  /* xterm 用配色 / xterm Yakou Colors */
+  --xterm-bg: #08080e;
+  --xterm-fg: #d8d8ec;
+  --xterm-cursor: #a090ff;
+  --xterm-selection-bg: rgba(160, 144, 255, 0.2);
+  --xterm-black: #18182a;
+  --xterm-red: #e87c88;
+  --xterm-green: #7fc8a0;
+  --xterm-yellow: #cfb86c;
+  --xterm-blue: #9db3ff;
+  --xterm-magenta: #c8a0e0;
+  --xterm-cyan: #72c8c2;
+  /* ANSI white は前景の明るい灰白。#40406a は暗すぎて「白」として読めない。 */
+  --xterm-white: #d0d0e4;
+  --xterm-bright-black: #8e8eb0;
+  --xterm-bright-red: #ffaab4;
+  --xterm-bright-green: #a8e0bc;
+  --xterm-bright-yellow: #eee6a4;
+  --xterm-bright-blue: #c4cfff;
+  --xterm-bright-magenta: #e2bdfc;
+  --xterm-bright-cyan: #94e6da;
+  --xterm-bright-white: #f0f0fa;
+
+  --scrollbar-thumb: rgba(146, 146, 180, 0.16);
+  --scrollbar-thumb-hover: rgba(146, 146, 180, 0.32);
+
+  /* 夜光シャドウ + グロー / Yakou Shadows + Glow */
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（夜光）。 */
+  --edge-hi: rgba(232, 232, 244, 0.08);
+  --edge-lo: rgba(0, 0, 0, 0.32);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 14px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.3);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 36px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-accent: 0 4px 24px rgba(160, 144, 255, 0.22), 0 1px 4px rgba(90, 212, 188, 0.12);
+
+  /* アンビエントグロー / Ambient Glow */
+  --accent-glow: 0 0 40px rgba(160, 144, 255, 0.07);
+  /* 暗色の面ではグレースケールのアンチエイリアスが背景になじむ。
+     明色テーマでは文字が必要以上に細るため指定しない（トークン既定のまま）。 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 曙光 / Shokou – bright dawn sky with soft blue and warm peach */
+:root[data-theme="shokou"] {
+  --bg: linear-gradient(135deg, #e4f1ff 0%, #f6faff 36%, #ffe6c4 72%, #f8cbb8 100%);
+  /* chrome は --bg がグラデーションのため、空の明るい側の不透明色を別に持つ。 */
+  --chrome-surface: #eef5fb;
+  --surface: #f6f9fd;
+  --surface-paper: #f5f8fc;
+  --surface-paper-solid: #f5f8fc;
+  --nav-surface: #e2ecf5;
+  --surface-rgb: 246, 249, 253;
+  --surface-strong: #ffffff;
+  --surface-strong-rgb: 255, 255, 255;
+  --surface-muted: #e2ecf5;
+  --border: #b9cce1;
+  --border-strong: #8eadc7;
+  --text: #1c3554;
+  --text-muted: #526b7f;
+  --accent: #3478ad;
+  --accent-secondary: #ef9a4a;
+  --accent-gradient: linear-gradient(135deg, #3478ad 0%, #6fb0d2 40%, #ef9a4a 76%, #d67886 100%);
+  --accent-soft: #dbe9f5;
+  --accent-glass: rgba(52, 120, 173, 0.09);
+  --accent-contrast: #ffffff;
+  --danger: #c66b6e;
+  --conflict: #a26f20;
+  --status-bg: #17324e;
+  --status-text: #f5fbff;
+  --selection-bg: rgba(52, 120, 173, 0.13);
+  --scrollbar-thumb: rgba(86, 112, 132, 0.22);
+  --scrollbar-thumb-hover: rgba(86, 112, 132, 0.38);
+
+  /* CodeMirror 曙光用配色 / CodeMirror Shokou Colors
+     v0.33: 前景色を濃紺へ引き上げ、active-line と mark 系にメリハリを
+     付け、gutter の視認性も少し強めた。曙色の薄明背景でも本文がくっ
+     きり読めるようにする。 */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #13263c;
+  --cm-caret: #3478ad;
+  --cm-gutter-bg: #e2ecf5;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #426078;
+  --cm-active-line-bg: rgba(52, 120, 173, 0.09);
+  --cm-active-gutter-bg: rgba(52, 120, 173, 0.09);
+  --cm-selection-bg: #a8c0d4;
+  --cm-search-match-bg: rgba(162, 111, 32, 0.22);
+  --cm-search-match-active-bg: rgba(162, 111, 32, 0.55);
+  --cm-search-match-active-shadow: 0 0 0 1px #a26f20;
+  --cm-invisible-space: radial-gradient(circle, #6a889e 1px, transparent 1px);
+  --cm-invisible-tab: rgba(52, 120, 173, 0.12);
+  --cm-trailing-space: rgba(198, 107, 110, 0.22);
+  --cm-mark-heading: #163f64;
+  --cm-mark-strong: #13263c;
+  --cm-mark-link: #18548a;
+  --cm-mark-monospace: #18548a;
+  --cm-mark-quote: #426078;
+
+  /* xterm 用配色 / xterm Shokou Colors */
+  --xterm-bg: #17324e;
+  --xterm-fg: #dce8f0;
+  --xterm-cursor: #3478ad;
+  --xterm-selection-bg: rgba(52, 120, 173, 0.2);
+  --xterm-black: #1f3a5c;
+  --xterm-red: #cc686e;
+  --xterm-green: #5ea878;
+  --xterm-yellow: #c8a842;
+  --xterm-blue: #6ba8d8;
+  --xterm-magenta: #a88ac4;
+  --xterm-cyan: #60b0c0;
+  --xterm-white: #b0cce0;
+  --xterm-bright-black: #5b7589;
+  --xterm-bright-red: #e8888e;
+  --xterm-bright-green: #8dcea0;
+  --xterm-bright-yellow: #e8d082;
+  --xterm-bright-blue: #90c4ee;
+  --xterm-bright-magenta: #c8b0d8;
+  --xterm-bright-cyan: #9ad8dc;
+  --xterm-bright-white: #f5fbff;
+
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（曙光）。 */
+  --edge-hi: rgba(255, 255, 255, 0.85);
+  --edge-lo: rgba(28, 53, 84, 0.05);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(52, 120, 173, 0.07);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 12px rgba(52, 120, 173, 0.09), 0 1px 3px rgba(239, 154, 74, 0.07);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 32px rgba(52, 120, 173, 0.13), 0 2px 8px rgba(239, 154, 74, 0.09);
+  --shadow-accent: 0 4px 20px rgba(52, 120, 173, 0.14);
+  --accent-glow: 0 0 32px rgba(239, 154, 74, 0.07);
+}
+
+/* ライト / Light – neutral fallback. Only defines the xterm palette
+   (the main UI uses system-light defaults via no explicit overrides). */
+:root[data-theme="light"] {
+  --xterm-bg: #f3f6f4;
+  --xterm-fg: #1d2521;
+  --xterm-cursor: #2e5c46;
+  --xterm-selection-bg: rgba(46, 92, 70, 0.15);
+  --xterm-black: #1d2521;
+  --xterm-red: #9e3f43;
+  --xterm-green: #3f8a5e;
+  --xterm-yellow: #8f7a2f;
+  --xterm-blue: #2f78ad;
+  --xterm-magenta: #905fa8;
+  --xterm-cyan: #47999e;
+  --xterm-white: #e0e6e2;
+  --xterm-bright-black: #627267;
+  --xterm-bright-red: #c05a5e;
+  --xterm-bright-green: #4faf74;
+  --xterm-bright-yellow: #b8a04a;
+  --xterm-bright-blue: #4a92c8;
+  --xterm-bright-magenta: #b595cc;
+  --xterm-bright-cyan: #5fbfc4;
+  --xterm-bright-white: #ecf3ef;
+}

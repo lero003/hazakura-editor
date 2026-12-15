@@ -1,0 +1,199 @@
+/* === app-shell.css === */
+/* v0.34: 使用されていない accentPulse キーフレームは削除した。 */
+@keyframes bgDrift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+/* 夜光: 背景グラデーションアニメーション / Yakou: Animated BG
+   アクセント (#a090ff) と副色 teal に揃えた宇宙夜。青一色ではなく
+   紫〜藍〜青緑の層で読む。 */
+:root[data-theme="yakou"] .app-shell {
+  background: var(--ambient-aurora);
+  background-size: 200% 200%;
+  animation: bgDrift 22s ease-in-out infinite;
+}
+
+/* 江戸彼岸の紙色と植物画は edohigan-theme.css で定義する。 */
+
+/* 曙光: ゆっくりと変化する曙のグラデーション / Shokou: Slow Dawn Shift
+   空の青〜暖桃の帯を少し滑らかにし、朝焼けの層が読めるようにする。 */
+:root[data-theme="shokou"] {
+  /* 背景の色づき（bgDrift でゆっくり動く曙のグラデーション）。
+     下地と前景（.ambient-shokou）で同じ定義を使う。 */
+  /* 面の上に薄く色みを重ねる。color合成もWCAG相対輝度の固定は保証しない。 */
+  --ambient-dawn-overlay:
+    radial-gradient(circle at 14% 12%, #ffd2a0, transparent 56%),
+    radial-gradient(circle at 86% 22%, #8fb6ee, transparent 54%),
+    radial-gradient(circle at 50% 90%, #ffc7ae, transparent 60%);
+  --ambient-dawn:
+    radial-gradient(circle at 12% 8%, rgba(255, 236, 210, 0.34), transparent 38%),
+    radial-gradient(circle at 88% 18%, rgba(180, 214, 240, 0.26), transparent 36%),
+    linear-gradient(135deg, #e4f1ff 0%, #f6faff 34%, #ffe6c4 70%, #f8cbb8 100%);
+}
+
+:root[data-theme="shokou"] .app-shell {
+  background: var(--ambient-dawn);
+  background-size: 200% 200%;
+  animation: bgDrift 26s ease-in-out infinite;
+}
+
+/* スペシャルテーマ: ステータスバーの装飾 / Status Bar accent
+   light/dark は border なしのまま (軽量・静かな標準)。 */
+:root[data-theme="yakou"] .status-bar,
+:root[data-theme="edohigan"] .status-bar,
+:root[data-theme="shinkai"] .status-bar,
+:root[data-theme="crt"] .status-bar {
+  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+:root[data-theme="shokou"] .status-bar {
+  border-top: 1px solid color-mix(in srgb, var(--accent-secondary) 22%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent-secondary) 12%, transparent);
+}
+
+.ambient {
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  z-index: var(--z-base);
+}
+
+/* dev 専用の演出 HUD (?atmoStats=1)。`import.meta.env.DEV` が false の
+   ビルドでは要素自体が出ないため、製品の見た目には影響しない。
+   値は rAF ループから textContent へ直接書き、React の再描画を起こさない。 */
+.atmosphere-stats {
+  position: fixed;
+  right: 10px;
+  bottom: 36px;
+  z-index: calc(var(--z-crt-top) + 10);
+  padding: 3px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-paper) 88%, transparent);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.tabs-row {
+  position: relative;
+  z-index: var(--z-sticky);
+}
+
+.workspace,
+.status-bar,
+.modal-backdrop,
+.apple-assist-review-bar,
+.lmode-exit-pill,
+.lmode-action-rail {
+  position: relative;
+  z-index: var(--z-base);
+}
+
+/* 実機指摘（第12報）: 曙光/夜行は「何もアニメーションが見えない」。演出（bgDrift）が
+   .app-shell の下地＝不透明なペインの後ろにあり、隙間からしか見えていなかった。
+   面の上（モーダルより下）に同じグラデーションを薄く重ね、色づきとして見せる。 */
+:root[data-theme="yakou"] .ambient-yakou,
+:root[data-theme="shokou"] .ambient-shokou {
+  z-index: calc(var(--z-dropdown) - 10);
+}
+
+:root[data-theme="yakou"] .ambient-yakou::before {
+  background: var(--ambient-aurora-overlay);
+  background-size: 200% 200%;
+  animation: bgDrift 22s ease-in-out infinite;
+  content: "";
+  inset: 0;
+  /* screenの面全体を明るくする合成を避け、薄い色みへ置き換える。
+     color合成の輝度モデルとWCAG相対輝度は異なるため、コントラスト固定とは扱わない。 */
+  mix-blend-mode: color;
+  opacity: 0.34;
+  pointer-events: none;
+  position: fixed;
+}
+
+:root[data-theme="shokou"] .ambient-shokou::before {
+  background: var(--ambient-dawn-overlay);
+  background-size: 200% 200%;
+  animation: bgDrift 26s ease-in-out infinite;
+  content: "";
+  inset: 0;
+  /* 明るい地へはcolor合成で色みを薄く重ねる。相対輝度が不変という保証ではない。 */
+  mix-blend-mode: color;
+  /* 実機判断（第13報）: 「優しい黄と青で綺麗だが、エディタとしては悩ましい」。
+     色は残しつつ、少しだけ淡くして紙面の主張を弱める。 */
+  opacity: 0.25;
+  pointer-events: none;
+  position: fixed;
+}
+
+/* 粒は 1 枚の canvas に描く（旧: 46〜52 個の DOM 要素 + 個別アニメーション）。
+   スプライトと運動は AmbientBackground / ambientParticles.ts が持ち、
+   CSS はレイヤの位置と合成だけを担う。 */
+.ambient-canvas {
+  display: block;
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+}
+
+/* 二層目の色づき。1 枚の壁紙が滑るのではなく、層ごとに違う速さで
+   動くことでオーロラに厚みが出る（::before が手前、::after が奥）。 */
+:root[data-theme="yakou"] .ambient-yakou::after {
+  background: var(--ambient-aurora-overlay);
+  background-size: 260% 260%;
+  animation: bgDrift 37s ease-in-out infinite reverse;
+  content: "";
+  inset: 0;
+  mix-blend-mode: color;
+  opacity: 0.18;
+  pointer-events: none;
+  position: fixed;
+}
+
+:root[data-theme="shokou"] .ambient-shokou::after {
+  background: var(--ambient-dawn-overlay);
+  background-size: 260% 260%;
+  animation: bgDrift 37s ease-in-out infinite reverse;
+  content: "";
+  inset: 0;
+  /* 明るい地では明度を触らない。色相だけを移す層を薄く重ねる。 */
+  mix-blend-mode: color;
+  opacity: 0.12;
+  pointer-events: none;
+  position: fixed;
+}
+
+/* reduced-motion では canvas を描かない（JS 側も rAF を回さない）。 */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-canvas {
+    display: none;
+  }
+}
+
+.tabs-row,
+.status-bar {
+  align-items: center;
+  display: flex;
+}
+
+.toggle-control {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 12px;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.toggle-control input {
+  margin: 0;
+}

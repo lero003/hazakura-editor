@@ -1,0 +1,38 @@
+/* UI-C1: a readable review sheet with actions outside the scrolling comparison. */
+/* 07: 主編集領域いっぱいに置くので、浮遊パネル前提の高さ制限は外す
+   （面の高さは本文領域が決める。内側の差分だけがスクロールする）。 */
+.local-assist-proposal-review {
+  gap: 12px;
+  padding: 20px 24px;
+  max-height: none;
+  background: var(--surface-paper);
+  backdrop-filter: none;
+  font-size: 14px;
+}
+.local-assist-proposal-review-header { flex-wrap: wrap; flex-shrink: 0; }
+.local-assist-proposal-review-title { margin: 0; font-size: 22px; line-height: 1.5; }
+.local-assist-proposal-review-subtitle { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+.local-assist-proposal-review-summary { margin: 0; overflow-wrap: anywhere; }
+.local-assist-proposal-review-toolbar { padding-block: 8px; border-block: 1px solid var(--border); flex-shrink: 0; }
+.local-assist-proposal-review-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px; flex-shrink: 0; }
+.local-assist-proposal-review-footer p { margin: 0; flex: 1 1 240px; }
+.local-assist-proposal-review-actions { margin-left: auto; }
+.local-assist-proposal-review-button { min-height: 38px; font-size: 14px; }
+/* 追加・削除は色だけに頼らない（記号は DiffBody と同じ - / +）。 */
+.local-assist-proposal-review-legend { margin-left: auto; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* 反映後は「未保存」であることを残す（ボタンは消えている）。 */
+.local-assist-proposal-review-applied {
+  margin: 8px 0 0; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.7;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.local-assist-proposal-review-text { min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.local-assist-proposal-review-diff { flex: 1 1 auto; }
+@media (max-height: 680px) {
+  /* 07 P2: 本文領域いっぱいに置く面なので、高さは**ホストに従う**。
+     浮遊パネル時代の `calc(100dvh - 150px)` を残すと、低い窓（えるモードや
+     640px 前後）で面が縮み、下に背後のエディタが見えて押せてしまう。
+     サイドバー内の差し込み表示は local-assist-sidebar.css が別に制限している。 */
+  .local-assist-proposal-review { gap: 8px; padding: 12px 16px; }
+  .local-assist-proposal-review-title { font-size: 18px; }
+}

@@ -1,0 +1,94 @@
+/* === animations.css === */
+/* アニメーション / Keyframes */
+@keyframes modalShow {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes backdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideDown {
+  from { transform: translateY(-16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* starRise / heatDrift は DOM 粒子と一緒に削除した。粒の運動は
+   ambientParticles.ts の決定論的なモデルが持つ。 */
+
+/* コントロール要素の洗練 / Control Styles */
+button,
+select,
+input {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  box-shadow: var(--shadow-sm);
+  /* v0.34: transition: all は再描画範囲が広く jank の原因になるため、
+     実際に変化するプロパティだけを明示する。 */
+  transition:
+    background-color var(--dur-2) var(--ease-standard),
+    border-color var(--dur-2) var(--ease-standard),
+    box-shadow var(--dur-2) var(--ease-standard),
+    color var(--dur-2) var(--ease-standard);
+}
+
+button {
+  cursor: pointer;
+  font-weight: 550;
+  padding: 6px 12px;
+}
+
+select,
+.goto-control input {
+  min-height: 30px;
+  padding: 0 8px;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-strong);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+  /* v0.34: translateY(-1px) の跳ねを削除。native の落ち着いた印象に寄せる。
+     派手な変形が必要なボタンは個別に指定する。 */
+}
+
+select:hover,
+input:hover {
+  background: var(--surface-strong);
+  border-color: var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:active:not(:disabled) {
+  /* v0.34: scale を 0.96→0.98 に穏やかに。translateY(0) は hover 側の
+     translateY 削除に伴い不要になったので除去。 */
+  transform: scale(0.98);
+}
+
+button:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+  opacity: 0.5;
+  box-shadow: none;
+}
+
+.app-shell {
+  display: grid;
+  grid-template-rows: 74px min-content minmax(0, 1fr) 28px;
+  height: 100vh;
+  background: var(--bg);
+  position: relative;
+}

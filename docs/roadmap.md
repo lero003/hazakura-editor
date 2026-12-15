@@ -1,0 +1,386 @@
+# Roadmap
+
+Status: Operational
+Scope: Active release lane and future planning boundaries
+Authority: Medium
+Last reviewed: 2026-10-19
+
+## 現行方針
+
+Hazakura Editor は macOS 用の Markdown-first Safe Editor として保守する。原稿の保存・復旧、入力、セキュリティと配布に必要な改善を優先する。Swift 版の継続的な機能開発は独立製品 [Hazakura Editor X](https://github.com/lero003/hazakura-editor-x) で行う。
+
+| 対象 | 状態 |
+|---|---|
+| 公開版 | 3.4.0（2026-12-11、日本の Mac App Store で確認） |
+| 審査提出報告 | v3.3（2026-10-19オーナー報告）。提出build/sourceとApple側の審査状態は独立未照合 |
+| ソース版 | 3.4.1。江戸彼岸をthree.jsの二層情景（夜明けの空・光・枝・花弁）とすりガラスの紙へ刷新。[記録](releases/3.4.1-edohigan-scene.md) |
+| 基準配布証跡 | v3.3の旧ローカル署名候補を保持。提出済みbuildやv3.4候補と混同しない |
+| 現行キュー | v3.4署名候補の7テーマ、長文/IME、L Mode/Reader、Retina、200%文字、VoiceOver等の実機確認。[テーマ刷新の確認範囲](reviews/2026-10-19-theme-regression-review.md) |
+| 採用判断 | rfdとUTF-8 SIMDを維持。HTTP/PDF/日本語codecはOSへ委譲。legacy処理の遅延、先行する圧縮の約1.8 MB増とparser多様性低下を評価 |
+| 全体計画 | `docs/v3-product-completion-plan.md` |
+| Assist技術計画 | `docs/v2.9-v3-local-assist-plan.md` |
+
+最新署名候補のbuild情報は `docs/internal/app-store-candidates/latest.json` を参照する。
+旧候補は同ディレクトリの版・build別記録で照合し、最新候補の記録と混同しない。
+公開版との同一性は候補記録だけから推定しない。
+
+## Phase Decision — 2026-09-09（2026-10-19追補）
+
+| 版 | 主題 | 完了の目安 |
+|---|---|---|
+| v2.9 | 公開済みの日常品質とSystem-only改善 | 保存・復旧等の修正履歴を維持。公開報告から未記録の個別試験を合格にしない |
+| **v3.0** | **UI/UX刷新・アプリの完成度・Local Assist architecture整理** | 編集→読書→提案確認→出力と失敗/復旧の一貫性、全テーマ/狭幅/実機、System共通契約とAFM評価 |
+| **v3.1** | **Core AIの実利用・海外App Store展開** | allowlistモデルを明示入手・検証・選択・生成・削除できるC-1/C-2と、英語を入口にした製品/ストア情報・対象地域・価格・サポート導線の受け入れ |
+| **v3.2.0** | **依存関係更新** | npm/Rustの更新、CIとローカルbuild、同一候補の実機受け入れ。Core AI SwiftPM runtime pinは維持 |
+| **v3.2.1** | **ワークスペース一覧の外部変更追従** | アプリ復帰と表示中10秒間隔・手動更新で直下と展開中フォルダを確認。展開・選択・スクロールと未保存原稿を維持し、古い応答を拒否 |
+| **v3.3** | **依存の自律化・初期整理** | 棚卸し、CodeMirrorの実利用に沿う依存宣言整理、PDF二経路の維持／限定／除去の判断。全撤去・自作を完了条件にしない。詳細は `dependency-autonomy-plan.md` |
+| **v3.4** | **テーマ演出の刷新と調整** | 光・素材・運動・光学のS0〜S10。演出負荷を一定許容し、light/darkの静けさを維持。同一署名候補で7テーマ・長文/IME・L Mode/Reader等を受け入れる |
+| 初期整理後（版割り未定） | メモで見直しと再開を支える・縦書きで読む | 方向性を採用。手動メモと編集ルールのひな形、縦書きReaderから段階化。AI支援は品質再評価後 |
+
+添付24画面は[v3製品計画](v3-product-completion-plan.md)で採否を整理する。
+モデル管理はv3.1に維持し、v3.0ではSystem経路で共通基盤を検証する。
+海外展開はモデル配布とは別レーンで先行できるが、v3.1の公開判定では同じ提出候補へ合流する。
+PCC、クラウド推論、ツール実行、workspace indexingは採用しない。
+AFM/SDK評価とUI刷新は分け、各スライスで既存の安全契約を確認する。
+
+## 現行 — v3.4テーマ演出の刷新（2026-10-19）
+
+テーマ刷新S0〜S10と直近の不具合調整をv3.4へ分け、審査提出済みのv3.3を変更対象にしない。
+演出の豊かさと一定の描画負荷を許容し、light/darkの静けさを維持する。
+対象はpresentation層で、紙面・組版CSSはL Mode/Readerにも作用する。
+Markdown source・保存形式・書き出し内容・実行/path/AI境界は維持し、依存を追加しない。
+[計画](theme-atmosphere-brushup-plan.md)・[調整と検証](reviews/2026-10-19-theme-regression-review.md)・
+[候補記録](releases/3.4.0-theme-atmosphere.md)を参照する。署名候補のGUIと配布受け入れは別ゲート。
+
+## v3.3依存の自律化・追加削減の記録（2026-10-17）
+
+製品の仕様・修正・保守を自分たちで制御できる範囲を、小さく増やす。
+オーナーの実装依頼に基づきsource版を3.3.0へ進め、実利用モジュールの直接宣言と
+不要な `codemirror` 束の除去を実装した。view 6.43.13と他の実効版を維持する。
+固定範囲 `5e3310aa..995df92c` の外部静的レビューは指摘なしとの報告を受けた。
+追加依頼で、main窓の背景効果をTauri標準APIへ集約し、直接window-vibrancy 0.8.1を外した。
+Sidebar/Activeを維持し、Tauri経由0.6.0は残す。
+続く追加削減ではnpm dialogを固定IPC adapterへ集約し、Tauri platform defaults/Foundation featureを絞り、
+asset圧縮を外した。HTTPS画像はNSURLSession、PDFはhelperとin-processのPDFKitへ集約した。
+PDF維持の初期判断は履歴に残し、20 fixture、helper不在/失敗、Vision OCR等の追加試験から採用を見直した。
+10月14日時点の保守的なmacOS Cargo集合は301→254件。圧縮無効化の容量増、timeout差、
+独立parser多様性の低下を記録し、当時の6変更の個別撤回を照合した。
+10月17日の追加ではdialogを同じrfdへ直接集約し、日本語codecをiconvと限定的な互換処理へ委譲して247件へ削減。
+encoding_rsはtest/非macOS fallback、simdutf8はUTF-8に残す。App StoreのAgent専用CSS等も除去した。
+UTF-8の測定時間は同程度だが、legacy処理は遅くなる。大きなlegacy workspaceは同一候補で受け入れる。
+今回4変更も個別撤回して解決・noticeを照合した。撤回後のnative compile・runtime・全UI操作は未実施。
+
+初期整理は新機能より先に行うが、PDF削除や全依存の自前化をメモ・縦書きの前提にしない。
+パーサー・sanitize・TLS暗号処理・AI・React/Tauri/CodeMirror本体は自作しない。保守更新は継続する。
+[最新の変更と検証](reviews/2026-10-17-dependency-reduction.md)、
+[先行変更の記録](releases/3.3.0-dependency-autonomy.md)、[計画・採否](dependency-autonomy-plan.md)を参照。
+この節は当時の候補記録であり、v3.3の提出build/source対応は独立未照合。
+
+## 初期整理後 — メモと縦書き（2026-09-26 方針採用）
+
+利用者が **読み返して気づきを残し、日をまたいで直し、自分の方針で原稿を仕上げる**
+ことを次の製品価値にする。以下は採用した方向性であり、機能の実装・出荷を示さない。
+v3.3の依存初期整理を受け入れた後、
+具体的な版番号とUI・保存方式は個別設計で決める。
+
+| テーマ | 利用者に届ける価値 | 最初の範囲 |
+|---|---|---|
+| 見直しメモ | 通読中の気づきへ戻り、修正を終えられる | 単一原稿のReaderで手動メモ、未解決一覧、原文への復帰、完了・削除 |
+| 再開メモ | 日が空いても次にすることを思い出せる | 原稿ごとに「次にやること」を短く残し、既存の位置復帰とともに参照 |
+| 編集ルールメモ | 文章の目的・語り口・表記・例外を自分の言葉で残せる | 自由記述のひな形を用意し、利用者が書き足す。AIなしで作成・編集・参照できる |
+| 縦書き | 日本語の原稿を縦書きで読み返し、刊行物へ届ける | 単一原稿の縦書きReaderから開始。原文復帰と横書き切替を受け入れた後、既存EPUBの縦書き出力へ進む |
+| AIによるメモ作成支援（条件付き） | 編集ルールを言葉にする負担を減らせる | 明示依頼と選んだ原稿・メモを基にひな形や内容の候補を作り、利用者が確認・編集して採用 |
+
+メモ系は見直しメモを起点に、再開メモ、編集ルールのひな形へ小さく進める。
+表記ルールは **メモとして書き育てるフォーマット** を中心とし、自動検査・矯正エンジンは
+今回の採用範囲に含めない。AIでメモを作ることと、そのメモを本文の推敲へ使うことは
+別スライスとし、どちらも実原稿品質の評価後に明示操作・候補確認・採用の流れへ接続する。
+縦書きはLLM拡張を待つ条件を外し、メモ系とは独立して設計・受け入れできる柱にする。
+
+メモの保存場所、ファイル移動・外部編集時の扱い、持ち運びと削除は実装前に固定する。
+本文やfrontmatter、書き出しへメモを黙って混ぜず、原文との対応を失った見直しメモは
+再指定を促す。AIはメモや本文を自動更新せず、原稿を自動収集しない。
+具体例と到達点は[執筆体験の計画詳細](post-v3.1-writing-completion-draft.md)を参照する。
+DOCX、読み上げ、仕上げ前の確認は引き続き別の検討候補。
+
+## Established Foundation
+
+### Shipped (v2.4 Book depth)
+
+1. OKF v0.2 consumer/scaffold pin; inert optional provenance families
+2. Compact Book toolbar
+3. B-1 chapter-level Diff (buffer vs disk, no second editor buffer)
+4. Book-like starter shape and related quality carry-in
+
+### Shipped (v2.3 quality pack + portability)
+
+Portable Book recipe, Reader resume, bounded search, Preview image hardening,
+explicit EPUB cover, recent-folder sandbox restore, Assist honesty, etc.
+Closed on store + source as the `2.3.0` / `2.4.0` lineage history.
+
+### Shipped (v2.0 Book Scope Alpha)
+
+Explicit multi-file Book Scope, suggestions, whole-book Reader/export, Help.
+
+### Gated / parked (resume only at the named milestone or trigger)
+
+| Bucket | Examples | When to touch |
+|--------|----------|----------------|
+| anydoc | Office → Markdown import library | After written evaluation + real import demand |
+| Residual Book depth | B-2 display TOC, B-3 suggestion reasons | Daily friction or dedicated Book line |
+| Residual polish | Reference の行番号表示サイズ、Tab overflow, status TTL, dep cadence | Reproduced friction or cheap adjacent change |
+| Distribution evidence | Full TestFlight / VoiceOver matrix | Release gate or regression |
+| Core AI models | E4B v2のApple catalog + ローカル/外部ソース（C-3） | allowlist配布はsource実装済み。identity / asset pack / manifest / AOT / bake-offと同じ署名候補の受入後に公開。旧12Bの新規取得は停止。外部登録/bookmarkのsource接続は済み、実モデル受入は未完了 — `core-ai-model-source-abstraction.md` |
+| 海外App Store展開 | 英語ローカライズ、製品ページ、対象地域、価格、サポート/Privacy導線 | v3.1。I-0の棚卸しと対象市場決定後 |
+| MLX Advanced Backend | M-0a は System 境界のみ完了。M-0b は macOS 27+ / Apple Silicon の上級者向け custom local models | M-0a は H-1 隣接で検証済み。M-0b runtime は C-2 後、v3.x / v4 目安 |
+| Published v2.9 hotfix | App Review / daily-use blocker | Only when reproduced |
+
+### Hard rails（v3以降も維持）
+
+- Safe Editor primary; Markdown/text source canonical per file.
+- No Git / LSP / general terminal / plugins / arbitrary command execution.
+- No project-wide background indexing or hidden chapter inference.
+- No auto-apply / auto-save / auto multi-file rewrite.
+- No second simultaneous editable buffer as the default model.
+- App Store lane still excludes Agent Workbench / external CLI agents.
+- Local Assist: no network inference fallback, no tool calling side effects,
+  no general chat DB, no workspace-wide agent editing.
+- Core AI: **allowlist catalog + ユーザー明示登録のローカル/外部ソース（C-3、オーナー決定
+  2026-09-22）** — no arbitrary model URL, no automatic download, no cloud
+  inference fallback disguised as “local.”
+- Published tags and assets stay immutable.
+
+## Product Boundary
+
+These boundaries stay active across roadmap changes:
+
+- Safe Editor remains the primary product surface.
+- Markdown/text source remains canonical.
+- Default Safe Editor Mode has no general terminal, arbitrary command
+  execution, Git client, LSP, plugin system, project-wide indexing,
+  auto-apply, or auto-commit behavior.
+- Agent Workbench is a separate Developer / GitHub lane trust boundary:
+  explicit, consent-gated, allowlisted providers only, selected
+  workspace root only, one active session, no restore, no auto-apply.
+- The standalone Review Desk screen is retired. Local Assist and other
+  AI-assist paths stay explicit, Diff-reviewable, and never auto-save or
+  auto-apply without user action. **v2.6 separates conversation from Diff
+  review and moves apply to the Diff decision surface**, not away from explicit
+  consent.
+- Workspace file operations stay bounded to the selected workspace and
+  must not become a full file manager.
+
+## Closed Phase Snapshot
+
+| Era | What it established | Status |
+|-----|---------------------|--------|
+| v0.18–v0.29.1 | Safe Editor, App Store lane, Local Assist foundation | Published / historical |
+| v0.30–v1.0 | e-book / Spread / position bridge / EPUB / PDF → v1 message | Published |
+| v1.1–v1.5 | Continuity, trust, polish | Closed / published |
+| v1.6 | Import Assist Phase 1 + edohigan | Closed / published |
+| v1.7 | Reference Compare | Closed / published |
+| v1.8–v1.12 | Trust → clarity → structure → OKF review → scaffold | Bridge **complete** |
+| v1.13–v1.14 | Refinement Keep boxes | v1.13 published; v1.14 intermediate |
+| **v2.0** | Multi-file Book Scope Alpha + OKF multi-file feel | **Closed / published** |
+| **v2.1–v2.2** | Bounded Reader search + quality pack | **Folded into 2.3+** |
+| **v2.3** | Portable recipe + Reader resume + image/export repair | **Closed / published** |
+| **v2.4** | Book depth (OKF v0.2 / chapter Diff) | **Closed / published** |
+| **v2.5** | Workspace control + delivery clarity | **Released / closed** — `docs/v2.5-plan.md` |
+| **v2.6** | Local Assist conversation + Diff review | **A-1–A-4 source candidate merged; physical gate pending** — `docs/v2.6-plan.md` |
+| Core AI models | Allowlisted writing on-device models | **Later** (after Assist UX) |
+| 縦書き | Vertical reading / export layer | 当時はAI進展後へ保留。2026-09-26に上記のv3.2後方針へ昇格 |
+| v2.8 | 別窓Writing Companion | 公開報告済み（2026-09-08）。詳細な配布証跡は別 |
+| **v3.0** | UI/UX刷新・読書見開き・書き出し形式ナビ・Local Assist LA-1a | **公開（2026-09-14オーナー報告。ストアページで3.0.0を確認）** |
+
+Bridge rationale: `docs/v1.8-plus-product-review-roadmap.md`.
+Historical phase prose:
+`docs/archive/roadmaps/roadmap-historical-phases-through-v1.x.md`.
+
+## v2.0–v2.4 Book Scope (closed foundation)
+
+Goal achieved in outline: user-selected Book Scope without project analyzer
+behavior. Design SoT remains
+`docs/superpowers/specs/2026-07-02-v2-book-scope-design.md`.
+
+**縦書き** は当時Local Assist後のBook柱として保留していたが、2026-09-26の
+オーナー決定でv3.2後の採用方針へ移した。LLM拡張は着手の前提にしない。
+
+Residual Book practicalization (display TOC clarity, suggestion
+explainability, …) may return as a dedicated line after v2.5 workspace work,
+or as single residual slices if daily friction demands it. It is not part of
+the active v3 product completion queue.
+
+## v2.5 Workspace Control and Clarity (closed)
+
+Goal: a persistent, keyboard-operable three-pane workspace plus honest bounded
+tree and completion feedback. This source line is complete at `6067fbec`; v2.5 is owner-confirmed released/closed.
+The source checkpoint remains historical evidence, not a new release queue.
+
+- Plan: `docs/v2.5-plan.md`
+
+## v2.6 Local Assist Conversation + Diff Review
+
+Goal: keep editing conversation and change review distinct. Conversation owns
+requests and short turn state; Diff review owns the current unapplied proposal,
+original-versus-proposal comparison, stale state, discard, and explicit apply.
+The editor buffer stays unchanged until the Diff action is accepted.
+
+- Design: `docs/local-assist-conversational-edit-ux.md`
+- Plan: `docs/v2.6-plan.md`
+- Strategy: `docs/assist-surface-strategy.md`
+
+Not: general chat, provider marketplace, auto multi-file rewrite, or
+docked IDE-like agent panel (docking is a separate future UX decision).
+
+## Core AI — v3.0 foundation / v3.1 models
+
+Product intent (not an implementation green light):
+
+- Fill capability gaps that Apple Foundation Models alone cannot cover for
+  **writing-specialized** tasks.
+- Users may **download / manage / use** only **allowlisted** on-device models
+  (e.g. curated writing-oriented packages such as `.aimodel` or the
+  platform’s equivalent packaging).
+- Inference stays on-device. Download network is for catalog assets only —
+  not a hidden cloud chat path.
+- No arbitrary URL, no user-supplied unsigned blobs, no auto-apply.
+
+Sequence: **C-0 → v3.0 System共通基盤 → C-1/C-2 fixture配管 → 配布前adapter・空catalog →
+本番identity pin → AOT/asset pack/manifest → リリース前bake-off → v3.1本番entry公開**。
+本番C-1/C-2のHOLD条件は維持。fixtureベースの配管はDeveloper/GitHubレーン限定で
+先に進めてよい（2026-09-15オーナー決定）。2026-09-20に固定Qwenを使うC-2 Phase 1の
+Conversation / Proposal / Diff / Apply / Undo / CancelとSystem復帰を確認済みだが、
+本番選択・配布・品質採用ではない。2026-09-20には配布版へ空catalogのadapter、管理、
+Rust-owned選択契約まで前倒ししたが、公開済みモデルがない間はSystem以外を選べない。基盤の前倒し範囲は
+`docs/v2.9-v3-local-assist-plan.md` と `docs/core-ai-c0-design.md` に固定する。
+
+**v3.1 追加レーン（オーナー決定 2026-09-22、app-managed 選択接続まで実装）:** Apple-hosted 以外のモデルソース
+（Hazakura 管理の Custom Models ディレクトリ、ユーザーが明示登録した外部 resource folder、
+`.aimodel` 単体指定）を同じ「利用可能な Core AI モデル」として扱う **C-3** を v3.1 に含める。
+これは **allowlist only** の線を意図的に広げるオーナー決定で、設計とゲートは
+`docs/core-ai-model-source-abstraction.md` に固定した。Rust / Swift のローカル契約に加え、
+app-managed Custom Models は既存 registry / UI / helper の選択・生成経路へ接続した。外部登録、
+security-scoped bookmark、実 local model の受入は未完了。
+C-1 / C-2 を止めず、
+`current-work.md` のキュー順で進める。任意URL取得・自動DL・モデル店は Non-Goal のまま。
+
+MLX のユーザー向け経路は **C-0〜C-2 では Non-Goal** のままにする。
+H-1 隣接の **M-0a** では、Xcode 26 で検証できる System model 再利用と
+Rust-owned / fail-closed な内部 backend wire だけを先に固定してよい。
+MLX package、model load、保存、選択 UI は足さない。
+
+C-2 後の v3.x / v4 を目安に、**M-0b — MLX Advanced Backend runtime**
+として再評価する。最初の検討対象は Developer / GitHub build、
+macOS 27+ / Apple Silicon、上級者による明示 import。同じ Conversation / Proposal /
+Diff / Apply UX を再利用し、推論は local-only、cloud fallback と remote code /
+shell / Python 実行は不可とする。対応 architecture / model data、revision pin、
+app-managed storage、ロード前 memory check、取得経路、App Store 可否の詳細は
+M-0b の product / security / distribution review で固定する。M-0a の正本は
+`docs/mlx-m0-preflight-design.md`。
+
+## v3.1 — Core AI利用と海外App Store展開
+
+Goal: **Core AIをダウンロードできるだけで終わらせず、既存のLocal Assistから安全に
+選んで使えるようにする。同時に、海外の利用者が製品を理解し、購入し、初回利用と
+サポートまで進めるApp Store経路を整える。**
+
+両レーンは並行して進めてよい。ただし「Core AI対応」や「海外販売対応」を公開上の
+完了とするのは、同じv3.1提出候補とApp Store Connect設定を通した後に限る。
+v3.0.xの公開状態、タグ、既存アセットは変更しない。
+
+| レーン | v3.1で行うこと | 完了の目安 |
+|---|---|---|
+| **C-1 — 資産ライフサイクル** | allowlist catalogからの明示DL、サイズ/進捗/取消、digest/signature検証、準備、復旧、削除 | 未検証資産をreadyにせず、壊れた/不足した資産から安全に復旧できる |
+| **C-2 — Core AI利用** | Rust-owned `selectedId`、backend別availability、Systemとの切り替え、同じConversation / Proposal / Diff / Applyからの生成 | 選択した検証済みモデルで実際に生成でき、失敗時も本文を変えずSystemと混同しない |
+| **C-3 — ローカル / 外部モデルソース** | Apple-hosted 以外のモデル（Custom Models ディレクトリ、ユーザーが明示登録した外部 resource folder / `.aimodel`）を同じモデル管理・選択・生成経路で扱う。オーナー決定 2026-09-22 | 検証を通ったローカルモデルを登録・選択・生成・登録解除でき、公式モデル経路と System 既定を壊さない |
+| **I-0 — 海外展開の棚卸し** | 現在のUI/Help/a11y文言、App Store情報、WebのPrivacy/Support、対象地域、価格、モデルの権利/地域制限を棚卸し | 最初の対象言語・地域・価格方針と、翻訳/法務/サポートの責任範囲が明記される |
+| **I-1 — 製品ローカライズ** | 英語を第一候補に、主要UI、Help、エラー、Local Assist/Core AIの状態・容量・通信説明、VoiceOver labelを整える | 英語環境で主要導線が日本語へ不意に戻らず、日本語環境とsource正本/保存挙動が同じ |
+| **I-2 — App Store製品ページ** | localized name/subtitle/description/keywords/What's New、英語スクリーンショット、Privacy/Support URL、review notesを用意 | 実装・対応OS・モデルavailabilityを越える主張がなく、英語で購入前後の期待がつながる |
+| **I-3 — 販売設定** | 対象storefront、base country/region、価格、Paid Apps Agreement・税務/銀行、age rating・content rights・export complianceを確認 | 選んだ地域で販売可能な状態をApp Store Connect上で確認し、アカウント固有情報はtracked docsへ残さない |
+| **I-4 — 統合受け入れ** | 同一候補で日本語/英語、clean install、Local AssistのSystem/Core AI、DL取消/再開/削除、Diff/Apply/Undo、offline/未選択/非対応状態を確認 | 署名候補、TestFlight、製品ページ、価格/地域、App Reviewの証跡を分離して記録し、未確認を合格扱いしない |
+
+### 進める順序
+
+1. C-1の本番identity gateを待つ間にI-0を閉じ、I-1の不足をテスト可能な単位へ分ける。
+2. C-1/C-2は既存HOLD条件を満たしてから進める。fixture配管を本番利用やApp Store対応と呼ばない。
+3. モデルidentity、容量、権利、対応OS、品質比較が固まってからI-2のCore AI文言と画像を確定する。
+4. I-3はオーナーがApp Store Connectで確認する。対象地域を理由なく一括有効化せず、価格とサポート可能性を明示判断する。
+5. code freeze後に同じv3.1候補でI-4を行う。修正が入った場合は候補を再作成し、古い受け入れ結果を流用しない。
+
+### v3.1のNon-Goals
+
+- 任意URL/import・モデル店・MLX同時導入。ユーザーが明示登録するローカル/外部 resource folder は
+  C-3 として v3.1 に含める（オーナー決定 2026-09-22）が、未検証の自動取り込みや署名なし配布物の
+  自動取得は含めない。
+- cloud inference、network fallback、tool calling、background indexing、auto-apply / auto-save。
+- Agent Workbench / external CLI agentをApp Store laneへ入れること。
+- 機械翻訳だけで公開文言を確定すること、または未確認の全地域販売・法令対応を主張すること。
+- App Store Connectの連絡先、契約、証明書、価格メモなどのaccount固有情報をtracked docsへ書くこと。
+
+App Store Connectの具体操作は実行時点のApple公式資料を正本として再確認する:
+[metadata localization](https://developer.apple.com/help/app-store-connect/manage-app-information/localize-app-information)、
+[availability](https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/manage-availability-for-your-app-on-the-app-store)、
+[pricing](https://developer.apple.com/help/app-store-connect/manage-app-pricing/set-a-price)。
+
+## anydoc (evaluation only)
+
+[firecrawl/anydoc](https://github.com/firecrawl/anydoc) (Office/PDF → Markdown)
+may later extend **Import** (draft-until-save), not Open-as-source. PDF stays
+with existing Import Assist first. **No v2.6 product adoption** without a
+written evaluation and scope pin (prefer docx-only spike if ever promoted).
+
+## Distribution Lanes
+
+- **App Store:** Safe Editor + L Mode + Diff / explicit review + on-device
+  Local Assist (+ future allowlisted on-device models if accepted by review).
+  No External Agent Workbench, CLI launch, arbitrary command execution,
+  external AI/API inference, or network fallback for generation.
+- **Developer / GitHub:** same base + optional Agent Workbench for
+  allowlisted local CLI providers.
+
+Operational checklists:
+
+- `docs/source-release-checklist.md`
+- `docs/dmg-preview-checklist.md`
+- `docs/release-pre-check.md`
+- `docs/releases/`
+
+## Related Docs
+
+| Need | Path |
+|------|------|
+| Next slice | `docs/current-work.md` |
+| Implementation truth | `docs/current-status.md` |
+| Dependency autonomy / v3.3 plan | `docs/dependency-autonomy-plan.md` |
+| v2.9–v3.1 plan | `docs/v2.9-v3-local-assist-plan.md` |
+| v2.6 plan | `docs/v2.6-plan.md` |
+| v2.5 plan | `docs/v2.5-plan.md` |
+| Conversational Assist UX | `docs/local-assist-conversational-edit-ux.md` |
+| Assist strategy | `docs/assist-surface-strategy.md` |
+| Closed v2.4 plan | `docs/v2.4-plan.md` |
+| v2 Book design | `docs/superpowers/specs/2026-07-02-v2-book-scope-design.md` |
+| OKF pin | `docs/okf-spec-pin.md` |
+| Product non-goals | `docs/product-brief.md` |
+| Security | `docs/security-boundary.md` |
+
+## Future Product Direction (durable)
+
+Keep future work source-preserving and narrow:
+
+- L Mode: `docs/l-mode-plan.md`
+- e-book / EPUB: `docs/ebook-mode-epub-export-plan.md`
+- Local Assist: `docs/assist-surface-strategy.md` + conversational UX SoT
+- Agent Workbench: `docs/agent-workbench-boundary.md` (Developer lane only)
+- Book Scope: foundation **shipped**; residual only by promotion
+- Native macOS appearance / post-v0.25 refinement memos: historical under
+  `docs/archive/planning/`
+
+Any broader WYSIWYG model, database-like workspace, collaboration feature,
+plugin system, **arbitrary** model runtime, local image-generation platform, or
+automated agent-apply flow needs a fresh product-boundary decision first.
+Allowlisted writing models under Core AI are the narrow exception path above,
+not a general model marketplace. 2026-09-22 のオーナー決定で、この例外に
+**ユーザーが明示登録したローカル/外部 resource folder（C-3）** が加わった
+（`docs/core-ai-model-source-abstraction.md`）。任意URL取得・自動DL・市場機能は
+引き続きこの rail の外にある。M-0a does not lift this rail; MLX runtime
+becomes actionable only after the separate M-0b boundary review.

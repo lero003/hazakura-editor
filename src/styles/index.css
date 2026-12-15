@@ -1,0 +1,43 @@
+/* Stylesheet entry — imports all feature styles in order. */
+@import "./tokens.css";
+@import "./themes.css";
+@import "./crt-theme.css";
+@import "./shinkai-theme.css";
+@import "./edohigan-theme.css";
+@import "./base.css";
+@import "./animations.css";
+@import "./app-shell.css";
+@import "./controls.css";
+@import "./editor.css";
+@import "./find.css";
+@import "./lMode.css";
+@import "./notifications.css";
+@import "./workspace.css";
+@import "./editor-extras.css";
+@import "./preview.css";
+@import "./status.css";
+@import "./dialogs.css";
+@import "./quick-open.css";
+@import "./command-palette.css";
+@import "./global-search.css";
+@import "./okf-review.css";
+@import "./slash-menu.css";
+@import "./save-affirmation.css";
+@import "./agent-window.css";
+@import "./apple-assist-window.css";
+@import "./apple-assist-review.css";
+@import "./a11y.css";
+@import "./writing-polish.css";
+@import "./reading-surface.css";
+
+@import "./workspace-chrome.css";
+@import "./workspace-paper.css";
+@import "./workspace-start.css";
+
+@import "./proposal-review-surface.css";
+
+/* 素材レイヤは紙面の background ショートハンドより後に置く。 */
+@import "./material.css";
+
+/* 和文組版は preview / lMode の指定より後に置く。 */
+@import "./typesetting.css";

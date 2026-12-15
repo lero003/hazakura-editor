@@ -1,0 +1,440 @@
+/* === shinkai-theme.css ===
+   深海ジョークテーマの CSS を1ファイルに集約したもの。
+   crt-theme.css と同じ 7 セクション構成。
+
+   構成:
+     1. パレット定義 (themes.css から)
+     2. .app-shell 背景 (app-shell.css から)
+     3. 背景シェーダー canvas / 前景オーバーレイ
+     4. 文字グロー (演出)
+     5. 起動シーケンス (.shinkai-boot*)
+     6. reduced-motion ガード
+     7. @keyframes (animations.css から含む全 shinkai* keyframes)
+
+   すべて :root[data-theme="shinkai"] にスコープし、他テーマへ影響しない。
+   base.css の prefers-reduced-motion ガードが * 向けに keyframes を止める。
+
+   演出の軸 (ノイズ感・デジタル感を排除した有機的な水):
+   - 背景は curl noise の水流 + 漂うチリ (ShinkaiShaderOverlay)
+   - 前景は縞 (ストライプ) を持たず、ビネットと薄い光の滲みのみ
+   - 文字は常時の静かなグローのみ (フリッカー廃止)
+   - 起動は滑らかな光の満ちとチリの点灯 (タイプライター文字なし) */
+
+/* 1. パレット定義 / Shinkai palette
+   水中に漂うチリと水流。青緑 (teal/cyan) 基調で、暗すぎず透明感を残す。
+   アクセントは水中光を帯びた暖い砂色。CRT (near-black, phosphor green) の真逆で、
+   「静かで有機な水中」を目指す。 */
+:root[data-theme="shinkai"] {
+  --bg: #0a2a38;
+  /* chrome（ツールバー・タブ・ステータス）は --bg と同値。 */
+  --chrome-surface: #0a2a38;
+  /* 水流を chrome（ツールバー・タブ・ステータス）でも透かす。 */
+  --chrome-bar-surface: rgba(10, 42, 56, 0.9);
+  /* surface 系を半透明にし、背景の水中シェーダー (canvas) を各所で透かす。
+     ただし読む・書く面 (エディタ / プレビュー) は不透明な紙面 --surface-paper を使い、
+     水流はサイドバーなど操作面で残す。 */
+  --surface: rgba(15, 53, 72, 0.72);
+  /* 実機要望（第10報）: 水流・チリが紙を通して見えるように少しだけ透かす（alpha 0.92）。 */
+  --surface-paper: rgba(20, 56, 74, 0.95);
+  --surface-paper-solid: #14384a;
+  --nav-surface: rgba(9, 36, 49, 0.78);
+  --surface-rgb: 15, 53, 72;
+  --surface-strong: rgba(20, 64, 86, 0.72);
+  --surface-strong-rgb: 20, 64, 86;
+  --surface-muted: rgba(8, 34, 46, 0.72);
+  --border: #23566e;
+  --border-strong: #2f6e8c;
+  --text: #d4ecf2;
+  /* 強い水面光が0.95の紙を透かしても、補助文字の余裕を残す。 */
+  --text-muted: #80b1c6;
+  --accent: #f2d8a0;
+  --accent-secondary: #7dd3e0;
+  --accent-gradient: linear-gradient(135deg, #f2d8a0 0%, #7dd3e0 100%);
+  --accent-soft: #14384a;
+  --accent-glass: rgba(125, 211, 224, 0.1);
+  /* 砂色〜シアンのグラデ上は濃い文字の方が読める */
+  --accent-contrast: #0a2430;
+  --danger: #d27a7e;
+  --conflict: #d0a055;
+  --status-bg: #052030;
+  --status-text: #d4ecf2;
+  --form-control-scheme: dark;
+  --selection-bg: rgba(125, 211, 224, 0.22);
+  --scrollbar-thumb: rgba(140, 200, 218, 0.18);
+  --scrollbar-thumb-hover: rgba(140, 200, 218, 0.34);
+
+  /* Diff カラー: dark と同等のコントラストを保持。
+     --diff-removed-fg は tokens.css で var(--danger) を参照しており、
+     shinkai は --danger を上書き済みなので引き継ぐ (dark/yakou と同じ運用)。 */
+  --diff-added-fg: #9dd9c8;
+  --diff-added-row-bg: color-mix(in srgb, var(--diff-added-fg) 18%, transparent);
+  --diff-removed-row-bg: color-mix(in srgb, var(--diff-removed-fg) 20%, transparent);
+  --diff-blank-row-bg: color-mix(in srgb, var(--text-muted) 10%, transparent);
+
+  /* CodeMirror 深海用配色 / CodeMirror Shinkai Colors
+     本文面は不透明な紙面 (--surface-paper) に統一し、水流・チリは
+     半透明のまま残るガター (--cm-gutter-bg) と操作面で見せる。 */
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #d4ecf2;
+  --cm-caret: #f2d8a0;
+  --cm-gutter-bg: rgba(8, 34, 46, 0.78);
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #7ba8bc;
+  --cm-active-line-bg: rgba(125, 211, 224, 0.07);
+  --cm-active-gutter-bg: rgba(125, 211, 224, 0.09);
+  --cm-selection-bg: #2a6480;
+  --cm-search-match-bg: rgba(208, 160, 85, 0.32);
+  --cm-search-match-active-bg: rgba(208, 160, 85, 0.7);
+  --cm-search-match-active-shadow: 0 0 0 1px #d0a055;
+  --cm-invisible-space: radial-gradient(circle, #5a8095 1px, transparent 1px);
+  --cm-invisible-tab: rgba(125, 211, 224, 0.12);
+  --cm-trailing-space: rgba(210, 122, 126, 0.3);
+  --cm-mark-heading: #8de0ee;
+  --cm-mark-strong: #d4ecf2;
+  --cm-mark-link: #9dd8ec;
+  --cm-mark-monospace: #8ed8e6;
+  --cm-mark-quote: #8aaabc;
+
+  /* xterm 用配色 / xterm Shinkai Colors */
+  --xterm-bg: #052030;
+  --xterm-fg: #d4ecf2;
+  --xterm-cursor: #f2d8a0;
+  --xterm-selection-bg: #1f4a60;
+  --xterm-black: #0f3548;
+  --xterm-red: #e8a094;
+  --xterm-green: #9dd9c8;
+  --xterm-yellow: #e2d68a;
+  --xterm-blue: #95c0f0;
+  --xterm-magenta: #d4ade8;
+  --xterm-cyan: #88d4e2;
+  --xterm-white: #d4ecf2;
+  --xterm-bright-black: #7ba8bc;
+  --xterm-bright-red: #f5b8ac;
+  --xterm-bright-green: #b5e4d4;
+  --xterm-bright-yellow: #f0e6a8;
+  --xterm-bright-blue: #b5d4f5;
+  --xterm-bright-magenta: #e2c2f0;
+  --xterm-bright-cyan: #a8e4ee;
+  --xterm-bright-white: #e8f6fa;
+
+  /* 深海用シャドウ / Shinkai Shadows
+     水中の光の拡散を模して、やや青みのある柔らかい影にする。 */
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（深海）。 */
+  --edge-hi: rgba(212, 236, 242, 0.08);
+  --edge-lo: rgba(0, 20, 35, 0.3);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(0, 20, 35, 0.28);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 12px rgba(0, 20, 35, 0.36), 0 1px 3px rgba(0, 20, 35, 0.22);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 32px rgba(0, 20, 35, 0.48), 0 2px 8px rgba(0, 20, 35, 0.22);
+  --shadow-accent: 0 4px 20px rgba(125, 211, 224, 0.26), 0 1px 4px rgba(242, 216, 160, 0.08);
+  --accent-glow: 0 0 36px rgba(125, 211, 224, 0.1);
+  /* 暗色の面ではグレースケールのアンチエイリアスが背景になじむ。
+     明色テーマでは文字が必要以上に細るため指定しない（トークン既定のまま）。 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 2. .app-shell 背景 / Shinkai: deep water base */
+:root[data-theme="shinkai"] .app-shell {
+  background: #0a2a38;
+}
+
+/* 3. 背景シェーダー canvas / 背景ビネット */
+.shinkai-canvas {
+  animation: shinkaiBgPulse 13s ease-in-out infinite;
+  display: block;
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  width: 100%;
+  /* 水とビネットは UI（--z-base）より一段下。後続のビネットは同階層の
+     DOM 順で水の上に重ね、紙や文字そのものには乗せない。 */
+  z-index: calc(var(--z-base) - 1);
+}
+
+/* 前景のボケ (S10)。水の粒を「背景の模様」で終わらせず、UI の手前に
+   大きな光の玉を薄く置く。中央のカラムは mask で外し、文字の上には乗せない。 */
+.shinkai-bokeh {
+  animation: shinkaiBokehDrift 26s ease-in-out infinite alternate;
+  background:
+    radial-gradient(circle at 12% 26%, rgba(190, 240, 250, 0.34), transparent 15%),
+    radial-gradient(circle at 88% 64%, rgba(140, 215, 230, 0.28), transparent 13%),
+    radial-gradient(circle at 74% 14%, rgba(210, 250, 255, 0.2), transparent 10%);
+  filter: blur(28px);
+  inset: 0;
+  mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    #000 26%,
+    transparent 44%,
+    transparent 56%,
+    #000 74%,
+    #000 100%
+  );
+  opacity: 0.6;
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-base) + 1);
+}
+
+.shinkai-bokeh[data-intensity="subtle"] {
+  opacity: 0.32;
+}
+
+.shinkai-bokeh[data-intensity="dramatic"] {
+  opacity: 0.72;
+}
+
+@keyframes shinkaiBokehDrift {
+  from { transform: translate3d(-6px, 0, 0); }
+  to { transform: translate3d(8px, -4px, 0); }
+}
+
+/* 起動シーケンス中の canvas 扱い。
+   ブート (.shinkai-boot) は phase !== "done" の間だけ DOM に存在する。
+   still/flow/drift 中は canvas を隠し (opacity:0)、前面のブート (不透明全面覆い)
+   で水中チリが薄洩れするのを防ぐ。settle 中はブートがフェードアウトするため、
+   canvas の opacity を戻して背面が自然に現れるようにする。
+   ただし canvas の opacity をアニメーションさせると shinkaiBgPulse
+   (同じく opacity を操作) と競合してギザギザが生じるため、
+   切り替えは transition なしの即時とする。 */
+:root[data-theme="shinkai"] .app-shell:has(.shinkai-boot:not(.shinkai-boot-surface))
+  .shinkai-canvas {
+  opacity: 0;
+}
+
+/* 深海のビネット: 水の上、紙と文字の下で端を落とす。
+   暗い前景も明るい文字と紙を一緒に暗くするとコントラスト比を下げるため、
+   水中光・ビネットともに背景階層へ置く。半透明の紙と chrome には薄く届き、
+   不透明な読む面や文字色には作用しない。
+   / Shinkai background vignette (below paper and text) */
+.shinkai-overlay {
+  background:
+    /* 中心は透明、端へ静かに暗くなるビネット (視線を中央へ) */
+    radial-gradient(
+      ellipse at center,
+      transparent 62%,
+      rgba(0, 16, 28, 0.42) 100%
+    );
+  inset: 0;
+  /* 水だけを暗くする。文字と紙の上には合成しない。 */
+  mix-blend-mode: normal;
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-base) - 1);
+}
+
+/* 前景の缓やかな水流ドリフト。background-position を X 方向にゆっくり揺らし、
+   水中の光が静かに流れるように見せる。デジタルな縞ではなく滑らかな光の滲みが動く。
+   フォーカス時のみ発火し、常時ではない (限定的な演出)。 */
+:root[data-theme="shinkai"] .app-shell:focus-within .shinkai-overlay {
+  animation: shinkaiFlow 18s ease-in-out infinite;
+}
+
+/* 3.5 紙面の深度 (S10)
+   水は紙の外だけだと「壁紙」に見える。紙そのものへ上からの水中光と
+   下方向の沈みを入れ、縁に 1px の反射と落ち影を足す。
+   文字の色・背景の不透明度は変えず、面の内側にだけ深度を作る。 */
+:root[data-theme="shinkai"] .cm-editor {
+  background-image:
+    /* 水面の光が紙の上でまだらに揺れる、静的なコースティクスの名残。
+       線ではなく光の溜まりとして置き、文字の可読は変えない。 */
+    radial-gradient(
+      ellipse 34% 26% at 22% 8%,
+      rgba(125, 211, 224, 0.12),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 28% 22% at 68% 13%,
+      rgba(125, 211, 224, 0.09),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 120% 60% at 50% -14%,
+      rgba(125, 211, 224, 0.14),
+      transparent 64%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(38, 96, 120, 0.55) 0%,
+      rgba(20, 56, 74, 0.12) 46%,
+      rgba(2, 18, 28, 0.42) 100%
+    ),
+    var(--paper-texture);
+  background-blend-mode: screen, screen, screen, normal, multiply;
+  background-size:
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    var(--paper-texture-size);
+  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(212, 236, 242, 0.12),
+    inset 0 -1px 0 rgba(0, 20, 35, 0.5),
+    inset 0 0 56px rgba(0, 16, 28, 0.46);
+}
+
+/* 読む面: 不透明のベタを、上から光が届く水の面へ。
+   コントラストのため文字は動かさず、背景の階調だけを変える。 */
+:root[data-theme="shinkai"] .ebook-page-sheet,
+:root[data-theme="shinkai"] .ebook-reading-focus-surface {
+  background-image:
+    radial-gradient(
+      ellipse 92% 58% at 50% -4%,
+      rgba(125, 211, 224, 0.14),
+      transparent 64%
+    ),
+    linear-gradient(180deg, #17475d 0%, #103647 52%, #0b2938 100%);
+}
+
+/* 右ペインのプレビューも同じ紙の語彙へ。カードのベタ塗りを残しつつ、
+   上からの水中光だけを重ねる。 */
+:root[data-theme="shinkai"] .preview-pane-preview .markdown-preview {
+  background-image:
+    radial-gradient(
+      ellipse 100% 56% at 50% -10%,
+      rgba(125, 211, 224, 0.1),
+      transparent 62%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(30, 80, 100, 0.35) 0%,
+      rgba(14, 44, 60, 0.1) 55%,
+      rgba(4, 22, 34, 0.18) 100%
+    );
+  background-size: 100% 100%, 100% 100%;
+  background-repeat: no-repeat;
+}
+
+/* chrome にも水面の光を落とす。ツールバーは常に見えるので、
+   テーマの気配を背景だけに閉じ込めない。 */
+:root[data-theme="shinkai"] .app-primary-toolbar {
+  background-image:
+    linear-gradient(180deg, rgba(125, 211, 224, 0.12), transparent 72%),
+    radial-gradient(
+      ellipse 60% 120% at 18% -30%,
+      rgba(190, 240, 250, 0.12),
+      transparent 70%
+    );
+  box-shadow:
+    inset 0 -1px 0 rgba(125, 211, 224, 0.12),
+    0 8px 24px rgba(0, 16, 28, 0.18);
+}
+
+/* 4. 文字グロー (演出)
+   水中の光の拡散グロー (text-shadow) は常時・静か。薄く穏やかに。
+   フリッカー (揺らぎアニメーション) はデジタル感の元になるため持たない。
+   マウス連動は次段階 (MVP 外) で u_mouse を追加予定。 */
+
+/* CodeMirror 本文: 水中の光の拡散グローは常時。scroll-safe に .cm-content 単位。
+   長文可読のためグローは控えめに。 */
+:root[data-theme="shinkai"] .cm-content {
+  text-shadow: 0 0 6px rgba(125, 211, 224, 0.16);
+}
+
+/* プレビュー本文: 同様に常時の静かなグロー。 */
+:root[data-theme="shinkai"] .markdown-preview :is(p, h1, h2, h3, h4, h5, h6, li, a) {
+  text-shadow: 0 0 6px rgba(125, 211, 224, 0.14);
+}
+
+:root[data-theme="shinkai"] .markdown-preview :is(code, pre) {
+  text-shadow: none;
+}
+
+/* 実機指摘（第2弾）: タブは演出が過剰に見えたので、グローは**サイドバーの文字だけ**に。
+   滲んで読めなくならないよう本文（6px / 0.16）より弱くする（5px / 0.10）。
+   ステータスと主要操作ボタンは引き続き除外。 */
+:root[data-theme="shinkai"]
+  :is(.tree-name, .workspace-kicker, .workspace-title, .workspace-labels, .workspace-empty) {
+  text-shadow: 0 0 5px rgba(125, 211, 224, 0.1);
+}
+
+/* ステータス（状態表示）と主要操作ボタンはグローなし。 */
+:root[data-theme="shinkai"]
+  :is(.status-bar, .workspace-sidebar-rail, .app-primary-toolbar, .pane-toggle, .primary-save,
+      .workspace-new-button, .workspace-open-button, .workspace-trash-button,
+      .workspace-collapse-button, .workspace-restore-button)
+  :is(span, button, a, label, input, .tab-button, .tree-name, .status-bar-segment) {
+  text-shadow: none;
+}
+
+/* ファイルツリー行のホバー色を深海色調へ上書き。
+   ベース (workspace.css) のホバーは黒 rgba(0,0,0,0.03) で、深海の青緑背景には
+   逆方向 (暗くなる) ため、半透明パネル (Layer A) の上に遅れて載る黒フィルムが
+   二重に見えてしまう。シアン系の低アルファで上書きし、単一レイヤに揃える。 */
+:root[data-theme="shinkai"] .tree-file:hover,
+:root[data-theme="shinkai"] .tree-directory-button:hover {
+  background: rgba(125, 211, 224, 0.06);
+}
+
+/* 5. 起動シーケンス (.shinkai-boot*)
+   テーマ切替 (false → true) / アプリ起動時に流れる全画面オーバーレイ。
+   v1.5: ShinkaiShaderOverlay と同じ WebGL 語彙 (4本の湾曲する光の柱・
+   深度グラデ・前景粒子・Reinhard) で「海へ潜る」ストーリーを描く。
+   descend → awaken → rise → surface → done (2.4秒)。
+   CSS は WebGL canvas のコンテナと、canvas 描画開始前の frame-0
+   マスク用の深海色ベタのみを担う。描画ロジックはすべてシェーダー側。
+   (TOTAL_MS = 2400 は ShinkaiBootSequence.tsx 側で定義。変更時は両方を更新) */
+
+.shinkai-boot {
+  /* canvas 描画開始前 (frame 0) の暗転・チラつきを防ぐため、深海色で
+     ベタ塗りしておく。シェーダーが立ち上がった後は canvas が覆い隠す。
+     WebGL2 が取れない環境 (jsdom 等) ではこのベタが fallback として働く。 */
+  background: #02101a;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  /* 前景オーバーレイ (.shinkai-overlay = --z-crt-top) よりも上に確実に
+     置くため、一段高い z-index にする (DOM 順序との二重の安全措置)。 */
+  z-index: calc(var(--z-crt-top) + 100);
+}
+
+/* 起動演出用 WebGL canvas。全面を覆い、シェーダー出力を描く。 */
+.shinkai-boot-canvas {
+  display: block;
+  height: 100%;
+  left: 0;
+  position: absolute;
+  top: 0;
+  width: 100%;
+  z-index: 1;
+}
+
+/* 6. reduced-motion ガード
+   base.css のグローバルガードが keyframes を止めるが、canvas 描画自体は
+   JS の rAF ループで動くため、CSS で display: none にして完全停止させる。 */
+@media (prefers-reduced-motion: reduce) {
+  /* 深海シェーダーアニメーションも止める。前景オーバーレイ自体は
+     静止画なので残す。/ Keep static overlay, drop shader motion */
+  .shinkai-canvas {
+    display: none;
+  }
+}
+
+/* 7. @keyframes */
+
+/* 前景オーバーレイの缓やかな水流ドリフト。background-position を X 方向に
+   ゆっくり往復させ、水中の光が静かに流れるように見せる。
+   縞ではなく滑らかな radial-gradient が動くのでデジタル感がない。 */
+@keyframes shinkaiFlow {
+  0%, 100% { background-position: 0% 0%, 0% 0%, 0 0; }
+  50% { background-position: 8% 0%, -4% 3%, 0 0; }
+}
+
+/* 背景シェーダー (.shinkai-canvas) の「水中の息吹」演出。
+   光の強さがゆったりと明滅する。緩やかで有機的な周期。
+   文字のフリッカー (shinkaiShimmer) はデジタル感の元になるため廃止。 */
+/* Q-THM-1: opacity-only pulse (no CSS filter compositing). */
+@keyframes shinkaiBgPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.95; }
+}
+
+/* 起動シーケンス用 keyframes は廃止。
+   v1.5 で ShinkaiBootSequence が WebGL ベースになり、光の柱の伸長・
+   粒子の灯り・深度の上昇・フェードアウトはすべてシェーダー側の
+   u_progress で駆動する。CSS アニメーションは不要。 */

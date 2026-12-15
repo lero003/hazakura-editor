@@ -1,0 +1,1586 @@
+/* === preview.css === */
+/* プレビューの洗練 / Markdown Preview Styling */
+
+.markdown-preview {
+  background: var(--preview-reading-surface, var(--surface-strong));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 58%, transparent);
+  border-radius: var(--radius-md);
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
+  box-sizing: border-box;
+  color: var(--text);
+  font-size: var(--preview-font-size, 15px);
+  line-height: 1.7;
+  margin: 14px auto;
+  max-width: 760px;
+  padding: 30px 40px 80px;
+  width: calc(100% - 28px);
+}
+
+/* Right Preview is a readable presentation surface. Keep selection opaque so
+   the foreground remains legible on both the paper card and fenced code's
+   status background; the editor's global selection palette stays unchanged. */
+.preview-pane-preview {
+  --preview-reading-surface: var(--surface-paper-solid);
+  --preview-selection-bg: #2e6b4f;
+  --preview-selection-fg: #ffffff;
+}
+
+:root[data-theme="dark"] .preview-pane-preview {
+  --preview-selection-bg: #87cba8;
+  --preview-selection-fg: #0e1311;
+}
+
+:root[data-theme="yakou"] .preview-pane-preview {
+  --preview-selection-bg: #a090ff;
+  --preview-selection-fg: #0a0a14;
+}
+
+:root[data-theme="shokou"] .preview-pane-preview {
+  --preview-selection-bg: #3478ad;
+  --preview-selection-fg: #ffffff;
+}
+
+:root[data-theme="edohigan"] .preview-pane-preview {
+  --preview-reading-surface: var(--surface-paper-solid);
+  --preview-selection-bg: #975b68;
+  --preview-selection-fg: #ffffff;
+}
+
+:root[data-theme="crt"] .preview-pane-preview {
+  --preview-reading-surface: var(--surface-paper-solid);
+  --preview-selection-bg: #5fe06a;
+  --preview-selection-fg: #040a06;
+}
+
+:root[data-theme="shinkai"] .preview-pane-preview {
+  --preview-reading-surface: var(--surface-paper-solid);
+  --preview-selection-bg: #7dd3e0;
+  --preview-selection-fg: #0a2430;
+}
+
+.preview-pane-preview .markdown-preview {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.preview-pane-preview .markdown-preview::selection,
+.preview-pane-preview .markdown-preview ::selection {
+  background: var(--preview-selection-bg);
+  color: var(--preview-selection-fg);
+  text-shadow: none;
+}
+
+.markdown-preview-loading {
+  min-height: 220px;
+  position: relative;
+}
+
+.markdown-preview-loading::before,
+.markdown-preview-loading::after {
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border-radius: var(--radius-pill);
+  content: "";
+  display: block;
+}
+
+.markdown-preview-loading::before {
+  height: 16px;
+  max-width: 18em;
+  width: 42%;
+}
+
+.markdown-preview-loading::after {
+  box-shadow:
+    0 28px 0 color-mix(in srgb, var(--text-muted) 10%, transparent),
+    0 56px 0 color-mix(in srgb, var(--text-muted) 9%, transparent),
+    0 84px 0 color-mix(in srgb, var(--text-muted) 8%, transparent);
+  height: 10px;
+  margin-top: 34px;
+  max-width: 34em;
+  width: 68%;
+}
+
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4 {
+  color: var(--text);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.markdown-preview h1 {
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 44%, var(--border));
+  font-size: 1.73em;
+  padding-bottom: 12px;
+  margin-top: 0;
+  margin-bottom: 24px;
+}
+
+.markdown-preview h2 {
+  font-size: 1.33em;
+  margin-top: 32px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  padding-bottom: 6px;
+}
+
+.markdown-preview h3 {
+  font-size: 1.1em;
+  margin-top: 24px;
+  margin-bottom: 12px;
+}
+
+.markdown-preview code {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 2px 5px;
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.markdown-preview pre {
+  background: var(--status-bg);
+  border-radius: var(--radius-md);
+  color: var(--status-text);
+  overflow: auto;
+  padding: 16px;
+  box-shadow: var(--shadow-md);
+  margin: 20px 0;
+}
+
+.markdown-preview pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 0.9em;
+}
+
+.markdown-preview blockquote {
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  margin: 20px 0;
+  padding: 12px 20px;
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.markdown-preview p {
+  margin: 0 0 16px;
+}
+
+.markdown-preview ul,
+.markdown-preview ol {
+  margin: 0 0 18px;
+  padding-left: 26px;
+}
+
+.markdown-preview li {
+  margin: 5px 0;
+  padding-left: 2px;
+}
+
+.markdown-preview li > p {
+  margin-bottom: 8px;
+}
+
+.markdown-preview li > ul,
+.markdown-preview li > ol {
+  margin-bottom: 8px;
+  margin-top: 6px;
+}
+
+.markdown-preview .markdown-task-list-item {
+  list-style: none;
+}
+
+.markdown-preview .markdown-task-checkbox {
+  accent-color: var(--accent);
+  color: var(--accent);
+  display: inline-block;
+  font-size: 0.95em;
+  line-height: 1;
+  margin: 0 7px 0 -18px;
+  min-width: 1.05em;
+  transform: translateY(0.04em);
+}
+
+.markdown-preview hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 28px 0;
+}
+
+.markdown-preview a {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration-color: color-mix(in srgb, var(--accent), transparent 40%);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--dur-1) var(--ease-standard);
+}
+
+.markdown-preview a:hover,
+.markdown-preview a:focus-visible {
+  text-decoration-color: var(--accent);
+}
+
+.markdown-table-frame {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  margin: 20px 0 24px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-table-frame table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9em;
+  line-height: 1.55;
+  min-width: 520px;
+  width: 100%;
+}
+
+.markdown-table-frame th,
+.markdown-table-frame td {
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-table-frame th {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.markdown-table-frame td {
+  color: var(--text);
+  min-width: 120px;
+  overflow-wrap: anywhere;
+}
+
+.markdown-table-frame tbody tr:nth-child(even) td {
+  background: var(--surface-muted);
+}
+
+.markdown-table-frame tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-table-frame th:last-child,
+.markdown-table-frame td:last-child {
+  border-right: 0;
+}
+
+.markdown-table-frame th[align="center"],
+.markdown-table-frame td[align="center"] {
+  text-align: center;
+}
+
+.markdown-table-frame th[align="right"],
+.markdown-table-frame td[align="right"] {
+  text-align: right;
+}
+
+.markdown-table-frame code {
+  font-size: 0.86em;
+  white-space: nowrap;
+}
+
+.markdown-preview img {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  display: block;
+  height: auto;
+  margin: 20px 0;
+  max-width: 100%;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.markdown-preview img[data-hazakura-image-path],
+.markdown-preview img[data-hazakura-image-remote],
+.markdown-preview img[data-hazakura-image-loading] {
+  background: var(--surface-muted);
+  min-height: clamp(140px, 28vh, 280px);
+}
+
+:root[data-theme="edohigan"] .markdown-preview {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--surface-strong) 92%, var(--accent-soft)) 0%,
+      var(--surface-strong) 30%
+    );
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* 実機指摘（第11報）: 江戸彼岸の紙の上 30% に暗い #3a2838 のグラデーションが残っていた
+   （明るい紙 #fffcf8 のテーマなのに暗い帯が出て、プレビューの上部が「汚れ」に見えた）。
+   同じ意図の crt / shinkai は var(--preview-reading-surface) に統一済み。江戸彼岸だけが
+   旧仕様の取り残しだったので、同じ扱いに揃える。
+   不透明の紙色だけを指定し、テーマ側が加えた光の background-image は維持する。 */
+:root[data-theme="edohigan"] .preview-pane-preview .markdown-preview {
+  background-color: var(--preview-reading-surface);
+}
+
+:root[data-theme="crt"] .preview-pane-preview .markdown-preview,
+:root[data-theme="shinkai"] .preview-pane-preview .markdown-preview {
+  background-color: var(--preview-reading-surface);
+}
+
+:root[data-theme="edohigan"] .preview-pane-preview .markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre),
+:root[data-theme="shinkai"] .preview-pane-preview .markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre) {
+  text-shadow: none;
+}
+
+:root[data-theme="crt"] .preview-pane-preview .markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre),
+:root[data-theme="crt"] .preview-pane-preview .markdown-preview:hover
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre) {
+  animation: none;
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"] .ebook-pane {
+  --preview-reading-surface: var(--surface-paper-solid);
+  background: var(--preview-reading-surface);
+}
+
+:root[data-theme="crt"] .ebook-pane {
+  --preview-reading-surface: var(--surface-paper-solid);
+  background: var(--preview-reading-surface);
+}
+
+:root[data-theme="shinkai"] .ebook-pane {
+  --preview-reading-surface: var(--surface-paper-solid);
+  background: var(--preview-reading-surface);
+}
+
+:root[data-theme="edohigan"] .ebook-pane.markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre),
+:root[data-theme="shinkai"] .ebook-pane.markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre) {
+  text-shadow: none;
+}
+
+:root[data-theme="crt"] .ebook-pane.markdown-preview
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre),
+:root[data-theme="crt"] .ebook-pane.markdown-preview:hover
+  :is(p, h1, h2, h3, h4, h5, h6, li, a, code, pre) {
+  animation: none;
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"] .markdown-preview h1,
+:root[data-theme="edohigan"] .markdown-preview h2 {
+  color: color-mix(in srgb, var(--text) 86%, var(--accent));
+}
+
+:root[data-theme="edohigan"] .markdown-preview blockquote {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-soft) 74%, var(--surface-strong)) 0%,
+    color-mix(in srgb, var(--surface-strong) 88%, var(--accent-secondary)) 100%
+  );
+}
+
+:root[data-theme="edohigan"] .markdown-preview code {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-strong));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme="edohigan"] .markdown-preview a {
+  color: var(--accent);
+}
+
+:root[data-theme="edohigan"] .markdown-table-frame th {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-strong));
+}
+
+:root[data-theme="edohigan"] .markdown-table-frame tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-muted));
+}
+
+:root[data-theme="dark"] .markdown-preview code,
+:root[data-theme="yakou"] .markdown-preview code,
+:root[data-theme="crt"] .markdown-preview code,
+:root[data-theme="shinkai"] .markdown-preview code {
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+:root[data-theme="dark"] .markdown-preview code {
+  background: #20332a;
+  color: #afe9c8;
+}
+
+:root[data-theme="yakou"] .markdown-preview code {
+  background: color-mix(in srgb, #a090ff 16%, var(--surface-strong));
+  color: #c8b8ff;
+}
+
+:root[data-theme="crt"] .markdown-preview code {
+  background: #0e2417;
+  color: #8de8a0;
+}
+
+:root[data-theme="shinkai"] .markdown-preview code {
+  background: color-mix(in srgb, #7dd3e0 16%, var(--surface-strong));
+  color: #9dd8ec;
+}
+
+:root[data-theme="shokou"] .markdown-preview code {
+  background: color-mix(in srgb, var(--accent-soft) 70%, #ffe8c8);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  color: #1b547f;
+}
+
+:root[data-theme="dark"] .markdown-preview blockquote {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-strong));
+  color: #d3e3db;
+}
+
+:root[data-theme="yakou"] .markdown-preview blockquote {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-strong));
+  color: #dddcf6;
+}
+
+:root[data-theme="crt"] .markdown-preview blockquote {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-strong));
+  color: #b8e8c0;
+}
+
+:root[data-theme="shinkai"] .markdown-preview blockquote {
+  background: color-mix(in srgb, var(--accent-secondary) 14%, var(--surface-strong));
+  color: #d0eaf0;
+}
+
+:root[data-theme="shokou"] .markdown-preview blockquote {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-soft) 80%, #ffe8c8) 0%,
+    color-mix(in srgb, var(--surface-strong) 88%, #f5a85a) 100%
+  );
+  color: #1c3554;
+}
+
+:root[data-theme="dark"] .markdown-preview a {
+  color: #9fdcc0;
+}
+
+:root[data-theme="yakou"] .markdown-preview a {
+  color: #b0a0ff;
+}
+
+:root[data-theme="crt"] .markdown-preview a {
+  color: #8de8a0;
+}
+
+:root[data-theme="shinkai"] .markdown-preview a {
+  color: #9dd8ec;
+}
+
+:root[data-theme="shokou"] .markdown-preview a {
+  color: #1b5a92;
+}
+
+:root[data-theme="dark"] .markdown-table-frame th,
+:root[data-theme="yakou"] .markdown-table-frame th,
+:root[data-theme="crt"] .markdown-table-frame th,
+:root[data-theme="shinkai"] .markdown-table-frame th {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface-strong));
+}
+
+:root[data-theme="shokou"] .markdown-table-frame th {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-strong));
+}
+
+:root[data-theme="dark"] .markdown-table-frame tbody tr:nth-child(even) td,
+:root[data-theme="yakou"] .markdown-table-frame tbody tr:nth-child(even) td,
+:root[data-theme="crt"] .markdown-table-frame tbody tr:nth-child(even) td,
+:root[data-theme="shinkai"] .markdown-table-frame tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-muted));
+}
+
+:root[data-theme="shokou"] .markdown-table-frame tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--accent-secondary) 8%, var(--surface-muted));
+}
+
+.blocked-image {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  display: inline-flex;
+  flex-direction: column;
+  font-size: 0.8em;
+  gap: 2px;
+  margin: 6px 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.blocked-image-title {
+  font-weight: 600;
+}
+
+.blocked-image-reason,
+.blocked-image-next {
+  font-weight: 400;
+}
+
+.blocked-image-action {
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-muted));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.95em;
+  font-weight: 600;
+  margin-top: 4px;
+  padding: 4px 10px;
+  text-decoration: none;
+}
+
+.blocked-image-action:hover,
+.blocked-image-action:focus-visible {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-muted));
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.status-bar {
+  align-items: center;
+  background: var(--status-bg);
+  color: var(--status-text);
+  display: flex;
+  font-size: 12px;
+  gap: 6px;
+  min-height: 28px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 10px;
+  z-index: var(--z-sticky);
+  font-weight: 500;
+}
+
+.status-bar-segment {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.status-bar-status {
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding-right: 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-bar-detail {
+  flex: 1 1 auto;
+  max-width: min(40ch, 38vw);
+  /* opacity で薄めない。chrome 面（--chrome-surface）で 3.7:1 まで落ちる
+     （実機指摘の「文字が沈む」と同じ class の不具合）。--text-muted は
+     themeContrast が 4.5:1 以上を検査済み。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-bar > .status-bar-detail {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+
+.status-bar-format-group {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 3px;
+  justify-content: flex-end;
+  margin-left: auto;
+  max-width: min(64ch, 72vw);
+  min-width: 0;
+}
+
+/* このチップは chrome 面（--chrome-surface）に載る。旧・暗色ステータスバーの専用
+   トークン --status-text は light でほぼ白（#f0f7f3）になり、明るい chrome の上で
+   文字が沈む（実機指摘）。chrome の文字色は --text / --text-muted へ統一する。 */
+.status-bar-format-chip {
+  align-items: center;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  gap: 4px;
+  height: 22px;
+  margin: 0 1px;
+  padding: 0 4px 0 6px;
+  position: relative;
+  transition: background-color var(--dur-1) var(--ease-standard), color var(--dur-1) var(--ease-standard);
+}
+
+.status-bar-format-chip:hover,
+.status-bar-format-chip:focus-within {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--text);
+}
+
+/* ラベル（「改行」「文字コード」）は 11px。--text-muted でもチップの塗りの上では
+   画素実測 4.35:1 まで落ちるため、値と同じ --text を使い、階層は太さ
+   （値 700 / ラベル 600）で付ける。 */
+.status-bar-format-label {
+  color: var(--text);
+  /* 値（500）より一段軽く。ステータス全体を静かに保つ。 */
+  font-weight: 450;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.status-bar-format-value {
+  color: var(--text);
+  /* 実機指摘: どこも強い。ステータスは最も静かな帯なので 500 まで落とす
+     （色はコントラスト確保のため --text のまま、階層は太さの差を小さくして示す）。 */
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.status-bar-format-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+  /* ネイティブのポップアップ面は select 自身の色ではなくこの指定に従う。
+     light テーマで暗いメニューが出ないよう、テーマ側の意味トークンで揃える。 */
+  color-scheme: var(--form-control-scheme, light);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  height: 100%;
+  inset: 0;
+  letter-spacing: 0.04em;
+  min-height: 0;
+  min-width: 0;
+  opacity: 0;
+  padding: 0;
+  position: absolute;
+  width: 100%;
+}
+
+.status-bar-format-select:focus-visible {
+  outline: none;
+}
+
+.status-bar-format-select:hover {
+  color: var(--text);
+}
+
+@media (max-width: 860px) {
+  .status-bar-detail {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .status-bar {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .status-bar-format-group {
+    flex-basis: auto;
+    flex-shrink: 0;
+    gap: 2px;
+  }
+
+  .status-bar-format-label {
+    display: none;
+  }
+
+  .status-bar-format-chip {
+    padding: 0 4px;
+  }
+}
+
+/* ── v0.22 e-book Mode MVP ────────────────────────────────────────
+ *
+ * Display-only active chapter reader (Path Y). The chapter HTML comes
+ * from `renderMarkdown()` and reuses the `.markdown-preview` selectors
+ * above; the rules below only add reader chrome and a CSS Columns
+ * pseudo-pagination surface. Source is never edited here. Not real
+ * pagination, not a spread, not an EPUB-reader page-count guarantee.
+ */
+
+.ebook-pane {
+  --preview-reading-surface: var(--surface-paper-solid);
+  background: var(--preview-reading-surface);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* The pane also carries the `.markdown-preview` class so the shared
+   typography / colour selectors apply, but the standalone-preview
+   "card" chrome (border / radius / shadow / outer margin / fixed
+   reading width / inner padding) is a Preview concern, not a book
+   canvas concern. Reset it here so the page sheets — not the pane —
+   carry the paper treatment. */
+.ebook-pane.markdown-preview {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  max-width: none;
+  padding: 0;
+  position: relative;
+  width: 100%;
+}
+
+/* v0.33: chrome は進捗テキスト（常時）＋その下の操作帯（ホバーで出る）の
+   縦構造。非ホバー時は進捗だけ、ホバー時は帯がふわっと広がり前/次/目次/集中
+   がまとめて押せる。前/次が常に（ホバーすれば）使えるので読書導線を切らない。 */
+.ebook-pane .ebook-reader-chrome {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 clamp(10px, 3vw, 24px);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-base);
+}
+
+.ebook-pane .ebook-reader-status {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 0;
+  text-align: center;
+}
+
+/* 読書面（モック04）: 上部は書名と対象タグだけを置く。章・ページ・進捗と
+   ページ操作は下部の操作帯（reader-bottom）へ移した。 */
+.ebook-pane-focus .ebook-reader-chrome {
+  position: static;
+}
+
+.ebook-pane-focus .ebook-reader-status {
+  justify-content: flex-start;
+  min-height: 52px;
+  padding: 10px clamp(16px, 3vw, 28px);
+  text-align: left;
+}
+
+.ebook-reader-focus-identity {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ebook-reader-focus-identity .ebook-reader-title {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.ebook-reader-scope-tag {
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+/* 左に常設の本の目次、メインに紙と下部操作帯（モック04の book-pages/reader-bottom）。 */
+.ebook-reader-focus-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(212px, 240px) minmax(0, 1fr);
+  min-height: 0;
+  width: 100%;
+}
+
+/* 一章の文書には目次レールがない。紙を空の目次列に閉じ込めない。 */
+.ebook-reader-focus-main:only-child {
+  grid-column: 1 / -1;
+}
+
+.ebook-reader-toc-rail {
+  background: color-mix(
+    in srgb,
+    var(--nav-surface, var(--surface)) 55%,
+    var(--surface)
+  );
+  border-right: 1px solid var(--border);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ebook-reader-toc-rail-heading {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 14px 16px 12px;
+}
+
+.ebook-reader-toc-rail .ebook-reader-toc-list {
+  padding: 10px;
+}
+
+.ebook-reader-toc-rail-meta {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 12px 16px;
+}
+
+.ebook-reader-focus-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ebook-pane .ebook-reader-edit-here {
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+  font-weight: 650;
+}
+
+/* 操作帯: chrome 直下に浮遊するレイヤー。本文に被さるが高さを取らない
+   ため、本文領域の測定高さが変わらず CSS multi-column の改ページ計算が
+   安定する（見開きで内容がガラッと変わらない）。ホバーで opacity のみ
+   ふわっと変える。 */
+.ebook-pane .ebook-reader-toolbar {
+  align-items: center;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--surface) 96%, transparent) 0%,
+    color-mix(in srgb, var(--surface) 88%, transparent) 70%,
+    transparent 100%
+  );
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  left: 0;
+  opacity: 0;
+  padding: 6px clamp(10px, 3vw, 24px) 14px;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.2s var(--ease-standard, ease),
+    transform 0.2s var(--ease-standard, ease);
+  z-index: var(--z-base);
+}
+
+/* ホバー時、または帯内のボタンがフォーカスを受けたときに表示 */
+.ebook-pane:hover .ebook-reader-toolbar,
+.ebook-pane .ebook-reader-toolbar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.ebook-pane .ebook-reader-button {
+  background: color-mix(in srgb, var(--surface-muted) 75%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.3;
+  min-height: 30px;
+  padding: 5px 14px;
+  white-space: nowrap;
+}
+
+.ebook-pane .ebook-reader-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 42%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.ebook-pane .ebook-reader-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.ebook-pane .ebook-reader-button:disabled {
+  color: color-mix(in srgb, var(--text-muted) 58%, transparent);
+  cursor: default;
+  opacity: 0.64;
+}
+
+/* 集中/戻るは主要な導線なので、他の操作より一段目立たせる */
+.ebook-pane .ebook-reader-floating-action {
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: var(--accent);
+  font-weight: 680;
+}
+
+.ebook-pane .ebook-reader-floating-action:hover,
+.ebook-pane .ebook-reader-floating-action:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft) 92%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+  color: var(--accent);
+}
+
+.ebook-pane .ebook-reader-toc-list {
+  align-content: start;
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.ebook-pane .ebook-reader-toc-item {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  cursor: pointer;
+  display: grid;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  gap: 8px;
+  grid-template-columns: 2.6em minmax(0, 1fr);
+  line-height: 1.35;
+  min-height: 30px;
+  min-width: 0;
+  padding-bottom: 5px;
+  padding-right: 10px;
+  padding-top: 5px;
+  text-align: left;
+  width: 100%;
+}
+
+.ebook-pane .ebook-reader-toc-item:hover,
+.ebook-pane .ebook-reader-toc-item:focus-visible,
+.ebook-pane .ebook-reader-toc-item.current {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+  outline: none;
+}
+
+.ebook-pane .ebook-reader-toc-index {
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+
+.ebook-pane .ebook-reader-toc-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-pane .ebook-reader-toc-context {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ebook-pane .ebook-reader-toc-subheadings,
+.ebook-pane .ebook-reader-toc-progress {
+  color: var(--text-muted);
+  display: block;
+  font-size: 10px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.ebook-pane .ebook-reader-toc-subheadings {
+  /* 小見出しプレビューは最大4件。dense な目次にするため 2 行まで許容し、
+     それを超える場合は末尾を省略する。1 行 ellipsis だと情報量が足りず
+     「章番号だけのリスト」のように見えてしまうため。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.ebook-pane .ebook-reader-toc-progress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-pane .ebook-reader-toc-item.current .ebook-reader-toc-progress {
+  color: var(--accent);
+}
+
+.ebook-pane .ebook-reader-title {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-pane .ebook-reader-progress {
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+/* 進捗バー（モック04）。ページ数が未計測の間は幅0%のまま「不明」を出す。 */
+.ebook-reader-progress-bar {
+  width: min(180px, 45%);
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+  overflow: hidden;
+}
+.ebook-reader-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.ebook-chapter {
+  --ebook-page-bottom-safe-area: clamp(18px, 2.4vw, 26px);
+  --ebook-page-footer-height: 34px;
+  --ebook-page-gap: 52px;
+  --ebook-page-height-max: 700px;
+  /* 紙面の基準寸法はモック04（一枚455px・左右内側39px）。実機指摘④「余白が足りない」で
+     420/14〜22px から寄せた。 */
+  --ebook-page-width: min(455px, calc(100vw - 56px));
+  /* 紙の中の余白。見開きの紙幅は**この余白も含めて**計算しないと、2列目が紙の内側に
+     収まらず「片側に寄った一枚＋空の右半分」になる（実機指摘②の実体）。 */
+  --ebook-sheet-pad-x: clamp(22px, 3vw, 39px);
+  /* 紙の上下の内側余白。横だけ指定していたため、本文の1行目が紙の上端に接していた
+     （実測: 紙 y=195 / 本文 y=196）。実機指摘「文字と枠がほぼくっついてる」。 */
+  --ebook-sheet-pad-y: clamp(24px, 3.4vh, 40px);
+  --ebook-spread-width: calc(
+    var(--ebook-page-width) * 2 + var(--ebook-page-gap) + var(--ebook-sheet-pad-x) * 2 + 2px
+  );
+  box-sizing: border-box;
+  container-type: inline-size;
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  margin: 0 auto;
+  max-width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: clamp(22px, 3vw, 42px) clamp(22px, 4vw, 48px) clamp(38px, 5vw, 60px);
+  width: 100%;
+}
+
+.ebook-page-sheet {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--ebook-page-footer-height);
+  height: min(100%, calc(var(--ebook-page-height-max) + var(--ebook-page-footer-height)));
+  max-width: var(--ebook-page-width);
+  min-height: 0;
+  width: 100%;
+  /* 紙面そのものを見せる（モック04）。不透明な紙 + 1px罫線 + 控えめな影。 */
+  background: var(--preview-reading-surface);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: var(--shadow-sm);
+  padding: var(--ebook-sheet-pad-y) var(--ebook-sheet-pad-x);
+}
+
+.ebook-page-viewport {
+  box-sizing: border-box;
+  height: 100%;
+  max-width: var(--ebook-page-width);
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: var(--ebook-page-bottom-safe-area);
+  position: relative;
+  width: 100%;
+}
+
+.ebook-next-chapter-preview {
+  display: none;
+}
+
+.ebook-next-chapter-preview-flow {
+  column-fill: auto;
+  column-gap: var(--ebook-page-gap);
+  column-width: var(--ebook-page-width);
+  color: var(--text);
+  font-family: "Iowan Old Style", "Charter", Georgia, "Times New Roman", serif;
+  font-size: var(--preview-font-size, 17px);
+  height: 100%;
+  line-height: 1.9;
+  overflow: hidden;
+  text-wrap: pretty;
+  word-break: break-word;
+}
+
+/* 標準1280px窓で目次と外余白を引いても見開きにする。
+   本文列は残り幅から計算し、中央52pxと紙の内余白を先に確保する。 */
+@container (min-width: 800px) {
+  .ebook-page-sheet-spread .ebook-next-chapter-preview {
+    bottom: var(--ebook-page-bottom-safe-area);
+    box-sizing: border-box;
+    display: block;
+    left: calc(var(--ebook-page-width) + var(--ebook-page-gap));
+    overflow: hidden;
+    position: absolute;
+    top: 0;
+    width: var(--ebook-page-width);
+  }
+
+  .ebook-page-sheet-spread {
+    --ebook-page-width: min(455px, calc((100cqw - var(--ebook-sheet-pad-x) * 2 - var(--ebook-page-gap) - 2px) / 2));
+    --ebook-spread-width: calc(var(--ebook-page-width) * 2 + var(--ebook-page-gap) + var(--ebook-sheet-pad-x) * 2 + 2px);
+    max-width: var(--ebook-spread-width);
+  }
+
+  /* 紙の内側で2列（pageWidth×2＋ガター）がちょうど収まる幅。 */
+  .ebook-page-sheet-spread .ebook-page-viewport {
+    max-width: calc(
+      var(--ebook-spread-width) - var(--ebook-sheet-pad-x) * 2 - 2px
+    );
+  }
+
+  /* 本文が1列にしか満ちず、次の章の頭も出さない章では、**紙の表示幅だけ**を
+     1ページ分に縮める。中の flow は見開き幅のまま据え置き、列の割り付け・折り返し・
+     ページ計算は1列も変えない（縮めた結果で組み直すと、計測と表示が循環して
+     本文が切れる）。使う列数は EBookPane が計測して data-spread で渡す。 */
+  .ebook-page-sheet-spread[data-spread="one"] {
+    max-width: calc(var(--ebook-page-width) + var(--ebook-sheet-pad-x) * 2 + 2px);
+    overflow: hidden;
+  }
+
+  .ebook-page-sheet-spread[data-spread="one"] .ebook-page-viewport {
+    max-width: var(--ebook-page-width);
+  }
+
+  .ebook-page-sheet-spread[data-spread="one"] .ebook-page-flow {
+    width: calc(
+      var(--ebook-spread-width) - var(--ebook-sheet-pad-x) * 2 - 2px
+    );
+  }
+}
+
+.ebook-page-flow {
+  column-fill: auto;
+  column-gap: var(--ebook-page-gap);
+  column-width: var(--ebook-page-width);
+  color: var(--text);
+  font-family: "Iowan Old Style", "Charter", Georgia, "Times New Roman", serif;
+  font-size: var(--preview-font-size, 17px);
+  height: 100%;
+  line-height: 1.9;
+  text-wrap: pretty;
+  transition: transform 160ms var(--ease-standard);
+  will-change: transform;
+  word-break: break-word;
+}
+
+.ebook-page-flow-transition-suppressed {
+  transition: none;
+}
+
+.ebook-page-flow .page-break {
+  break-before: column;
+  box-sizing: border-box;
+  height: 0;
+  margin: 0;
+  page-break-before: always;
+}
+
+.ebook-pane .ebook-reader-footer {
+  align-items: center;
+  border-top: 1px solid
+    color-mix(in srgb, var(--border) 38%, transparent);
+  box-sizing: border-box;
+  color: color-mix(in srgb, var(--text-muted) 84%, transparent);
+  display: grid;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  gap: 12px;
+  /* 下部のページ操作帯（モック04）: 前 / 現在位置 / 次・目次・編集。 */
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  height: 100%;
+  line-height: 1.2;
+  padding: 0 1px;
+}
+
+.ebook-pane .ebook-reader-footer-nav {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.ebook-pane .ebook-reader-footer-nav-end {
+  justify-content: flex-end;
+}
+
+.ebook-pane .ebook-reader-footer-position {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ebook-pane .ebook-reader-footer .ebook-reader-button {
+  font-size: 10.5px;
+  padding: 2px 8px;
+}
+
+@media (max-width: 720px) {
+  .ebook-pane .ebook-reader-footer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ebook-pane .ebook-reader-footer-position {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
+.ebook-pane .ebook-reader-footer-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-pane .ebook-reader-footer-page {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 集中中（読書面）は footer が紙の外（メイン下端）へ出るので、footer 分の行と余白を詰める。 */
+.ebook-pane.ebook-pane-focus .ebook-chapter {
+  --ebook-page-footer-height: 0px;
+  /* モック04の紙内余白（上36px前後）へ寄せる。 */
+  --ebook-sheet-pad-y: clamp(30px, 4.6vh, 44px);
+  padding-bottom: clamp(14px, 2vw, 22px);
+}
+
+/* 下部のページ操作帯（モック04 reader-bottom）: 紙の外に置く 53px の帯。
+   操作は中央にまとめて並べる（モックは justify-content: center）。 */
+.ebook-pane.ebook-pane-focus .ebook-reader-footer {
+  align-items: center;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  height: 53px;
+  justify-content: center;
+  padding: 0 clamp(16px, 3vw, 28px);
+}
+
+/* 読書面の「この章を編集」は控えめに（モック04の ghost ボタン）。 */
+.ebook-pane.ebook-pane-focus .ebook-reader-footer .ebook-reader-edit-here {
+  background: transparent;
+  border-color: transparent;
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+
+.ebook-pane.ebook-pane-focus
+  .ebook-reader-footer
+  .ebook-reader-edit-here:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 42%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* 帯の中の進捗バーはページ位置と章位置の間（モック04の reader-bottom）。 */
+.ebook-pane .ebook-reader-footer .ebook-reader-progress-bar {
+  flex: 0 1 auto;
+  margin-top: 0;
+  width: min(205px, 24vw);
+}
+
+.ebook-pane .ebook-reader-footer-chapter {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 「この章を編集」はページ送りから少し離す（モック04の間隔）。 */
+.ebook-pane .ebook-reader-footer .ebook-reader-edit-here {
+  margin-left: 12px;
+}
+
+.ebook-chapter h1,
+.ebook-chapter h2 {
+  color: var(--text);
+  font-family: "Iowan Old Style", "Charter", Georgia, "Times New Roman", serif;
+  letter-spacing: 0.01em;
+  margin-top: 0;
+}
+
+/* 見出しも本文の左端から読む。章間プレビューと実ページで同じ組版にする。 */
+.ebook-chapter .ebook-page-flow > h1:first-child {
+  border-bottom: 0;
+  margin: 0 0 1.2em;
+  padding-bottom: 0;
+  text-align: start;
+  font-size: 1.55em;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ebook-chapter .ebook-page-flow > h2:first-child,
+.ebook-next-chapter-preview-flow > h1:first-child,
+.ebook-next-chapter-preview-flow > h2:first-child {
+  border-bottom: 0;
+  margin: 0 0 1.2em;
+  padding-bottom: 0;
+  text-align: start;
+  font-size: 1.4em;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ebook-next-chapter-preview-flow > h1:first-child {
+  font-size: 1.55em;
+}
+
+.ebook-chapter p {
+  margin: 0 0 1em;
+}
+
+/* Keep multi-digit list markers inside the clipped page even at 24px.
+   The shared preview's fixed 26px indent is too small when text grows. */
+.ebook-chapter ol {
+  padding-inline-start: 2.2em;
+}
+
+.ebook-chapter img,
+.ebook-chapter blockquote,
+.ebook-chapter pre,
+.ebook-chapter .markdown-table-frame {
+  break-inside: avoid;
+}
+
+.ebook-chapter img {
+  display: block;
+  height: auto;
+  margin: 0 auto 1em;
+  max-height: min(78%, calc(var(--ebook-page-height-max) - 96px));
+  max-width: 100%;
+  object-fit: contain;
+  width: auto;
+}
+
+.ebook-chapter .ebook-image-page {
+  -webkit-column-break-before: always;
+  -webkit-column-break-inside: avoid;
+  break-before: column;
+  break-inside: avoid;
+  block-size: var(--ebook-page-viewport-height, 100%);
+  box-sizing: border-box;
+  contain: layout paint;
+  display: grid;
+  height: var(--ebook-page-viewport-height, 100%);
+  inline-size: 100%;
+  line-height: 0;
+  margin: 0;
+  max-height: var(--ebook-page-viewport-height, 100%);
+  min-inline-size: 0;
+  overflow: hidden;
+  align-items: start;
+  justify-items: center;
+}
+
+.ebook-chapter .ebook-page-flow > .ebook-image-page:first-child {
+  -webkit-column-break-before: auto;
+  break-before: auto;
+}
+
+.ebook-chapter .ebook-image-page > img {
+  border: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-height: min(100%, var(--ebook-page-viewport-height, var(--ebook-page-height-max)));
+  max-width: 100%;
+}
+
+.ebook-chapter pre {
+  /* Re-assert the code-block palette on the e-book flow. The base
+     `.markdown-preview pre` rule already uses these tokens, but inside
+     the CSS-columns page flow WebKit can drop the background paint of
+     a block with `overflow: auto` + `break-inside: avoid`, leaving the
+     light text on the pane surface (white-on-near-white). Pinning the
+     palette plus a stacking context (`position: relative` +
+     `isolation: isolate`) forces the background to render inside the
+     column. */
+  background: var(--status-bg);
+  color: var(--status-text);
+  isolation: isolate;
+  max-height: 72%;
+  overflow: auto;
+  position: relative;
+}
+
+.ebook-chapter-opener.ebook-chapter-cover {
+  padding-top: clamp(46px, 8vw, 88px);
+}
+
+.ebook-chapter-opener.ebook-chapter-cover h1 {
+  border-bottom: 0;
+  color: var(--accent);
+  font-size: 2em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin: 0 0 clamp(20px, 3vw, 36px);
+  padding-bottom: 0;
+}
+
+.ebook-chapter-frontmatter {
+  font-style: normal;
+  /* 以前はここで max-width: min(620px, 100%) に絞っていたため、前付の章は
+     見開きの閾値に永久に届かず、寛い窓でも1ページのままだった
+     （実機指摘⑦）。狭い列にしたい意図は紙側の `[data-spread="one"]` が果たす。 */
+}
+
+.ebook-chapter-frontmatter .ebook-page-flow {
+  color: var(--text-muted);
+  font-size: calc(var(--preview-font-size, 17px) * 0.94);
+}
+
+.ebook-pane .blocked-image {
+  background: color-mix(in srgb, var(--surface-muted) 70%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  display: inline-block;
+  font-family: var(--font-ui);
+  font-size: 0.85em;
+  font-style: italic;
+  padding: 1px 8px;
+}
+
+@media (max-width: 720px) {
+  .ebook-pane .ebook-reader-chrome {
+    gap: 6px;
+    grid-template-columns: minmax(68px, auto) minmax(0, 1fr) minmax(68px, auto);
+    padding: 7px 8px;
+  }
+
+  .ebook-pane .ebook-reader-button {
+    font-size: 11px;
+    min-height: 28px;
+    padding: 4px 7px;
+  }
+
+  .ebook-chapter {
+    --ebook-page-footer-height: 32px;
+    --ebook-page-height-max: 620px;
+    padding: clamp(22px, 5vw, 38px) clamp(14px, 4vw, 24px) clamp(30px, 7vw, 48px);
+  }
+
+  .ebook-chapter-opener.ebook-chapter-cover {
+    padding-top: clamp(48px, 12vw, 80px);
+  }
+}
+
+/* Reader controls share the existing preview text-size setting. */
+.ebook-reader-font-size {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font: 12px/1.4 var(--font-ui);
+}
+.ebook-reader-font-size select {
+  min-height: 30px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-paper);
+  color: var(--text);
+  font: inherit;
+}
+/* A fenced block owns its padding and colour; inline-code decoration
+   must not paint a separate background behind every line. */
+.ebook-pane.markdown-preview .ebook-chapter pre code {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 0;
+}

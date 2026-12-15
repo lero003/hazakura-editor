@@ -1,0 +1,196 @@
+/* === base.css === */
+/* ── スクロールバー ──
+   実機フィードバック: `::-webkit-scrollbar` を自前定義すると macOS の
+   オーバーレイ（スクロール中だけ出る）が無効になり、エディタ・ツリー・
+   プレビュー・ダイアログの全部に常時バーが出て「静か」でなくなる。
+   以後は OS 既定に任せる。細くしたい場合はここで width を指定しないこと。 */
+
+/* テキスト選択 */
+::selection {
+  background: var(--selection-bg);
+  color: var(--text);
+}
+
+/* グラデーションアクセント用フォーカスリング
+   Scope to actual focusable controls so the ring does not
+   bleed onto the CodeMirror `.cm-content` prose surface. A
+   universal `:focus-visible` selector catches `.cm-content`
+   when the editor is focused, and because `.cm-content` is
+   the tall vertically-overflowing prose body, only the left
+   and right edges of the 4px ring register — reading as two
+   vertical "ruled lines" flanking the document. Limiting the
+   selector to interactive controls keeps the focus ring on
+   the elements that need an affordance. */
+:root[data-theme="yakou"] :is(
+    button,
+    [role="button"],
+    input,
+    select,
+    textarea,
+    a,
+    [tabindex]
+  ):focus-visible,
+:root[data-theme="shokou"] :is(
+    button,
+    [role="button"],
+    input,
+    select,
+    textarea,
+    a,
+    [tabindex]
+  ):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+}
+
+:root[data-theme="yakou"] button:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+}
+
+:root[data-theme="shokou"] .tab-item.active::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--accent-gradient);
+}
+
+/* tabs-row の背景は workspace.css の --native-shell-tint に一本化。
+   ここでは境界と文字色だけをテーマ味付けする。 */
+:root[data-theme="yakou"] .tabs-row {
+  border-bottom-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme="shokou"] .tabs-row {
+  border-bottom-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme="yakou"] .empty-tabs,
+:root[data-theme="yakou"] .document-meta,
+:root[data-theme="yakou"] .tab-button {
+  color: #bcbcd8;
+}
+
+:root[data-theme="shokou"] .empty-tabs,
+:root[data-theme="shokou"] .document-meta,
+:root[data-theme="shokou"] .tab-button {
+  color: #3f5b70;
+}
+
+:root[data-theme="yakou"] .tab-item.active .tab-button,
+:root[data-theme="shokou"] .tab-item.active .tab-button {
+  color: var(--text);
+}
+
+:root[data-theme="yakou"] .start-kicker,
+:root[data-theme="shokou"] .start-kicker,
+:root[data-theme="edohigan"] .start-kicker,
+:root[data-theme="shinkai"] .start-kicker {
+  background: var(--accent-gradient);
+  background-clip: text;
+  color: var(--accent);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+:root[data-theme="crt"] .start-kicker {
+  color: var(--accent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+/* ダイアログ外周のテーマ味付け (light/dark は既定シャドウのまま) */
+:root[data-theme="yakou"] .modal-backdrop {
+  background: rgba(8, 8, 14, 0.62);
+}
+
+:root[data-theme="edohigan"] .modal-backdrop {
+  background: rgba(18, 10, 20, 0.58);
+}
+
+:root[data-theme="shinkai"] .modal-backdrop {
+  background: rgba(2, 16, 28, 0.58);
+}
+
+:root[data-theme="crt"] .modal-backdrop {
+  background: rgba(0, 6, 2, 0.62);
+}
+
+:root[data-theme="yakou"] .close-dialog,
+:root[data-theme="yakou"] .preferences-dialog,
+:root[data-theme="edohigan"] .close-dialog,
+:root[data-theme="edohigan"] .preferences-dialog,
+:root[data-theme="shinkai"] .close-dialog,
+:root[data-theme="shinkai"] .preferences-dialog {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 36px color-mix(in srgb, var(--accent) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
+}
+
+:root[data-theme="shokou"] .close-dialog,
+:root[data-theme="shokou"] .preferences-dialog {
+  border-color: color-mix(in srgb, var(--accent-secondary) 16%, transparent);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 32px color-mix(in srgb, var(--accent-secondary) 6%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 46%, transparent);
+}
+
+:root[data-theme="crt"] .close-dialog,
+:root[data-theme="crt"] .preferences-dialog {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 24px color-mix(in srgb, var(--accent) 10%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+:root[data-theme="crt"] .preferences-header h2 {
+  color: var(--accent);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  width: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* v0.34: prefers-reduced-motion グローバルガード。
+   これまで app-shell.css / save-affirmation.css の2箇所しか対応しておらず、
+   ダイアログ・トースト・スラッシュメニュー・エージェント pulse 等が無条件で
+   アニメーションしていた。WCAG 2.3.3 配慮として、OS が「動きを減らす」を
+   要求する場合は全要素のアニメーション・遷移を事実上無効化する。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

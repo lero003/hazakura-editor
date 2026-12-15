@@ -1,0 +1,440 @@
+/* 江戸彼岸 — 花白の紙、古木の墨、蕾の紅。
+   明色の紙面は従来の正本を維持し、装飾は同梱の植物画と少数の花弁に限定する。 */
+
+/* 1. パレット */
+:root[data-theme="edohigan"] {
+  --bg: #fbf4f2;
+  /* chrome（ツールバー・タブ・ステータス）は --bg と同値。 */
+  --chrome-surface: #fbf4f2;
+  /* 演出を chrome でも透かす（背景の枝花・花弁が status bar まで届く）。 */
+  --chrome-bar-surface: rgba(251, 244, 242, 0.9);
+  /* 操作面、紙面、ナビ面の順に色の階層を保つ。 */
+  --surface: rgba(255, 253, 250, 0.72);
+  /* 既存の紙色・透過率は維持。本文の上に全画面の陰影を重ねない。 */
+  --surface-paper: rgba(255, 252, 248, 0.95);
+  --surface-paper-solid: #fffcf8;
+  --nav-surface: #f4e9e6;
+  --surface-rgb: 255, 253, 250;
+  --surface-strong: rgba(255, 255, 255, 0.82);
+  --surface-strong-rgb: 255, 255, 255;
+  --surface-muted: rgba(248, 239, 235, 0.82);
+  --border: #dccac0;
+  --border-strong: #bfa8a0;
+  --text: #453735;
+  --text-muted: #79655e;
+  --accent: #975b68;
+  --accent-secondary: #c19a6b;
+  --accent-gradient: linear-gradient(135deg, #975b68 0%, #885260 100%);
+  --accent-soft: #f3e0e1;
+  --accent-glass: rgba(151, 91, 104, 0.1);
+  --accent-contrast: #ffffff;
+  --danger: #934851;
+  --conflict: #b07a3c;
+  --status-bg: #fbf4f2;
+  --status-text: #453735;
+  --selection-bg: rgba(151, 91, 104, 0.16);
+  --scrollbar-thumb: rgba(151, 91, 104, 0.2);
+  --scrollbar-thumb-hover: rgba(151, 91, 104, 0.36);
+
+  --diff-added-fg: #3f6b46;
+  --diff-removed-fg: #a04a52;
+  --diff-added-row-bg: #e7efdf;
+  --diff-removed-row-bg: #f7e2e1;
+  --diff-blank-row-bg: color-mix(in srgb, var(--text-muted) 10%, transparent);
+
+  --cm-bg: var(--surface-paper);
+  --cm-fg: #453735;
+  --cm-caret: #975b68;
+  --cm-gutter-bg: #f4e9e6;
+  --cm-gutter-border: var(--border);
+  --cm-gutter-fg: #8b7a72;
+  --cm-active-line-bg: rgba(151, 91, 104, 0.06);
+  --cm-active-gutter-bg: rgba(151, 91, 104, 0.09);
+  --cm-selection-bg: #efd2d6;
+  --cm-search-match-bg: rgba(193, 154, 107, 0.3);
+  --cm-search-match-active-bg: rgba(193, 154, 107, 0.58);
+  --cm-search-match-active-shadow: 0 0 0 1px #c19a6b;
+  --cm-invisible-space: radial-gradient(circle, #b9a49c 1px, transparent 1px);
+  --cm-invisible-tab: rgba(151, 91, 104, 0.12);
+  --cm-trailing-space: rgba(147, 72, 81, 0.3);
+  --cm-mark-heading: #8a4553;
+  --cm-mark-strong: #453735;
+  --cm-mark-link: #97606e;
+  --cm-mark-monospace: #7a5a86;
+  --cm-mark-quote: #79655e;
+
+  --xterm-bg: #fbf4f2;
+  --xterm-fg: #453735;
+  --xterm-cursor: #975b68;
+  --xterm-selection-bg: rgba(151, 91, 104, 0.24);
+  --xterm-black: #453735;
+  --xterm-red: #934851;
+  --xterm-green: #3f6b46;
+  --xterm-yellow: #8a6a2e;
+  --xterm-blue: #5a5f8c;
+  --xterm-magenta: #8a4f70;
+  --xterm-cyan: #3f6b6b;
+  --xterm-white: #f4e9e6;
+  --xterm-bright-black: #8b7a72;
+  --xterm-bright-red: #b85a62;
+  --xterm-bright-green: #4f8557;
+  --xterm-bright-yellow: #a9853d;
+  --xterm-bright-blue: #6f74a8;
+  --xterm-bright-magenta: #a56189;
+  --xterm-bright-cyan: #4f8585;
+  --xterm-bright-white: #fffcf8;
+
+  /* 光モデル / Light model: 面の上端に反射、下端に陰りを 1px 入れる。
+     シャドウ群の先頭に合成されるため、影の形そのものは変えない。
+     色温度はテーマの光に合わせる（江戸彼岸）。 */
+  --edge-hi: rgba(255, 255, 255, 0.9);
+  --edge-lo: rgba(69, 55, 53, 0.06);
+  --shadow-sm: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 1px 2px rgba(74, 54, 60, 0.1);
+  --shadow-md: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 4px 14px rgba(74, 54, 60, 0.14), 0 1px 3px rgba(74, 54, 60, 0.08);
+  --shadow-lg: inset 0 1px 0 var(--edge-hi), inset 0 -1px 0 var(--edge-lo), 0 12px 28px rgba(74, 54, 60, 0.16), 0 2px 6px rgba(74, 54, 60, 0.1);
+  --shadow-accent: 0 4px 18px rgba(151, 91, 104, 0.18), 0 1px 3px rgba(193, 154, 107, 0.1);
+  --accent-glow: 0 0 36px rgba(151, 91, 104, 0.1);
+}
+:root[data-theme="edohigan"] .preference-preview-badge {
+  letter-spacing: 0.08em;
+}
+
+/* 2. app-shell — 桜色の下地 */
+:root[data-theme="edohigan"] .app-shell {
+  background: #fbf4f2;
+}
+
+/* 3. 枝花と花弁。本文をまだらに暗くする全画面シェーダーは使わない。
+   上部ツールバーやモーダルは覆わない。形は同梱画像、動くのは小さな花弁だけ。 */
+.edohigan-ambient {
+  /* 全画面。以前は上部ツールバー(66px)と status bar(34px)を避けていたが、
+     演出が左のワークスペースだけに見える原因だったため窓全体へ広げる。 */
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-base) + 1);
+  --branch-opacity: 0.24;
+  /* 落下の加速（v = vTerm(1 - e^-kt) を正規化した曲線）。未対応環境では
+     `.edohigan-petal` の `linear` がそのまま使われる。 */
+  --petal-fall-ease: linear(
+    0, 0.017 10%, 0.064 20%, 0.135 30%, 0.225 40%, 0.33 50%,
+    0.448 60%, 0.576 70%, 0.711 80%, 0.853 90%, 1
+  );
+}
+
+.edohigan-branch {
+  background: url("../assets/themes/edohigan-branch.webp") left bottom / contain no-repeat;
+  bottom: -24px;
+  height: min(42vh, 360px);
+  left: -18px;
+  opacity: var(--branch-opacity);
+  mix-blend-mode: multiply;
+  position: absolute;
+  width: min(22vw, 280px);
+  /* 到着の translate と、その後の微かな揺れを別プロパティで重ねる
+     （`rotate` は `transform` と独立して動かせる）。 */
+  animation:
+    edohigan-arrive 900ms ease-out both,
+    edohigan-branch-sway 13s ease-in-out 900ms infinite alternate;
+  transform-origin: left bottom;
+  /* 紙の上に落ちる影。枝花が「印刷」ではなく「置かれたもの」に見える。 */
+  filter: drop-shadow(12px 18px 12px rgba(120, 84, 92, 0.26));
+}
+
+.edohigan-ambient[data-intensity="subtle"] {
+  --branch-opacity: 0.14;
+}
+
+.edohigan-ambient[data-intensity="dramatic"] {
+  --branch-opacity: 0.34;
+}
+
+/* 3.5 草原と一本の木（three.js）
+   背景を「紙」として扱うのをやめ、空・草原・木・花で一つの風景にした。
+   文字の面は紙色ではなく、中央だけ明るい霞を敷いて読ませる
+   （情景の無いとき＝フラグ off / WebGL 不可ではこの規則は当たらない）。 */
+:root[data-theme="edohigan"] .app-shell:has(.edohigan-scene-backdrop) {
+  /* 自分の背景より手前・内容より奥に canvas を置くための境界。 */
+  isolation: isolate;
+  position: relative;
+  background: transparent;
+  --surface-paper: rgba(255, 252, 247, 0.72);
+  --cm-bg: rgba(255, 252, 247, 0.72);
+  --nav-surface: rgba(252, 248, 242, 0.46);
+  --chrome-bar-surface: rgba(255, 250, 244, 0.66);
+  /* workspace 側は別名で解決済みのため、実体のトークンも同じ値へ揃える。 */
+  --workspace-chrome-paper: rgba(255, 252, 247, 0.72);
+  --workspace-chrome-surface: rgba(252, 248, 242, 0.46);
+  --workspace-chrome-bar: rgba(255, 250, 244, 0.66);
+}
+
+/* 書く面は「紙」ではなく、上から下まで明るい霞。
+   情景の上端（空）は薄く、下端（草原）ほど白を強くして、長い原稿の最後の行まで
+   コントラストを保つ。放射は中央の朝の光として薄く重ねるだけに留める。
+   読む面（--surface-paper-solid）は不透明のまま。 */
+:root[data-theme="edohigan"] .app-shell:has(.edohigan-scene-backdrop) .cm-editor {
+  background-color: transparent;
+  background-image:
+    radial-gradient(
+      70% 40% at 48% 26%,
+      rgba(255, 253, 249, 0.14) 0%,
+      rgba(255, 253, 249, 0.06) 60%,
+      rgba(255, 253, 249, 0) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 253, 249, 0.58) 0%,
+      rgba(255, 253, 249, 0.59) 40%,
+      rgba(255, 253, 249, 0.57) 65%,
+      rgba(255, 253, 249, 0.56) 100%
+    );
+}
+
+/* ガラスと文字の下の霞を分ける。親子で同じ紙色を重ねると余白まで白く
+   埋まるため、外側は薄く、本文は従来に近い合成濃度（約0.73）を保つ。 */
+:root[data-theme="edohigan"] .app-shell:has(.edohigan-scene-backdrop) .preview-pane-preview {
+  --preview-reading-surface: rgba(252, 244, 236, 0.65);
+  background: rgba(252, 244, 236, 0.22);
+  -webkit-backdrop-filter: blur(5px) saturate(1.06);
+  backdrop-filter: blur(5px) saturate(1.06);
+}
+
+:root[data-theme="edohigan"] .app-shell:has(.edohigan-scene-backdrop) .preview-pane-preview .markdown-preview {
+  background-color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0,
+    var(--preview-reading-surface) 16px,
+    var(--preview-reading-surface) calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+.edohigan-scene-backdrop {
+  display: block;
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  width: 100%;
+  /* 紙の内容より奥。`.app-shell` の isolation 内で完結する。 */
+  z-index: -1;
+}
+
+/* 起動画面の広い余白では植物画を見せる。操作と見出しの位置は動かさない。 */
+:root[data-theme="edohigan"] .app-shell:has(.workspace-start) .edohigan-branch {
+  height: min(55vh, 480px);
+  width: min(40vw, 520px);
+  left: auto;
+  right: 2vw;
+  bottom: -32px;
+  opacity: calc(var(--branch-opacity) * 1.8);
+  transform-origin: right bottom;
+}
+
+/* 3.5 紙面の光 (S10)
+   花と枝を「窓の端の飾り」で終わらせず、紙そのものへ朝の光を落とす。
+   明るい紙なので、暗くするのではなく暖色の光を薄く重ねる。 */
+:root[data-theme="edohigan"] .cm-editor {
+  background-image:
+    radial-gradient(
+      ellipse 58% 38% at 16% 4%,
+      rgba(193, 154, 107, 0.16),
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse 44% 32% at 82% 12%,
+      rgba(151, 91, 104, 0.08),
+      transparent 70%
+    ),
+    var(--paper-texture);
+  background-blend-mode: normal, normal, multiply;
+  background-size: 100% 100%, 100% 100%, var(--paper-texture-size);
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 var(--edge-hi),
+    inset 0 -1px 0 var(--edge-lo),
+    inset 0 0 40px rgba(120, 84, 92, 0.05);
+}
+
+/* 右ペインのプレビューにも同じ朝の光を。 */
+:root[data-theme="edohigan"] .preview-pane-preview .markdown-preview {
+  background-image:
+    radial-gradient(
+      ellipse 78% 44% at 20% 0%,
+      rgba(193, 154, 107, 0.13),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 253, 250, 0.18) 0%,
+      rgba(247, 236, 231, 0.05) 100%
+    );
+}
+
+/* 読む面も無地の紙から、上から光が当たる紙へ。 */
+:root[data-theme="edohigan"] .ebook-page-sheet,
+:root[data-theme="edohigan"] .ebook-reading-focus-surface {
+  background-image:
+    radial-gradient(
+      ellipse 82% 42% at 32% 0%,
+      rgba(193, 154, 107, 0.12),
+      transparent 70%
+    ),
+    linear-gradient(180deg, #fffdf9 0%, #fbf4ef 60%, #f7ece6 100%);
+}
+
+/* ツールバーにも紙の上端の光を落とす。 */
+:root[data-theme="edohigan"] .app-primary-toolbar {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.32) 0%,
+    transparent 72%
+  );
+  box-shadow: inset 0 -1px 0 rgba(191, 168, 160, 0.35);
+}
+
+/* 花弁の集まり。個々の揺れの下に共通の「風」を 1 つだけ置く。
+   花弁は同じ風に乗り、それぞれの位相・振幅で応える（別々のループにしない）。 */
+.edohigan-petals {
+  animation: edohigan-gust 17s ease-in-out infinite alternate;
+  inset: 0;
+  position: absolute;
+  /* 中央の執筆カラムには花弁を流さず、窓の左右へ気配を残す。
+     S10: 端まで薄く消えていたのをやめ、左右の帯を少し広く取る。 */
+  mask-image: linear-gradient(90deg, #000 0%, #000 30%, transparent 36%, transparent 64%, #000 70%, #000 100%);
+}
+
+/* 落下。transform の持ち主を 3 段に分ける:
+   .edohigan-petal = 落下 (translateY) / i = 横揺れ+回転 / i::before = 裏返り。
+   同じ要素で transform を競合させないための分担。 */
+.edohigan-petal {
+  animation: edohigan-fall var(--petal-fall) linear infinite;
+  animation-delay: var(--petal-fall-delay);
+  height: var(--petal-size);
+  position: absolute;
+  top: -48px;
+  width: var(--petal-size);
+}
+
+/* 深度ブラーは中景・遠景だけ。近景に filter を当てない（無駄なレイヤを作らない）。 */
+.edohigan-petal[data-depth="mid"],
+.edohigan-petal[data-depth="far"] {
+  filter: blur(var(--petal-blur));
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  .edohigan-petal {
+    animation-timing-function: var(--petal-fall-ease);
+  }
+}
+
+.edohigan-petal i {
+  animation: edohigan-sway var(--petal-sway) ease-in-out infinite alternate;
+  animation-delay: var(--petal-sway-delay);
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+/* 面が正面を向くときだけ濃く、真横（scaleY 最小）では薄く見える。 */
+.edohigan-petal i::before {
+  animation: edohigan-flip var(--petal-flip) ease-in-out infinite alternate;
+  animation-delay: var(--petal-sway-delay);
+  background: url("../assets/themes/edohigan-petal.webp") center / contain no-repeat;
+  content: "";
+  display: block;
+  height: 100%;
+  mix-blend-mode: multiply;
+  opacity: var(--petal-opacity);
+  width: 100%;
+}
+
+.edohigan-ambient[data-paused="true"]
+  :is(
+    .edohigan-branch,
+    .edohigan-petals,
+    .edohigan-petal,
+    .edohigan-petal i
+  ),
+.edohigan-ambient[data-paused="true"] .edohigan-petal i::before {
+  animation-play-state: paused;
+}
+
+@keyframes edohigan-arrive {
+  from { opacity: 0; transform: translateY(8px); }
+  to { transform: translateY(0); }
+}
+
+/* 枝花の微かな揺れ。風は花弁と共有し、枝は根元を軸に 1° 未満だけ動く。 */
+@keyframes edohigan-branch-sway {
+  from { rotate: -0.9deg; }
+  to { rotate: 0.9deg; }
+}
+
+/* 共通の風。花弁全体をゆっくり往復させる（個々の揺れはこの上に載る）。 */
+@keyframes edohigan-gust {
+  from { transform: translate3d(-14px, 0, 0); }
+  to { transform: translate3d(18px, 0, 0); }
+}
+
+/* 落下は Y と不透明度だけ。回転は横揺れ（sway）側が持つ。 */
+@keyframes edohigan-fall {
+  0% { opacity: 0; transform: translate3d(0, 0, 0); }
+  8%, 88% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(0, calc(100vh + 48px), 0); }
+}
+
+/* 横揺れと回転は同じ周期・同じ位相。回転は横速度に由来するので、
+   右へ動くときは右へ、左へ動くときは左へ傾く。 */
+@keyframes edohigan-sway {
+  from {
+    transform: translate3d(calc(var(--petal-sway-x) * -1), 0, 0)
+      rotate(calc(var(--petal-roll) * -1));
+  }
+  to {
+    transform: translate3d(var(--petal-sway-x), 0, 0) rotate(var(--petal-roll));
+  }
+}
+
+/* 裏返り。真横（scaleY 最小）を経て表に戻る。 */
+@keyframes edohigan-flip {
+  from { transform: scaleY(1); }
+  to { transform: scaleY(0.18); }
+}
+
+@media (max-width: 1100px) {
+  /* サイドバーが畳まれる幅では原稿の左余白に収める。 */
+  .edohigan-branch { width: 92px; opacity: 0.12; }
+}
+
+/* 4. 文字 — 明るい紙面ではグローを載せない */
+:root[data-theme="edohigan"] .cm-content {
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"] .markdown-preview :is(p, h1, h2, h3, h4, h5, h6, li, a) {
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"] .markdown-preview :is(code, pre) {
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"]
+  :is(.tabs-row, .file-tree-pane, .status-bar, .workspace-sidebar-rail)
+  :is(span, button, a, label, input, .tab-button, .tree-name, .status-bar-segment) {
+  text-shadow: none;
+}
+
+:root[data-theme="edohigan"] .tree-file:hover,
+:root[data-theme="edohigan"] .tree-directory-button:hover {
+  background: rgba(151, 91, 104, 0.08);
+}
+
+/* 動きを減らす設定では枝花だけの静止画。設定変更にもCSSで即座に追従。 */
+@media (prefers-reduced-motion: reduce) {
+  .edohigan-branch { animation: none; }
+  .edohigan-petals { display: none; }
+}

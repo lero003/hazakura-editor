@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "tooling": {
+    "appleCoreAiModelsRevision": "3f109efd54273391f9fd9f5f5b3d8c6e99836d55",
+    "coreAiKitRevision": "bebe09a050c144034c169af2074fda47fb7ba326",
+    "coreAiModelZooRevision": "347393ede35fd25e9e59203dba562e5ee4d268bb"
+  },
+  "models": [
+    {
+      "key": "gemma4-e4b",
+      "modelId": "apple:core-ai:gemma-4-e4b-it-int4-provider-v2",
+      "catalogVersion": "2026.09.22.1",
+      "displayName": "Gemma 4 E4B",
+      "storageDirectory": "gemma-4-e4b-it-int4-provider-v2",
+      "assetPackId": "hazakura-coreai-gemma4-e4b-v2",
+      "runtimeKind": "coreai-kit-gemma4-ple-provider",
+      "sourceModel": "google/gemma-4-E4B-it-qat-q4_0-unquantized",
+      "sourceModelRevision": "476025a01dbf99361c062bbeca3d6a76bb4c4566",
+      "convertedRepository": "john-rocky/coreai-model-zoo",
+      "convertedRevision": "347393ede35fd25e9e59203dba562e5ee4d268bb",
+      "artifactSource": {
+        "kind": "local-reexport",
+        "root": "reexports/gemma4-e4b-v2/2026.09.22.1/payload-input"
+      },
+      "quantization": "Core AI symmetric int4lin from the official QAT checkpoint with per-token PLE provider",
+      "licensing": {
+        "sourceModelLicense": "Apache-2.0",
+        "sourceModelLicenseUrl": "https://ai.google.dev/gemma/docs/gemma_4_license",
+        "convertedArtifactStatement": "Hazakura re-exported this candidate from the pinned source checkpoint using the pinned coreai-model-zoo conversion code; it is not a prebuilt third-party artifact.",
+        "reviewStatus": "manual-review-required",
+        "licenseFiles": [
+          "LICENSE-APACHE-2.0.txt"
+        ]
+      },
+      "conversion": {
+        "recipe": "gemma-4-e4b symmetric int4 decode with per-token PLE provider",
+        "commands": [
+          "python3 conversion/export_gemma4_decode_pipelined.py int4lin --hf-id google/gemma-4-E4B-it-qat-q4_0-unquantized --revision 476025a01dbf99361c062bbeca3d6a76bb4c4566 --local-files-only --lin-sym --max-ctx 4096 --out-dir <exports-dir>",
+          "npm run coreai:e4b-v2:reexport -- --execute"
+        ],
+        "hazakuraReexported": true
+      },
+      "runtimeRequirements": {
+        "engine": "coreai-pipelined with Gemma PLE per-token provider",
+        "environment": {
+          "COREAI_CHUNK_THRESHOLD": "1"
+        }
+      },
+      "contextTokens": 4096,
+      "minimumMacOS": "27.0",
+      "acceptanceMemoryGB": 16,
+      "releaseEligible": false,
+      "releaseBlockers": [
+        "Mac AOT artifact has not been produced with coreai-build.",
+        "Japanese writing quality and memory have not been accepted on a 16 GB Mac.",
+        "Apple-hosted download and materialization have not passed TestFlight acceptance on the 16 GB target."
+      ],
+      "layout": {
+        "decoder": "decoder",
+        "tables": "tables"
+      },
+      "files": [
+        {
+          "source": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/main.hash",
+          "destination": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/main.hash",
+          "size": 32,
+          "sha256": "acaa33bbaa209650625b9c0909f12ffea1544457eeb5b8ca049083400e11f892"
+        },
+        {
+          "source": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/main.mlirb",
+          "destination": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/main.mlirb",
+          "size": 3957013772,
+          "sha256": "e43dd56383eb2b21088e0a166330b656384a5f0380cea714aafedd2edafa9def"
+        },
+        {
+          "source": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/metadata.json",
+          "destination": "decoder/gemma4_e4b_qat_decode_int4linsym.aimodel/metadata.json",
+          "size": 105,
+          "sha256": "828b689f54264e4f44064f44a89643194de03a943bffa07bf72fecb358d262f4"
+        },
+        {
+          "source": "decoder/metadata.json",
+          "destination": "decoder/metadata.json",
+          "size": 638,
+          "sha256": "929218de84239c9f4c48092cf2e166504ca4d828da43a81d3a2408d3472b60b7"
+        },
+        {
+          "source": "decoder/tokenizer/chat_template.jinja",
+          "destination": "decoder/tokenizer/chat_template.jinja",
+          "size": 18569,
+          "sha256": "0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5"
+        },
+        {
+          "source": "decoder/tokenizer/generation_config.json",
+          "destination": "decoder/tokenizer/generation_config.json",
+          "size": 203,
+          "sha256": "b69207f9be617e982d13cc273cce6fd88c98dda99a4bdc5e2d52ffe0a0d9f0a9"
+        },
+        {
+          "source": "decoder/tokenizer/tokenizer_config.json",
+          "destination": "decoder/tokenizer/tokenizer_config.json",
+          "size": 3729,
+          "sha256": "3ab5c7b94dc97d65ca7064496fa69b88ff875378e1cb7ee3e43070c3a8170999"
+        },
+        {
+          "source": "decoder/tokenizer/tokenizer.json",
+          "destination": "decoder/tokenizer/tokenizer.json",
+          "size": 32169626,
+          "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+        },
+        {
+          "source": "tables/embed_per_layer.i8",
+          "destination": "tables/embed_per_layer.i8",
+          "size": 2818572288,
+          "sha256": "891f77177b4ab317e5562b6684c5f7825cd5795a9c4b26f97af121ebf4bb7ccb"
+        },
+        {
+          "source": "tables/embed_per_layer.scale.f32",
+          "destination": "tables/embed_per_layer.scale.f32",
+          "size": 1048576,
+          "sha256": "512d9d0a2b089ae37594ce80e848a08e1b5a6b3f40014a32333e6d191a9b6131"
+        },
+        {
+          "source": "tables/meta.json",
+          "destination": "tables/meta.json",
+          "size": 390,
+          "sha256": "c35f5a2974d24ec75ffcf17fa35a458c88d72712f65e0a0457e6ff706537deb5"
+        }
+      ]
+    },
+    {
+      "key": "gemma4-12b",
+      "modelId": "apple:core-ai:gemma-4-12b-it-int8-v1",
+      "catalogVersion": "2026.09.20.1",
+      "displayName": "Gemma 4 12B",
+      "storageDirectory": "gemma-4-12b-it-int8-v1",
+      "assetPackId": "hazakura-coreai-gemma4-12b-v1",
+      "runtimeKind": "coreai-kit-language",
+      "sourceModel": "google/gemma-4-12B-it-qat-q4_0-unquantized",
+      "sourceModelRevision": "b6ed86275a6a5735884e208bfed95b445a684ca2",
+      "convertedRepository": "mlboydaisuke/Gemma-4-12B-CoreAI",
+      "convertedRevision": "266c04582d62be179cfbb04d45260c87dc648eec",
+      "quantization": "Core AI int8lin with the msdpa_g8 custom Metal kernel",
+      "licensing": {
+        "sourceModelLicense": "Apache-2.0",
+        "sourceModelLicenseUrl": "https://ai.google.dev/gemma/docs/gemma_4_license",
+        "convertedArtifactStatement": "The pinned conversion repository model card declares Apache-2.0. Its bundled LICENSE file still carries the Gemma Terms of Use text, while the Gemma 4 weights themselves are Apache-2.0 per Google's Gemma 4 license; that file is retained verbatim for provenance only.",
+        "reviewStatus": "reviewed-apache-2.0",
+        "licenseFiles": [
+          "LICENSE-APACHE-2.0.txt",
+          "UPSTREAM-CONVERSION-LICENSE.txt"
+        ],
+        "additionalLicenseAsset": "gemma-4-12b-conversion-license.txt",
+        "additionalLicenseDestination": "UPSTREAM-CONVERSION-LICENSE.txt",
+        "additionalLicenseSha256": "af121411800da8a1ce7b9eb1a3b7406eb30ddefb474311d65bb80119d41de7a2"
+      },
+      "conversion": {
+        "recipe": "gemma-4-12b-int8",
+        "commands": [
+          "python3 conversion/zoo_convert.py run gemma-4-12b-int8",
+          "python3 conversion/export_gemma4_12b_decode_pipelined.py int8lin --metal-sdpa --max-ctx 4096"
+        ],
+        "hazakuraReexported": false
+      },
+      "runtimeRequirements": {
+        "engine": "coreai-pipelined with the embedded msdpa_g8 custom Metal kernel",
+        "environment": {
+          "COREAI_CHUNK_THRESHOLD": "1"
+        }
+      },
+      "contextTokens": 4096,
+      "minimumMacOS": "27.0",
+      "acceptanceMemoryGB": 32,
+      "releaseEligible": false,
+      "releaseBlockers": [
+        "Mac AOT artifact has not been produced with coreai-build.",
+        "Hazakura Japanese writing bake-off has not passed on a 32 GB or larger Mac.",
+        "The reviewed 12B archive has not been uploaded, processed, and materialized through TestFlight on the 32 GB target."
+      ],
+      "layout": {
+        "bundle": "bundle"
+      },
+      "files": [
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/main.hash",
+          "destination": "bundle/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/main.hash",
+          "size": 32,
+          "sha256": "78577a26a15408ee32a027730cf07bbc0f47feffe5c989e864e5732dfc7c978c"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/main.mlirb",
+          "destination": "bundle/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/main.mlirb",
+          "size": 14666226230,
+          "sha256": "8025c288ca3847c427fddc151feb21de51f315ef9392e4939c3cc69af2513bb3"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/metadata.json",
+          "destination": "bundle/gemma4_12b_qat_decode_int8lin_msdpa_g8.aimodel/metadata.json",
+          "size": 105,
+          "sha256": "b807a2696caef0c87a2e075235e3982f6f79469bf98808f0223d1a35db022afc"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/metadata.json",
+          "destination": "bundle/metadata.json",
+          "size": 650,
+          "sha256": "285e357b345e1d309507931c224f242bfdb90da4caebe49393bd2edea0ca03e3"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/tokenizer/chat_template.jinja",
+          "destination": "bundle/tokenizer/chat_template.jinja",
+          "size": 18683,
+          "sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/tokenizer/tokenizer.json",
+          "destination": "bundle/tokenizer/tokenizer.json",
+          "size": 32169626,
+          "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+        },
+        {
+          "source": "gpu-pipelined/gemma4_12b_qat_decode_int8lin_msdpa_g8/tokenizer/tokenizer_config.json",
+          "destination": "bundle/tokenizer/tokenizer_config.json",
+          "size": 2103,
+          "sha256": "b9cdb3d623794454ec6bd0caa20c195e63bd9455a3893154c67df0b3e0413643"
+        }
+      ]
+    }
+  ]
+}

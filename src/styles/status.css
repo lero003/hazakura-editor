@@ -1,0 +1,64 @@
+/* === status.css === */
+/* ステータスバー: エージェントモードインジケーター / Agent Mode Status */
+.status-agent-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 0 10px;
+  margin: 0 4px;
+  color: color-mix(in srgb, var(--status-text) 80%, transparent);
+  flex: 0 0 auto;
+}
+
+.status-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 50%, transparent);
+  /* v0.34: 無限 pulse ではなく、登場時の1回の settle-in に変更。
+     "quiet book editor" のトーンに合わせて常時呼吸しない。 */
+  animation: agentSettle 320ms var(--ease-emphasized);
+}
+
+@keyframes agentSettle {
+  0% { opacity: 0; transform: scale(0.6); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+:root[data-theme="yakou"] .status-agent-dot,
+:root[data-theme="edohigan"] .status-agent-dot,
+:root[data-theme="shinkai"] .status-agent-dot {
+  background: var(--accent-gradient);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+:root[data-theme="shokou"] .status-agent-dot {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent-secondary) 40%, transparent);
+}
+
+:root[data-theme="crt"] .status-agent-dot {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* 未保存インジケータのピル表示 / Unsaved indicator pill
+   status-bar-status の末尾に並ぶ小さな pill。差分表示側の
+   +N / -N バッジと視覚言語を揃える(--accent-soft 背景 +
+   --accent 文字 + 4px radius)。L モードでは status-bar 自体が
+   opacity 0.06 で覆われるので、pill もまとめて薄くなる。 */
+.status-bar-unsaved-pill {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  margin-left: 6px;
+  padding: 2px 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+

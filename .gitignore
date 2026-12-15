@@ -1,0 +1,28 @@
+node_modules/
+__pycache__/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-helpers/apple-assist/.build/
+src-helpers/apple-assist/Package.resolved
+binaries/
+/assets/
+src-tauri/profiles/*.provisionprofile
+src-tauri/profiles/*.mobileprovision
+docs/internal/
+*.local.md
+HazakuraEditor-*-mas.pkg
+*.log
+.DS_Store
+habitat-report/
+.superpowers/
+.worktrees/
+.hazakura/
+.zcode/plans/
+
+# Import Assist Swift package build output
+src-helpers/import-assist/.build/
+
+# Local build caches from before the native editor moved to its own repository.
+/next/.build/
+/next/.swiftpm/

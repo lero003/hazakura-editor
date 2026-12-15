@@ -1,0 +1,168 @@
+/* === global-search.css === */
+/* ── Find in Files (Cmd+Shift+F) ──
+ * Modal workspace grep that mirrors the Quick Open / Command
+ * Palette overlay shape (same flat panel chrome, same flat
+ * scrollable list, same focus-trap pattern). Each row is a
+ * (file, match) tuple; the file path renders as a sticky-ish
+ * group header so the user can scan results without losing
+ * track of which file they belong to.
+ *
+ * Qualify row hover/active selectors to override global button animation.
+ * Active rows use the shared selection surface and an inset leading edge;
+ * match highlights and line numbers remain readable without inverse text.
+ */
+.global-search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-palette);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(2px);
+}
+
+.global-search-dialog {
+  width: min(92vw, 720px);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.global-search-input {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 14px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+.global-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.global-search-status {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+}
+
+.global-search-status-error {
+  color: var(--danger);
+}
+
+.global-search-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.global-search-empty {
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* 一致した範囲。色だけに頼らず <mark> の意味も持たせる。 */
+.global-search-match { background: var(--accent-soft); color: var(--text); border-radius: 2px; padding: 0 1px; }
+.global-search-file-name { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.global-search-file-count {
+  flex: 0 0 auto; min-width: 1.6em; padding: 1px 6px; border-radius: 999px; text-align: center;
+  background: var(--surface-strong); color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.global-search-file-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 14px 18px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+}
+
+.global-search-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 18px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  text-align: left;
+  box-sizing: border-box;
+  transition: background 0.12s var(--ease-standard);
+}
+
+button.global-search-item:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+button.global-search-item.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 3px 0 var(--accent);
+  border-color: transparent;
+  transform: none;
+}
+
+.global-search-line-number {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  min-width: 3ch;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.global-search-item.active .global-search-line-number {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.global-search-line-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-search-truncated-hint {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.global-search-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px 8px; flex: 0 0 auto; }
+.global-search-heading > div { min-width: 0; }
+.global-search-heading h2 { margin: 0 0 6px; font-size: 18px; }
+.global-search-heading strong { display: block; overflow-wrap: anywhere; font-size: 13px; }
+.global-search-heading button { flex: 0 0 auto; }
+.global-search-scope { margin: 0; padding: 0 18px 12px; color: var(--text-muted); font-size: 12px; line-height: 1.6; flex: 0 0 auto; }
+.global-search-input { padding: 13px 15px; font-size: 16px; flex: 0 0 auto; }
+.global-search-dialog { max-height: calc(100vh - 64px); }
+.global-search-overlay { padding-top: 32px; }

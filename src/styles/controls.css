@@ -1,0 +1,516 @@
+/* === controls.css === */
+/* トグルスイッチのモダン化 / Toggle Switch */
+.toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.toggle-switch > span:not(.slider):not(.field-hint) {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.toggle-switch .field-hint {
+  flex: 0 0 calc(100% - 36px);
+  margin: 0 0 0 36px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.toggle-switch .slider {
+  position: relative;
+  display: inline-block;
+  width: 28px;
+  height: 16px;
+  background-color: var(--border-strong);
+  border-radius: var(--radius-md);
+  transition: background-color 0.2s var(--ease-standard);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.toggle-switch .slider::before {
+  position: absolute;
+  content: "";
+  height: 12px;
+  width: 12px;
+  left: 2px;
+  bottom: 2px;
+  background-color: var(--surface-strong);
+  border-radius: 50%;
+  transition: transform 0.2s var(--ease-standard);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.toggle-switch input:checked + .slider {
+  background-color: var(--accent);
+}
+
+:root[data-theme="yakou"] .toggle-switch input:checked + .slider,
+:root[data-theme="shokou"] .toggle-switch input:checked + .slider,
+:root[data-theme="edohigan"] .toggle-switch input:checked + .slider,
+:root[data-theme="shinkai"] .toggle-switch input:checked + .slider {
+  background: var(--accent-gradient);
+}
+
+.toggle-switch input:checked + .slider::before {
+  transform: translateX(12px);
+}
+
+.toggle-switch input:focus-visible + .slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Nested toggle — visual indent so a setting that depends on
+   another setting (e.g. L Mode → Typewriter Mode) reads as
+   "sub-option of the row above" without drawing a heavy
+   border or label. */
+.toggle-switch-nested {
+  margin-left: 28px;
+  opacity: 0.86;
+}
+
+.toggle-switch-disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.toggle-switch-disabled input {
+  cursor: not-allowed;
+}
+
+.tabs-row {
+  /* Overlay titlebar: keep interactive chrome clear of macOS traffic lights. */
+  --titlebar-traffic-light-inset: 84px;
+  --titlebar-leading-control-width: 44px;
+  -webkit-app-region: drag;
+  background: color-mix(in srgb, var(--surface-muted) 82%, var(--surface) 18%);
+  border-bottom: 0;
+  display: grid;
+  gap: 0 8px;
+  grid-template-columns:
+    var(--titlebar-leading-control-width)
+    calc(var(--titlebar-traffic-light-inset) - var(--titlebar-leading-control-width))
+    minmax(0, 1fr)
+    auto;
+  /* Keep tabs thin while giving native window controls and mode controls air. */
+  grid-template-rows: 34px 40px;
+  height: 74px;
+  min-width: 0;
+  padding: 0 14px 0 0;
+}
+
+.window-drag-strip {
+  -webkit-app-region: drag;
+  align-self: stretch;
+  cursor: default;
+  grid-column: 3 / 4;
+  grid-row: 1;
+  min-width: 120px;
+}
+
+.tab-item,
+.editor-quick-settings,
+.document-meta,
+.distribution-badge,
+.tabs-row button,
+.tabs-row input,
+.tabs-row label,
+.tabs-row [role="tab"],
+.tabs-row [role="menu"],
+.tabs-row [role="menuitem"] {
+  -webkit-app-region: no-drag;
+}
+
+.chrome-icon-button {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  color: var(--text-muted);
+  display: inline-flex;
+  flex: 0 0 30px;
+  height: 30px;
+  justify-content: center;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 0;
+  transition:
+    background 0.15s var(--ease-standard),
+    border-color 0.15s var(--ease-standard),
+    color 0.15s var(--ease-standard);
+}
+
+.chrome-icon-button:hover,
+.chrome-icon-button:focus-visible {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+  outline: none;
+}
+
+.chrome-icon-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.workspace-menu-button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+
+.editor-quick-settings {
+  flex: 0 0 auto;
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: center;
+  position: relative;
+}
+/* 実機指摘: スライダーのアイコンは複雑。文字の大きさの調整と分かる「Aa」の印にする。 */
+.editor-quick-settings-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 500 12px/1 var(--font-ui);
+  letter-spacing: .01em;
+}
+
+.editor-quick-settings-trigger[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+
+.editor-quick-settings-popover {
+  background: color-mix(in srgb, var(--surface-strong) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 64%, transparent);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  display: grid;
+  gap: 10px;
+  /* 実機指摘（第15報）: Aa を表示ツールバーの右端へ移したため、左基準（left: 0）だと
+     ポップアップが右へ伸びてウィンドウ外に隠れた（実測: 1100px の窓で 224px はみ出し）。
+     右端基準にして内側へ開く。 */
+  left: auto;
+  max-width: calc(100vw - 24px);
+  min-width: 268px;
+  padding: 10px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: var(--z-sticky);
+}
+
+.editor-quick-settings-section {
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  display: grid;
+  gap: 8px;
+  padding-top: 9px;
+}
+
+.editor-quick-settings-section:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.editor-quick-settings-heading {
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 760;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.editor-quick-settings-toggle,
+.editor-quick-settings-range {
+  align-items: center;
+  color: var(--text);
+  display: grid;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editor-quick-settings-toggle {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.editor-quick-settings-toggle input {
+  height: 1px;
+  opacity: 0;
+  position: absolute;
+  width: 1px;
+}
+
+.editor-quick-settings-switch {
+  background: color-mix(in srgb, var(--text-muted) 20%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 70%, transparent);
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  height: 18px;
+  position: relative;
+  transition:
+    background 0.15s var(--ease-standard),
+    border-color 0.15s var(--ease-standard);
+  width: 32px;
+}
+
+.editor-quick-settings-switch::after {
+  background: var(--surface-strong);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sm);
+  content: "";
+  height: 14px;
+  left: 1px;
+  position: absolute;
+  top: 1px;
+  transition: transform 0.15s var(--ease-standard);
+  width: 14px;
+}
+
+.editor-quick-settings-toggle input:checked + .editor-quick-settings-switch {
+  background: color-mix(in srgb, var(--accent) 68%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 56%, transparent);
+}
+
+.editor-quick-settings-toggle input:checked + .editor-quick-settings-switch::after {
+  transform: translateX(14px);
+}
+
+.editor-quick-settings-toggle input:focus-visible + .editor-quick-settings-switch {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.editor-quick-settings-range {
+  grid-template-columns: minmax(96px, 1fr) minmax(104px, 1.35fr) 28px;
+}
+
+.editor-quick-settings-range input {
+  accent-color: var(--accent);
+  min-width: 0;
+}
+
+.editor-quick-settings-range output {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.tab-list {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  grid-column: 2 / 5;
+  grid-row: 2;
+  max-width: none;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  gap: 4px;
+  padding-right: clamp(40px, 3vw, 56px);
+}
+
+.tab-list::-webkit-scrollbar {
+  display: none;
+}
+
+.empty-tabs {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 13px;
+  padding-left: 12px;
+  font-weight: 500;
+}
+
+.distribution-badge {
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  height: 22px;
+  justify-content: center;
+  letter-spacing: 0;
+  line-height: 1;
+  padding: 0 8px;
+  text-transform: uppercase;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.tabs-row > .distribution-badge {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: start;
+  margin-left: 0;
+}
+
+.distribution-badge-dev {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--accent);
+}
+
+/* フローティングカード型タブ / Floating Card Tabs */
+.tab-item {
+  align-items: center;
+  cursor: grab;
+  display: flex;
+  flex-basis: clamp(140px, 18vw, 220px);
+  flex-grow: 1;
+  flex-shrink: 1;
+  max-width: clamp(180px, 24vw, 240px);
+  min-width: clamp(96px, 12vw, 140px);
+  height: 30px;
+  border-radius: var(--radius-sm);
+  margin: 0 2px;
+  position: relative;
+  transition: background-color var(--dur-2) var(--ease-standard), border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard), color var(--dur-2) var(--ease-standard);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.tab-item.active {
+  background: color-mix(in srgb, var(--surface) 88%, var(--surface-muted) 12%);
+  border: 1px solid color-mix(in srgb, var(--border) 30%, transparent);
+  box-shadow: none;
+  flex-basis: clamp(180px, 22vw, 280px);
+  flex-grow: 1.25;
+  flex-shrink: 1;
+  max-width: clamp(220px, 28vw, 300px);
+  min-width: clamp(120px, 14vw, 180px);
+}
+
+.tab-item.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  transition: background var(--dur-2) var(--ease-standard), opacity var(--dur-2) var(--ease-standard);
+}
+
+:root[data-theme="yakou"] .tab-item.active::before {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root[data-theme="shokou"] .tab-item.active::before {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root[data-theme="edohigan"] .tab-item.active::before,
+:root[data-theme="shinkai"] .tab-item.active::before {
+  height: 2px;
+  background: var(--accent-gradient);
+}
+
+:root[data-theme="crt"] .tab-item.active::before {
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.tab-item:not(.active):hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.tab-item.active:hover {
+  background: color-mix(in srgb, var(--surface) 86%, var(--surface-muted) 14%);
+}
+
+/* 暗色テーマ共通: 黒ホバーは沈むので白の薄膜に。light/shokou は既定の黒薄膜を維持。 */
+:root[data-theme="dark"] .tab-item:not(.active):hover,
+:root[data-theme="yakou"] .tab-item:not(.active):hover,
+:root[data-theme="edohigan"] .tab-item:not(.active):hover,
+:root[data-theme="crt"] .tab-item:not(.active):hover,
+:root[data-theme="shinkai"] .tab-item:not(.active):hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+:root[data-theme="dark"] .tab-item.active:hover,
+:root[data-theme="yakou"] .tab-item.active:hover,
+:root[data-theme="edohigan"] .tab-item.active:hover,
+:root[data-theme="crt"] .tab-item.active:hover,
+:root[data-theme="shinkai"] .tab-item.active:hover {
+  background: color-mix(in srgb, var(--surface) 90%, #ffffff 10%);
+}
+
+.tab-item.dragging {
+  cursor: grabbing;
+  opacity: 0.5;
+  transform: scale(0.95);
+}
+
+.tab-item.drag-over {
+  border-left: 2px solid var(--accent);
+}
+
+.tab-button,
+.tab-close {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+  box-shadow: none;
+}
+
+.tab-button {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  font-size: 12.5px;
+  gap: 5px;
+  overflow: hidden;
+  padding: 0 3px 0 9px;
+  height: 100%;
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.tab-item.active .tab-button {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab-name {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-parent {
+  color: var(--text-muted);
+  font-size: 0.9em;
+  font-weight: 400;
+}

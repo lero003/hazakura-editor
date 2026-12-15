@@ -1,0 +1,357 @@
+/* === editor.css === */
+/* 丸いドットの未保存マーク */
+.tab-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--accent);
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+/* タブ close はタブ本体の hover にだけ薄く出す。
+   背景はタブ全体に任せ、close 単体の円で分断しない。*/
+.tab-close[data-close-affordance="x"] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--text) 56%, transparent);
+  flex: 0 0 20px;
+  height: 20px;
+  width: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 5px;
+  border-radius: var(--radius-pill);
+  opacity: 0;
+  position: relative;
+  transform: scale(0.92);
+  transition:
+    background 0.12s var(--ease-standard),
+    color 0.12s var(--ease-standard),
+    opacity 0.12s var(--ease-standard),
+    transform 0.12s var(--ease-standard);
+}
+
+.tab-close-icon {
+  display: none;
+  opacity: 0;
+  transform: scale(0.9);
+  transition:
+    opacity 0.12s var(--ease-standard),
+    color 0.12s var(--ease-standard),
+    transform 0.12s var(--ease-standard);
+}
+
+.tab-close::before,
+.tab-close::after {
+  background: currentColor;
+  border-radius: var(--radius-pill);
+  content: "";
+  height: 1.45px;
+  left: 50%;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform-origin: center;
+  transition:
+    opacity 0.12s var(--ease-standard),
+    background 0.12s var(--ease-standard);
+  width: 8px;
+}
+
+.tab-close::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.tab-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.tab-item:hover .tab-close {
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+  opacity: 1;
+  transform: scale(1);
+}
+
+.tab-item:hover .tab-close::before,
+.tab-item:hover .tab-close::after,
+.tab-item:hover .tab-close-icon {
+  opacity: 0.72;
+}
+
+/* 非アクティブタブをホバー: ファイルアイコンとタブ名も
+   アクティブ時と同じ濃さになり、タブ全体として
+   「触っている」感が出る。*/
+.tab-item:not(.active):hover .tab-button {
+  color: var(--text);
+}
+
+.tab-item:not(.active):hover .tab-file-icon {
+  color: var(--text);
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: color-mix(in srgb, var(--text) 76%, transparent);
+  opacity: 1 !important;
+  transform: scale(1);
+}
+
+.tab-close:hover::before,
+.tab-close:hover::after,
+.tab-close:hover .tab-close-icon {
+  opacity: 0.88 !important;
+}
+
+.tab-close:focus-visible {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  color: color-mix(in srgb, var(--text) 78%, transparent);
+  opacity: 1;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tab-close:focus-visible::before,
+.tab-close:focus-visible::after,
+.tab-close:focus-visible .tab-close-icon {
+  opacity: 0.9;
+}
+
+:root[data-theme="dark"] .tab-close:hover,
+:root[data-theme="yakou"] .tab-close:hover,
+:root[data-theme="edohigan"] .tab-close:hover,
+:root[data-theme="crt"] .tab-close:hover,
+:root[data-theme="shinkai"] .tab-close:hover {
+  background: color-mix(in srgb, #ffffff 10%, transparent);
+}
+
+/* タブのファイルアイコン (12px、currentColor 対応) */
+.tab-file-icon {
+  align-items: center;
+  color: var(--text-muted);
+  display: inline-flex;
+  flex: 0 0 auto;
+  line-height: 0;
+  opacity: 0.85;
+  transition: color 0.12s var(--ease-standard), opacity 0.12s var(--ease-standard);
+}
+
+.tab-item.active .tab-file-icon {
+  color: var(--text);
+  opacity: 1;
+}
+
+.document-meta {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  flex: 0 1 auto;
+  font-size: 11.5px;
+  gap: 8px;
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  min-width: 0;
+  max-width: 70vw;
+  font-weight: 500;
+  margin-left: 0;
+  margin-right: clamp(20px, 1.6vw, 28px);
+}
+
+.chrome-section {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.chrome-section-right {
+  margin-left: auto;
+}
+
+.chrome-divider {
+  align-self: stretch;
+  background: var(--border);
+  flex: 0 0 1px;
+  margin: 4px 0;
+  opacity: 0.7;
+  width: 1px;
+}
+
+.pane-control-cluster {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 10px;
+  min-width: 0;
+}
+
+.editing-mode-control,
+.pane-toggles {
+  align-items: center;
+  background: color-mix(in srgb, var(--surface-muted) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 26%, transparent);
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface-strong) 28%, transparent);
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0;
+  padding: 1px;
+}
+
+.editing-mode-control {
+  flex: 0 0 auto;
+}
+
+.pane-toggle {
+  -webkit-app-region: no-drag;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  color: var(--text-muted);
+  display: inline-flex;
+  font-size: 11.25px;
+  font-weight: 600;
+  gap: 4px;
+  height: 25px;
+  justify-content: center;
+  min-height: 25px;
+  padding: 0 7px;
+  transition: background-color var(--dur-1) var(--ease-standard), border-color var(--dur-1) var(--ease-standard), box-shadow var(--dur-1) var(--ease-standard), color var(--dur-1) var(--ease-standard);
+  white-space: nowrap;
+}
+
+.pane-toggle:hover {
+  background: color-mix(in srgb, var(--surface-strong) 36%, transparent);
+  color: var(--text);
+}
+
+.pane-toggle.active {
+  background: color-mix(in srgb, var(--surface-strong) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 26%, transparent);
+  color: var(--text);
+}
+
+.pane-toggle:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.4;
+}
+
+.pane-toggle:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.pane-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--surface-strong) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 26%, transparent);
+  color: var(--text);
+}
+
+/* Reference session is loaded but the column is hidden (Preview / e-book / etc.). */
+.pane-toggle.pane-toggle-retained {
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-muted));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.pane-toggle.pane-toggle-retained::after {
+  background: var(--accent);
+  border-radius: 999px;
+  content: "";
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 5px;
+  margin-left: 1px;
+  width: 5px;
+}
+
+.pane-review-action {
+  background: color-mix(in srgb, var(--accent-soft) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  color: color-mix(in srgb, var(--accent) 76%, var(--text-muted));
+  padding: 0 9px;
+}
+
+.pane-review-action:hover {
+  background: color-mix(in srgb, var(--accent-soft) 48%, transparent);
+  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+.pane-toggle-icon {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+
+.pane-toggle-caption {
+  flex: 0 0 auto;
+  /* 実機指摘: 全体の主張が強い。切替の見出しは軽くし、選択中だけ一段戻す。 */
+  font-weight: 450;
+  letter-spacing: 0.01em;
+}
+
+.reading-controls .pane-toggle[aria-pressed="true"] .pane-toggle-caption {
+  font-weight: 500;
+}
+
+.open-agent-window-button {
+  align-items: center;
+  background: color-mix(in srgb, var(--surface-muted) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 28%, transparent);
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface-strong) 24%, transparent);
+  color: color-mix(in srgb, var(--text) 78%, var(--text-muted));
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 5px;
+  height: 28px;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  transition:
+    background 0.15s var(--ease-standard),
+    border-color 0.15s var(--ease-standard),
+    color 0.15s var(--ease-standard);
+  white-space: nowrap;
+}
+
+.open-agent-window-button:hover {
+  background: color-mix(in srgb, var(--surface-strong) 42%, transparent);
+  border-color: color-mix(in srgb, var(--border) 42%, transparent);
+  color: var(--text);
+}
+
+.open-agent-window-button:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.open-agent-window-button-unavailable {
+  color: color-mix(in srgb, var(--text-muted) 88%, var(--text));
+  opacity: 0.72;
+}
+
+.open-agent-window-icon {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+
+.open-agent-window-caption {
+  flex: 0 0 auto;
+  letter-spacing: 0.01em;
+}
